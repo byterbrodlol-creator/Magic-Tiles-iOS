@@ -10,7 +10,7 @@ struct Note: Identifiable {
     let lane: Int
 }
 
-final class Game: ObservableObject {
+final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
     @Published var title = "Choose your song"
     @Published var status = "MP3, WAV, M4A"
     @Published var loading = false
@@ -31,6 +31,8 @@ final class Game: ObservableObject {
     private var preRoll = true
     private var pauseAt = Date()
     private var file: URL?
+    private var reachedEnd = false
+    private var nextMissIndex = 0
 
     func load(_ url: URL) {
         stop()
@@ -60,13 +62,15 @@ final class Game: ObservableObject {
                         try AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
                         try AVAudioSession.sharedInstance().setActive(true)
                         let p = try AVAudioPlayer(contentsOf: dst)
+                        p.delegate = self
+                        p.numberOfLoops = 0
                         p.prepareToPlay()
                         if let old = self.file { try? FileManager.default.removeItem(at: old) }
                         self.file = dst; self.player = p
                         self.duration = p.duration
-                        self.notes = chart
+                        self.notes = Self.coverWholeSong(chart, duration: p.duration)
                         self.title = url.deletingPathExtension().lastPathComponent
-                        self.status = "\(chart.count) tiles · ready"
+                        self.status = "\(Int(p.duration)/60):\(String(format: "%02d", Int(p.duration)%60)) · \(self.notes.count) tiles"
                         self.loading = false
                     } catch {
                         try? FileManager.default.removeItem(at: dst)
@@ -81,7 +85,7 @@ final class Game: ObservableObject {
     }
 
     static func analyze(_ url: URL) throws -> [Note] {
-        let f = try AVAudioFile(forReading: url)
+        let f = try AVAudioFile(forReading: url, commonFormat: .pcmFormatFloat32, interleaved: false)
         let rate = f.processingFormat.sampleRate
         let size = AVAudioFrameCount(max(1, Int(rate * 0.02)))
         guard let b = AVAudioPCMBuffer(pcmFormat: f.processingFormat, frameCapacity: size) else { throw CocoaError(.fileReadCorruptFile) }
@@ -116,7 +120,7 @@ final class Game: ObservableObject {
                 }
             }
         }
-        let length = Double(f.length)/rate
+        let length = Double(envelope.count)*dt
         if peaks.count < max(2, Int(length/4)) {
             peaks = stride(from: 0.4, to: max(0.4, length-0.1), by: 0.55).map { $0 }
         }
@@ -129,10 +133,54 @@ final class Game: ObservableObject {
         }
     }
 
+    static func coverWholeSong(_ chart: [Note], duration: Double) -> [Note] {
+        let end = max(0, duration - 0.12)
+        guard end > 0 else { return [] }
+        var times: [Double] = []
+        var previous = 0.0
+        for note in chart where note.time < end {
+            while note.time - previous > 0.95 {
+                previous += 0.55
+                times.append(previous)
+            }
+            if note.time - previous >= 0.18 {
+                times.append(note.time)
+                previous = note.time
+            }
+        }
+        while end - previous > 0.65 {
+            previous += 0.55
+            times.append(previous)
+        }
+        if times.isEmpty { times.append(end * 0.5) }
+        var lastLane = -1
+        return times.enumerated().map { index, time in
+            var lane = (index * 3 + index / 3 + 2) % 4
+            if lane == lastLane { lane = (lane + 1) % 4 }
+            lastLane = lane
+            return Note(id: index, time: time, lane: lane)
+        }
+    }
+
+    func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self, self.player === player, self.playing else { return }
+            if flag {
+                self.reachedEnd = true
+                self.clock = self.duration
+                self.finish()
+            } else {
+                self.paused = true
+                self.feedback = "Playback interrupted"
+            }
+        }
+    }
+
     func start() {
         guard player != nil, !notes.isEmpty else { return }
         player?.stop(); player?.currentTime = 0
         removed = []; score = 0; combo = 0; misses = 0; feedback = ""; clock = -2
+        reachedEnd = false; nextMissIndex = 0
         preRoll = true; startAt = Date().addingTimeInterval(2)
         finished = false; paused = false; playing = true
     }
@@ -141,7 +189,10 @@ final class Game: ObservableObject {
         guard playing else { return }
         if paused {
             if preRoll { startAt = startAt.addingTimeInterval(Date().timeIntervalSince(pauseAt)) }
-            else { player?.play() }
+            else {
+                try? AVAudioSession.sharedInstance().setActive(true)
+                guard player?.play() == true else { feedback = "Tap to resume audio"; return }
+            }
             paused = false
         } else {
             pauseAt = Date(); player?.pause(); paused = true
@@ -151,22 +202,43 @@ final class Game: ObservableObject {
         guard playing, !paused, let p = player else { return }
         if preRoll {
             clock = Date().timeIntervalSince(startAt)
-            if clock >= 0 { p.currentTime = 0; p.play(); preRoll = false; clock = 0 }
+            if clock >= 0 {
+                p.currentTime = 0
+                preRoll = false
+                clock = 0
+                if !p.play() { paused = true; feedback = "Tap to resume audio" }
+            }
         } else {
+            if reachedEnd { return }
+            // isPlaying can also be false after an interruption. Only the
+            // successful completion delegate ends the song.
+            if !p.isPlaying {
+                if clock < duration - 0.3 {
+                    paused = true
+                    feedback = "Tap to resume audio"
+                }
+                return
+            }
             clock = p.currentTime
-            if !p.isPlaying { finish(); return }
         }
-        for note in notes where note.time < clock-0.19 && !removed.contains(note.id) {
-            removed.insert(note.id); combo = 0; misses += 1; feedback = "MISS"
+        while nextMissIndex < notes.count && notes[nextMissIndex].time < clock - 0.30 {
+            let note = notes[nextMissIndex]
+            nextMissIndex += 1
+            if !removed.contains(note.id) {
+                removed.insert(note.id)
+                combo = 0; misses += 1; feedback = "MISS"
+            }
         }
     }
     func finish() {
+        misses += notes.filter { !removed.contains($0.id) }.count
+        removed = Set(notes.map { $0.id })
         player?.stop(); playing = false; paused = false; finished = true
         best = max(best, score)
     }
     func hit(_ lane: Int) {
         guard playing, !paused else { return }
-        let candidates = notes.filter { $0.lane == lane && !removed.contains($0.id) && abs($0.time-clock) < 0.24 }
+        let candidates = notes.filter { $0.lane == lane && !removed.contains($0.id) && $0.time-clock < 0.42 && $0.time-clock > -0.30 }
         guard let note = candidates.min(by: { abs($0.time-clock) < abs($1.time-clock) }) else {
             combo = 0; feedback = "MISS"; misses += 1; return
         }
@@ -192,7 +264,7 @@ struct ContentView: View {
         }
         .preferredColorScheme(.dark)
         .onReceive(timer) { _ in game.tick() }
-        .onChange(of: phase) { value in if value != .active && game.playing && !game.paused { game.togglePause() } }
+        .onChange(of: phase) { value in if value == .background && game.playing && !game.paused { game.togglePause() } }
         .sheet(isPresented: $importing) {
             SongDocumentPicker(onPick: { url in
                 game.load(url)
@@ -229,50 +301,157 @@ struct ContentView: View {
         }.padding(24)
     }
     var playScreen: some View {
-        VStack(spacing: 10) {
-            HStack {
-                Button { game.togglePause() } label: { Image(systemName: game.paused ? "play.fill" : "pause.fill").font(.title2).frame(width: 48,height: 48) }
-                Spacer()
-                VStack { Text("\(game.score)").font(.system(size: 35,weight: .black,design: .rounded)); Text("\(game.combo) COMBO").font(.caption.bold()).foregroundStyle(.cyan) }
-                Spacer()
-                Button { game.stop() } label: { Image(systemName: "xmark").font(.title2).frame(width: 48,height: 48) }
-            }.padding(.horizontal)
-            ProgressView(value: max(0,min(game.clock,game.duration)), total: max(0.01,game.duration)).tint(.cyan).padding(.horizontal)
-            GeometryReader { geo in
-                let w = geo.size.width/4
-                let h = geo.size.height
-                let hitY = h*0.81
-                ZStack(alignment: .topLeading) {
-                    HStack(spacing: 1) {
-                        ForEach(0..<4) { i in Rectangle().fill(i % 2 == 0 ? Color.white.opacity(0.11) : Color.white.opacity(0.07)) }
+        GeometryReader { geo in
+            let w = geo.size.width / 4
+            let h = geo.size.height
+            let hitY = h * 0.765
+            let speed = h * 0.54
+            ZStack(alignment: .topLeading) {
+                TileBackdrop()
+                ForEach(1..<4) { i in
+                    Rectangle()
+                        .fill(.white.opacity(0.65))
+                        .frame(width: 0.8, height: h)
+                        .position(x: w * CGFloat(i), y: h / 2)
+                }
+                ForEach(game.notes.filter { !game.removed.contains($0.id) && $0.time-game.clock < 1.8 && $0.time-game.clock > -0.31 }) { note in
+                    let y = hitY - CGFloat(note.time-game.clock)*speed
+                    Rectangle()
+                        .fill(Color.black)
+                        .frame(width: w, height: h * 0.24)
+                        .position(x: w*(CGFloat(note.lane)+0.5), y: y)
+                }
+                HStack(spacing: 0) {
+                    ForEach(0..<4) { lane in
+                        TouchLane { game.hit(lane) }
+                            .frame(width: w, height: h)
                     }
-                    Rectangle().fill(.cyan.opacity(0.18)).frame(height: 76).position(x:geo.size.width/2,y:hitY)
-                    Rectangle().fill(.cyan).frame(height: 2).position(x:geo.size.width/2,y:hitY).shadow(color:.cyan,radius:8)
-                    ForEach(game.notes.filter { !game.removed.contains($0.id) && $0.time-game.clock < 2.4 && $0.time-game.clock > -0.3 }) { note in
-                        let y = hitY - CGFloat((note.time-game.clock)/1.8)*hitY
-                        RoundedRectangle(cornerRadius: 8)
-                            .fill(LinearGradient(colors:[Color(red:0.12,green:0.14,blue:0.30),.black],startPoint:.top,endPoint:.bottom))
-                            .overlay(RoundedRectangle(cornerRadius:8).strokeBorder(.cyan.opacity(0.9),lineWidth:1))
-                            .overlay(alignment:.bottom) { Capsule().fill(.cyan).frame(height:4).padding(8) }
-                            .frame(width:max(1,w-5),height:max(45,h*0.14))
-                            .position(x:w*(CGFloat(note.lane)+0.5),y:y)
-                    }
-                    HStack(spacing:0) {
-                        ForEach(0..<4) { lane in
-                            Color.clear.contentShape(Rectangle()).modifier(LaneTouch { game.hit(lane) })
+                }
+                VStack(alignment: .leading, spacing: 13) {
+                    HStack(spacing: 12) {
+                        Button { game.togglePause() } label: {
+                            Image(systemName: "pause.fill").font(.system(size: 16, weight: .bold))
+                                .frame(width: 36, height: 36)
+                                .background(.black.opacity(0.16), in: Circle())
                         }
+                        Spacer()
+                        Button { game.stop() } label: {
+                            Image(systemName: "xmark").font(.system(size: 16, weight: .bold))
+                                .frame(width: 36, height: 36)
+                                .background(.black.opacity(0.16), in: Circle())
+                        }
+                    }.foregroundStyle(.white)
+                    starTrack
+                    HStack(spacing: 7) {
+                        Image(systemName: "music.note").foregroundStyle(Color(red: 0.93, green: 0.56, blue: 0.15))
+                        Text("\(game.score)")
+                            .font(.system(size: 23, weight: .heavy, design: .rounded))
+                            .foregroundStyle(Color(red: 0.21, green: 0.02, blue: 0.47))
                     }
-                    VStack { Text(game.clock < 0 ? "READY" : game.feedback).font(.system(size: 24,weight:.black,design:.rounded)).foregroundStyle(.cyan).shadow(radius:8); Spacer() }.frame(maxWidth:.infinity).padding(.top,30).allowsHitTesting(false)
-                    if game.paused {
-                        Color.black.opacity(0.72)
-                        VStack(spacing:20) {
-                            Text("PAUSED").font(.largeTitle.bold())
-                            Button("Resume") { game.togglePause() }.buttonStyle(.borderedProminent)
-                            Button("Restart") { game.start() }.buttonStyle(.bordered)
-                        }.frame(maxWidth:.infinity,maxHeight:.infinity)
-                    }
-                }.clipped()
-            }.padding(.horizontal,4)
+                    .padding(.horizontal, 16).padding(.vertical, 8)
+                    .background(.white.opacity(0.94), in: Capsule())
+                    .overlay(Capsule().strokeBorder(.white.opacity(0.55), lineWidth: 3))
+                    .allowsHitTesting(false)
+                }
+                .padding(.horizontal, 22)
+                .padding(.top, max(44, geo.safeAreaInsets.top + 10))
+                if game.clock < 0 {
+                    Text("READY")
+                        .font(.system(size: 32, weight: .black, design: .rounded))
+                        .foregroundStyle(.white)
+                        .shadow(color: .blue, radius: 8)
+                        .position(x: geo.size.width/2, y: h*0.52)
+                        .allowsHitTesting(false)
+                }
+                if game.paused {
+                    Color.black.opacity(0.65)
+                    VStack(spacing: 20) {
+                        Text("PAUSED").font(.largeTitle.bold())
+                        if !game.feedback.isEmpty {
+                            Text(game.feedback).font(.caption)
+                        }
+                        Button("Resume") { game.togglePause() }.buttonStyle(.borderedProminent)
+                        Button("Restart") { game.start() }.buttonStyle(.bordered)
+                        Button("Quit") { game.stop() }.buttonStyle(.bordered)
+                    }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            }.clipped()
+        }.ignoresSafeArea()
+    }
+
+    var starTrack: some View {
+        GeometryReader { geo in
+            let width = geo.size.width
+            let progress = min(1.0, max(0.0, game.clock / max(0.01, game.duration)))
+            ZStack(alignment: .leading) {
+                Capsule().fill(.white.opacity(0.48)).frame(height: 5)
+                Capsule().fill(Color(red: 1, green: 0.91, blue: 0.39))
+                    .frame(width: max(0, width * CGFloat(progress)), height: 5)
+                ForEach(0..<6) { i in
+                    let fraction = Double(i+1)/6.0
+                    Image(systemName: i < 3 ? "star.fill" : "crown.fill")
+                        .font(.system(size: 27, weight: .heavy))
+                        .foregroundStyle(progress >= fraction ? Color.yellow : Color.white)
+                        .shadow(color: .white.opacity(0.75), radius: 4)
+                        .position(x: 8 + (width-18)*CGFloat(fraction), y: 17)
+                }
+                Circle().fill(.white).frame(width: 12, height: 12)
+                    .shadow(color: .yellow, radius: 8)
+                    .position(x: 5 + (width-10)*CGFloat(progress), y: 17)
+            }
+        }.frame(height: 34).allowsHitTesting(false)
+    }
+}
+
+struct TileBackdrop: View {
+    var body: some View {
+        GeometryReader { geo in
+            let w = geo.size.width
+            let h = geo.size.height
+            ZStack {
+                LinearGradient(colors: [
+                    Color(red: 0.30, green: 0.64, blue: 0.94),
+                    Color(red: 0.37, green: 0.80, blue: 0.96),
+                    Color(red: 0.43, green: 0.43, blue: 0.98),
+                    Color(red: 0.71, green: 0.28, blue: 0.97)
+                ], startPoint: .topLeading, endPoint: .bottomTrailing)
+                RadialGradient(colors: [Color(red: 0.65, green: 1, blue: 1).opacity(0.65), .clear],
+                               center: .init(x: 0.38, y: 0.48), startRadius: 0, endRadius: w*0.9)
+                LinearGradient(colors: [Color.purple.opacity(0.28), .clear, Color.blue.opacity(0.12)],
+                               startPoint: .topTrailing, endPoint: .bottomLeading)
+                ForEach(0..<5) { i in
+                    Rectangle().fill(.white.opacity(i % 2 == 0 ? 0.045 : 0.025))
+                        .frame(width: w * 0.35, height: h * 1.5)
+                        .rotationEffect(.degrees(-34))
+                        .position(x: w * (CGFloat(i) * 0.55 - 0.5), y: h * 0.52)
+                }
+                ForEach(0..<3) { i in
+                    Rectangle().strokeBorder(.white.opacity(0.10), lineWidth: 9)
+                        .frame(width: w * 0.40, height: w * 0.40)
+                        .rotationEffect(.degrees(-34))
+                        .position(x: w*(0.68 + CGFloat(i)*0.12), y: h*(0.38 + CGFloat(i)*0.17))
+                }
+            }
+        }.allowsHitTesting(false)
+    }
+}
+
+struct TouchLane: UIViewRepresentable {
+    let onTouch: () -> Void
+    func makeUIView(context: Context) -> LaneView {
+        let view = LaneView()
+        view.backgroundColor = .clear
+        view.isMultipleTouchEnabled = true
+        view.onTouch = onTouch
+        return view
+    }
+    func updateUIView(_ uiView: LaneView, context: Context) {
+        uiView.onTouch = onTouch
+    }
+    final class LaneView: UIView {
+        var onTouch: (() -> Void)?
+        override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+            for _ in touches { onTouch?() }
         }
     }
 }
