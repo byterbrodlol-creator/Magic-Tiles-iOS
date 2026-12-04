@@ -4,10 +4,11 @@ import AVFoundation
 import UniformTypeIdentifiers
 import Combine
 
-struct Note: Identifiable {
-    let id: Int
-    let time: Double
+struct HitEffect {
     let lane: Int
+    let noteTime: Double
+    let time: Double
+    let perfect: Bool
 }
 
 final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
@@ -26,6 +27,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
     @Published var notes: [Note] = []
     @Published var removed = Set<Int>()
     @Published var duration = 0.0
+    @Published var hitEffect: HitEffect?
     private var player: AVAudioPlayer?
     private var startAt = Date()
     private var preRoll = true
@@ -68,7 +70,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
                         if let old = self.file { try? FileManager.default.removeItem(at: old) }
                         self.file = dst; self.player = p
                         self.duration = p.duration
-                        self.notes = Self.coverWholeSong(chart, duration: p.duration)
+                        self.notes = TileRules.chart(chart, duration: p.duration)
                         self.title = url.deletingPathExtension().lastPathComponent
                         self.status = "\(Int(p.duration)/60):\(String(format: "%02d", Int(p.duration)%60)) · \(self.notes.count) tiles"
                         self.loading = false
@@ -133,35 +135,6 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         }
     }
 
-    static func coverWholeSong(_ chart: [Note], duration: Double) -> [Note] {
-        let end = max(0, duration - 0.12)
-        guard end > 0 else { return [] }
-        var times: [Double] = []
-        var previous = 0.0
-        for note in chart where note.time < end {
-            while note.time - previous > 0.95 {
-                previous += 0.55
-                times.append(previous)
-            }
-            if note.time - previous >= 0.18 {
-                times.append(note.time)
-                previous = note.time
-            }
-        }
-        while end - previous > 0.65 {
-            previous += 0.55
-            times.append(previous)
-        }
-        if times.isEmpty { times.append(end * 0.5) }
-        var lastLane = -1
-        return times.enumerated().map { index, time in
-            var lane = (index * 3 + index / 3 + 2) % 4
-            if lane == lastLane { lane = (lane + 1) % 4 }
-            lastLane = lane
-            return Note(id: index, time: time, lane: lane)
-        }
-    }
-
     func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
         DispatchQueue.main.async { [weak self] in
             guard let self = self, self.player === player, self.playing else { return }
@@ -180,7 +153,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         guard player != nil, !notes.isEmpty else { return }
         player?.stop(); player?.currentTime = 0
         removed = []; score = 0; combo = 0; misses = 0; feedback = ""; clock = -2
-        reachedEnd = false; nextMissIndex = 0
+        reachedEnd = false; nextMissIndex = 0; hitEffect = nil
         preRoll = true; startAt = Date().addingTimeInterval(2)
         finished = false; paused = false; playing = true
     }
@@ -248,6 +221,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         let points = d < 0.065 ? 100 : d < 0.13 ? 75 : 50
         score += points + min(combo, 50)
         feedback = points == 100 ? "PERFECT" : points == 75 ? "GREAT" : "GOOD"
+        hitEffect = HitEffect(lane: lane, noteTime: note.time, time: clock, perfect: points == 100)
         UIImpactFeedbackGenerator(style: .soft).impactOccurred()
     }
 }
@@ -255,6 +229,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
 struct ContentView: View {
     @StateObject private var game = Game()
     @State private var importing = false
+    @Environment(\.displayScale) private var displayScale
     @Environment(\.scenePhase) private var phase
     let timer = Timer.publish(every: 1.0/60, on: .main, in: .common).autoconnect()
     var body: some View {
@@ -302,29 +277,33 @@ struct ContentView: View {
     }
     var playScreen: some View {
         GeometryReader { geo in
-            let w = geo.size.width / 4
+            let width = geo.size.width
             let h = geo.size.height
-            let hitY = h * 0.765
-            let speed = h * 0.54
+            let w = width / 4
             ZStack(alignment: .topLeading) {
-                TileBackdrop()
-                ForEach(1..<4) { i in
-                    Rectangle()
-                        .fill(.white.opacity(0.65))
-                        .frame(width: 0.8, height: h)
-                        .position(x: w * CGFloat(i), y: h / 2)
-                }
-                ForEach(game.notes.filter { !game.removed.contains($0.id) && $0.time-game.clock < 1.8 && $0.time-game.clock > -0.31 }) { note in
-                    let y = hitY - CGFloat(note.time-game.clock)*speed
-                    Rectangle()
-                        .fill(Color.black)
-                        .frame(width: w, height: h * 0.24)
-                        .position(x: w*(CGFloat(note.lane)+0.5), y: y)
-                }
+                TileBackdrop().frame(width: width, height: h).clipped()
+                TileBoard(notes: game.notes, removed: game.removed, clock: game.clock,
+                          effect: game.hitEffect, scale: displayScale)
+                    .frame(width: width, height: h)
+                    .allowsHitTesting(false)
                 HStack(spacing: 0) {
                     ForEach(0..<4) { lane in
                         TouchLane { game.hit(lane) }
                             .frame(width: w, height: h)
+                    }
+                }.frame(width: width, height: h)
+                if let effect = game.hitEffect {
+                    let age = game.clock - effect.time
+                    if age >= 0 && age < 0.55 {
+                        Text(game.feedback)
+                            .font(.system(size: 22, weight: .black, design: .rounded))
+                            .tracking(1)
+                            .foregroundStyle(.white)
+                            .shadow(color: .cyan, radius: 5)
+                            .shadow(color: .purple.opacity(0.7), radius: 10)
+                            .opacity(max(0, 1 - age / 0.55))
+                            .position(x: width / 2, y: h * 0.30 - CGFloat(age) * 35)
+                            .allowsHitTesting(false)
                     }
                 }
                 VStack(alignment: .leading, spacing: 13) {
@@ -350,7 +329,8 @@ struct ContentView: View {
                     }
                     .padding(.horizontal, 16).padding(.vertical, 8)
                     .background(.white.opacity(0.94), in: Capsule())
-                    .overlay(Capsule().strokeBorder(.white.opacity(0.55), lineWidth: 3))
+                    .overlay(Capsule().strokeBorder(.white.opacity(0.65), lineWidth: 2))
+                    .shadow(color: .indigo.opacity(0.18), radius: 8, y: 3)
                     .allowsHitTesting(false)
                 }
                 .padding(.horizontal, 22)
@@ -375,8 +355,8 @@ struct ContentView: View {
                         Button("Quit") { game.stop() }.buttonStyle(.bordered)
                     }.frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
-            }.clipped()
-        }.ignoresSafeArea()
+            }.frame(width: width, height: h, alignment: .topLeading).clipped()
+        }.ignoresSafeArea().statusBarHidden(true)
     }
 
     var starTrack: some View {
@@ -400,6 +380,70 @@ struct ContentView: View {
                     .position(x: 5 + (width-10)*CGFloat(progress), y: 17)
             }
         }.frame(height: 34).allowsHitTesting(false)
+    }
+}
+
+struct TileBoard: View {
+    let notes: [Note]
+    let removed: Set<Int>
+    let clock: Double
+    let effect: HitEffect?
+    let scale: CGFloat
+
+    var body: some View {
+        Canvas { context, size in
+            let h = size.height
+            let speed = h * CGFloat(TileRules.scrollSpeed)
+            let height = h * CGFloat(TileRules.tileHeight)
+            let hitY = h * CGFloat(TileRules.hitY)
+            let px = 1 / max(1, scale)
+            func edge(_ lane: Int) -> CGFloat {
+                (size.width * CGFloat(lane) / 4 * max(1, scale)).rounded() / max(1, scale)
+            }
+            func tile(_ lane: Int, _ y: CGFloat) -> CGRect {
+                CGRect(x: edge(lane) + px, y: y-height/2,
+                       width: max(1, edge(lane+1)-edge(lane)-2*px), height: height)
+            }
+            for note in notes where !removed.contains(note.id) {
+                let y = hitY - CGFloat(note.time-clock)*speed
+                if y+height/2 < 0 || y-height/2 > h { continue }
+                let rect = tile(note.lane, y)
+                context.fill(Path(rect), with: .linearGradient(
+                    Gradient(colors: [Color(red: 0.035, green: 0.045, blue: 0.065), .black, .black]),
+                    startPoint: CGPoint(x: rect.midX, y: rect.minY),
+                    endPoint: CGPoint(x: rect.midX, y: rect.maxY)))
+            }
+            if let fx = effect {
+                let age = clock - fx.time
+                if age >= 0 && age < 0.48 {
+                    let fade = max(0, 1-age/0.48)
+                    let y = hitY - CGFloat(fx.noteTime-fx.time)*speed
+                    let rect = tile(fx.lane, y)
+                    let tint = fx.perfect ? Color(red: 1, green: 0.92, blue: 0.56) : Color.cyan
+                    let column = CGRect(x: edge(fx.lane), y: 0, width: edge(fx.lane+1)-edge(fx.lane), height: h)
+                    context.fill(Path(column), with: .linearGradient(
+                        Gradient(colors: [.clear, tint.opacity(fade*0.17), .clear]),
+                        startPoint: CGPoint(x: column.midX,y:0),
+                        endPoint: CGPoint(x: column.midX,y:h)))
+                    context.fill(Path(rect), with: .color(tint.opacity(fade*0.45)))
+                    context.stroke(Path(rect), with: .color(.white.opacity(fade*0.9)), lineWidth: 1.5)
+                    for i in 0..<18 {
+                        let angle = Double(i)*2.399963
+                        let distance = CGFloat(age) * CGFloat(90 + (i%5)*24)
+                        let x = rect.midX + CGFloat(cos(angle))*distance
+                        let yy = y + CGFloat(sin(angle))*distance
+                        let radius = CGFloat(1.5 + Double(i%4)*0.7) * CGFloat(fade)
+                        let dot = CGRect(x:x-radius,y:yy-radius,width:radius*2,height:radius*2)
+                        context.fill(Path(ellipseIn: dot), with: .color((i%3 == 0 ? tint : Color.white).opacity(fade)))
+                    }
+                }
+            }
+            // Separators are drawn last, uninterrupted by any tile.
+            for lane in 1..<4 {
+                context.fill(Path(CGRect(x: edge(lane)-px/2, y: 0, width: px, height: h)),
+                             with: .color(.white.opacity(0.65)))
+            }
+        }
     }
 }
 

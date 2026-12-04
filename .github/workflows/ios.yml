@@ -14,12 +14,16 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+      - name: Verify tile spacing and lane patterns
+        run: |
+          swiftc Native/TileRules.swift Tests/TileRulesTests.swift -o /tmp/tile-rules-tests
+          /tmp/tile-rules-tests
       - name: Compile native SwiftUI application
         run: |
           set -euo pipefail
           mkdir -p Payload/MagicTiles.app
           SDK=$(xcrun --sdk iphoneos --show-sdk-path)
-          xcrun --sdk iphoneos swiftc -swift-version 5 -parse-as-library -O -module-name MagicTiles -target arm64-apple-ios16.0 -sdk "$SDK" Native/MagicTiles.swift -o Payload/MagicTiles.app/MagicTiles
+          xcrun --sdk iphoneos swiftc -swift-version 5 -parse-as-library -O -module-name MagicTiles -target arm64-apple-ios16.0 -sdk "$SDK" Native/MagicTiles.swift Native/TileRules.swift -o Payload/MagicTiles.app/MagicTiles
           cat > Payload/MagicTiles.app/Info.plist <<'PLIST'
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -29,8 +33,8 @@ jobs:
           <key>CFBundleName</key><string>MagicTiles</string>
           <key>CFBundleDisplayName</key><string>Magic Tiles</string>
           <key>CFBundlePackageType</key><string>APPL</string>
-          <key>CFBundleVersion</key><string>2</string>
-          <key>CFBundleShortVersionString</key><string>0.2.0</string>
+          <key>CFBundleVersion</key><string>3</string>
+          <key>CFBundleShortVersionString</key><string>0.3.0</string>
           <key>MinimumOSVersion</key><string>16.0</string>
           <key>LSRequiresIPhoneOS</key><true/>
           <key>CFBundleSupportedPlatforms</key><array><string>iPhoneOS</string></array>
@@ -50,8 +54,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if gh release view native-v0.2.0 >/dev/null 2>&1; then
-            gh release upload native-v0.2.0 Magic-Tiles.ipa --clobber
+          if gh release view native-v0.3.0 >/dev/null 2>&1; then
+            gh release upload native-v0.3.0 Magic-Tiles.ipa --clobber
           else
-            gh release create native-v0.2.0 Magic-Tiles.ipa --target "$GITHUB_SHA" --title "Magic Tiles iOS 0.2.0" --notes "Unsigned native iOS build. Sign with your own certificate. Full-screen reference-inspired design and complete song playback. Import audio from Files."
+            gh release create native-v0.3.0 Magic-Tiles.ipa --target "$GITHUB_SHA" --title "Magic Tiles iOS 0.3.0" --notes "Unsigned native iOS build. Sign with your own certificate. Pixel-aligned lanes, guaranteed tile separation, no repeated lanes, hit particles and full-song playback. Import audio from Files."
           fi
