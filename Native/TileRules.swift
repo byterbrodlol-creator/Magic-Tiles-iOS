@@ -4,70 +4,57 @@ struct Note: Identifiable {
     let id: Int
     let time: Double
     let lane: Int
+    var hold: Double = 0
 }
 
 enum TileRules {
-    static let tileHeight = 0.235
-    static let rowPitch = 0.245
-    static let minimumGap = 0.23
+    static let tileHeight = 0.225
+    static let speed = 0.55
+    static let minimumGap = 0.45
+    static let hitY = 0.72
 
-    static func hitY(_ progress: Double) -> Double {
-        // The reference moves the luminous timing line upward as the round progresses.
-        0.70 - 0.31 * min(1, max(0, progress * 1.35))
+    static func center(_ note: Note, at time: Double) -> Double {
+        hitY + (time-note.time)*speed
     }
-
+    static func top(_ note: Note, at time: Double) -> Double {
+        center(note, at:time)-tileHeight/2-note.hold*speed
+    }
+    static func bottom(_ note: Note, at time: Double) -> Double {
+        center(note, at:time)+tileHeight/2
+    }
+    static func contains(_ note: Note, at time: Double, y: Double) -> Bool {
+        y >= max(0,top(note,at:time)) && y <= min(1,bottom(note,at:time))
+    }
+    static func expired(_ note: Note, at time: Double) -> Bool {
+        top(note,at:time) >= 1
+    }
     static func chart(_ raw: [Note], duration: Double) -> [Note] {
-        let end = duration - 0.08
-        guard end.isFinite, end > 0 else { return [] }
-        let candidates = raw.map(\.time).filter { $0.isFinite && $0 >= 0.20 && $0 <= end }.sorted()
-        var times: [Double] = []
-        var previous = 0.0
-        for time in candidates {
-            while time - previous > 0.83 {
-                previous += 0.43
-                times.append(previous)
-            }
-            if time - previous >= minimumGap {
-                times.append(time)
-                previous = time
-            }
-        }
-        while end - previous > 0.70 {
-            previous += 0.43
-            times.append(previous)
-        }
-        if times.isEmpty { times.append(end * 0.5) }
+        guard duration.isFinite, duration > 0 else { return [] }
+        // Constant scroll velocity. Quantize to a single beat grid for the
+        // entire song, so the distance between rows never fluctuates.
+        let sorted = raw.map(\.time).filter { $0.isFinite && $0 >= 0 && $0 < duration }.sorted()
+        let intervals = zip(sorted.dropFirst(), sorted).map { $0.0-$0.1 }.filter { $0 >= 0.18 && $0 <= 1.0 }
+        let median = intervals.sorted()
+        var beat = median.isEmpty ? 0.50 : median[median.count/2]
+        while beat < minimumGap { beat *= 2 }
+        beat = min(0.65,max(minimumGap,beat))
+        let end = max(0.01,duration-0.18)
+        let first = min(0.35,end*0.5)
         var result: [Note] = []
-        for time in times {
+        var time = first
+        var slot = 0
+        while time <= end {
             let recent = result.suffix(2).map(\.lane)
             let choices = (0..<4).filter { !recent.contains($0) }
             let lane = choices.randomElement() ?? 0
-            result.append(Note(id: result.count, time: time, lane: lane))
+            let wantsHold = slot >= 4 && (slot % 9 == 4 || slot % 13 == 8)
+            let slots = wantsHold && time+beat*2+0.9 < duration ? (slot%2 == 0 ? 2 : 3) : 1
+            let hold = Double(slots-1)*beat
+            if time+hold > end { break }
+            result.append(Note(id:result.count,time:time,lane:lane,hold:hold))
+            time += Double(slots)*beat
+            slot += slots
         }
         return result
-    }
-
-    // Convert audio time into a continuously interpolated row coordinate.
-    // Every adjacent tile has the exact same spatial separation, irrespective of tempo.
-    static func row(at time: Double, notes: [Note]) -> Double {
-        guard let first = notes.first, let last = notes.last else { return 0 }
-        if notes.count == 1 { return (time - first.time) / 0.43 }
-        if time <= first.time {
-            return (time - first.time) / max(minimumGap, notes[1].time-first.time)
-        }
-        if time >= last.time {
-            return Double(last.id) + (time-last.time)/max(minimumGap,last.time-notes[notes.count-2].time)
-        }
-        var lo = 0
-        var hi = notes.count - 1
-        while hi-lo > 1 {
-            let mid = (lo+hi)/2
-            if notes[mid].time <= time { lo = mid } else { hi = mid }
-        }
-        return Double(lo) + (time-notes[lo].time)/(notes[hi].time-notes[lo].time)
-    }
-
-    static func y(note: Note, row: Double, progress: Double) -> Double {
-        hitY(progress) + (row - Double(note.id)) * rowPitch
     }
 }

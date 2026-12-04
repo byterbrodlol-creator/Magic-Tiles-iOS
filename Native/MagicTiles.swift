@@ -9,6 +9,13 @@ struct HitEffect {
     let noteTime: Double
     let time: Double
     let perfect: Bool
+    let y: Double
+    let label: String
+}
+struct ActiveHold {
+    let start: Double
+    let end: Double
+    let points: Int
 }
 
 final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
@@ -31,6 +38,10 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
     @Published var perfectChain = 0
     @Published var duration = 0.0
     @Published var hitEffect: HitEffect?
+    @Published var holds: [Int: ActiveHold] = [:]
+    @Published var failed = false
+    @Published var failedNote: Int?
+    private var fingers: [ObjectIdentifier: Int] = [:]
     private var player: AVAudioPlayer?
     private var startAt = Date()
     private var preRoll = true
@@ -69,6 +80,8 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
                         let p = try AVAudioPlayer(contentsOf: dst)
                         p.delegate = self
                         p.numberOfLoops = 0
+                        p.enableRate = true
+                        p.rate = 1.0
                         p.prepareToPlay()
                         if let old = self.file { try? FileManager.default.removeItem(at: old) }
                         self.file = dst; self.player = p
@@ -142,9 +155,13 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         DispatchQueue.main.async { [weak self] in
             guard let self = self, self.player === player, self.playing else { return }
             if flag {
+                // AVAudioPlayer delegate signals the actual end of the original file.
                 self.reachedEnd = true
                 self.clock = self.duration
-                self.finish()
+                for id in Array(self.holds.keys) { self.completeHold(id) }
+                if let missed = self.notes.first(where: { !self.successful.contains($0.id) }) {
+                    self.fail(missed.id)
+                } else { self.finish() }
             } else {
                 self.paused = true
                 self.feedback = "Playback interrupted"
@@ -157,6 +174,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         player?.stop(); player?.currentTime = 0
         removed = []; successful = []; score = 0; combo = 0; perfectChain = 0; misses = 0; feedback = ""; clock = -1.3
         reachedEnd = false; nextMissIndex = 0; hitEffect = nil
+        holds = [:]; fingers = [:]; failed = false; failedNote = nil
         preRoll = true; waitingForStart = true
         finished = false; paused = false; playing = true
     }
@@ -164,9 +182,9 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         guard waitingForStart else { return }
         waitingForStart = false; startAt = Date().addingTimeInterval(1.3)
     }
-    func stop() { player?.stop(); playing = false; paused = false; waitingForStart = false; finished = false }
+    func stop() { player?.stop(); playing = false; paused = false; waitingForStart = false; finished = false; failed = false; holds = [:]; fingers = [:] }
     func togglePause() {
-        guard playing else { return }
+        guard playing, !failed else { return }
         if paused {
             if preRoll { startAt = startAt.addingTimeInterval(Date().timeIntervalSince(pauseAt)) }
             else {
@@ -176,10 +194,11 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
             paused = false
         } else {
             pauseAt = Date(); player?.pause(); paused = true
+            holds = [:]; fingers = [:]
         }
     }
     func tick() {
-        guard playing, !paused, !waitingForStart, let p = player else { return }
+        guard playing, !paused, !failed, !waitingForStart, let p = player else { return }
         if preRoll {
             clock = Date().timeIntervalSince(startAt)
             if clock >= 0 {
@@ -201,44 +220,78 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
             }
             clock = p.currentTime
         }
-        let row = TileRules.row(at: clock, notes: notes)
-        while nextMissIndex < notes.count && row - Double(nextMissIndex) > 0.90 {
-            let note = notes[nextMissIndex]
-            nextMissIndex += 1
-            if !removed.contains(note.id) {
-                removed.insert(note.id)
-                combo = 0; perfectChain = 0; misses += 1; feedback = "MISS"
+        for id in Array(holds.keys) {
+            if let hold = holds[id], clock >= hold.end { completeHold(id) }
+        }
+        // Missing a tile means it actually left the screen, not that it
+        // passed an arbitrary timing line. Holding a long tile protects it.
+        for note in notes {
+            if !successful.contains(note.id) && holds[note.id] == nil && TileRules.expired(note,at:clock) {
+                fail(note.id); return
             }
         }
     }
+
+    func fail(_ id: Int?) {
+        guard playing, !failed else { return }
+        player?.pause()
+        failed = true; failedNote = id; misses += 1
+        combo = 0; perfectChain = 0; feedback = "MISS"
+        holds = [:]; fingers = [:]; best = max(best,score)
+        UINotificationFeedbackGenerator().notificationOccurred(.error)
+    }
+
     func finish() {
-        misses += notes.filter { !removed.contains($0.id) }.count
-        removed = Set(notes.map { $0.id })
         player?.stop(); playing = false; paused = false; finished = true
+        holds = [:]; fingers = [:]
         best = max(best, score)
     }
-    func hit(_ lane: Int, at touchY: Double) {
-        guard playing, !paused, !waitingForStart else { return }
-        let progress = max(0, min(1, clock / max(0.01,duration)))
-        let row = TileRules.row(at: clock, notes: notes)
-        let candidates = notes.filter {
-            $0.lane == lane && !removed.contains($0.id) &&
-            abs(TileRules.y(note: $0, row: row, progress: progress) - touchY) <= TileRules.tileHeight / 2 + 0.015 &&
-            abs(Double($0.id) - row) <= 0.90
+
+    func award(_ note: Note, points: Int, y: Double) {
+        removed.insert(note.id); successful.insert(note.id)
+        combo += 1
+        score += points
+        perfectChain = points >= 3 ? perfectChain + 1 : 0
+        feedback = points >= 3 ? "PERFECT" : points == 2 ? "GREAT" : "COOL"
+        hitEffect = HitEffect(lane:note.lane,noteTime:note.time,time:clock,perfect:points >= 3,y:y,label:feedback)
+        UIImpactFeedbackGenerator(style:.light).impactOccurred()
+    }
+
+    func hit(_ lane: Int, at touchY: Double, finger: ObjectIdentifier) {
+        guard playing, !paused, !failed, !waitingForStart else { return }
+        // The touch and renderer use the same normalized rectangles.
+        // There is no lower-screen-only timing gate.
+        let visible = notes.filter {
+            $0.lane == lane && TileRules.contains($0,at:clock,y:touchY)
         }
-        guard let note = candidates.min(by: { abs(Double($0.id)-row) < abs(Double($1.id)-row) }) else {
+        guard let note = visible.first(where: { !successful.contains($0.id) && holds[$0.id] == nil }) else {
+            if visible.isEmpty { fail(nil) }
             return
         }
-        removed.insert(note.id)
-        successful.insert(note.id)
-        let d = abs(Double(note.id)-row)
-        combo += 1
-        let points = d < 0.27 ? 3 : d < 0.57 ? 2 : 1
-        score += points
-        perfectChain = points == 3 ? perfectChain + 1 : 0
-        feedback = points == 3 ? "PERFECT" : points == 2 ? "GREAT" : "COOL"
-        hitEffect = HitEffect(lane: lane, noteTime: note.time, time: clock, perfect: points == 3)
-        UIImpactFeedbackGenerator(style: .soft).impactOccurred()
+        let distance = abs(clock-note.time)
+        let points = distance < 0.11 ? 3 : distance < 0.26 ? 2 : 1
+        if note.hold > 0 {
+            holds[note.id] = ActiveHold(start:clock,end:min(duration,clock+note.hold),points:points)
+            fingers[finger] = note.id
+            feedback = "HOLD"
+            hitEffect = HitEffect(lane:lane,noteTime:note.time,time:clock,perfect:true,y:touchY,label:"HOLD")
+            UIImpactFeedbackGenerator(style:.light).impactOccurred()
+        } else {
+            award(note,points:points,y:touchY)
+        }
+    }
+
+    func completeHold(_ id: Int) {
+        guard let hold = holds.removeValue(forKey:id), notes.indices.contains(id) else { return }
+        fingers = fingers.filter { $0.value != id }
+        award(notes[id],points:hold.points+max(2,Int(notes[id].hold*4)),y:min(0.95,max(0.05,TileRules.center(notes[id],at:clock))))
+    }
+
+    func release(_ finger: ObjectIdentifier) {
+        guard let id = fingers.removeValue(forKey:finger), let hold = holds[id] else { return }
+        guard playing, !paused, !failed else { return }
+        if clock+0.075 >= hold.end { completeHold(id) }
+        else { fail(id) }
     }
 
 }
@@ -302,15 +355,13 @@ struct ContentView: View {
                     .frame(width: width, height: h).clipped()
                 TileBoard(notes: game.waitingForStart ? [] : game.notes, removed: game.removed,
                           successful: game.successful, clock: game.clock, duration: game.duration,
+                          holds: game.holds, failedNote: game.failedNote,
                           effect: game.hitEffect, scale: displayScale)
                     .frame(width: width, height: h)
                     .allowsHitTesting(false)
-                HStack(spacing: 0) {
-                    ForEach(0..<4) { lane in
-                        TouchLane { y in game.hit(lane, at: y) }
-                            .frame(width: w, height: h)
-                    }
-                }.frame(width: width, height: h)
+                TouchBoard(onDown: { lane,y,finger in game.hit(lane,at:y,finger:finger) },
+                           onUp: { finger in game.release(finger) })
+                    .frame(width:width,height:h)
                 VStack(spacing: 3) {
                     starTrack
                     ZStack(alignment: .topLeading) {
@@ -330,7 +381,7 @@ struct ContentView: View {
                                 let age = game.clock - effect.time
                                 if age >= 0 && age < 0.7 {
                                     let color = effect.perfect ? Color(red: 1,green: 0.30,blue: 0.69) : Color(red: 0.07,green: 0.95,blue: 1)
-                                    Text(game.feedback)
+                                    Text(effect.label)
                                         .font(.system(size: 27, weight: .black, design: .rounded))
                                         .foregroundStyle(color)
                                         .shadow(color: .white, radius: 1, x: 1, y: 1)
@@ -364,23 +415,24 @@ struct ContentView: View {
                     }
                     .position(x: width * 0.375, y: h * 0.66)
                 }
-                HStack {
-                    Button { game.togglePause() } label: {
-                        Image(systemName: "pause.fill").font(.system(size: 14, weight: .bold))
-                            .frame(width: 32, height: 32)
-                            .background(.black.opacity(0.13), in: Circle())
-                    }
-                    Spacer()
-                    Button { game.stop() } label: {
-                        Image(systemName: "xmark").font(.system(size: 14, weight: .bold))
-                            .frame(width: 32, height: 32)
-                            .background(.black.opacity(0.13), in: Circle())
-                    }
-                }
-                .foregroundStyle(.white)
-                .padding(.horizontal, 15)
-                .position(x: width/2, y: h * 0.025 + 9)
-                if game.paused {
+                Button { game.togglePause() } label: {
+                    Image(systemName:"pause.fill").font(.system(size:14,weight:.bold))
+                        .frame(width:32,height:32).background(.black.opacity(0.13),in:Circle())
+                }.foregroundStyle(.white).position(x:30,y:h*0.025+9)
+                Button { game.stop() } label: {
+                    Image(systemName:"xmark").font(.system(size:14,weight:.bold))
+                        .frame(width:32,height:32).background(.black.opacity(0.13),in:Circle())
+                }.foregroundStyle(.white).position(x:width-30,y:h*0.025+9)
+                if game.failed {
+                    Color.black.opacity(0.48)
+                    VStack(spacing:16) {
+                        Text("MISS").font(.system(size:48,weight:.black,design:.rounded)).foregroundStyle(.white)
+                        Text("\(game.score)").font(.system(size:36,weight:.heavy,design:.rounded)).foregroundStyle(.yellow)
+                        Text("BEST  \(game.best)").font(.headline).foregroundStyle(.white.opacity(0.8))
+                        Button { game.start() } label: { Label("RETRY",systemImage:"arrow.clockwise").font(.headline).frame(width:180).padding(14).foregroundStyle(.black).background(.white,in:Capsule()) }.buttonStyle(.plain)
+                        Button("QUIT") { game.stop() }.font(.subheadline.bold()).foregroundStyle(.white)
+                    }.frame(maxWidth:.infinity,maxHeight:.infinity)
+                } else if game.paused {
                     Color.black.opacity(0.65)
                     VStack(spacing: 20) {
                         Text("PAUSED").font(.largeTitle.bold())
@@ -426,62 +478,92 @@ struct TileBoard: View {
     let successful: Set<Int>
     let clock: Double
     let duration: Double
+    let holds: [Int:ActiveHold]
+    let failedNote: Int?
     let effect: HitEffect?
     let scale: CGFloat
 
     var body: some View {
-        Canvas { context, size in
+        Canvas { context,size in
             let h = size.height
-            let progress = max(0, min(1, clock / max(0.01,duration)))
-            let row = TileRules.row(at: clock, notes: notes)
-            let height = h * CGFloat(TileRules.tileHeight)
-            let hitY = h * CGFloat(TileRules.hitY(progress))
-            let px = 1 / max(1, scale)
-            func edge(_ lane: Int) -> CGFloat {
-                (size.width * CGFloat(lane) / 4 * max(1, scale)).rounded() / max(1, scale)
+            let px = 1/max(1,scale)
+            func edge(_ lane:Int)->CGFloat {
+                (size.width*CGFloat(lane)/4*max(1,scale)).rounded()/max(1,scale)
             }
-            func tile(_ lane: Int, _ y: CGFloat) -> CGRect {
-                CGRect(x: edge(lane), y: y-height/2,
-                       width: max(1, edge(lane+1)-edge(lane)), height: height)
+            func rect(_ note:Note)->CGRect {
+                let top = h*CGFloat(TileRules.top(note,at:clock))
+                let bottom = h*CGFloat(TileRules.bottom(note,at:clock))
+                return CGRect(x:edge(note.lane),y:top,width:edge(note.lane+1)-edge(note.lane),height:bottom-top)
             }
-            let band = CGRect(x: 0,y: hitY-12,width: size.width,height: 24)
-            context.fill(Path(band), with: .linearGradient(
-                Gradient(colors: [.clear,.white.opacity(0.10),.white.opacity(0.42),.white.opacity(0.10),.clear]),
-                startPoint: CGPoint(x:0,y:band.minY), endPoint: CGPoint(x:0,y:band.maxY)))
+            // Soft timing highlight, independent of input validation.
+            let line = h*CGFloat(TileRules.hitY)
+            let band = CGRect(x:0,y:line-8,width:size.width,height:16)
+            context.fill(Path(band),with:.linearGradient(Gradient(colors:[.clear,.white.opacity(0.20),.clear]),startPoint:CGPoint(x:0,y:band.minY),endPoint:CGPoint(x:0,y:band.maxY)))
             for note in notes {
-                let y = h * CGFloat(TileRules.y(note: note, row: row, progress: progress))
-                if y+height/2 < 0 || y-height/2 > h { continue }
-                if removed.contains(note.id) {
-                    let opacity = successful.contains(note.id) ? 0.25 : 0.13
-                    context.fill(Path(tile(note.lane,y)), with: .color(.black.opacity(opacity)))
-                } else {
-                    context.fill(Path(tile(note.lane,y)), with: .color(.black))
+                let r = rect(note)
+                if r.maxY < 0 || r.minY > h { continue }
+                if failedNote == note.id {
+                    context.fill(Path(r),with:.color(Color(red:0.93,green:0.10,blue:0.29)))
+                    continue
+                }
+                let done = successful.contains(note.id)
+                context.fill(Path(r),with:.color(.black.opacity(done ? 0.22 : 1)))
+                if note.hold > 0 {
+                    let center = r.midX
+                    let bottom = r.maxY - min(22,r.height*0.14)
+                    let top = r.minY + 12
+                    let track = CGRect(x:center-2,y:top,width:4,height:max(1,bottom-top))
+                    let idle = done ? Color.white.opacity(0.30) : Color.white.opacity(0.88)
+                    context.fill(Path(roundedRect:track,cornerRadius:2),with:.color(idle))
+                    let ring = CGRect(x:center-15,y:bottom-15,width:30,height:30)
+                    context.stroke(Path(ellipseIn:ring),with:.color(idle),lineWidth:2)
+                    if let hold = holds[note.id] {
+                        let f = min(1,max(0,(clock-hold.start)/max(0.01,hold.end-hold.start)))
+                        let fillHeight = r.height*CGFloat(f)
+                        let fill = CGRect(x:r.minX,y:r.maxY-fillHeight,width:r.width,height:fillHeight)
+                        context.fill(Path(fill),with:.linearGradient(Gradient(colors:[Color(red:0.24,green:0.96,blue:1),Color(red:0.18,green:0.46,blue:1)]),startPoint:CGPoint(x:fill.midX,y:fill.minY),endPoint:CGPoint(x:fill.midX,y:fill.maxY)))
+                        let glowY = fill.minY
+                        let glow = CGRect(x:center-25,y:glowY-25,width:50,height:50)
+                        context.fill(Path(ellipseIn:glow),with:.radialGradient(Gradient(colors:[.white,.cyan.opacity(0.7),.clear]),center:CGPoint(x:center,y:glowY),startRadius:0,endRadius:25))
+                    }
                 }
             }
             if let fx = effect {
                 let age = clock-fx.time
-                if age >= 0 && age < 0.65 {
-                    let fade = max(0,1-age/0.65)
+                if age >= 0 && age < 0.50 {
+                    let t = age/0.50
+                    let fade = pow(1-t,2)
                     let x = (edge(fx.lane)+edge(fx.lane+1))/2
-                    let tint = fx.perfect ? Color(red:1,green:0.65,blue:0.94) : Color.cyan
-                    let glow = CGRect(x:x-40,y:hitY-40,width:80,height:80)
-                    context.fill(Path(ellipseIn:glow),with:.radialGradient(
-                        Gradient(colors:[.white.opacity(fade*0.85),tint.opacity(fade*0.65),.clear]),
-                        center:CGPoint(x:x,y:hitY),startRadius:0,endRadius:40))
-                    for i in 0..<24 {
-                        let angle = Double(i)*2.399963
-                        let distance = CGFloat(age)*CGFloat(80+(i%6)*30)
+                    let y = h*CGFloat(fx.y)
+                    let tint = fx.perfect ? Color(red:1,green:0.78,blue:0.45) : Color(red:0.55,green:0.96,blue:1)
+                    let radius = CGFloat(24+52*t)
+                    let glow = CGRect(x:x-radius,y:y-radius,width:radius*2,height:radius*2)
+                    context.fill(Path(ellipseIn:glow),with:.radialGradient(Gradient(colors:[.white.opacity(fade),tint.opacity(fade*0.65),.clear]),center:CGPoint(x:x,y:y),startRadius:0,endRadius:radius))
+                    let ringRadius = CGFloat(13+57*t)
+                    let ring = CGRect(x:x-ringRadius,y:y-ringRadius,width:ringRadius*2,height:ringRadius*2)
+                    context.stroke(Path(ellipseIn:ring),with:.color(.white.opacity(fade*0.8)),lineWidth:CGFloat(2.5*(1-t)))
+                    for i in 0..<12 {
+                        let angle = Double(i)*Double.pi/6+0.17
+                        let distance = CGFloat(12+sqrt(t)*Double(40+(i%3)*15))
                         let xx = x+CGFloat(cos(angle))*distance
-                        let yy = hitY+CGFloat(sin(angle))*distance
-                        let radius = CGFloat(2+Double(i%4)*0.7)*CGFloat(fade)
-                        let dot = CGRect(x:xx-radius,y:yy-radius,width:radius*2,height:radius*2)
-                        context.fill(Path(dot),with:.color((i%3 == 0 ? tint : Color.white).opacity(fade)))
+                        let yy = y+CGFloat(sin(angle))*distance
+                        let rr = CGFloat(1.5+Double(i%3))*CGFloat(1-t)
+                        var star = Path()
+                        star.move(to:CGPoint(x:xx,y:yy-rr*2.8))
+                        star.addLine(to:CGPoint(x:xx+rr,y:yy-rr))
+                        star.addLine(to:CGPoint(x:xx+rr*2.8,y:yy))
+                        star.addLine(to:CGPoint(x:xx+rr,y:yy+rr))
+                        star.addLine(to:CGPoint(x:xx,y:yy+rr*2.8))
+                        star.addLine(to:CGPoint(x:xx-rr,y:yy+rr))
+                        star.addLine(to:CGPoint(x:xx-rr*2.8,y:yy))
+                        star.addLine(to:CGPoint(x:xx-rr,y:yy-rr))
+                        star.closeSubpath()
+                        context.fill(star,with:.color((i%3==0 ? tint:.white).opacity(fade)))
                     }
                 }
             }
             for lane in 1..<4 {
-                context.fill(Path(CGRect(x:edge(lane)-px/2,y:0,width:px,height:h)),
-                             with:.color(.white.opacity(0.44)))
+                context.fill(Path(CGRect(x:edge(lane)-px/2,y:0,width:px,height:h)),with:.color(.white.opacity(0.55)))
             }
         }
     }
@@ -525,22 +607,34 @@ struct TileBackdrop: View {
     }
 }
 
-struct TouchLane: UIViewRepresentable {
-    let onTouch: (Double) -> Void
-    func makeUIView(context: Context) -> LaneView {
-        let view = LaneView()
-        view.backgroundColor = .clear
-        view.isMultipleTouchEnabled = true
-        view.onTouch = onTouch
-        return view
+struct TouchBoard: UIViewRepresentable {
+    let onDown: (Int,Double,ObjectIdentifier)->Void
+    let onUp: (ObjectIdentifier)->Void
+    func makeUIView(context:Context)->BoardView {
+        let v = BoardView()
+        v.backgroundColor = .clear
+        v.isMultipleTouchEnabled = true
+        v.onDown = onDown; v.onUp = onUp
+        return v
     }
-    func updateUIView(_ uiView: LaneView, context: Context) {
-        uiView.onTouch = onTouch
+    func updateUIView(_ uiView:BoardView,context:Context) {
+        uiView.onDown = onDown; uiView.onUp = onUp
     }
-    final class LaneView: UIView {
-        var onTouch: ((Double) -> Void)?
-        override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
-            for touch in touches { onTouch?(Double(touch.location(in: self).y / max(1,bounds.height))) }
+    final class BoardView:UIView {
+        var onDown: ((Int,Double,ObjectIdentifier)->Void)?
+        var onUp: ((ObjectIdentifier)->Void)?
+        override func touchesBegan(_ touches:Set<UITouch>,with event:UIEvent?) {
+            for touch in touches {
+                let point = touch.location(in:self)
+                let lane = min(3,max(0,Int(point.x/max(1,bounds.width)*4)))
+                onDown?(lane,Double(point.y/max(1,bounds.height)),ObjectIdentifier(touch))
+            }
+        }
+        override func touchesEnded(_ touches:Set<UITouch>,with event:UIEvent?) {
+            for touch in touches { onUp?(ObjectIdentifier(touch)) }
+        }
+        override func touchesCancelled(_ touches:Set<UITouch>,with event:UIEvent?) {
+            for touch in touches { onUp?(ObjectIdentifier(touch)) }
         }
     }
 }
