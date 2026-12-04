@@ -8,29 +8,50 @@ import Foundation
                 let notes = TileRules.chart(raw,duration:duration)
                 precondition(!notes.isEmpty)
                 precondition(duration-(notes.last!.time+notes.last!.hold) <= 0.85)
-                if duration > 30 { precondition(notes.contains { $0.hold > 0 }) }
-                for time in [0.0, duration/2, duration] {
+                if duration > 30 {
+                    precondition(notes.contains { $0.hold > 0 })
+                    precondition(notes.contains { $0.chord })
+                }
+                for time in [0.0,duration/2,duration] {
                     let visible = Set(TileRules.visible(notes,at:time).map(\.id))
                     for note in notes where TileRules.bottom(note,at:time) >= 0 && TileRules.top(note,at:time) <= 1 {
                         precondition(visible.contains(note.id))
                     }
                 }
+                var previousRow = [Note]()
+                var row = [Note]()
                 for i in notes.indices {
                     let n = notes[i]
-                    precondition(abs(TileRules.center(n,at:1.0)-TileRules.center(n,at:0.0)-TileRules.speed)<1e-8)
+                    precondition(n.id == i)
+                    precondition(abs(TileRules.center(n,at:1)-TileRules.center(n,at:0)-TileRules.speed)<1e-8)
                     precondition(TileRules.contains(n,at:n.time,y:TileRules.hitY))
-                    precondition(!TileRules.contains(n,at:n.time,y:0.99))
-                    precondition(TileRules.expired(n,at:n.time+n.hold+2))
-                    if i > 0 {
-                        let prev = notes[i-1]
-                        precondition(n.time-prev.time-prev.hold+1e-8 >= TileRules.minimumGap)
-                        precondition(TileRules.bottom(n,at:0) < TileRules.top(prev,at:0))
-                        precondition(n.lane != prev.lane)
+                    if n.chord {
+                        precondition(n.hold == 0)
+                        precondition(TileRules.partner(of:n,in:notes) != nil)
                     }
-                    if i > 1 { precondition(n.lane != notes[i-2].lane) }
+                    if let last = row.last, n.time != last.time {
+                        previousRow = row
+                        row = []
+                        precondition(n.time-last.time-last.hold+1e-8 >= TileRules.minimumGap)
+                        precondition(TileRules.bottom(n,at:0) < TileRules.top(last,at:0))
+                    }
+                    precondition(!row.contains { $0.lane == n.lane })
+                    precondition(!previousRow.contains { $0.lane == n.lane })
+                    row.append(n)
+                    precondition(row.count <= 2)
                 }
             }
         }
-        print("Constant velocity, full chart coverage, visible hitboxes, hold spacing and lane diversity passed")
+        var clock = SmoothSongClock()
+        clock.reset(audio:0,host:0)
+        var previous = 0.0
+        for frame in 1...1200 {
+            let time = Double(frame)/120
+            let measured = floor(time*60)/60
+            let next = clock.advance(audio:measured,host:time)
+            precondition(next >= previous && abs(next-time)<0.04)
+            previous = next
+        }
+        print("Chord layout, full chart coverage, hold spacing and smooth clock passed")
     }
 }

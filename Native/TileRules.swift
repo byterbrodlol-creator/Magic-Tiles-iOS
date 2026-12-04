@@ -5,6 +5,7 @@ struct Note: Identifiable {
     let time: Double
     let lane: Int
     var hold: Double = 0
+    var chord: Bool = false
 }
 
 enum TileRules {
@@ -57,18 +58,65 @@ enum TileRules {
         var result: [Note] = []
         var time = first
         var slot = 0
+        var previousLanes = Set<Int>()
+        var lastSingle: Int? = nil
+        var lastPairSlot = -10
         while time <= end {
-            let recent = result.suffix(2).map(\.lane)
-            let choices = (0..<4).filter { !recent.contains($0) }
+            let wantsPair = slot >= 4 && slot-lastPairSlot >= 5 && (slot % 5 == 4 || slot % 11 == 6)
+            let pairs = [[0,2],[1,3]].filter { previousLanes.isDisjoint(with:$0) }
+            if wantsPair, let pair = pairs.randomElement() {
+                for lane in pair {
+                    result.append(Note(id:result.count,time:time,lane:lane,hold:0,chord:true))
+                }
+                previousLanes = Set(pair)
+                lastSingle = nil
+                lastPairSlot = slot
+                time += beat
+                slot += 1
+                continue
+            }
+            var choices = (0..<4).filter { !previousLanes.contains($0) && $0 != lastSingle }
+            if choices.isEmpty { choices = (0..<4).filter { !previousLanes.contains($0) } }
             let lane = choices.randomElement() ?? 0
             let wantsHold = slot >= 4 && (slot % 9 == 4 || slot % 13 == 8)
             let slots = wantsHold && time+beat*2+0.9 < duration ? (slot%2 == 0 ? 2 : 3) : 1
             let hold = Double(slots-1)*beat
             if time+hold > end { break }
             result.append(Note(id:result.count,time:time,lane:lane,hold:hold))
+            lastSingle = previousLanes.count == 1 ? previousLanes.first : nil
+            previousLanes = [lane]
             time += Double(slots)*beat
             slot += slots
         }
         return result
+    }
+    static let chordWindow = 0.16
+    static func partner(of note: Note, in notes: [Note]) -> Note? {
+        guard note.chord else { return nil }
+        for index in [note.id-1,note.id+1] where notes.indices.contains(index) {
+            let other = notes[index]
+            if other.chord && other.time == note.time && abs(other.lane-note.lane) == 2 { return other }
+        }
+        return nil
+    }
+}
+
+// Continuous monotonic visual clock anchored to audio, not the quantized
+// position samples delivered by AVAudioPlayer on individual display frames.
+struct SmoothSongClock {
+    private var lastHost: Double = 0
+    private var value: Double = 0
+    mutating func reset(audio: Double, host: Double) {
+        value = audio; lastHost = host
+    }
+    mutating func advance(audio: Double, host: Double) -> Double {
+        let dt = max(0,host-lastHost)
+        lastHost = host
+        let predicted = value+dt
+        let error = audio-predicted
+        if abs(error) > 0.22 { value = max(value,audio); return value }
+        let correction = min(dt*0.10,max(-dt*0.10,error*0.045))
+        value = max(value,predicted+correction)
+        return value
     }
 }

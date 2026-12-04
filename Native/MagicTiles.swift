@@ -13,6 +13,13 @@ struct HitEffect {
     let y: Double
     let label: String
 }
+struct PendingChord {
+    let note: Note
+    let time: Double
+    let finger: ObjectIdentifier
+    let points: Int
+    let y: Double
+}
 struct ActiveHold {
     let start: Double
     let end: Double
@@ -40,6 +47,9 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
     @Published var perfectChain = 0
     @Published var duration = 0.0
     @Published var hitEffect: HitEffect?
+    @Published var pairEffect: HitEffect?
+    @Published var pendingChord: PendingChord?
+    private var smoothClock = SmoothSongClock()
     @Published var holds: [Int: ActiveHold] = [:]
     @Published var failed = false
     @Published var failedNote: Int?
@@ -178,7 +188,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         player?.prepareToPlay()
         haptics.prepare()
         removed = []; successful = []; score = 0; combo = 0; perfectChain = 0; misses = 0; feedback = ""; clock = -1.3
-        reachedEnd = false; nextMissIndex = 0; hitEffect = nil
+        reachedEnd = false; nextMissIndex = 0; hitEffect = nil; pairEffect = nil; pendingChord = nil
         holds = [:]; fingers = [:]; failed = false; failedNote = nil
         preRoll = true; waitingForStart = true
         finished = false; paused = false; playing = true
@@ -195,6 +205,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
             else {
                 try? AVAudioSession.sharedInstance().setActive(true)
                 guard player?.play() == true else { feedback = "Tap to resume audio"; return }
+                smoothClock.reset(audio: player?.currentTime ?? clock, host: CACurrentMediaTime())
             }
             paused = false
         } else {
@@ -212,6 +223,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
                 preRoll = false
                 clock = 0
                 if !p.play() { paused = true; feedback = "Tap to resume audio" }
+                smoothClock.reset(audio:0,host:CACurrentMediaTime())
             }
         } else {
             if reachedEnd { return }
@@ -224,7 +236,10 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
                 }
                 return
             }
-            clock = p.currentTime
+            clock = min(duration,smoothClock.advance(audio:p.currentTime,host:CACurrentMediaTime()))
+        }
+        if let pending = pendingChord, clock-pending.time > TileRules.chordWindow {
+            fail(TileRules.partner(of:pending.note,in:notes)?.id ?? pending.note.id); return
         }
         for id in Array(holds.keys) {
             if let hold = holds[id], notes.indices.contains(id),
@@ -248,7 +263,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         player?.pause()
         failed = true; failedNote = id; misses += 1
         combo = 0; perfectChain = 0; feedback = "MISS"
-        holds = [:]; fingers = [:]; best = max(best,score)
+        holds = [:]; fingers = [:]; pendingChord = nil; best = max(best,score)
         UINotificationFeedbackGenerator().notificationOccurred(.error)
     }
 
@@ -259,6 +274,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
     }
 
     func award(_ note: Note, points: Int, y: Double) {
+        pairEffect = nil
         removed.insert(note.id); successful.insert(note.id)
         combo += 1
         score += points
@@ -281,6 +297,25 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         }
         let distance = abs(clock-note.time)
         let points = distance < 0.11 ? 3 : distance < 0.26 ? 2 : 1
+        if note.chord {
+            guard let partner = TileRules.partner(of:note,in:notes) else { fail(note.id); return }
+            if let pending = pendingChord {
+                if pending.note.id == note.id { return }
+                guard pending.note.id == partner.id, pending.finger != finger,
+                      clock-pending.time <= TileRules.chordWindow else { fail(partner.id); return }
+                pendingChord = nil
+                award(pending.note,points:pending.points,y:pending.y)
+                let firstEffect = hitEffect
+                award(note,points:points,y:touchY)
+                pairEffect = firstEffect
+                feedback = "DOUBLE"
+                hitEffect = HitEffect(lane:note.lane,noteTime:note.time,time:clock,perfect:true,y:touchY,label:"DOUBLE")
+            } else {
+                pendingChord = PendingChord(note:note,time:clock,finger:finger,points:points,y:touchY)
+            }
+            return
+        }
+        if pendingChord != nil { fail(note.id); return }
         if note.hold > 0 {
             let tailTime = clock + max(0.10,(touchY-TileRules.top(note,at:clock))/TileRules.speed)
             holds[note.id] = ActiveHold(start:clock,end:min(duration,tailTime),points:points,y:touchY)
@@ -381,7 +416,7 @@ struct ContentView: View {
                 TileBoard(notes: game.waitingForStart ? [] : game.notes, removed: game.removed,
                           successful: game.successful, clock: game.clock, duration: game.duration,
                           holds: game.holds, failedNote: game.failedNote,
-                          effect: game.hitEffect, scale: displayScale)
+                          effect: game.hitEffect, pairEffect: game.pairEffect, pendingID: game.pendingChord?.note.id, scale: displayScale)
                     .frame(width: width, height: h)
                     .allowsHitTesting(false)
                 TouchBoard(onDown: { lane,y,finger in game.hit(lane,at:y,finger:finger) },
@@ -500,6 +535,8 @@ struct TileBoard: View {
     let holds: [Int:ActiveHold]
     let failedNote: Int?
     let effect: HitEffect?
+    let pairEffect: HitEffect?
+    let pendingID: Int?
     let scale: CGFloat
 
     var body: some View {
@@ -526,7 +563,11 @@ struct TileBoard: View {
                     continue
                 }
                 let done = successful.contains(note.id)
-                context.fill(Path(r),with:.color(done && note.hold > 0 ? Color.gray.opacity(0.50) : Color.black.opacity(done ? 0.22 : 1)))
+                let pressed = pendingID == note.id
+                context.fill(Path(r),with:.color(done && note.hold > 0 ? Color.gray.opacity(0.48) : Color.black.opacity(done ? 0.22 : 1)))
+                if note.chord && !done {
+                    RhythmPolish.chordAccent(context:context,rect:r,pressed:pressed)
+                }
                 if note.hold > 0 {
                     let center = r.midX
                     let bottom = r.maxY - min(22,r.height*0.14)
@@ -537,30 +578,12 @@ struct TileBoard: View {
                     let ring = CGRect(x:center-15,y:bottom-15,width:30,height:30)
                     context.stroke(Path(ellipseIn:ring),with:.color(idle),lineWidth:2)
                     if let hold = holds[note.id] {
-                        // Cyan ribbon has a rounded head under the real touch.
-                        // Its trail extends to the bottom of the scrolling tile.
-                        let fingerY = min(r.maxY,max(r.minY,h*CGFloat(hold.y)))
-                        let width = r.width * 0.94
-                        let radius = width/2
-                        let fill = CGRect(x:r.midX-radius,y:fingerY-radius,width:width,
-                                          height:max(radius*2,r.maxY-fingerY+radius))
-                        var clipped = context
-                        clipped.clip(to:Path(r))
-                        clipped.fill(Path(roundedRect:fill,cornerRadius:radius),with:.linearGradient(
-                            Gradient(colors:[Color(red:0.05,green:0.95,blue:1),Color(red:0.02,green:0.79,blue:0.98),Color(red:0.03,green:0.61,blue:0.96)]),
-                            startPoint:CGPoint(x:r.midX,y:fill.minY),endPoint:CGPoint(x:r.midX,y:fill.maxY)))
-                        let glowRadius = min(38,r.width*0.48)
-                        let glow = CGRect(x:r.midX-glowRadius,y:fingerY-glowRadius,width:glowRadius*2,height:glowRadius*2)
-                        clipped.fill(Path(ellipseIn:glow),with:.radialGradient(
-                            Gradient(colors:[.white.opacity(0.94),.cyan.opacity(0.75),.clear]),
-                            center:CGPoint(x:r.midX,y:fingerY),startRadius:0,endRadius:glowRadius))
-                        let ring = CGRect(x:r.midX-10,y:fingerY-10,width:20,height:20)
-                        clipped.stroke(Path(ellipseIn:ring),with:.color(.white.opacity(0.85)),lineWidth:1.5)
+                        RhythmPolish.hold(context:context,rect:r,fingerY:h*CGFloat(hold.y),clock:clock)
 
                     }
                 }
             }
-            if let fx = effect {
+            for fx in [effect,pairEffect].compactMap({ $0 }) {
                 let age = clock-fx.time
                 if age >= 0 && age < 0.50 {
                     let t = age/0.50
@@ -568,30 +591,8 @@ struct TileBoard: View {
                     let x = (edge(fx.lane)+edge(fx.lane+1))/2
                     let y = h*CGFloat(fx.y)
                     let tint = fx.perfect ? Color(red:1,green:0.78,blue:0.45) : Color(red:0.55,green:0.96,blue:1)
-                    let radius = CGFloat(24+52*t)
-                    let glow = CGRect(x:x-radius,y:y-radius,width:radius*2,height:radius*2)
-                    context.fill(Path(ellipseIn:glow),with:.radialGradient(Gradient(colors:[.white.opacity(fade),tint.opacity(fade*0.65),.clear]),center:CGPoint(x:x,y:y),startRadius:0,endRadius:radius))
-                    let ringRadius = CGFloat(13+57*t)
-                    let ring = CGRect(x:x-ringRadius,y:y-ringRadius,width:ringRadius*2,height:ringRadius*2)
-                    context.stroke(Path(ellipseIn:ring),with:.color(.white.opacity(fade*0.8)),lineWidth:CGFloat(2.5*(1-t)))
-                    for i in 0..<12 {
-                        let angle = Double(i)*Double.pi/6+0.17
-                        let distance = CGFloat(12+sqrt(t)*Double(40+(i%3)*15))
-                        let xx = x+CGFloat(cos(angle))*distance
-                        let yy = y+CGFloat(sin(angle))*distance
-                        let rr = CGFloat(1.5+Double(i%3))*CGFloat(1-t)
-                        var star = Path()
-                        star.move(to:CGPoint(x:xx,y:yy-rr*2.8))
-                        star.addLine(to:CGPoint(x:xx+rr,y:yy-rr))
-                        star.addLine(to:CGPoint(x:xx+rr*2.8,y:yy))
-                        star.addLine(to:CGPoint(x:xx+rr,y:yy+rr))
-                        star.addLine(to:CGPoint(x:xx,y:yy+rr*2.8))
-                        star.addLine(to:CGPoint(x:xx-rr,y:yy+rr))
-                        star.addLine(to:CGPoint(x:xx-rr*2.8,y:yy))
-                        star.addLine(to:CGPoint(x:xx-rr,y:yy-rr))
-                        star.closeSubpath()
-                        context.fill(star,with:.color((i%3==0 ? tint:.white).opacity(fade)))
-                    }
+                    RhythmPolish.burst(context:context,center:CGPoint(x:x,y:y),progress:t,tint:tint,fade:fade)
+
                 }
             }
             for lane in 1..<4 {
@@ -646,7 +647,7 @@ struct JudgmentBanner: View {
                     .fill(LinearGradient(colors:[.clear,.white.opacity(0.75),.clear],startPoint:.leading,endPoint:.trailing))
                     .frame(width:185,height:8)
                     .rotationEffect(.degrees(-8))
-                    .blur(radius:3)
+                    .opacity(0.8)
                     .opacity(max(0,1-age*3))
                 Image(systemName:"sparkle")
                     .font(.system(size:16,weight:.bold))
