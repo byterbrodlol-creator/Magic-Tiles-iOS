@@ -1,48 +1,57 @@
 name: Build iOS IPA
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - Native/**
+      - .github/workflows/ios.yml
+permissions:
+  contents: write
 jobs:
-  unity:
-    runs-on: ubuntu-latest
+  ipa:
+    runs-on: macos-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - name: Extract project
+      - name: Compile native SwiftUI application
         run: |
-          unzip -q Magic-Piano-Tiles-Custom.zip
-          test -f Magic-Piano-Tiles-main/MagicTiles/ProjectSettings/ProjectVersion.txt
-      - uses: game-ci/unity-builder@v4
-        env:
-          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
-          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
-          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
-        with:
-          projectPath: Magic-Piano-Tiles-main/MagicTiles
-          unityVersion: 2022.3.62f2
-          targetPlatform: iOS
-          allowDirtyBuild: true
-      - uses: actions/upload-artifact@v4
-        with:
-          name: Xcode-project
-          path: build/iOS
-  ipa:
-    needs: unity
-    runs-on: macos-latest
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: Xcode-project
-          path: xcode
-      - name: Build unsigned application
-        run: |
-          PROJECT=$(find "$PWD/xcode" -name Unity-iPhone.xcodeproj -print -quit)
-          test -n "$PROJECT"
-          xcodebuild -project "$PROJECT" -scheme Unity-iPhone -configuration Release -sdk iphoneos -derivedDataPath "$PWD/derived" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
-          mkdir Payload
-          APP=$(find derived/Build/Products/Release-iphoneos -maxdepth 1 -name '*.app' -print -quit)
-          test -n "$APP"
-          cp -R "$APP" Payload/
+          set -euo pipefail
+          mkdir -p Payload/MagicTiles.app
+          SDK=$(xcrun --sdk iphoneos --show-sdk-path)
+          xcrun --sdk iphoneos swiftc -swift-version 5 -parse-as-library -O -module-name MagicTiles -target arm64-apple-ios16.0 -sdk "$SDK" Native/MagicTiles.swift -o Payload/MagicTiles.app/MagicTiles
+          cat > Payload/MagicTiles.app/Info.plist <<'PLIST'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+          <key>CFBundleExecutable</key><string>MagicTiles</string>
+          <key>CFBundleIdentifier</key><string>com.byterbrod.magictiles</string>
+          <key>CFBundleName</key><string>MagicTiles</string>
+          <key>CFBundleDisplayName</key><string>Magic Tiles</string>
+          <key>CFBundlePackageType</key><string>APPL</string>
+          <key>CFBundleVersion</key><string>1</string>
+          <key>CFBundleShortVersionString</key><string>0.1.0</string>
+          <key>MinimumOSVersion</key><string>16.0</string>
+          <key>LSRequiresIPhoneOS</key><true/>
+          <key>CFBundleSupportedPlatforms</key><array><string>iPhoneOS</string></array>
+          <key>UIDeviceFamily</key><array><integer>1</integer></array>
+          <key>UISupportedInterfaceOrientations</key><array><string>UIInterfaceOrientationPortrait</string></array>
+          <key>UILaunchScreen</key><dict/>
+          </dict></plist>
+          PLIST
+          plutil -lint Payload/MagicTiles.app/Info.plist
           zip -qry Magic-Tiles.ipa Payload
+          unzip -t Magic-Tiles.ipa
       - uses: actions/upload-artifact@v4
         with:
           name: Magic-Tiles-IPA
           path: Magic-Tiles.ipa
+      - name: Publish direct IPA download in private repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view native-v0.1.0 >/dev/null 2>&1; then
+            gh release upload native-v0.1.0 Magic-Tiles.ipa --clobber
+          else
+            gh release create native-v0.1.0 Magic-Tiles.ipa --target "$GITHUB_SHA" --title "Magic Tiles iOS 0.1.0" --notes "Unsigned native iOS build. Sign with your own certificate. Import audio from Files."
+          fi
