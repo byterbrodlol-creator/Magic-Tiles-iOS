@@ -4,6 +4,7 @@ import QuartzCore
 import AVFoundation
 import UniformTypeIdentifiers
 import Combine
+import CryptoKit
 
 struct HitEffect {
     let lane: Int
@@ -20,6 +21,21 @@ struct ActiveHold {
     var y: Double
     var x: Double
     var tracked: Double = 0
+}
+
+struct SavedTrack: Codable, Identifiable {
+    let id: UUID
+    let title: String
+    let filename: String
+    let fingerprint: String
+    let duration: Double
+    var best: Int = 0
+    var completions: Int = 0
+    var lastPlayed: Date? = nil
+    var timeLabel: String {
+        let seconds = Int(duration)
+        return "\(seconds/60):\(String(format: "%02d",seconds%60))"
+    }
 }
 
 final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
@@ -57,11 +73,59 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
     private var reachedEnd = false
     private var nextMissIndex = 0
 
+    @Published private(set) var library: [SavedTrack] = Self.readLibrary()
+    @Published private(set) var selectedTrackID: UUID?
+    private static let libraryKey = "MagicTiles.SavedTracks.v1"
+
+    private static func readLibrary() -> [SavedTrack] {
+        guard let data = UserDefaults.standard.data(forKey: libraryKey),
+              let tracks = try? JSONDecoder().decode([SavedTrack].self, from: data) else { return [] }
+        return tracks
+    }
+    private func persistLibrary() {
+        if let data = try? JSONEncoder().encode(library) {
+            UserDefaults.standard.set(data, forKey: Self.libraryKey)
+        }
+    }
+    private static func trackFolder() throws -> URL {
+        let root = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+        let dir = root.appendingPathComponent("Tracks", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+    private static func fingerprint(_ url: URL) throws -> String {
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        var hash = SHA256()
+        while let chunk = try handle.read(upToCount: 1024*1024), !chunk.isEmpty { hash.update(data: chunk) }
+        return hash.finalize().map { String(format: "%02x", Int($0)) }.joined()
+    }
+    private func recordResult(completed: Bool) {
+        best = max(best, score)
+        guard let id = selectedTrackID, let i = library.firstIndex(where: { $0.id == id }) else { return }
+        library[i].best = max(library[i].best, score)
+        if completed { library[i].completions += 1 }
+        library[i].lastPlayed = Date()
+        persistLibrary()
+    }
+    func select(_ track: SavedTrack) {
+        guard !loading else { return }
+        if selectedTrackID == track.id, player != nil, !notes.isEmpty { start(); return }
+        do {
+            let url = try Self.trackFolder().appendingPathComponent(track.filename)
+            guard FileManager.default.fileExists(atPath:url.path) else {
+                status = "Audio missing. Import the original file again."; return
+            }
+            prepare(url, existing: track, autoplay: true)
+        } catch { status = error.localizedDescription }
+    }
     func load(_ url: URL) {
+        guard !loading else { return }
         stop()
         loading = true
         status = "Importing and analyzing audio…"
         let access = url.startAccessingSecurityScopedResource()
+        defer { if access { url.stopAccessingSecurityScopedResource() } }
         let dst = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).appendingPathExtension(url.pathExtension)
         do {
             var coordinationError: NSError?
@@ -72,38 +136,65 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
             }
             if let error = coordinationError { throw error }
             if let error = copyError { throw error }
+            prepare(dst, existing: nil, importedTitle: url.deletingPathExtension().lastPathComponent)
         } catch {
-            if access { url.stopAccessingSecurityScopedResource() }
-            loading = false; status = error.localizedDescription; return
+            try? FileManager.default.removeItem(at: dst)
+            loading = false; status = error.localizedDescription
         }
-        if access { url.stopAccessingSecurityScopedResource() }
+    }
+    private func prepare(_ url: URL, existing: SavedTrack?, importedTitle: String? = nil, autoplay: Bool = false) {
+        stop()
+        loading = true
+        status = "Analyzing audio…"
         DispatchQueue.global(qos: .userInitiated).async {
             do {
-                let chart = try Self.analyze(dst)
+                let fingerprint = try existing?.fingerprint ?? Self.fingerprint(url)
+                let chart = try Self.analyze(url)
                 DispatchQueue.main.async {
+                    var newlyCopied: URL?
+                    defer { if existing == nil { try? FileManager.default.removeItem(at: url) } }
                     do {
+                        let folder = try Self.trackFolder()
+                        let duplicate = self.library.first(where: { $0.fingerprint == fingerprint })
+                        let id = existing?.id ?? duplicate?.id ?? UUID()
+                        let filename = existing?.filename ?? duplicate?.filename ?? (id.uuidString + (url.pathExtension.isEmpty ? "" : "." + url.pathExtension))
+                        let dst = folder.appendingPathComponent(filename)
+                        if existing == nil, !FileManager.default.fileExists(atPath:dst.path) {
+                            try FileManager.default.copyItem(at:url,to:dst)
+                            newlyCopied = dst
+                        }
                         try AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
                         try AVAudioSession.sharedInstance().setActive(true)
-                        let p = try AVAudioPlayer(contentsOf: dst)
+                        let p = try AVAudioPlayer(contentsOf:dst)
+                        let notes = TileRules.chart(chart,duration:p.duration)
+                        guard !notes.isEmpty else { throw CocoaError(.fileReadCorruptFile) }
                         p.delegate = self
                         p.numberOfLoops = 0
                         p.enableRate = true
-                        p.rate = 1.0
+                        p.rate = 1
                         p.prepareToPlay()
-                        if let old = self.file { try? FileManager.default.removeItem(at: old) }
+                        let track = existing ?? duplicate ?? SavedTrack(id:id,title:importedTitle ?? "Untitled",filename:filename,fingerprint:fingerprint,duration:p.duration)
+                        if !self.library.contains(where: { $0.id == id }) {
+                            self.library.append(track)
+                            self.persistLibrary()
+                        }
                         self.file = dst; self.player = p
+                        self.selectedTrackID = id
                         self.duration = p.duration
-                        self.notes = TileRules.chart(chart, duration: p.duration)
-                        self.title = url.deletingPathExtension().lastPathComponent
-                        self.status = "\(Int(p.duration)/60):\(String(format: "%02d", Int(p.duration)%60)) · \(self.notes.count) tiles"
+                        self.notes = notes
+                        self.title = track.title
+                        self.best = track.best
+                        self.status = "\(track.timeLabel) · \(notes.count) tiles"
                         self.loading = false
+                        if autoplay { self.start() }
                     } catch {
-                        try? FileManager.default.removeItem(at: dst)
-                        self.status = "Audio import failed: " + error.localizedDescription; self.loading = false
+                        if let copied = newlyCopied { try? FileManager.default.removeItem(at:copied) }
+                        self.status = "Audio import failed: " + error.localizedDescription
+                        self.loading = false
                     }
                 }
             } catch {
-                try? FileManager.default.removeItem(at: dst)
+                if existing == nil { try? FileManager.default.removeItem(at:url) }
                 DispatchQueue.main.async { self.status = error.localizedDescription; self.loading = false }
             }
         }
@@ -177,7 +268,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
     }
 
     func start() {
-        guard player != nil, !notes.isEmpty else { return }
+        guard !loading, player != nil, !notes.isEmpty else { return }
         player?.stop(); player?.currentTime = 0
         player?.prepareToPlay()
         haptics.prepare()
@@ -264,14 +355,14 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         player?.pause()
         failed = true; failedNote = id; misses += 1
         combo = 0; perfectChain = 0; feedback = "MISS"
-        holds = [:]; fingers = [:]; best = max(best,score)
+        holds = [:]; fingers = [:]; recordResult(completed: false)
         UINotificationFeedbackGenerator().notificationOccurred(.error)
     }
 
     func finish() {
         player?.stop(); playing = false; paused = false; finished = true
         holds = [:]; fingers = [:]
-        best = max(best, score)
+        recordResult(completed: true)
     }
 
     func award(_ note: Note, points: Int, y: Double) {
@@ -363,38 +454,99 @@ struct ContentView: View {
         }
     }
     var menu: some View {
-        VStack(spacing: 24) {
-            Spacer()
-            ZStack {
-                Circle().fill(.cyan.opacity(0.13)).frame(width:116,height:116)
-                Circle().strokeBorder(.cyan.opacity(0.35),lineWidth:1).frame(width:100,height:100)
-                Image(systemName:"pianokeys").font(.system(size:52,weight:.medium)).foregroundStyle(LinearGradient(colors:[.white,.cyan],startPoint:.top,endPoint:.bottom))
-            }.shadow(color:.cyan.opacity(0.35),radius:24)
-            Text("MAGIC\nTILES").font(.custom("AvenirNext-HeavyItalic",size:62)).multilineTextAlignment(.center).lineSpacing(-12)
-                .foregroundStyle(LinearGradient(colors:[.white,Color(red:0.65,green:0.88,blue:1),.cyan],startPoint:.top,endPoint:.bottom))
-                .shadow(color:.blue.opacity(0.6),radius:18)
-            Text("YOUR MUSIC. YOUR RHYTHM.").font(.system(size: 11, weight: .bold)).tracking(3).foregroundStyle(.cyan)
-            Spacer()
-            if game.finished {
-                VStack(spacing: 8) {
-                    Text("SONG COMPLETE").font(.headline).foregroundStyle(.cyan)
-                    Text("\(game.score)").font(.system(size: 48, weight: .black, design: .rounded))
-                    Text("Misses: \(game.misses) · Best: \(game.best)").font(.subheadline)
+        ScrollView(showsIndicators:false) {
+            VStack(alignment:.leading,spacing:22) {
+                HStack(alignment:.center) {
+                    VStack(alignment:.leading,spacing:4) {
+                        Text("MAGIC TILES").font(.custom("AvenirNext-HeavyItalic",size:34))
+                            .foregroundStyle(LinearGradient(colors:[.white,.cyan],startPoint:.topLeading,endPoint:.bottomTrailing))
+                        Text("YOUR MUSIC. YOUR RHYTHM.").font(.system(size:10,weight:.bold)).tracking(2).foregroundStyle(.cyan)
+                    }
+                    Spacer()
+                    Image(systemName:"pianokeys").font(.system(size:28,weight:.medium))
+                        .foregroundStyle(.cyan).frame(width:58,height:58)
+                        .background(.cyan.opacity(0.13),in:RoundedRectangle(cornerRadius:18))
                 }
+                HStack(spacing:12) {
+                    libraryStat("TRACKS",value:"\(game.library.count)",symbol:"music.note.list",tint:.cyan)
+                    libraryStat("COMPLETED",value:"\(game.library.filter { $0.completions > 0 }.count)",symbol:"checkmark.seal.fill",tint:.mint)
+                }
+                if game.finished {
+                    HStack {
+                        Image(systemName:"trophy.fill").font(.system(size:30)).foregroundStyle(.yellow)
+                        VStack(alignment:.leading,spacing:4) {
+                            Text("SONG COMPLETE").font(.caption.bold()).foregroundStyle(.mint)
+                            Text("\(game.score) points").font(.title2.bold())
+                        }
+                        Spacer()
+                        Text("BEST \(game.best)").font(.caption.bold()).foregroundStyle(.yellow)
+                    }.padding(16).background(.white.opacity(0.09),in:RoundedRectangle(cornerRadius:20))
+                }
+                VStack(alignment:.leading,spacing:12) {
+                    Text("NOW PLAYING").font(.caption.bold()).tracking(2).foregroundStyle(.cyan)
+                    Label(game.title,systemImage:"music.note").font(.title3.bold()).lineLimit(2)
+                    if game.loading { ProgressView().tint(.cyan) }
+                    Text(game.status).font(.caption).foregroundStyle(.secondary)
+                    Button { game.start() } label: {
+                        Label("PLAY",systemImage:"play.fill").font(.headline).frame(maxWidth:.infinity).padding(14)
+                            .foregroundStyle(.black).background(LinearGradient(colors:[.white,.cyan],startPoint:.topLeading,endPoint:.bottomTrailing),in:RoundedRectangle(cornerRadius:15))
+                    }.buttonStyle(.plain).disabled(game.notes.isEmpty || game.loading).opacity(game.notes.isEmpty || game.loading ? 0.4:1)
+                    Button { importing = true } label: {
+                        Label("Import music",systemImage:"plus.circle").font(.headline).frame(maxWidth:.infinity).padding(12)
+                            .foregroundStyle(.cyan).background(.cyan.opacity(0.10),in:RoundedRectangle(cornerRadius:15))
+                    }.buttonStyle(.plain).disabled(game.loading)
+                }.padding(18).background(.white.opacity(0.08),in:RoundedRectangle(cornerRadius:22))
+                    .overlay(RoundedRectangle(cornerRadius:22).strokeBorder(.white.opacity(0.13),lineWidth:1))
+                let completed = game.library.filter { $0.completions > 0 }.sorted { ($0.lastPlayed ?? .distantPast) > ($1.lastPlayed ?? .distantPast) }
+                let pending = game.library.filter { $0.completions == 0 }.sorted { ($0.lastPlayed ?? .distantPast) > ($1.lastPlayed ?? .distantPast) }
+                VStack(alignment:.leading,spacing:10) {
+                    Label("Completed tracks",systemImage:"checkmark.seal.fill").font(.title3.bold()).foregroundStyle(.mint)
+                    if completed.isEmpty {
+                        Text("Finish a song to earn a place here.").font(.subheadline).foregroundStyle(.secondary).padding(.vertical,8)
+                    }
+                    ForEach(completed) { track in trackRow(track) }
+                }
+                if !pending.isEmpty {
+                    VStack(alignment:.leading,spacing:10) {
+                        Label("Your tracks",systemImage:"music.note.list").font(.title3.bold()).foregroundStyle(.white)
+                        ForEach(pending) { track in trackRow(track) }
+                    }
+                }
+                Text("Audio and records are saved on this device.").font(.caption2).foregroundStyle(.secondary).frame(maxWidth:.infinity)
+            }.padding(.horizontal,22).padding(.vertical,24)
+        }
+    }
+    func libraryStat(_ label:String,value:String,symbol:String,tint:Color) -> some View {
+        HStack(spacing:10) {
+            Image(systemName:symbol).font(.system(size:22,weight:.medium)).foregroundStyle(tint)
+            VStack(alignment:.leading,spacing:3) {
+                Text(value).font(.title2.bold()).monospacedDigit()
+                Text(label).font(.system(size:9,weight:.bold)).tracking(0.8).foregroundStyle(.secondary)
             }
-            VStack(alignment: .leading, spacing: 10) {
-                Label(game.title, systemImage: "music.note").font(.headline).lineLimit(2)
-                if game.loading { ProgressView() }
-                Text(game.status).font(.caption).foregroundStyle(.secondary)
-                Button { importing = true } label: { Label("Choose audio file", systemImage: "folder").frame(maxWidth: .infinity).padding(15) }
-                    .buttonStyle(.bordered).tint(.cyan).disabled(game.loading)
-                Button { game.start() } label: { Text("PLAY").font(.headline).frame(maxWidth: .infinity).padding(15) }
-                    .buttonStyle(.borderedProminent).tint(.cyan).foregroundStyle(.black).disabled(game.notes.isEmpty || game.loading)
-            }.padding(20).background(.white.opacity(0.09), in: RoundedRectangle(cornerRadius: 24))
-                .overlay(RoundedRectangle(cornerRadius:24).strokeBorder(.white.opacity(0.17),lineWidth:1))
-            Text("Audio stays on your device").font(.caption2).foregroundStyle(.secondary)
-            Spacer(minLength: 18)
-        }.padding(24)
+            Spacer(minLength:0)
+        }.padding(13).frame(maxWidth:.infinity).background(.white.opacity(0.07),in:RoundedRectangle(cornerRadius:18))
+    }
+    func trackRow(_ track:SavedTrack) -> some View {
+        Button { game.select(track) } label: {
+            HStack(spacing:12) {
+                ZStack {
+                    RoundedRectangle(cornerRadius:12).fill(LinearGradient(colors:track.completions > 0 ? [.mint.opacity(0.5),.blue.opacity(0.5)] : [.purple.opacity(0.65),.blue.opacity(0.4)],startPoint:.topLeading,endPoint:.bottomTrailing))
+                    Image(systemName:track.completions > 0 ? "checkmark.seal.fill":"music.note").font(.system(size:22,weight:.semibold)).foregroundStyle(.white)
+                }.frame(width:50,height:50)
+                VStack(alignment:.leading,spacing:5) {
+                    Text(track.title).font(.subheadline.bold()).lineLimit(2).foregroundStyle(.white)
+                    HStack(spacing:6) {
+                        Text(track.timeLabel)
+                        Text("·")
+                        Text("Best \(track.best)").foregroundStyle(.yellow)
+                        if track.completions > 0 { Text("· \(track.completions)×").foregroundStyle(.mint) }
+                    }.font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Image(systemName:"play.circle.fill").font(.system(size:32)).foregroundStyle(.cyan)
+            }.padding(12).background(.white.opacity(0.07),in:RoundedRectangle(cornerRadius:17))
+                .overlay(RoundedRectangle(cornerRadius:17).strokeBorder(.white.opacity(0.09),lineWidth:1))
+        }.buttonStyle(.plain).disabled(game.loading)
     }
     var playScreen: some View {
         GeometryReader { geo in
