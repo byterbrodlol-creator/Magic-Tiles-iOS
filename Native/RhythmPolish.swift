@@ -1,6 +1,15 @@
 import SwiftUI
 
 enum RhythmPolish {
+    static func tile(context:GraphicsContext,rect:CGRect,done:Bool,long:Bool) {
+        let colors: [Color] = done ? [.white.opacity(0.32),.gray.opacity(long ? 0.48 : 0.22)] : [Color(red:0.035,green:0.025,blue:0.075),.black,.black]
+        context.fill(Path(rect),with:.linearGradient(Gradient(colors:colors),startPoint:CGPoint(x:rect.midX,y:rect.minY),endPoint:CGPoint(x:rect.midX,y:rect.maxY)))
+        if !done {
+            let edge = CGRect(x:rect.minX,y:rect.minY,width:rect.width,height:1.5)
+            context.fill(Path(edge),with:.color(.white.opacity(0.16)))
+        }
+    }
+
     static func chordAccent(context: GraphicsContext, rect: CGRect, pressed: Bool) {
         let color = Color(red:0.31,green:0.91,blue:1)
         let bar = CGRect(x:rect.minX+1,y:rect.maxY-4,width:max(1,rect.width-2),height:3)
@@ -29,6 +38,8 @@ enum RhythmPolish {
         let radius = min(rect.width*0.52,42)
         let glow = CGRect(x:rect.midX-radius,y:y-radius,width:radius*2,height:radius*2)
         ctx.fill(Path(ellipseIn:glow),with:.radialGradient(Gradient(colors:[.white.opacity(0.95),aqua.opacity(0.65),.clear]),center:CGPoint(x:rect.midX,y:y),startRadius:0,endRadius:radius))
+        let wave = CGRect(x:rect.minX,y:y+CGFloat(8+5*sin(clock*12)),width:rect.width,height:3)
+        ctx.fill(Path(wave),with:.color(.white.opacity(0.30)))
         let shine = CGRect(x:rect.minX,y:y,width:rect.width*0.12,height:fill.height)
         ctx.fill(Path(shine),with:.color(.white.opacity(0.16)))
     }
@@ -78,11 +89,13 @@ enum RhythmPolish {
         let radius = CGFloat(16+66*progress)
         let glow = CGRect(x:x-radius,y:y-radius,width:radius*2,height:radius*2)
         context.fill(Path(ellipseIn:glow),with:.radialGradient(Gradient(colors:[.white.opacity(fade*0.95),tint.opacity(fade*0.6),.clear]),center:center,startRadius:0,endRadius:radius))
+        let streak = CGRect(x:x-42,y:y-3,width:84,height:6)
+        context.fill(Path(streak),with:.linearGradient(Gradient(colors:[.clear,tint.opacity(fade),.white.opacity(fade),tint.opacity(fade),.clear]),startPoint:CGPoint(x:streak.minX,y:y),endPoint:CGPoint(x:streak.maxX,y:y)))
         let ringRadius = CGFloat(12+54*progress)
         let ring = CGRect(x:x-ringRadius,y:y-ringRadius,width:ringRadius*2,height:ringRadius*2)
         context.stroke(Path(ellipseIn:ring),with:.color(tint.opacity(fade)),lineWidth:CGFloat(2*(1-progress)))
-        for i in 0..<14 {
-            let angle = Double(i)*Double.pi/7+0.17
+        for i in 0..<20 {
+            let angle = Double(i)*Double.pi/10+0.17
             let distance = CGFloat(10+sqrt(progress)*Double(35+(i%3)*16))
             let xx = x+CGFloat(cos(angle))*distance
             let yy = y+CGFloat(sin(angle))*distance

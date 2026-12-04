@@ -465,12 +465,12 @@ struct ContentView: View {
                 if game.failed {
                     Color.black.opacity(0.48)
                     VStack(spacing:16) {
-                        Text("MISS").font(.system(size:48,weight:.black,design:.rounded)).foregroundStyle(.white)
+                        Text("MISS").font(.custom("AvenirNext-HeavyItalic",size:48)).foregroundStyle(.white)
                         Text("\(game.score)").font(.system(size:36,weight:.heavy,design:.rounded)).foregroundStyle(.yellow)
                         Text("BEST  \(game.best)").font(.headline).foregroundStyle(.white.opacity(0.8))
                         Button { game.start() } label: { Label("RETRY",systemImage:"arrow.clockwise").font(.headline).frame(width:180).padding(14).foregroundStyle(.black).background(.white,in:Capsule()) }.buttonStyle(.plain)
                         Button("QUIT") { game.stop() }.font(.subheadline.bold()).foregroundStyle(.white)
-                    }.frame(maxWidth:.infinity,maxHeight:.infinity)
+                    }.padding(28).background(.ultraThinMaterial,in:RoundedRectangle(cornerRadius:28)).frame(maxWidth:.infinity,maxHeight:.infinity)
                 } else if game.paused {
                     Color.black.opacity(0.65)
                     VStack(spacing: 20) {
@@ -546,8 +546,8 @@ struct TileBoard: View {
             }
             // Soft timing highlight, independent of input validation.
             let line = h*0.52
-            let band = CGRect(x:0,y:line-19,width:size.width,height:38)
-            context.fill(Path(band),with:.linearGradient(Gradient(colors:[.clear,.white.opacity(0.06),.white.opacity(0.34),.white.opacity(0.06),.clear]),startPoint:CGPoint(x:0,y:band.minY),endPoint:CGPoint(x:0,y:band.maxY)))
+            let band = CGRect(x:0,y:line-32,width:size.width,height:64)
+            context.fill(Path(band),with:.linearGradient(Gradient(colors:[.clear,.white.opacity(0.06),.white.opacity(0.48),.white.opacity(0.06),.clear]),startPoint:CGPoint(x:0,y:band.minY),endPoint:CGPoint(x:0,y:band.maxY)))
             for note in TileRules.visible(notes, at: clock) {
                 let r = rect(note)
                 if r.maxY < 0 || r.minY > h { continue }
@@ -561,7 +561,7 @@ struct TileBoard: View {
                                        done:done,hold:holds[note.id],screenHeight:h)
                     continue
                 }
-                context.fill(Path(r),with:.color(done && note.hold > 0 ? Color.gray.opacity(0.48) : Color.black.opacity(done ? 0.22 : 1)))
+                RhythmPolish.tile(context:context,rect:r,done:done,long:note.hold > 0)
 
                 if note.hold > 0 {
                     let center = r.midX
@@ -719,7 +719,7 @@ struct TileBackdrop: View {
                 ctx.stroke(p,with:.color(.white.opacity(0.07+Double(i%2)*0.035)),lineWidth:3)
             }
             // A small number of deterministic particles, no allocation of views.
-            for i in 0..<18 {
+            for i in 0..<26 {
                 let x = w*CGFloat((Double(i)*0.61803398875).truncatingRemainder(dividingBy:1))
                 let particleIndex = Double(i)
                 let particleSpeed: Double = 0.035 + Double(i % 4) * 0.008
@@ -727,7 +727,7 @@ struct TileBackdrop: View {
                 let wrappedPosition = particlePosition.truncatingRemainder(dividingBy: 1.0)
                 let y: CGFloat = h * CGFloat(1.0 - wrappedPosition)
                 let twinkle = 0.5+0.5*sin(time*1.8+Double(i)*2.1)
-                let radius = CGFloat(1+Double(i%3)*0.55)
+                let radius = CGFloat(0.8+Double(i%4)*0.65)
                 let dot = CGRect(x:x-radius,y:y-radius,width:radius*2,height:radius*2)
                 ctx.fill(Path(ellipseIn:dot),with:.color(.white.opacity(0.13+0.27*twinkle)))
             }
