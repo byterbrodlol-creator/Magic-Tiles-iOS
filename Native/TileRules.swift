@@ -6,6 +6,7 @@ struct Note: Identifiable {
     let lane: Int
     var hold: Double = 0
     var chord: Bool = false
+    var slide: Int = 0
 }
 
 enum TileRules {
@@ -25,6 +26,14 @@ enum TileRules {
     }
     static func contains(_ note: Note, at time: Double, y: Double) -> Bool {
         y >= max(0,top(note,at:time)) && y <= min(1,bottom(note,at:time))
+    }
+    static func xCenter(_ note: Note, at time: Double, y: Double) -> Double {
+        let span = max(0.001,bottom(note,at:time)-top(note,at:time))
+        let fraction = min(1,max(0,(bottom(note,at:time)-y)/span))
+        return (Double(note.lane)+0.5+Double(note.slide)*fraction)/4
+    }
+    static func contains(_ note: Note, at time: Double, x: Double, y: Double) -> Bool {
+        contains(note,at:time,y:y) && abs(x-xCenter(note,at:time,y:y)) <= 0.125
     }
     static func expired(_ note: Note, at time: Double) -> Bool {
         top(note,at:time) >= 1
@@ -60,9 +69,10 @@ enum TileRules {
         var slot = 0
         var previousLanes = Set<Int>()
         var lastSingle: Int? = nil
-        var lastPairSlot = -10
+        var lastPairSlot = -20
+        var holdCount = 0
         while time <= end {
-            let wantsPair = slot >= 4 && slot-lastPairSlot >= 5 && (slot % 5 == 4 || slot % 11 == 6)
+            let wantsPair = slot >= 4 && slot-lastPairSlot >= 14 && slot % 17 == 6
             let pairs = [[0,2],[1,3]].filter { previousLanes.isDisjoint(with:$0) }
             if wantsPair, let pair = pairs.randomElement() {
                 for lane in pair {
@@ -82,7 +92,14 @@ enum TileRules {
             let slots = wantsHold && time+beat*2+0.9 < duration ? (slot%2 == 0 ? 2 : 3) : 1
             let hold = Double(slots-1)*beat
             if time+hold > end { break }
-            result.append(Note(id:result.count,time:time,lane:lane,hold:hold))
+            var slide = 0
+            if hold > 0 {
+                holdCount += 1
+                if holdCount % 3 == 2 {
+                    slide = lane == 0 ? 1 : lane == 3 ? -1 : (Bool.random() ? 1 : -1)
+                }
+            }
+            result.append(Note(id:result.count,time:time,lane:lane,hold:hold,slide:slide))
             lastSingle = previousLanes.count == 1 ? previousLanes.first : nil
             previousLanes = [lane]
             time += Double(slots)*beat
@@ -90,7 +107,6 @@ enum TileRules {
         }
         return result
     }
-    static let chordWindow = 0.16
     static func partner(of note: Note, in notes: [Note]) -> Note? {
         guard note.chord else { return nil }
         for index in [note.id-1,note.id+1] where notes.indices.contains(index) {

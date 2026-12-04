@@ -33,8 +33,8 @@ jobs:
           <key>CFBundleName</key><string>MagicTiles</string>
           <key>CFBundleDisplayName</key><string>Magic Tiles</string>
           <key>CFBundlePackageType</key><string>APPL</string>
-          <key>CFBundleVersion</key><string>9</string>
-          <key>CFBundleShortVersionString</key><string>0.7.0</string>
+          <key>CFBundleVersion</key><string>10</string>
+          <key>CFBundleShortVersionString</key><string>0.8.0</string>
           <key>MinimumOSVersion</key><string>16.0</string>
           <key>LSRequiresIPhoneOS</key><true/>
           <key>CADisableMinimumFrameDurationOnPhone</key><true/>
@@ -55,8 +55,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if gh release view native-v0.7.0 >/dev/null 2>&1; then
-            gh release upload native-v0.7.0 Magic-Tiles.ipa --clobber
+          if gh release view native-v0.8.0 >/dev/null 2>&1; then
+            gh release upload native-v0.8.0 Magic-Tiles.ipa --clobber
           else
-            gh release create native-v0.7.0 Magic-Tiles.ipa --target "$GITHUB_SHA" --title "Magic Tiles iOS 0.7.0" --notes "Unsigned native iOS build. Sign with your own certificate. Two-finger chords, slim luminous hold trails, paired hit effects, smooth audio-synchronized ProMotion clock. Import audio from Files."
+            gh release create native-v0.8.0 Magic-Tiles.ipa --target "$GITHUB_SHA" --title "Magic Tiles iOS 0.8.0" --notes "Unsigned native iOS build. Sign with your own certificate. Rare independent paired tiles, full-width holds, diagonal slide tiles, redesigned type and progress bar. Import audio from Files."
           fi

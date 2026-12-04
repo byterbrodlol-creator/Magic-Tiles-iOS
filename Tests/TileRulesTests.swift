@@ -8,7 +8,7 @@ import Foundation
                 let notes = TileRules.chart(raw,duration:duration)
                 precondition(!notes.isEmpty)
                 precondition(duration-(notes.last!.time+notes.last!.hold) <= 0.85)
-                if duration > 30 {
+                if duration > 60 {
                     precondition(notes.contains { $0.hold > 0 })
                     precondition(notes.contains { $0.chord })
                 }
@@ -25,6 +25,13 @@ import Foundation
                     precondition(n.id == i)
                     precondition(abs(TileRules.center(n,at:1)-TileRules.center(n,at:0)-TileRules.speed)<1e-8)
                     precondition(TileRules.contains(n,at:n.time,y:TileRules.hitY))
+                    if n.slide != 0 {
+                        precondition(n.hold > 0)
+                        precondition((0..<4).contains(n.lane+n.slide))
+                        let y = TileRules.top(n,at:n.time)+0.01
+                        let x = TileRules.xCenter(n,at:n.time,y:y)
+                        if y >= 0 { precondition(TileRules.contains(n,at:n.time,x:x,y:y)) }
+                    }
                     if n.chord {
                         precondition(n.hold == 0)
                         precondition(TileRules.partner(of:n,in:notes) != nil)

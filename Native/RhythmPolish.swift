@@ -17,32 +17,59 @@ enum RhythmPolish {
 
     static func hold(context:GraphicsContext,rect:CGRect,fingerY:CGFloat,clock:Double) {
         let y = min(rect.maxY,max(rect.minY,fingerY))
-        let x = rect.midX
-        let width = rect.width*0.39
-        let radius = width/2
-        let trail = CGRect(x:x-radius,y:y-radius,width:width,height:max(width,rect.maxY-y+radius))
+        let aqua = Color(red:0.10,green:0.96,blue:1)
+        let blue = Color(red:0.07,green:0.42,blue:0.98)
+        // The entire lane-width rectangle fills, not an inset tube.
+        let fill = CGRect(x:rect.minX,y:y,width:rect.width,height:max(0,rect.maxY-y))
         var ctx = context
         ctx.clip(to:Path(rect))
-        let aqua = Color(red:0.06,green:0.89,blue:1)
-        let blue = Color(red:0.05,green:0.38,blue:0.98)
-        let halo = CGRect(x:x-radius-5,y:trail.minY-5,width:width+10,height:trail.height+10)
-        ctx.fill(Path(roundedRect:halo,cornerRadius:radius+5),with:.color(aqua.opacity(0.16)))
-        let shape = Path(roundedRect:trail,cornerRadius:radius)
-        ctx.fill(shape,with:.linearGradient(Gradient(colors:[aqua,Color(red:0.06,green:0.70,blue:1),blue]),startPoint:CGPoint(x:x,y:trail.minY),endPoint:CGPoint(x:x,y:trail.maxY)))
-        ctx.stroke(shape,with:.color(.white.opacity(0.48)),lineWidth:1)
-        let shine = CGRect(x:x-radius*0.64,y:y,width:width*0.15,height:max(0,rect.maxY-y-5))
-        ctx.fill(Path(roundedRect:shine,cornerRadius:width*0.07),with:.linearGradient(Gradient(colors:[.white.opacity(0.58),.white.opacity(0.02)]),startPoint:CGPoint(x:x,y:y),endPoint:CGPoint(x:x,y:rect.maxY)))
-        let headRadius = min(rect.width*0.34,30)
-        let glow = CGRect(x:x-headRadius,y:y-headRadius,width:headRadius*2,height:headRadius*2)
-        ctx.fill(Path(ellipseIn:glow),with:.radialGradient(Gradient(colors:[.white,.white.opacity(0.75),aqua.opacity(0.55),.clear]),center:CGPoint(x:x,y:y),startRadius:0,endRadius:headRadius))
-        let inner = CGRect(x:x-6,y:y-6,width:12,height:12)
-        ctx.stroke(Path(ellipseIn:inner),with:.color(.white),lineWidth:1.5)
-        for i in 0..<4 {
-            let angle = clock*4+Double(i)*Double.pi/2
-            let distance = radius+5
-            let xx = x+CGFloat(cos(angle))*distance
-            let yy = y+CGFloat(sin(angle))*distance
-            ctx.fill(Path(ellipseIn:CGRect(x:xx-1.6,y:yy-1.6,width:3.2,height:3.2)),with:.color(.white.opacity(0.8)))
+        ctx.fill(Path(fill),with:.linearGradient(Gradient(colors:[aqua,Color(red:0.09,green:0.75,blue:1),blue]),startPoint:CGPoint(x:rect.midX,y:y),endPoint:CGPoint(x:rect.midX,y:rect.maxY)))
+        let cap = CGRect(x:rect.minX,y:y-8,width:rect.width,height:16)
+        ctx.fill(Path(cap),with:.linearGradient(Gradient(colors:[.clear,.white.opacity(0.94),aqua,.clear]),startPoint:CGPoint(x:rect.midX,y:cap.minY),endPoint:CGPoint(x:rect.midX,y:cap.maxY)))
+        let radius = min(rect.width*0.52,42)
+        let glow = CGRect(x:rect.midX-radius,y:y-radius,width:radius*2,height:radius*2)
+        ctx.fill(Path(ellipseIn:glow),with:.radialGradient(Gradient(colors:[.white.opacity(0.95),aqua.opacity(0.65),.clear]),center:CGPoint(x:rect.midX,y:y),startRadius:0,endRadius:radius))
+        let shine = CGRect(x:rect.minX,y:y,width:rect.width*0.12,height:fill.height)
+        ctx.fill(Path(shine),with:.color(.white.opacity(0.16)))
+    }
+
+    static func slide(context:GraphicsContext,rect:CGRect,shift:CGFloat,done:Bool,hold:ActiveHold?,screenHeight:CGFloat) {
+        var shape = Path()
+        shape.move(to:CGPoint(x:rect.minX+shift,y:rect.minY))
+        shape.addLine(to:CGPoint(x:rect.maxX+shift,y:rect.minY))
+        shape.addLine(to:CGPoint(x:rect.maxX,y:rect.maxY))
+        shape.addLine(to:CGPoint(x:rect.minX,y:rect.maxY))
+        shape.closeSubpath()
+        let pink = Color(red:0.97,green:0.06,blue:0.61)
+        let purple = Color(red:0.33,green:0.08,blue:0.79)
+        var ctx = context
+        ctx.clip(to:shape)
+        let bounds = shape.boundingRect
+        let colors: [Color] = done ? [.gray.opacity(0.44),.gray.opacity(0.25)] : [pink,purple]
+        ctx.fill(Path(bounds),with:.linearGradient(Gradient(colors:colors),startPoint:CGPoint(x:bounds.midX,y:rect.minY),endPoint:CGPoint(x:bounds.midX,y:rect.maxY)))
+        if let hold = hold {
+            let y = min(rect.maxY,max(rect.minY,screenHeight*CGFloat(hold.y)))
+            let fill = CGRect(x:bounds.minX,y:y,width:bounds.width,height:max(0,rect.maxY-y))
+            ctx.fill(Path(fill),with:.linearGradient(Gradient(colors:[Color(red:1,green:0.49,blue:0.98),Color(red:0.55,green:0.06,blue:0.84)]),startPoint:CGPoint(x:bounds.midX,y:y),endPoint:CGPoint(x:bounds.midX,y:rect.maxY)))
+            let x = rect.midX + shift*(rect.maxY-y)/max(1,rect.height)
+            let glow = CGRect(x:x-34,y:y-34,width:68,height:68)
+            ctx.fill(Path(ellipseIn:glow),with:.radialGradient(Gradient(colors:[.white,.pink.opacity(0.65),.clear]),center:CGPoint(x:x,y:y),startRadius:0,endRadius:34))
+        }
+        if !done {
+            var line = Path()
+            line.move(to:CGPoint(x:rect.midX+shift,y:rect.minY+12))
+            line.addLine(to:CGPoint(x:rect.midX,y:rect.maxY-12))
+            ctx.stroke(line,with:.color(.white.opacity(0.9)),lineWidth:1.6)
+            for i in 1...4 {
+                let f = CGFloat(i)/5
+                let x = rect.midX+shift*f
+                let y = rect.maxY-rect.height*f
+                var arrow = Path()
+                arrow.move(to:CGPoint(x:x-7,y:y+6))
+                arrow.addLine(to:CGPoint(x:x,y:y-6))
+                arrow.addLine(to:CGPoint(x:x+7,y:y+6))
+                ctx.stroke(arrow,with:.color(.white.opacity(0.92)),lineWidth:2)
+            }
         }
     }
 
@@ -54,8 +81,8 @@ enum RhythmPolish {
         let ringRadius = CGFloat(12+54*progress)
         let ring = CGRect(x:x-ringRadius,y:y-ringRadius,width:ringRadius*2,height:ringRadius*2)
         context.stroke(Path(ellipseIn:ring),with:.color(tint.opacity(fade)),lineWidth:CGFloat(2*(1-progress)))
-        for i in 0..<10 {
-            let angle = Double(i)*Double.pi/5+0.17
+        for i in 0..<14 {
+            let angle = Double(i)*Double.pi/7+0.17
             let distance = CGFloat(10+sqrt(progress)*Double(35+(i%3)*16))
             let xx = x+CGFloat(cos(angle))*distance
             let yy = y+CGFloat(sin(angle))*distance

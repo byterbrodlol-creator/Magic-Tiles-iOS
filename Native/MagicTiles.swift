@@ -13,18 +13,13 @@ struct HitEffect {
     let y: Double
     let label: String
 }
-struct PendingChord {
-    let note: Note
-    let time: Double
-    let finger: ObjectIdentifier
-    let points: Int
-    let y: Double
-}
 struct ActiveHold {
     let start: Double
     let end: Double
     let points: Int
     var y: Double
+    var x: Double
+    var tracked: Double = 0
 }
 
 final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
@@ -48,7 +43,6 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
     @Published var duration = 0.0
     @Published var hitEffect: HitEffect?
     @Published var pairEffect: HitEffect?
-    @Published var pendingChord: PendingChord?
     private var smoothClock = SmoothSongClock()
     @Published var holds: [Int: ActiveHold] = [:]
     @Published var failed = false
@@ -188,7 +182,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         player?.prepareToPlay()
         haptics.prepare()
         removed = []; successful = []; score = 0; combo = 0; perfectChain = 0; misses = 0; feedback = ""; clock = -1.3
-        reachedEnd = false; nextMissIndex = 0; hitEffect = nil; pairEffect = nil; pendingChord = nil
+        reachedEnd = false; nextMissIndex = 0; hitEffect = nil; pairEffect = nil
         holds = [:]; fingers = [:]; failed = false; failedNote = nil
         preRoll = true; waitingForStart = true
         finished = false; paused = false; playing = true
@@ -238,12 +232,19 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
             }
             clock = min(duration,smoothClock.advance(audio:p.currentTime,host:CACurrentMediaTime()))
         }
-        if let pending = pendingChord, clock-pending.time > TileRules.chordWindow {
-            fail(TileRules.partner(of:pending.note,in:notes)?.id ?? pending.note.id); return
-        }
         for id in Array(holds.keys) {
-            if let hold = holds[id], notes.indices.contains(id),
-               clock >= hold.end || TileRules.top(notes[id],at:clock) >= hold.y {
+            guard var hold = holds[id], notes.indices.contains(id) else { continue }
+            let note = notes[id]
+            if note.slide != 0 {
+                let target = TileRules.xCenter(note,at:clock,y:hold.y)
+                if abs(hold.x-target) < 0.145 {
+                    let progress = (TileRules.bottom(note,at:clock)-hold.y) /
+                        max(0.001,TileRules.bottom(note,at:clock)-TileRules.top(note,at:clock))
+                    hold.tracked = max(hold.tracked,min(1,max(0,progress)))
+                    holds[id] = hold
+                }
+            }
+            if clock >= hold.end || TileRules.top(note,at:clock) >= hold.y {
                 completeHold(id)
             }
         }
@@ -263,7 +264,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         player?.pause()
         failed = true; failedNote = id; misses += 1
         combo = 0; perfectChain = 0; feedback = "MISS"
-        holds = [:]; fingers = [:]; pendingChord = nil; best = max(best,score)
+        holds = [:]; fingers = [:]; best = max(best,score)
         UINotificationFeedbackGenerator().notificationOccurred(.error)
     }
 
@@ -284,12 +285,12 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         haptics.impactOccurred(); haptics.prepare()
     }
 
-    func hit(_ lane: Int, at touchY: Double, finger: ObjectIdentifier) {
+    func hit(_ touchX: Double, at touchY: Double, finger: ObjectIdentifier) {
         guard playing, !paused, !failed, !waitingForStart else { return }
         // The touch and renderer use the same normalized rectangles.
         // There is no lower-screen-only timing gate.
         let visible = TileRules.visible(notes, at: clock).filter {
-            $0.lane == lane && TileRules.contains($0,at:clock,y:touchY)
+            TileRules.contains($0,at:clock,x:touchX,y:touchY)
         }
         guard let note = visible.first(where: { !successful.contains($0.id) && holds[$0.id] == nil }) else {
             if visible.isEmpty { fail(nil) }
@@ -297,41 +298,23 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         }
         let distance = abs(clock-note.time)
         let points = distance < 0.11 ? 3 : distance < 0.26 ? 2 : 1
-        if note.chord {
-            guard let partner = TileRules.partner(of:note,in:notes) else { fail(note.id); return }
-            if let pending = pendingChord {
-                if pending.note.id == note.id { return }
-                guard pending.note.id == partner.id, pending.finger != finger,
-                      clock-pending.time <= TileRules.chordWindow else { fail(partner.id); return }
-                pendingChord = nil
-                award(pending.note,points:pending.points,y:pending.y)
-                let firstEffect = hitEffect
-                award(note,points:points,y:touchY)
-                pairEffect = firstEffect
-                feedback = "DOUBLE"
-                hitEffect = HitEffect(lane:note.lane,noteTime:note.time,time:clock,perfect:true,y:touchY,label:"DOUBLE")
-            } else {
-                pendingChord = PendingChord(note:note,time:clock,finger:finger,points:points,y:touchY)
-            }
-            return
-        }
-        if pendingChord != nil { fail(note.id); return }
         if note.hold > 0 {
             let tailTime = clock + max(0.10,(touchY-TileRules.top(note,at:clock))/TileRules.speed)
-            holds[note.id] = ActiveHold(start:clock,end:min(duration,tailTime),points:points,y:touchY)
+            holds[note.id] = ActiveHold(start:clock,end:min(duration,tailTime),points:points,y:touchY,x:touchX)
             fingers[finger] = note.id
-            feedback = "HOLD"
-            hitEffect = HitEffect(lane:lane,noteTime:note.time,time:clock,perfect:true,y:touchY,label:"HOLD")
+            feedback = note.slide == 0 ? "HOLD" : "SLIDE"
+            hitEffect = HitEffect(lane:note.lane,noteTime:note.time,time:clock,perfect:true,y:touchY,label:feedback)
             haptics.impactOccurred(); haptics.prepare()
         } else {
             award(note,points:points,y:touchY)
         }
     }
 
-    func move(_ finger: ObjectIdentifier, y: Double) {
+    func move(_ finger: ObjectIdentifier, x: Double, y: Double) {
         guard playing, !paused, !failed, let id = fingers[finger],
               var hold = holds[id] else { return }
         hold.y = min(1,max(0,y))
+        hold.x = min(1,max(0,x))
         holds[id] = hold
     }
 
@@ -339,7 +322,8 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         guard let hold = holds.removeValue(forKey:id), notes.indices.contains(id) else { return }
         fingers = fingers.filter { $0.value != id }
         let fraction = partial ? min(1,max(0,(clock-hold.start)/max(0.01,hold.end-hold.start))) : 1
-        let bonus = Int(Double(max(2,Int(notes[id].hold*4)))*fraction)
+        let accuracy = notes[id].slide == 0 ? 1.0 : hold.tracked
+        let bonus = Int(Double(max(2,Int(notes[id].hold*4)))*fraction*accuracy)
         award(notes[id],points:hold.points+bonus,y:hold.y)
         if partial {
             // The note remains a successful, translucent tile. No game-over
@@ -416,11 +400,11 @@ struct ContentView: View {
                 TileBoard(notes: game.waitingForStart ? [] : game.notes, removed: game.removed,
                           successful: game.successful, clock: game.clock, duration: game.duration,
                           holds: game.holds, failedNote: game.failedNote,
-                          effect: game.hitEffect, pairEffect: game.pairEffect, pendingID: game.pendingChord?.note.id, scale: displayScale)
+                          effect: game.hitEffect, pairEffect: game.pairEffect, scale: displayScale)
                     .frame(width: width, height: h)
                     .allowsHitTesting(false)
-                TouchBoard(onDown: { lane,y,finger in game.hit(lane,at:y,finger:finger) },
-                           onMove: { finger,y in game.move(finger,y:y) },
+                TouchBoard(onDown: { x,y,finger in game.hit(x,at:y,finger:finger) },
+                           onMove: { finger,x,y in game.move(finger,x:x,y:y) },
                            onUp: { finger in game.release(finger) })
                     .frame(width:width,height:h)
                 VStack(spacing: 3) {
@@ -435,7 +419,8 @@ struct ContentView: View {
                         .background(.white.opacity(0.94), in: Capsule())
                         VStack(spacing: 2) {
                             Text("\(game.score)")
-                                .font(.system(size: 38, weight: .heavy, design: .rounded))
+                                .font(.custom("Futura-CondensedExtraBold",size:43))
+                                .monospacedDigit()
                                 .foregroundStyle(.white)
                                 .shadow(color: .black.opacity(0.16), radius: 3, y: 1)
                             if let effect = game.hitEffect {
@@ -505,25 +490,34 @@ struct ContentView: View {
     var starTrack: some View {
         GeometryReader { geo in
             let width = geo.size.width
-            let progress = min(1.0, max(0.0, game.clock / max(0.01, game.duration)))
-            ZStack(alignment: .leading) {
-                Capsule().fill(.white.opacity(0.48)).frame(height: 5)
-                Capsule().fill(Color(red: 1, green: 0.91, blue: 0.39))
-                    .frame(width: max(0, width * CGFloat(progress)), height: 5)
+            let progress = min(1.0,max(0.0,game.clock/max(0.01,game.duration)))
+            let left: CGFloat = 12
+            let length = max(1,width-24)
+            let filled = length*CGFloat(progress)
+            ZStack(alignment:.topLeading) {
+                Capsule().fill(.black.opacity(0.15)).frame(width:length,height:6).position(x:width/2,y:14)
+                Capsule().fill(.white.opacity(0.5)).frame(width:length,height:3).position(x:width/2,y:13)
+                Capsule().fill(LinearGradient(colors:[Color(red:1,green:0.74,blue:0.18),.white,Color(red:1,green:0.94,blue:0.45)],startPoint:.leading,endPoint:.trailing))
+                    .frame(width:max(1,filled),height:4)
+                    .position(x:left+filled/2,y:13)
+                    .shadow(color:.yellow.opacity(0.7),radius:3)
                 ForEach(0..<6) { i in
-                    let fraction = Double(i+1)/6.0
-                    Image(systemName: i < 3 ? "star.fill" : "crown.fill")
-                        .font(.system(size: 24, weight: .heavy))
-                        .foregroundStyle(progress >= fraction ? Color.yellow : Color.white)
-                        .shadow(color: .white.opacity(0.75), radius: 4)
-                        .position(x: 8 + (width-18)*CGFloat(fraction), y: 13)
+                    let fraction = Double(i+1)/6
+                    let active = progress >= fraction
+                    Image(systemName:i<3 ? "star.fill":"crown.fill")
+                        .font(.system(size:22,weight:.heavy))
+                        .foregroundStyle(LinearGradient(colors:active ? [.white,.yellow,Color(red:1,green:0.68,blue:0.12)] : [.white,.white.opacity(0.85)],startPoint:.top,endPoint:.bottom))
+                        .shadow(color:active ? .yellow.opacity(0.85) : .white.opacity(0.35),radius:active ? 5:2)
+                        .position(x:left+length*CGFloat(fraction),y:13)
                 }
-                Circle().fill(.white).frame(width: 12, height: 12)
-                    .shadow(color: .yellow, radius: 8)
-                    .position(x: 5 + (width-10)*CGFloat(progress), y: 13)
+                ZStack {
+                    Circle().fill(.yellow.opacity(0.3)).frame(width:20,height:20)
+                    Circle().fill(.white).frame(width:9,height:9)
+                }.position(x:left+filled,y:13)
             }
-        }.frame(height: 26).allowsHitTesting(false)
+        }.frame(height:26).allowsHitTesting(false)
     }
+
 }
 
 struct TileBoard: View {
@@ -536,7 +530,6 @@ struct TileBoard: View {
     let failedNote: Int?
     let effect: HitEffect?
     let pairEffect: HitEffect?
-    let pendingID: Int?
     let scale: CGFloat
 
     var body: some View {
@@ -563,11 +556,13 @@ struct TileBoard: View {
                     continue
                 }
                 let done = successful.contains(note.id)
-                let pressed = pendingID == note.id
-                context.fill(Path(r),with:.color(done && note.hold > 0 ? Color.gray.opacity(0.48) : Color.black.opacity(done ? 0.22 : 1)))
-                if note.chord && !done {
-                    RhythmPolish.chordAccent(context:context,rect:r,pressed:pressed)
+                if note.slide != 0 {
+                    RhythmPolish.slide(context:context,rect:r,shift:CGFloat(note.slide)*r.width,
+                                       done:done,hold:holds[note.id],screenHeight:h)
+                    continue
                 }
+                context.fill(Path(r),with:.color(done && note.hold > 0 ? Color.gray.opacity(0.48) : Color.black.opacity(done ? 0.22 : 1)))
+
                 if note.hold > 0 {
                     let center = r.midX
                     let bottom = r.maxY - min(22,r.height*0.14)
@@ -656,8 +651,8 @@ struct JudgmentBanner: View {
                     .opacity(fade)
             }
             Text(label)
-                .font(.system(size:31,weight:.black,design:.rounded))
-                .tracking(0.1)
+                .font(.custom("AvenirNext-HeavyItalic",size:32))
+                .tracking(0.8)
                 .foregroundStyle(LinearGradient(colors:perfect ? [Color(red:1,green:0.72,blue:0.92),Color(red:1,green:0.39,blue:0.58),Color(red:1,green:0.83,blue:0.33)] : [.white,.cyan,Color(red:0.08,green:0.64,blue:0.98)],startPoint:.topLeading,endPoint:.bottomTrailing))
                 .shadow(color:.white,radius:1,x:1,y:1)
                 .shadow(color:.white,radius:1,x:-1,y:-1)
@@ -751,8 +746,8 @@ struct TileBackdrop: View {
 }
 
 struct TouchBoard: UIViewRepresentable {
-    let onDown: (Int,Double,ObjectIdentifier)->Void
-    let onMove: (ObjectIdentifier,Double)->Void
+    let onDown: (Double,Double,ObjectIdentifier)->Void
+    let onMove: (ObjectIdentifier,Double,Double)->Void
     let onUp: (ObjectIdentifier)->Void
     func makeUIView(context:Context)->BoardView {
         let v = BoardView()
@@ -765,18 +760,21 @@ struct TouchBoard: UIViewRepresentable {
         uiView.onDown = onDown; uiView.onMove = onMove; uiView.onUp = onUp
     }
     final class BoardView:UIView {
-        var onDown: ((Int,Double,ObjectIdentifier)->Void)?
-        var onMove: ((ObjectIdentifier,Double)->Void)?
+        var onDown: ((Double,Double,ObjectIdentifier)->Void)?
+        var onMove: ((ObjectIdentifier,Double,Double)->Void)?
         var onUp: ((ObjectIdentifier)->Void)?
         override func touchesBegan(_ touches:Set<UITouch>,with event:UIEvent?) {
             for touch in touches {
                 let point = touch.location(in:self)
-                let lane = min(3,max(0,Int(point.x/max(1,bounds.width)*4)))
-                onDown?(lane,Double(point.y/max(1,bounds.height)),ObjectIdentifier(touch))
+                let x = Double(point.x/max(1,bounds.width))
+                onDown?(x,Double(point.y/max(1,bounds.height)),ObjectIdentifier(touch))
             }
         }
         override func touchesMoved(_ touches:Set<UITouch>,with event:UIEvent?) {
-            for touch in touches { onMove?(ObjectIdentifier(touch),Double(touch.location(in:self).y/max(1,bounds.height))) }
+            for touch in touches {
+                let point = touch.location(in:self)
+                onMove?(ObjectIdentifier(touch),Double(point.x/max(1,bounds.width)),Double(point.y/max(1,bounds.height)))
+            }
         }
         override func touchesEnded(_ touches:Set<UITouch>,with event:UIEvent?) {
             for touch in touches { onUp?(ObjectIdentifier(touch)) }
