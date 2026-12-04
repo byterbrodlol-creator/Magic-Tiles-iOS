@@ -44,9 +44,10 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
     @Published var failedNote: Int?
     private var fingers: [ObjectIdentifier: Int] = [:]
     private var player: AVAudioPlayer?
-    private var startAt = Date()
+    private var startAt: CFTimeInterval = 0
+    private let haptics = UIImpactFeedbackGenerator(style: .light)
     private var preRoll = true
-    private var pauseAt = Date()
+    private var pauseAt: CFTimeInterval = 0
     private var file: URL?
     private var reachedEnd = false
     private var nextMissIndex = 0
@@ -173,6 +174,8 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
     func start() {
         guard player != nil, !notes.isEmpty else { return }
         player?.stop(); player?.currentTime = 0
+        player?.prepareToPlay()
+        haptics.prepare()
         removed = []; successful = []; score = 0; combo = 0; perfectChain = 0; misses = 0; feedback = ""; clock = -1.3
         reachedEnd = false; nextMissIndex = 0; hitEffect = nil
         holds = [:]; fingers = [:]; failed = false; failedNote = nil
@@ -181,20 +184,20 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
     }
     func beginRound() {
         guard waitingForStart else { return }
-        waitingForStart = false; startAt = Date().addingTimeInterval(1.3)
+        waitingForStart = false; startAt = CACurrentMediaTime() + 1.3
     }
     func stop() { player?.stop(); playing = false; paused = false; waitingForStart = false; finished = false; failed = false; holds = [:]; fingers = [:] }
     func togglePause() {
         guard playing, !failed else { return }
         if paused {
-            if preRoll { startAt = startAt.addingTimeInterval(Date().timeIntervalSince(pauseAt)) }
+            if preRoll { startAt += CACurrentMediaTime() - pauseAt }
             else {
                 try? AVAudioSession.sharedInstance().setActive(true)
                 guard player?.play() == true else { feedback = "Tap to resume audio"; return }
             }
             paused = false
         } else {
-            pauseAt = Date(); player?.pause(); paused = true
+            pauseAt = CACurrentMediaTime(); player?.pause(); paused = true
             for id in Array(holds.keys) { completeHold(id, partial: true) }
             fingers = [:]
         }
@@ -202,7 +205,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
     func tick() {
         guard playing, !paused, !failed, !waitingForStart, let p = player else { return }
         if preRoll {
-            clock = Date().timeIntervalSince(startAt)
+            clock = CACurrentMediaTime() - startAt
             if clock >= 0 {
                 p.currentTime = 0
                 preRoll = false
@@ -230,10 +233,12 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         }
         // Missing a tile means it actually left the screen, not that it
         // passed an arbitrary timing line. Holding a long tile protects it.
-        for note in notes {
-            if !successful.contains(note.id) && holds[note.id] == nil && TileRules.expired(note,at:clock) {
-                fail(note.id); return
-            }
+        while nextMissIndex < notes.count {
+            let note = notes[nextMissIndex]
+            if successful.contains(note.id) { nextMissIndex += 1; continue }
+            if !TileRules.expired(note,at:clock) { break }
+            if holds[note.id] != nil { break }
+            fail(note.id); return
         }
     }
 
@@ -259,14 +264,14 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         perfectChain = points >= 3 ? perfectChain + 1 : 0
         feedback = points >= 3 ? "PERFECT" : points == 2 ? "GREAT" : "COOL"
         hitEffect = HitEffect(lane:note.lane,noteTime:note.time,time:clock,perfect:points >= 3,y:y,label:feedback)
-        UIImpactFeedbackGenerator(style:.light).impactOccurred()
+        haptics.impactOccurred(); haptics.prepare()
     }
 
     func hit(_ lane: Int, at touchY: Double, finger: ObjectIdentifier) {
         guard playing, !paused, !failed, !waitingForStart else { return }
         // The touch and renderer use the same normalized rectangles.
         // There is no lower-screen-only timing gate.
-        let visible = notes.filter {
+        let visible = TileRules.visible(notes, at: clock).filter {
             $0.lane == lane && TileRules.contains($0,at:clock,y:touchY)
         }
         guard let note = visible.first(where: { !successful.contains($0.id) && holds[$0.id] == nil }) else {
@@ -281,7 +286,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
             fingers[finger] = note.id
             feedback = "HOLD"
             hitEffect = HitEffect(lane:lane,noteTime:note.time,time:clock,perfect:true,y:touchY,label:"HOLD")
-            UIImpactFeedbackGenerator(style:.light).impactOccurred()
+            haptics.impactOccurred(); haptics.prepare()
         } else {
             award(note,points:points,y:touchY)
         }
@@ -320,14 +325,14 @@ struct ContentView: View {
     @State private var importing = false
     @Environment(\.displayScale) private var displayScale
     @Environment(\.scenePhase) private var phase
-    let timer = Timer.publish(every: 1.0/60, on: .main, in: .common).autoconnect()
+
     var body: some View {
         ZStack {
             LinearGradient(colors: [Color(red:0.11,green:0.07,blue:0.27), .black], startPoint: .top, endPoint: .bottom).ignoresSafeArea()
             if game.playing { playScreen } else { menu }
         }
         .preferredColorScheme(.dark)
-        .onReceive(timer) { _ in game.tick() }
+        .background(FrameClock(running: game.playing && !game.paused && !game.failed && !game.waitingForStart, tick: { game.tick() }).frame(width: 0, height: 0))
         .onChange(of: phase) { value in if value == .background && game.playing && !game.paused { game.togglePause() } }
         .sheet(isPresented: $importing) {
             SongDocumentPicker(onPick: { url in
@@ -370,7 +375,7 @@ struct ContentView: View {
             let h = geo.size.height
             let w = width / 4
             ZStack(alignment: .topLeading) {
-                TileBackdrop(progress: max(0, min(1, game.clock / max(0.01,game.duration))))
+                TileBackdrop(clock: game.clock, progress: max(0, min(1, game.clock / max(0.01,game.duration))), combo: game.combo, effect: game.hitEffect)
                     .frame(width: width, height: h).clipped()
                 TileBoard(notes: game.waitingForStart ? [] : game.notes, removed: game.removed,
                           successful: game.successful, clock: game.clock, duration: game.duration,
@@ -400,14 +405,7 @@ struct ContentView: View {
                             if let effect = game.hitEffect {
                                 let age = game.clock - effect.time
                                 if age >= 0 && age < 0.7 {
-                                    let color = effect.perfect ? Color(red: 1,green: 0.30,blue: 0.69) : Color(red: 0.07,green: 0.95,blue: 1)
-                                    Text(effect.label)
-                                        .font(.system(size: 27, weight: .black, design: .rounded))
-                                        .foregroundStyle(color)
-                                        .shadow(color: .white, radius: 1, x: 1, y: 1)
-                                        .shadow(color: .white, radius: 1, x: -1, y: -1)
-                                        .shadow(color: color.opacity(0.9), radius: 8)
-                                        .opacity(min(1, max(0, (0.7-age)*4)))
+                                    JudgmentBanner(label: effect.label, perfect: effect.perfect, age: age)
                                     if game.perfectChain > 1 {
                                         Text("× \(game.perfectChain)")
                                             .font(.system(size: 15, weight: .heavy, design: .rounded))
@@ -516,10 +514,10 @@ struct TileBoard: View {
                 return CGRect(x:edge(note.lane),y:top,width:edge(note.lane+1)-edge(note.lane),height:bottom-top)
             }
             // Soft timing highlight, independent of input validation.
-            let line = h*CGFloat(TileRules.hitY)
-            let band = CGRect(x:0,y:line-8,width:size.width,height:16)
-            context.fill(Path(band),with:.linearGradient(Gradient(colors:[.clear,.white.opacity(0.20),.clear]),startPoint:CGPoint(x:0,y:band.minY),endPoint:CGPoint(x:0,y:band.maxY)))
-            for note in notes {
+            let line = h*0.52
+            let band = CGRect(x:0,y:line-19,width:size.width,height:38)
+            context.fill(Path(band),with:.linearGradient(Gradient(colors:[.clear,.white.opacity(0.06),.white.opacity(0.34),.white.opacity(0.06),.clear]),startPoint:CGPoint(x:0,y:band.minY),endPoint:CGPoint(x:0,y:band.maxY)))
+            for note in TileRules.visible(notes, at: clock) {
                 let r = rect(note)
                 if r.maxY < 0 || r.minY > h { continue }
                 if failedNote == note.id {
@@ -602,38 +600,141 @@ struct TileBoard: View {
     }
 }
 
-struct TileBackdrop: View {
-    let progress: Double
+// A display-link runs only while the board is active and follows display refresh.
+struct FrameClock: UIViewRepresentable {
+    let running: Bool
+    let tick: () -> Void
+    func makeCoordinator() -> Driver { Driver() }
+    func makeUIView(context: Context) -> UIView { UIView(frame: .zero) }
+    func updateUIView(_ uiView: UIView, context: Context) {
+        context.coordinator.tick = tick
+        context.coordinator.setRunning(running)
+    }
+    static func dismantleUIView(_ uiView: UIView, coordinator: Driver) {
+        coordinator.setRunning(false)
+    }
+    final class Driver: NSObject {
+        var tick: (() -> Void)?
+        private var link: CADisplayLink?
+        func setRunning(_ running: Bool) {
+            if running && link == nil {
+                let display = CADisplayLink(target: self, selector: #selector(frame))
+                display.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 60, preferred: 60)
+                display.add(to: .main, forMode: .common)
+                link = display
+            } else if !running {
+                link?.invalidate()
+                link = nil
+            }
+        }
+        @objc private func frame() { tick?() }
+    }
+}
+
+struct JudgmentBanner: View {
+    let label: String
+    let perfect: Bool
+    let age: Double
     var body: some View {
-        GeometryReader { geo in
-            let w = geo.size.width
-            let h = geo.size.height
-            ZStack {
-                LinearGradient(colors: [
-                    Color(red: 0.30, green: 0.64, blue: 0.94),
-                    Color(red: 0.37, green: 0.80, blue: 0.96),
-                    Color(red: 0.43, green: 0.43, blue: 0.98),
-                    Color(red: 0.71, green: 0.28, blue: 0.97)
-                ], startPoint: .topLeading, endPoint: .bottomTrailing)
-                RadialGradient(colors: [Color(red: 0.65, green: 1, blue: 1).opacity(0.65), .clear],
-                               center: .init(x: 0.38, y: 0.48), startRadius: 0, endRadius: w*0.9)
-                LinearGradient(colors: [Color.purple.opacity(0.28), .clear, Color.blue.opacity(0.12)],
-                               startPoint: .topTrailing, endPoint: .bottomLeading)
-                LinearGradient(colors: [Color.green.opacity(0.83), Color(red:0.06,green:0.88,blue:0.26).opacity(0.85), Color.green.opacity(0.75)], startPoint: .topLeading, endPoint: .bottomTrailing)
-                    .opacity(min(1,max(0,(progress-0.42)*16)) * (1-min(1,max(0,(progress-0.81)*16))))
-                LinearGradient(colors: [.yellow, Color(red:1,green:0.80,blue:0.12), .orange], startPoint: .top, endPoint: .bottom)
-                    .opacity(min(1,max(0,(progress-0.81)*16))*0.9)
-                ForEach(0..<5) { i in
-                    Rectangle().fill(.white.opacity(i % 2 == 0 ? 0.045 : 0.025))
-                        .frame(width: w * 0.35, height: h * 1.5)
-                        .rotationEffect(.degrees(-34))
-                        .position(x: w * (CGFloat(i) * 0.55 - 0.5), y: h * 0.52)
-                }
-                ForEach(0..<3) { i in
-                    Rectangle().strokeBorder(.white.opacity(0.10), lineWidth: 9)
-                        .frame(width: w * 0.40, height: w * 0.40)
-                        .rotationEffect(.degrees(-34))
-                        .position(x: w*(0.68 + CGFloat(i)*0.12), y: h*(0.38 + CGFloat(i)*0.17))
+        let fade = min(1,max(0,(0.65-age)*5))
+        let punch = 1 + 0.13 * exp(-age*18)
+        ZStack {
+            if perfect {
+                Capsule()
+                    .fill(LinearGradient(colors:[.clear,.white.opacity(0.75),.clear],startPoint:.leading,endPoint:.trailing))
+                    .frame(width:185,height:8)
+                    .rotationEffect(.degrees(-8))
+                    .blur(radius:3)
+                    .opacity(max(0,1-age*3))
+                Image(systemName:"sparkle")
+                    .font(.system(size:16,weight:.bold))
+                    .foregroundStyle(.white)
+                    .offset(x:70+CGFloat(age*35),y:-12)
+                    .opacity(fade)
+            }
+            Text(label)
+                .font(.system(size:31,weight:.black,design:.rounded))
+                .tracking(0.1)
+                .foregroundStyle(LinearGradient(colors:perfect ? [Color(red:1,green:0.72,blue:0.92),Color(red:1,green:0.39,blue:0.58),Color(red:1,green:0.83,blue:0.33)] : [.white,.cyan,Color(red:0.08,green:0.64,blue:0.98)],startPoint:.topLeading,endPoint:.bottomTrailing))
+                .shadow(color:.white,radius:1,x:1,y:1)
+                .shadow(color:.white,radius:1,x:-1,y:-1)
+                .shadow(color:perfect ? .pink.opacity(0.65) : .cyan.opacity(0.65),radius:5)
+                .shadow(color:.indigo.opacity(0.22),radius:3,y:3)
+        }.scaleEffect(punch).opacity(fade)
+    }
+}
+
+struct TileBackdrop: View {
+    let clock: Double
+    let progress: Double
+    let combo: Int
+    let effect: HitEffect?
+    // Color themes are deliberately soft, with a bright center and deeper edges.
+    private static let palettes: [[SIMD3<Double>]] = [
+        [SIMD3(0.29,0.63,0.98), SIMD3(0.39,0.82,1.0), SIMD3(0.64,0.27,0.99)],
+        [SIMD3(0.16,0.65,0.98), SIMD3(0.38,0.95,0.98), SIMD3(0.28,0.35,0.98)],
+        [SIMD3(0.12,0.70,0.60), SIMD3(0.66,1.0,0.60), SIMD3(0.14,0.65,0.33)],
+        [SIMD3(0.96,0.46,0.16), SIMD3(1.0,0.92,0.52), SIMD3(0.96,0.54,0.13)],
+        [SIMD3(0.83,0.35,0.70), SIMD3(1.0,0.74,0.90), SIMD3(0.59,0.26,0.96)]
+    ]
+    private func color(_ v: SIMD3<Double>) -> Color { Color(red:v.x,green:v.y,blue:v.z) }
+    var body: some View {
+        Canvas(opaque:true,colorMode:.nonLinear) { ctx,size in
+            let w = size.width, h = size.height
+            let time = max(0,clock)
+            let phase = time / 12.0
+            let index = Int(phase) % Self.palettes.count
+            let next = (index+1) % Self.palettes.count
+            let f = min(1,max(0,(phase-floor(phase)-0.67)/0.33))
+            let blend = f*f*(3-2*f)
+            let palette = zip(Self.palettes[index],Self.palettes[next]).map { color($0.0*(1-blend)+$0.1*blend) }
+            let full = Path(CGRect(origin:.zero,size:size))
+            ctx.fill(full,with:.linearGradient(Gradient(colors:palette),startPoint:CGPoint(x:0,y:0),endPoint:CGPoint(x:w,y:h)))
+            // Soft luminous center, drifting gently rather than flashing.
+            let glow = CGPoint(x:w*(0.43+0.12*CGFloat(sin(time*0.16))),y:h*0.47)
+            ctx.fill(full,with:.radialGradient(Gradient(colors:[.white.opacity(0.48),.white.opacity(0.12),.clear]),center:glow,startRadius:0,endRadius:h*0.55))
+            // Broad diagonal translucent facets.
+            for i in 0..<4 {
+                let offset = CGFloat(i)*w*0.54 - w*0.85 + CGFloat(sin(time*0.12))*w*0.2
+                var p = Path()
+                p.move(to:CGPoint(x:offset,y:0))
+                p.addLine(to:CGPoint(x:offset+w*0.24,y:0))
+                p.addLine(to:CGPoint(x:offset+w*1.12,y:h))
+                p.addLine(to:CGPoint(x:offset+w*0.88,y:h))
+                p.closeSubpath()
+                ctx.fill(p,with:.color(.white.opacity(i%2==0 ? 0.05:0.025)))
+            }
+            // Floating diamond outlines move upward at different speeds.
+            for i in 0..<5 {
+                let x = w * CGFloat([0.21,0.73,0.44,0.93,0.12][i])
+                let travel = (Double(i)*0.27 + time*(0.018+Double(i%3)*0.006)).truncatingRemainder(dividingBy:1.35)
+                let y = h*CGFloat(1.16-travel)
+                let radius = w*CGFloat([0.17,0.31,0.23,0.18,0.32][i])
+                var p = Path()
+                p.move(to:CGPoint(x:x,y:y-radius))
+                p.addLine(to:CGPoint(x:x+radius,y:y))
+                p.addLine(to:CGPoint(x:x,y:y+radius))
+                p.addLine(to:CGPoint(x:x-radius,y:y))
+                p.closeSubpath()
+                ctx.stroke(p,with:.color(.white.opacity(0.07+Double(i%2)*0.035)),lineWidth:3)
+            }
+            // A small number of deterministic particles, no allocation of views.
+            for i in 0..<18 {
+                let x = w*CGFloat((Double(i)*0.61803398875).truncatingRemainder(dividingBy:1))
+                let y = h*CGFloat(1-(Double(i)*0.137+time*(0.035+Double(i%4)*0.008)).truncatingRemainder(dividingBy:1))
+                let twinkle = 0.5+0.5*sin(time*1.8+Double(i)*2.1)
+                let radius = CGFloat(1+Double(i%3)*0.55)
+                let dot = CGRect(x:x-radius,y:y-radius,width:radius*2,height:radius*2)
+                ctx.fill(Path(ellipseIn:dot),with:.color(.white.opacity(0.13+0.27*twinkle)))
+            }
+            // Light ripples react to successful taps, behind the black tiles.
+            if let fx = effect {
+                let age = clock-fx.time
+                if age >= 0 && age < 0.8 {
+                    let center = CGPoint(x:w*(CGFloat(fx.lane)+0.5)/4,y:h*CGFloat(fx.y))
+                    let radius = w*CGFloat(0.18+age*0.8)
+                    let oval = CGRect(x:center.x-radius,y:center.y-radius,width:radius*2,height:radius*2)
+                    ctx.fill(Path(ellipseIn:oval),with:.radialGradient(Gradient(colors:[.white.opacity((1-age/0.8)*0.20),.clear]),center:center,startRadius:0,endRadius:radius))
                 }
             }
         }.allowsHitTesting(false)

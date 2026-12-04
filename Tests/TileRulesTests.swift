@@ -9,6 +9,12 @@ import Foundation
                 precondition(!notes.isEmpty)
                 precondition(duration-(notes.last!.time+notes.last!.hold) <= 0.85)
                 if duration > 30 { precondition(notes.contains { $0.hold > 0 }) }
+                for time in [0.0, duration/2, duration] {
+                    let visible = Set(TileRules.visible(notes,at:time).map(\.id))
+                    for note in notes where TileRules.bottom(note,at:time) >= 0 && TileRules.top(note,at:time) <= 1 {
+                        precondition(visible.contains(note.id))
+                    }
+                }
                 for i in notes.indices {
                     let n = notes[i]
                     precondition(abs(TileRules.center(n,at:1.0)-TileRules.center(n,at:0.0)-TileRules.speed)<1e-8)
