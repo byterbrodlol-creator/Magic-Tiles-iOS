@@ -16,6 +16,7 @@ struct ActiveHold {
     let start: Double
     let end: Double
     let points: Int
+    var y: Double
 }
 
 final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
@@ -194,7 +195,8 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
             paused = false
         } else {
             pauseAt = Date(); player?.pause(); paused = true
-            holds = [:]; fingers = [:]
+            for id in Array(holds.keys) { completeHold(id, partial: true) }
+            fingers = [:]
         }
     }
     func tick() {
@@ -221,7 +223,10 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
             clock = p.currentTime
         }
         for id in Array(holds.keys) {
-            if let hold = holds[id], clock >= hold.end { completeHold(id) }
+            if let hold = holds[id], notes.indices.contains(id),
+               clock >= hold.end || TileRules.top(notes[id],at:clock) >= hold.y {
+                completeHold(id)
+            }
         }
         // Missing a tile means it actually left the screen, not that it
         // passed an arbitrary timing line. Holding a long tile protects it.
@@ -271,7 +276,8 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         let distance = abs(clock-note.time)
         let points = distance < 0.11 ? 3 : distance < 0.26 ? 2 : 1
         if note.hold > 0 {
-            holds[note.id] = ActiveHold(start:clock,end:min(duration,clock+note.hold),points:points)
+            let tailTime = clock + max(0.10,(touchY-TileRules.top(note,at:clock))/TileRules.speed)
+            holds[note.id] = ActiveHold(start:clock,end:min(duration,tailTime),points:points,y:touchY)
             fingers[finger] = note.id
             feedback = "HOLD"
             hitEffect = HitEffect(lane:lane,noteTime:note.time,time:clock,perfect:true,y:touchY,label:"HOLD")
@@ -281,17 +287,30 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         }
     }
 
-    func completeHold(_ id: Int) {
+    func move(_ finger: ObjectIdentifier, y: Double) {
+        guard playing, !paused, !failed, let id = fingers[finger],
+              var hold = holds[id] else { return }
+        hold.y = min(1,max(0,y))
+        holds[id] = hold
+    }
+
+    func completeHold(_ id: Int, partial: Bool = false) {
         guard let hold = holds.removeValue(forKey:id), notes.indices.contains(id) else { return }
         fingers = fingers.filter { $0.value != id }
-        award(notes[id],points:hold.points+max(2,Int(notes[id].hold*4)),y:min(0.95,max(0.05,TileRules.center(notes[id],at:clock))))
+        let fraction = partial ? min(1,max(0,(clock-hold.start)/max(0.01,hold.end-hold.start))) : 1
+        let bonus = Int(Double(max(2,Int(notes[id].hold*4)))*fraction)
+        award(notes[id],points:hold.points+bonus,y:hold.y)
+        if partial {
+            // The note remains a successful, translucent tile. No game-over
+            // and no loss of the base points when the player releases early.
+            hitEffect = nil
+        }
     }
 
     func release(_ finger: ObjectIdentifier) {
         guard let id = fingers.removeValue(forKey:finger), let hold = holds[id] else { return }
         guard playing, !paused, !failed else { return }
-        if clock+0.075 >= hold.end { completeHold(id) }
-        else { fail(id) }
+        completeHold(id,partial:clock+0.075 < hold.end)
     }
 
 }
@@ -360,6 +379,7 @@ struct ContentView: View {
                     .frame(width: width, height: h)
                     .allowsHitTesting(false)
                 TouchBoard(onDown: { lane,y,finger in game.hit(lane,at:y,finger:finger) },
+                           onMove: { finger,y in game.move(finger,y:y) },
                            onUp: { finger in game.release(finger) })
                     .frame(width:width,height:h)
                 VStack(spacing: 3) {
@@ -507,7 +527,7 @@ struct TileBoard: View {
                     continue
                 }
                 let done = successful.contains(note.id)
-                context.fill(Path(r),with:.color(.black.opacity(done ? 0.22 : 1)))
+                context.fill(Path(r),with:.color(done && note.hold > 0 ? Color.gray.opacity(0.50) : Color.black.opacity(done ? 0.22 : 1)))
                 if note.hold > 0 {
                     let center = r.midX
                     let bottom = r.maxY - min(22,r.height*0.14)
@@ -518,13 +538,26 @@ struct TileBoard: View {
                     let ring = CGRect(x:center-15,y:bottom-15,width:30,height:30)
                     context.stroke(Path(ellipseIn:ring),with:.color(idle),lineWidth:2)
                     if let hold = holds[note.id] {
-                        let f = min(1,max(0,(clock-hold.start)/max(0.01,hold.end-hold.start)))
-                        let fillHeight = r.height*CGFloat(f)
-                        let fill = CGRect(x:r.minX,y:r.maxY-fillHeight,width:r.width,height:fillHeight)
-                        context.fill(Path(fill),with:.linearGradient(Gradient(colors:[Color(red:0.24,green:0.96,blue:1),Color(red:0.18,green:0.46,blue:1)]),startPoint:CGPoint(x:fill.midX,y:fill.minY),endPoint:CGPoint(x:fill.midX,y:fill.maxY)))
-                        let glowY = fill.minY
-                        let glow = CGRect(x:center-25,y:glowY-25,width:50,height:50)
-                        context.fill(Path(ellipseIn:glow),with:.radialGradient(Gradient(colors:[.white,.cyan.opacity(0.7),.clear]),center:CGPoint(x:center,y:glowY),startRadius:0,endRadius:25))
+                        // Cyan ribbon has a rounded head under the real touch.
+                        // Its trail extends to the bottom of the scrolling tile.
+                        let fingerY = min(r.maxY,max(r.minY,h*CGFloat(hold.y)))
+                        let width = r.width * 0.94
+                        let radius = width/2
+                        let fill = CGRect(x:r.midX-radius,y:fingerY-radius,width:width,
+                                          height:max(radius*2,r.maxY-fingerY+radius))
+                        var clipped = context
+                        clipped.clip(to:Path(r))
+                        clipped.fill(Path(roundedRect:fill,cornerRadius:radius),with:.linearGradient(
+                            Gradient(colors:[Color(red:0.05,green:0.95,blue:1),Color(red:0.02,green:0.79,blue:0.98),Color(red:0.03,green:0.61,blue:0.96)]),
+                            startPoint:CGPoint(x:r.midX,y:fill.minY),endPoint:CGPoint(x:r.midX,y:fill.maxY)))
+                        let glowRadius = min(38,r.width*0.48)
+                        let glow = CGRect(x:r.midX-glowRadius,y:fingerY-glowRadius,width:glowRadius*2,height:glowRadius*2)
+                        clipped.fill(Path(ellipseIn:glow),with:.radialGradient(
+                            Gradient(colors:[.white.opacity(0.94),.cyan.opacity(0.75),.clear]),
+                            center:CGPoint(x:r.midX,y:fingerY),startRadius:0,endRadius:glowRadius))
+                        let ring = CGRect(x:r.midX-10,y:fingerY-10,width:20,height:20)
+                        clipped.stroke(Path(ellipseIn:ring),with:.color(.white.opacity(0.85)),lineWidth:1.5)
+
                     }
                 }
             }
@@ -609,19 +642,21 @@ struct TileBackdrop: View {
 
 struct TouchBoard: UIViewRepresentable {
     let onDown: (Int,Double,ObjectIdentifier)->Void
+    let onMove: (ObjectIdentifier,Double)->Void
     let onUp: (ObjectIdentifier)->Void
     func makeUIView(context:Context)->BoardView {
         let v = BoardView()
         v.backgroundColor = .clear
         v.isMultipleTouchEnabled = true
-        v.onDown = onDown; v.onUp = onUp
+        v.onDown = onDown; v.onMove = onMove; v.onUp = onUp
         return v
     }
     func updateUIView(_ uiView:BoardView,context:Context) {
-        uiView.onDown = onDown; uiView.onUp = onUp
+        uiView.onDown = onDown; uiView.onMove = onMove; uiView.onUp = onUp
     }
     final class BoardView:UIView {
         var onDown: ((Int,Double,ObjectIdentifier)->Void)?
+        var onMove: ((ObjectIdentifier,Double)->Void)?
         var onUp: ((ObjectIdentifier)->Void)?
         override func touchesBegan(_ touches:Set<UITouch>,with event:UIEvent?) {
             for touch in touches {
@@ -629,6 +664,9 @@ struct TouchBoard: UIViewRepresentable {
                 let lane = min(3,max(0,Int(point.x/max(1,bounds.width)*4)))
                 onDown?(lane,Double(point.y/max(1,bounds.height)),ObjectIdentifier(touch))
             }
+        }
+        override func touchesMoved(_ touches:Set<UITouch>,with event:UIEvent?) {
+            for touch in touches { onMove?(ObjectIdentifier(touch),Double(touch.location(in:self).y/max(1,bounds.height))) }
         }
         override func touchesEnded(_ touches:Set<UITouch>,with event:UIEvent?) {
             for touch in touches { onUp?(ObjectIdentifier(touch)) }
