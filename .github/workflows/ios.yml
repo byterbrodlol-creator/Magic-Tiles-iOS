@@ -1,0 +1,48 @@
+name: Build iOS IPA
+on:
+  workflow_dispatch:
+jobs:
+  unity:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Extract project
+        run: |
+          unzip -q Magic-Piano-Tiles-Custom.zip
+          test -f Magic-Piano-Tiles-main/MagicTiles/ProjectSettings/ProjectVersion.txt
+      - uses: game-ci/unity-builder@v4
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+        with:
+          projectPath: Magic-Piano-Tiles-main/MagicTiles
+          unityVersion: 2022.3.62f2
+          targetPlatform: iOS
+          allowDirtyBuild: true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Xcode-project
+          path: build/iOS
+  ipa:
+    needs: unity
+    runs-on: macos-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Xcode-project
+          path: xcode
+      - name: Build unsigned application
+        run: |
+          PROJECT=$(find "$PWD/xcode" -name Unity-iPhone.xcodeproj -print -quit)
+          test -n "$PROJECT"
+          xcodebuild -project "$PROJECT" -scheme Unity-iPhone -configuration Release -sdk iphoneos -derivedDataPath "$PWD/derived" CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
+          mkdir Payload
+          APP=$(find derived/Build/Products/Release-iphoneos -maxdepth 1 -name '*.app' -print -quit)
+          test -n "$APP"
+          cp -R "$APP" Payload/
+          zip -qry Magic-Tiles.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Magic-Tiles-IPA
+          path: Magic-Tiles.ipa
