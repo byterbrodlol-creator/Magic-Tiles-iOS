@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import QuartzCore
 import AVFoundation
 import UniformTypeIdentifiers
 import Combine
@@ -619,7 +620,8 @@ struct FrameClock: UIViewRepresentable {
         func setRunning(_ running: Bool) {
             if running && link == nil {
                 let display = CADisplayLink(target: self, selector: #selector(frame))
-                display.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 60, preferred: 60)
+                let maximum = Float(min(120, UIScreen.main.maximumFramesPerSecond))
+                display.preferredFrameRateRange = CAFrameRateRange(minimum: min(60, maximum), maximum: maximum, preferred: maximum)
                 display.add(to: .main, forMode: .common)
                 link = display
             } else if !running {
@@ -707,7 +709,9 @@ struct TileBackdrop: View {
             // Floating diamond outlines move upward at different speeds.
             for i in 0..<5 {
                 let x = w * CGFloat([0.21,0.73,0.44,0.93,0.12][i])
-                let travel = (Double(i)*0.27 + time*(0.018+Double(i%3)*0.006)).truncatingRemainder(dividingBy:1.35)
+                let driftSpeed: Double = 0.018 + Double(i % 3) * 0.006
+                let driftPosition: Double = Double(i) * 0.27 + time * driftSpeed
+                let travel = driftPosition.truncatingRemainder(dividingBy: 1.35)
                 let y = h*CGFloat(1.16-travel)
                 let radius = w*CGFloat([0.17,0.31,0.23,0.18,0.32][i])
                 var p = Path()
@@ -721,7 +725,11 @@ struct TileBackdrop: View {
             // A small number of deterministic particles, no allocation of views.
             for i in 0..<18 {
                 let x = w*CGFloat((Double(i)*0.61803398875).truncatingRemainder(dividingBy:1))
-                let y = h*CGFloat(1-(Double(i)*0.137+time*(0.035+Double(i%4)*0.008)).truncatingRemainder(dividingBy:1))
+                let particleIndex = Double(i)
+                let particleSpeed: Double = 0.035 + Double(i % 4) * 0.008
+                let particlePosition: Double = particleIndex * 0.137 + time * particleSpeed
+                let wrappedPosition = particlePosition.truncatingRemainder(dividingBy: 1.0)
+                let y: CGFloat = h * CGFloat(1.0 - wrappedPosition)
                 let twinkle = 0.5+0.5*sin(time*1.8+Double(i)*2.1)
                 let radius = CGFloat(1+Double(i%3)*0.55)
                 let dot = CGRect(x:x-radius,y:y-radius,width:radius*2,height:radius*2)

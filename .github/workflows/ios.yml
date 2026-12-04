@@ -33,10 +33,11 @@ jobs:
           <key>CFBundleName</key><string>MagicTiles</string>
           <key>CFBundleDisplayName</key><string>Magic Tiles</string>
           <key>CFBundlePackageType</key><string>APPL</string>
-          <key>CFBundleVersion</key><string>7</string>
-          <key>CFBundleShortVersionString</key><string>0.6.0</string>
+          <key>CFBundleVersion</key><string>8</string>
+          <key>CFBundleShortVersionString</key><string>0.6.1</string>
           <key>MinimumOSVersion</key><string>16.0</string>
           <key>LSRequiresIPhoneOS</key><true/>
+          <key>CADisableMinimumFrameDurationOnPhone</key><true/>
           <key>CFBundleSupportedPlatforms</key><array><string>iPhoneOS</string></array>
           <key>UIDeviceFamily</key><array><integer>1</integer></array>
           <key>UISupportedInterfaceOrientations</key><array><string>UIInterfaceOrientationPortrait</string></array>
@@ -54,8 +55,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if gh release view native-v0.6.0 >/dev/null 2>&1; then
-            gh release upload native-v0.6.0 Magic-Tiles.ipa --clobber
+          if gh release view native-v0.6.1 >/dev/null 2>&1; then
+            gh release upload native-v0.6.1 Magic-Tiles.ipa --clobber
           else
-            gh release create native-v0.6.0 Magic-Tiles.ipa --target "$GITHUB_SHA" --title "Magic Tiles iOS 0.6.0" --notes "Unsigned native iOS build. Sign with your own certificate. Display-synchronized rendering, optimized visible notes, animated color themes and upgraded judgment effects. Import audio from Files."
+            gh release create native-v0.6.1 Magic-Tiles.ipa --target "$GITHUB_SHA" --title "Magic Tiles iOS 0.6.1" --notes "Unsigned native iOS build. Sign with your own certificate. Fix Swift compiler error; adaptive ProMotion rendering up to 120 FPS, animated backgrounds and optimized visible notes. Import audio from Files."
           fi
