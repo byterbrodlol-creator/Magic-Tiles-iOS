@@ -35,11 +35,18 @@ final class Game: ObservableObject {
     func load(_ url: URL) {
         stop()
         loading = true
-        status = "Analyzing rhythm…"
+        status = "Importing and analyzing audio…"
         let access = url.startAccessingSecurityScopedResource()
         let dst = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).appendingPathExtension(url.pathExtension)
         do {
-            try FileManager.default.copyItem(at: url, to: dst)
+            var coordinationError: NSError?
+            var copyError: Error?
+            NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &coordinationError) { readableURL in
+                do { try FileManager.default.copyItem(at: readableURL, to: dst) }
+                catch { copyError = error }
+            }
+            if let error = coordinationError { throw error }
+            if let error = copyError { throw error }
         } catch {
             if access { url.stopAccessingSecurityScopedResource() }
             loading = false; status = error.localizedDescription; return
@@ -63,7 +70,7 @@ final class Game: ObservableObject {
                         self.loading = false
                     } catch {
                         try? FileManager.default.removeItem(at: dst)
-                        self.status = error.localizedDescription; self.loading = false
+                        self.status = "Audio import failed: " + error.localizedDescription; self.loading = false
                     }
                 }
             } catch {
@@ -186,11 +193,12 @@ struct ContentView: View {
         .preferredColorScheme(.dark)
         .onReceive(timer) { _ in game.tick() }
         .onChange(of: phase) { value in if value != .active && game.playing && !game.paused { game.togglePause() } }
-        .fileImporter(isPresented: $importing, allowedContentTypes: [.audio], allowsMultipleSelection: false) { result in
-            switch result {
-            case .success(let urls): if let url = urls.first { game.load(url) }
-            case .failure(let e): game.status = e.localizedDescription
-            }
+        .sheet(isPresented: $importing) {
+            SongDocumentPicker(onPick: { url in
+                game.load(url)
+                importing = false
+            }, onCancel: { importing = false })
+                .ignoresSafeArea()
         }
     }
     var menu: some View {
@@ -211,7 +219,7 @@ struct ContentView: View {
                 Label(game.title, systemImage: "music.note").font(.headline).lineLimit(2)
                 if game.loading { ProgressView() }
                 Text(game.status).font(.caption).foregroundStyle(.secondary)
-                Button { importing = true } label: { Label("Import song", systemImage: "folder").frame(maxWidth: .infinity).padding(15) }
+                Button { importing = true } label: { Label("Choose audio file", systemImage: "folder").frame(maxWidth: .infinity).padding(15) }
                     .buttonStyle(.bordered).tint(.cyan).disabled(game.loading)
                 Button { game.start() } label: { Text("PLAY").font(.headline).frame(maxWidth: .infinity).padding(15) }
                     .buttonStyle(.borderedProminent).tint(.cyan).foregroundStyle(.black).disabled(game.notes.isEmpty || game.loading)
@@ -265,6 +273,41 @@ struct ContentView: View {
                     }
                 }.clipped()
             }.padding(.horizontal,4)
+        }
+    }
+}
+
+struct SongDocumentPicker: UIViewControllerRepresentable {
+    let onPick: (URL) -> Void
+    let onCancel: () -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
+        // Accept files with missing or incorrect audio type metadata, too.
+        // AVFoundation validates the actual content after selection.
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.item], asCopy: true)
+        picker.allowsMultipleSelection = false
+        picker.shouldShowFileExtensions = true
+        picker.delegate = context.coordinator
+        return picker
+    }
+
+    func updateUIViewController(_ controller: UIDocumentPickerViewController, context: Context) {
+        context.coordinator.parent = self
+    }
+
+    final class Coordinator: NSObject, UIDocumentPickerDelegate {
+        var parent: SongDocumentPicker
+        init(_ parent: SongDocumentPicker) { self.parent = parent }
+
+        func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+            guard let url = urls.first else { parent.onCancel(); return }
+            parent.onPick(url)
+        }
+
+        func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+            parent.onCancel()
         }
     }
 }
