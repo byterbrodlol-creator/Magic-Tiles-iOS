@@ -26,6 +26,9 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
     @Published var feedback = ""
     @Published var notes: [Note] = []
     @Published var removed = Set<Int>()
+    @Published var successful = Set<Int>()
+    @Published var waitingForStart = false
+    @Published var perfectChain = 0
     @Published var duration = 0.0
     @Published var hitEffect: HitEffect?
     private var player: AVAudioPlayer?
@@ -152,12 +155,16 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
     func start() {
         guard player != nil, !notes.isEmpty else { return }
         player?.stop(); player?.currentTime = 0
-        removed = []; score = 0; combo = 0; misses = 0; feedback = ""; clock = -2
+        removed = []; successful = []; score = 0; combo = 0; perfectChain = 0; misses = 0; feedback = ""; clock = -1.3
         reachedEnd = false; nextMissIndex = 0; hitEffect = nil
-        preRoll = true; startAt = Date().addingTimeInterval(2)
+        preRoll = true; waitingForStart = true
         finished = false; paused = false; playing = true
     }
-    func stop() { player?.stop(); playing = false; paused = false; finished = false }
+    func beginRound() {
+        guard waitingForStart else { return }
+        waitingForStart = false; startAt = Date().addingTimeInterval(1.3)
+    }
+    func stop() { player?.stop(); playing = false; paused = false; waitingForStart = false; finished = false }
     func togglePause() {
         guard playing else { return }
         if paused {
@@ -172,7 +179,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         }
     }
     func tick() {
-        guard playing, !paused, let p = player else { return }
+        guard playing, !paused, !waitingForStart, let p = player else { return }
         if preRoll {
             clock = Date().timeIntervalSince(startAt)
             if clock >= 0 {
@@ -194,12 +201,13 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
             }
             clock = p.currentTime
         }
-        while nextMissIndex < notes.count && notes[nextMissIndex].time < clock - 0.30 {
+        let row = TileRules.row(at: clock, notes: notes)
+        while nextMissIndex < notes.count && row - Double(nextMissIndex) > 0.90 {
             let note = notes[nextMissIndex]
             nextMissIndex += 1
             if !removed.contains(note.id) {
                 removed.insert(note.id)
-                combo = 0; misses += 1; feedback = "MISS"
+                combo = 0; perfectChain = 0; misses += 1; feedback = "MISS"
             }
         }
     }
@@ -209,21 +217,30 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         player?.stop(); playing = false; paused = false; finished = true
         best = max(best, score)
     }
-    func hit(_ lane: Int) {
-        guard playing, !paused else { return }
-        let candidates = notes.filter { $0.lane == lane && !removed.contains($0.id) && $0.time-clock < 0.42 && $0.time-clock > -0.30 }
-        guard let note = candidates.min(by: { abs($0.time-clock) < abs($1.time-clock) }) else {
-            combo = 0; feedback = "MISS"; misses += 1; return
+    func hit(_ lane: Int, at touchY: Double) {
+        guard playing, !paused, !waitingForStart else { return }
+        let progress = max(0, min(1, clock / max(0.01,duration)))
+        let row = TileRules.row(at: clock, notes: notes)
+        let candidates = notes.filter {
+            $0.lane == lane && !removed.contains($0.id) &&
+            abs(TileRules.y(note: $0, row: row, progress: progress) - touchY) <= TileRules.tileHeight / 2 + 0.015 &&
+            abs(Double($0.id) - row) <= 0.90
+        }
+        guard let note = candidates.min(by: { abs(Double($0.id)-row) < abs(Double($1.id)-row) }) else {
+            return
         }
         removed.insert(note.id)
-        let d = abs(note.time-clock)
+        successful.insert(note.id)
+        let d = abs(Double(note.id)-row)
         combo += 1
-        let points = d < 0.065 ? 100 : d < 0.13 ? 75 : 50
-        score += points + min(combo, 50)
-        feedback = points == 100 ? "PERFECT" : points == 75 ? "GREAT" : "GOOD"
-        hitEffect = HitEffect(lane: lane, noteTime: note.time, time: clock, perfect: points == 100)
+        let points = d < 0.27 ? 3 : d < 0.57 ? 2 : 1
+        score += points
+        perfectChain = points == 3 ? perfectChain + 1 : 0
+        feedback = points == 3 ? "PERFECT" : points == 2 ? "GREAT" : "COOL"
+        hitEffect = HitEffect(lane: lane, noteTime: note.time, time: clock, perfect: points == 3)
         UIImpactFeedbackGenerator(style: .soft).impactOccurred()
     }
+
 }
 
 struct ContentView: View {
@@ -281,68 +298,88 @@ struct ContentView: View {
             let h = geo.size.height
             let w = width / 4
             ZStack(alignment: .topLeading) {
-                TileBackdrop().frame(width: width, height: h).clipped()
-                TileBoard(notes: game.notes, removed: game.removed, clock: game.clock,
+                TileBackdrop(progress: max(0, min(1, game.clock / max(0.01,game.duration))))
+                    .frame(width: width, height: h).clipped()
+                TileBoard(notes: game.waitingForStart ? [] : game.notes, removed: game.removed,
+                          successful: game.successful, clock: game.clock, duration: game.duration,
                           effect: game.hitEffect, scale: displayScale)
                     .frame(width: width, height: h)
                     .allowsHitTesting(false)
                 HStack(spacing: 0) {
                     ForEach(0..<4) { lane in
-                        TouchLane { game.hit(lane) }
+                        TouchLane { y in game.hit(lane, at: y) }
                             .frame(width: w, height: h)
                     }
                 }.frame(width: width, height: h)
-                if let effect = game.hitEffect {
-                    let age = game.clock - effect.time
-                    if age >= 0 && age < 0.55 {
-                        Text(game.feedback)
-                            .font(.system(size: 22, weight: .black, design: .rounded))
-                            .tracking(1)
-                            .foregroundStyle(.white)
-                            .shadow(color: .cyan, radius: 5)
-                            .shadow(color: .purple.opacity(0.7), radius: 10)
-                            .opacity(max(0, 1 - age / 0.55))
-                            .position(x: width / 2, y: h * 0.30 - CGFloat(age) * 35)
-                            .allowsHitTesting(false)
-                    }
-                }
-                VStack(alignment: .leading, spacing: 13) {
-                    HStack(spacing: 12) {
-                        Button { game.togglePause() } label: {
-                            Image(systemName: "pause.fill").font(.system(size: 16, weight: .bold))
-                                .frame(width: 36, height: 36)
-                                .background(.black.opacity(0.16), in: Circle())
-                        }
-                        Spacer()
-                        Button { game.stop() } label: {
-                            Image(systemName: "xmark").font(.system(size: 16, weight: .bold))
-                                .frame(width: 36, height: 36)
-                                .background(.black.opacity(0.16), in: Circle())
-                        }
-                    }.foregroundStyle(.white)
+                VStack(spacing: 3) {
                     starTrack
-                    HStack(spacing: 7) {
-                        Image(systemName: "music.note").foregroundStyle(Color(red: 0.93, green: 0.56, blue: 0.15))
-                        Text("\(game.score)")
-                            .font(.system(size: 23, weight: .heavy, design: .rounded))
-                            .foregroundStyle(Color(red: 0.21, green: 0.02, blue: 0.47))
+                    ZStack(alignment: .topLeading) {
+                        HStack(spacing: 4) {
+                            Image(systemName: "music.note").foregroundStyle(.orange)
+                            Text("0").foregroundStyle(.indigo)
+                        }
+                        .font(.system(size: 12, weight: .heavy, design: .rounded))
+                        .padding(.horizontal, 8).padding(.vertical, 5)
+                        .background(.white.opacity(0.94), in: Capsule())
+                        VStack(spacing: 2) {
+                            Text("\(game.score)")
+                                .font(.system(size: 38, weight: .heavy, design: .rounded))
+                                .foregroundStyle(.white)
+                                .shadow(color: .black.opacity(0.16), radius: 3, y: 1)
+                            if let effect = game.hitEffect {
+                                let age = game.clock - effect.time
+                                if age >= 0 && age < 0.7 {
+                                    let color = effect.perfect ? Color(red: 1,green: 0.30,blue: 0.69) : Color(red: 0.07,green: 0.95,blue: 1)
+                                    Text(game.feedback)
+                                        .font(.system(size: 27, weight: .black, design: .rounded))
+                                        .foregroundStyle(color)
+                                        .shadow(color: .white, radius: 1, x: 1, y: 1)
+                                        .shadow(color: .white, radius: 1, x: -1, y: -1)
+                                        .shadow(color: color.opacity(0.9), radius: 8)
+                                        .opacity(min(1, max(0, (0.7-age)*4)))
+                                    if game.perfectChain > 1 {
+                                        Text("× \(game.perfectChain)")
+                                            .font(.system(size: 15, weight: .heavy, design: .rounded))
+                                            .foregroundStyle(.white)
+                                            .offset(x: 55)
+                                    }
+                                }
+                            }
+                        }.frame(maxWidth: .infinity)
                     }
-                    .padding(.horizontal, 16).padding(.vertical, 8)
-                    .background(.white.opacity(0.94), in: Capsule())
-                    .overlay(Capsule().strokeBorder(.white.opacity(0.65), lineWidth: 2))
-                    .shadow(color: .indigo.opacity(0.18), radius: 8, y: 3)
-                    .allowsHitTesting(false)
                 }
-                .padding(.horizontal, 22)
-                .padding(.top, max(44, geo.safeAreaInsets.top + 10))
-                if game.clock < 0 {
-                    Text("READY")
-                        .font(.system(size: 32, weight: .black, design: .rounded))
-                        .foregroundStyle(.white)
-                        .shadow(color: .blue, radius: 8)
-                        .position(x: geo.size.width/2, y: h*0.52)
-                        .allowsHitTesting(false)
+                .padding(.horizontal, 15)
+                .padding(.top, h * 0.055)
+                .allowsHitTesting(false)
+                if game.waitingForStart {
+                    VStack(spacing: 10) {
+                        Text(game.title).font(.headline).foregroundStyle(.white).lineLimit(2)
+                        Button { game.beginRound() } label: {
+                            Text("НАЧАТЬ")
+                                .font(.system(size: 15, weight: .heavy))
+                                .foregroundStyle(.white)
+                                .frame(width: w-1, height: h * CGFloat(TileRules.tileHeight))
+                                .background(.black)
+                        }.buttonStyle(.plain)
+                    }
+                    .position(x: width * 0.375, y: h * 0.66)
                 }
+                HStack {
+                    Button { game.togglePause() } label: {
+                        Image(systemName: "pause.fill").font(.system(size: 14, weight: .bold))
+                            .frame(width: 32, height: 32)
+                            .background(.black.opacity(0.13), in: Circle())
+                    }
+                    Spacer()
+                    Button { game.stop() } label: {
+                        Image(systemName: "xmark").font(.system(size: 14, weight: .bold))
+                            .frame(width: 32, height: 32)
+                            .background(.black.opacity(0.13), in: Circle())
+                    }
+                }
+                .foregroundStyle(.white)
+                .padding(.horizontal, 15)
+                .position(x: width/2, y: h * 0.025 + 9)
                 if game.paused {
                     Color.black.opacity(0.65)
                     VStack(spacing: 20) {
@@ -370,84 +407,88 @@ struct ContentView: View {
                 ForEach(0..<6) { i in
                     let fraction = Double(i+1)/6.0
                     Image(systemName: i < 3 ? "star.fill" : "crown.fill")
-                        .font(.system(size: 27, weight: .heavy))
+                        .font(.system(size: 24, weight: .heavy))
                         .foregroundStyle(progress >= fraction ? Color.yellow : Color.white)
                         .shadow(color: .white.opacity(0.75), radius: 4)
-                        .position(x: 8 + (width-18)*CGFloat(fraction), y: 17)
+                        .position(x: 8 + (width-18)*CGFloat(fraction), y: 13)
                 }
                 Circle().fill(.white).frame(width: 12, height: 12)
                     .shadow(color: .yellow, radius: 8)
-                    .position(x: 5 + (width-10)*CGFloat(progress), y: 17)
+                    .position(x: 5 + (width-10)*CGFloat(progress), y: 13)
             }
-        }.frame(height: 34).allowsHitTesting(false)
+        }.frame(height: 26).allowsHitTesting(false)
     }
 }
 
 struct TileBoard: View {
     let notes: [Note]
     let removed: Set<Int>
+    let successful: Set<Int>
     let clock: Double
+    let duration: Double
     let effect: HitEffect?
     let scale: CGFloat
 
     var body: some View {
         Canvas { context, size in
             let h = size.height
-            let speed = h * CGFloat(TileRules.scrollSpeed)
+            let progress = max(0, min(1, clock / max(0.01,duration)))
+            let row = TileRules.row(at: clock, notes: notes)
             let height = h * CGFloat(TileRules.tileHeight)
-            let hitY = h * CGFloat(TileRules.hitY)
+            let hitY = h * CGFloat(TileRules.hitY(progress))
             let px = 1 / max(1, scale)
             func edge(_ lane: Int) -> CGFloat {
                 (size.width * CGFloat(lane) / 4 * max(1, scale)).rounded() / max(1, scale)
             }
             func tile(_ lane: Int, _ y: CGFloat) -> CGRect {
-                CGRect(x: edge(lane) + px, y: y-height/2,
-                       width: max(1, edge(lane+1)-edge(lane)-2*px), height: height)
+                CGRect(x: edge(lane), y: y-height/2,
+                       width: max(1, edge(lane+1)-edge(lane)), height: height)
             }
-            for note in notes where !removed.contains(note.id) {
-                let y = hitY - CGFloat(note.time-clock)*speed
+            let band = CGRect(x: 0,y: hitY-12,width: size.width,height: 24)
+            context.fill(Path(band), with: .linearGradient(
+                Gradient(colors: [.clear,.white.opacity(0.10),.white.opacity(0.42),.white.opacity(0.10),.clear]),
+                startPoint: CGPoint(x:0,y:band.minY), endPoint: CGPoint(x:0,y:band.maxY)))
+            for note in notes {
+                let y = h * CGFloat(TileRules.y(note: note, row: row, progress: progress))
                 if y+height/2 < 0 || y-height/2 > h { continue }
-                let rect = tile(note.lane, y)
-                context.fill(Path(rect), with: .linearGradient(
-                    Gradient(colors: [Color(red: 0.035, green: 0.045, blue: 0.065), .black, .black]),
-                    startPoint: CGPoint(x: rect.midX, y: rect.minY),
-                    endPoint: CGPoint(x: rect.midX, y: rect.maxY)))
+                if removed.contains(note.id) {
+                    let opacity = successful.contains(note.id) ? 0.25 : 0.13
+                    context.fill(Path(tile(note.lane,y)), with: .color(.black.opacity(opacity)))
+                } else {
+                    context.fill(Path(tile(note.lane,y)), with: .color(.black))
+                }
             }
             if let fx = effect {
-                let age = clock - fx.time
-                if age >= 0 && age < 0.48 {
-                    let fade = max(0, 1-age/0.48)
-                    let y = hitY - CGFloat(fx.noteTime-fx.time)*speed
-                    let rect = tile(fx.lane, y)
-                    let tint = fx.perfect ? Color(red: 1, green: 0.92, blue: 0.56) : Color.cyan
-                    let column = CGRect(x: edge(fx.lane), y: 0, width: edge(fx.lane+1)-edge(fx.lane), height: h)
-                    context.fill(Path(column), with: .linearGradient(
-                        Gradient(colors: [.clear, tint.opacity(fade*0.17), .clear]),
-                        startPoint: CGPoint(x: column.midX,y:0),
-                        endPoint: CGPoint(x: column.midX,y:h)))
-                    context.fill(Path(rect), with: .color(tint.opacity(fade*0.45)))
-                    context.stroke(Path(rect), with: .color(.white.opacity(fade*0.9)), lineWidth: 1.5)
-                    for i in 0..<18 {
+                let age = clock-fx.time
+                if age >= 0 && age < 0.65 {
+                    let fade = max(0,1-age/0.65)
+                    let x = (edge(fx.lane)+edge(fx.lane+1))/2
+                    let tint = fx.perfect ? Color(red:1,green:0.65,blue:0.94) : Color.cyan
+                    let glow = CGRect(x:x-40,y:hitY-40,width:80,height:80)
+                    context.fill(Path(ellipseIn:glow),with:.radialGradient(
+                        Gradient(colors:[.white.opacity(fade*0.85),tint.opacity(fade*0.65),.clear]),
+                        center:CGPoint(x:x,y:hitY),startRadius:0,endRadius:40))
+                    for i in 0..<24 {
                         let angle = Double(i)*2.399963
-                        let distance = CGFloat(age) * CGFloat(90 + (i%5)*24)
-                        let x = rect.midX + CGFloat(cos(angle))*distance
-                        let yy = y + CGFloat(sin(angle))*distance
-                        let radius = CGFloat(1.5 + Double(i%4)*0.7) * CGFloat(fade)
-                        let dot = CGRect(x:x-radius,y:yy-radius,width:radius*2,height:radius*2)
-                        context.fill(Path(ellipseIn: dot), with: .color((i%3 == 0 ? tint : Color.white).opacity(fade)))
+                        let distance = CGFloat(age)*CGFloat(80+(i%6)*30)
+                        let xx = x+CGFloat(cos(angle))*distance
+                        let yy = hitY+CGFloat(sin(angle))*distance
+                        let radius = CGFloat(2+Double(i%4)*0.7)*CGFloat(fade)
+                        let dot = CGRect(x:xx-radius,y:yy-radius,width:radius*2,height:radius*2)
+                        context.fill(Path(dot),with:.color((i%3 == 0 ? tint : Color.white).opacity(fade)))
                     }
                 }
             }
-            // Separators are drawn last, uninterrupted by any tile.
             for lane in 1..<4 {
-                context.fill(Path(CGRect(x: edge(lane)-px/2, y: 0, width: px, height: h)),
-                             with: .color(.white.opacity(0.65)))
+                context.fill(Path(CGRect(x:edge(lane)-px/2,y:0,width:px,height:h)),
+                             with:.color(.white.opacity(0.44)))
             }
         }
     }
 }
 
 struct TileBackdrop: View {
+    let progress: Double
     var body: some View {
         GeometryReader { geo in
             let w = geo.size.width
@@ -463,6 +504,10 @@ struct TileBackdrop: View {
                                center: .init(x: 0.38, y: 0.48), startRadius: 0, endRadius: w*0.9)
                 LinearGradient(colors: [Color.purple.opacity(0.28), .clear, Color.blue.opacity(0.12)],
                                startPoint: .topTrailing, endPoint: .bottomLeading)
+                LinearGradient(colors: [Color.green.opacity(0.83), Color(red:0.06,green:0.88,blue:0.26).opacity(0.85), Color.green.opacity(0.75)], startPoint: .topLeading, endPoint: .bottomTrailing)
+                    .opacity(min(1,max(0,(progress-0.42)*16)) * (1-min(1,max(0,(progress-0.81)*16))))
+                LinearGradient(colors: [.yellow, Color(red:1,green:0.80,blue:0.12), .orange], startPoint: .top, endPoint: .bottom)
+                    .opacity(min(1,max(0,(progress-0.81)*16))*0.9)
                 ForEach(0..<5) { i in
                     Rectangle().fill(.white.opacity(i % 2 == 0 ? 0.045 : 0.025))
                         .frame(width: w * 0.35, height: h * 1.5)
@@ -481,7 +526,7 @@ struct TileBackdrop: View {
 }
 
 struct TouchLane: UIViewRepresentable {
-    let onTouch: () -> Void
+    let onTouch: (Double) -> Void
     func makeUIView(context: Context) -> LaneView {
         let view = LaneView()
         view.backgroundColor = .clear
@@ -493,9 +538,9 @@ struct TouchLane: UIViewRepresentable {
         uiView.onTouch = onTouch
     }
     final class LaneView: UIView {
-        var onTouch: (() -> Void)?
+        var onTouch: ((Double) -> Void)?
         override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
-            for _ in touches { onTouch?() }
+            for touch in touches { onTouch?(Double(touch.location(in: self).y / max(1,bounds.height))) }
         }
     }
 }
