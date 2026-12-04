@@ -73,7 +73,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
     private var reachedEnd = false
     private var nextMissIndex = 0
 
-    @Published private(set) var library: [SavedTrack] = Self.readLibrary()
+    @Published private(set) var library: [SavedTrack] = Game.readLibrary()
     @Published private(set) var selectedTrackID: UUID?
     private static let libraryKey = "MagicTiles.SavedTracks.v1"
 
