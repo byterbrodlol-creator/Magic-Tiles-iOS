@@ -91,6 +91,9 @@ enum RhythmPolish {
         context.fill(Path(ellipseIn:glow),with:.radialGradient(Gradient(colors:[.white.opacity(fade*0.95),tint.opacity(fade*0.6),.clear]),center:center,startRadius:0,endRadius:radius))
         let streak = CGRect(x:x-42,y:y-3,width:84,height:6)
         context.fill(Path(streak),with:.linearGradient(Gradient(colors:[.clear,tint.opacity(fade),.white.opacity(fade),tint.opacity(fade),.clear]),startPoint:CGPoint(x:streak.minX,y:y),endPoint:CGPoint(x:streak.maxX,y:y)))
+        let secondRadius = CGFloat(8+90*progress)
+        let secondRing = CGRect(x:x-secondRadius,y:y-secondRadius,width:secondRadius*2,height:secondRadius*2)
+        context.stroke(Path(ellipseIn:secondRing),with:.color(.white.opacity(fade*0.65)),lineWidth:1)
         let ringRadius = CGFloat(12+54*progress)
         let ring = CGRect(x:x-ringRadius,y:y-ringRadius,width:ringRadius*2,height:ringRadius*2)
         context.stroke(Path(ellipseIn:ring),with:.color(tint.opacity(fade)),lineWidth:CGFloat(2*(1-progress)))
@@ -98,7 +101,7 @@ enum RhythmPolish {
             let angle = Double(i)*Double.pi/10+0.17
             let distance = CGFloat(10+sqrt(progress)*Double(35+(i%3)*16))
             let xx = x+CGFloat(cos(angle))*distance
-            let yy = y+CGFloat(sin(angle))*distance
+            let yy = y+CGFloat(sin(angle))*distance+CGFloat(32*progress*progress)
             let r = CGFloat(1.4+Double(i%3)*0.75)*CGFloat(1-progress)
             var spark = Path()
             spark.move(to:CGPoint(x:xx,y:yy-r*3))
@@ -107,6 +110,12 @@ enum RhythmPolish {
             spark.addLine(to:CGPoint(x:xx-r,y:yy))
             spark.closeSubpath()
             context.fill(spark,with:.color((i%3==0 ? tint:Color.white).opacity(fade)))
+            if i%2 == 0 {
+                var trail = Path()
+                trail.move(to:CGPoint(x:xx,y:yy))
+                trail.addLine(to:CGPoint(x:xx-CGFloat(cos(angle))*12,y:yy-CGFloat(sin(angle))*12))
+                context.stroke(trail,with:.color(tint.opacity(fade*0.7)),lineWidth:1.5)
+            }
         }
     }
 }

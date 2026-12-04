@@ -365,8 +365,14 @@ struct ContentView: View {
     var menu: some View {
         VStack(spacing: 24) {
             Spacer()
-            Image(systemName: "pianokeys").font(.system(size: 64, weight: .light)).foregroundStyle(.cyan)
-            Text("MAGIC\nTILES").font(.system(size: 62, weight: .black, design: .rounded)).multilineTextAlignment(.center).lineSpacing(-7)
+            ZStack {
+                Circle().fill(.cyan.opacity(0.13)).frame(width:116,height:116)
+                Circle().strokeBorder(.cyan.opacity(0.35),lineWidth:1).frame(width:100,height:100)
+                Image(systemName:"pianokeys").font(.system(size:52,weight:.medium)).foregroundStyle(LinearGradient(colors:[.white,.cyan],startPoint:.top,endPoint:.bottom))
+            }.shadow(color:.cyan.opacity(0.35),radius:24)
+            Text("MAGIC\nTILES").font(.custom("AvenirNext-HeavyItalic",size:62)).multilineTextAlignment(.center).lineSpacing(-12)
+                .foregroundStyle(LinearGradient(colors:[.white,Color(red:0.65,green:0.88,blue:1),.cyan],startPoint:.top,endPoint:.bottom))
+                .shadow(color:.blue.opacity(0.6),radius:18)
             Text("YOUR MUSIC. YOUR RHYTHM.").font(.system(size: 11, weight: .bold)).tracking(3).foregroundStyle(.cyan)
             Spacer()
             if game.finished {
@@ -384,7 +390,8 @@ struct ContentView: View {
                     .buttonStyle(.bordered).tint(.cyan).disabled(game.loading)
                 Button { game.start() } label: { Text("PLAY").font(.headline).frame(maxWidth: .infinity).padding(15) }
                     .buttonStyle(.borderedProminent).tint(.cyan).foregroundStyle(.black).disabled(game.notes.isEmpty || game.loading)
-            }.padding(20).background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 24))
+            }.padding(20).background(.white.opacity(0.09), in: RoundedRectangle(cornerRadius: 24))
+                .overlay(RoundedRectangle(cornerRadius:24).strokeBorder(.white.opacity(0.17),lineWidth:1))
             Text("Audio stays on your device").font(.caption2).foregroundStyle(.secondary)
             Spacer(minLength: 18)
         }.padding(24)
@@ -586,6 +593,8 @@ struct TileBoard: View {
                     let x = (edge(fx.lane)+edge(fx.lane+1))/2
                     let y = h*CGFloat(fx.y)
                     let tint = fx.perfect ? Color(red:1,green:0.78,blue:0.45) : Color(red:0.55,green:0.96,blue:1)
+                    let flash = CGRect(x:edge(fx.lane),y:y-h*0.16,width:edge(fx.lane+1)-edge(fx.lane),height:h*0.32)
+                    context.fill(Path(flash),with:.linearGradient(Gradient(colors:[.clear,tint.opacity(fade*0.25),.white.opacity(fade*0.42),tint.opacity(fade*0.25),.clear]),startPoint:CGPoint(x:x,y:flash.minY),endPoint:CGPoint(x:x,y:flash.maxY)))
                     RhythmPolish.burst(context:context,center:CGPoint(x:x,y:y),progress:t,tint:tint,fade:fade)
 
                 }
@@ -635,7 +644,7 @@ struct JudgmentBanner: View {
     let age: Double
     var body: some View {
         let fade = min(1,max(0,(0.65-age)*5))
-        let punch = 1 + 0.13 * exp(-age*18)
+        let punch = 1 + 0.28 * exp(-age*13) * cos(age*24)
         ZStack {
             if perfect {
                 Capsule()
@@ -658,7 +667,7 @@ struct JudgmentBanner: View {
                 .shadow(color:.white,radius:1,x:-1,y:-1)
                 .shadow(color:perfect ? .pink.opacity(0.65) : .cyan.opacity(0.65),radius:5)
                 .shadow(color:.indigo.opacity(0.22),radius:3,y:3)
-        }.scaleEffect(punch).opacity(fade)
+        }.scaleEffect(punch).offset(y:CGFloat(-age*12)).opacity(fade)
     }
 }
 
