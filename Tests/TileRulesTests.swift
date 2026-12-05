@@ -42,10 +42,13 @@ import Foundation
         }
         // Dense percussion with sustained melody: the chart must retain holds,
         // never generate adjacent pairs, and keep the original attack timestamps.
-        let mixed = (0..<250).map { i in
-            MusicEvent(time:Double(i)*0.23,strength:i%4==0 ? 0.95 : 0.66,
-                       bass:0.7,high:0.8,layered:0.95,
-                       sustain:i%16==0 ? 1.2:0,pitch:440)
+        var mixed: [MusicEvent] = []
+        for i in 0..<250 {
+            let time = Double(i)*0.23
+            let strength: Double = i%4==0 ? 0.95 : 0.66
+            let sustain: Double = i%16==0 ? 1.2 : 0
+            let event = MusicEvent(time:time,strength:strength,bass:0.7,high:0.8,layered:0.95,sustain:sustain,pitch:440)
+            mixed.append(event)
         }
         for mode in Difficulty.allCases {
             let chart = TileRules.chart(MusicAnalysis(events:mixed,bpm:130),duration:58,difficulty:mode)
@@ -55,7 +58,7 @@ import Foundation
             }
             let rows = Dictionary(grouping:chart,by:{$0.time}).sorted{$0.key<$1.key}
             for (prev,next) in zip(rows,rows.dropFirst()) {
-                precondition(Set(prev.value.map(\.lane)).isDisjoint(with:next.value.map(\.lane)))
+                precondition(Set(prev.value.map { $0.lane }).isDisjoint(with:next.value.map { $0.lane }))
                 precondition(!(prev.value.count==2 && next.value.count==2))
                 precondition(TileRules.bottom(next.value[0],at:0)<TileRules.top(prev.value[0],at:0))
             }
