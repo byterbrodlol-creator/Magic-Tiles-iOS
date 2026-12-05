@@ -18,9 +18,15 @@ import Foundation
         }
         let analysis = MusicAnalysis(events:raw,bpm:120)
         var counts: [Int] = []
+        check(TimingRules.label(-80)=="EARLY" && TimingRules.label(80)=="LATE" && TimingRules.label(20)=="ON BEAT")
+        check(abs(TimingRules.correction(100,rate:1.5)-0.15)<1e-8)
+        check(TimingRules.median([10,30,20,40])==25)
         for mode in Difficulty.allCases {
             let notes = TileRules.chart(analysis,duration:90,difficulty:mode)
             check(!notes.isEmpty)
+            let report=ChartReport.inspect(notes,duration:90,mode:mode,analysis:analysis)
+            check(report.valid,report.issues.joined(separator:", "))
+            check(report.notes==notes.count && report.taps+report.holds==report.notes)
             counts.append(notes.count)
             let times = Set(raw.map(\.time))
             for n in notes {
@@ -72,6 +78,10 @@ import Foundation
                 check(TileRules.bottom(next.value[0],at:0)<TileRules.top(prev.value[0],at:0))
             }
         }
+        let malformed=[Note(id:0,time:1,lane:0,chord:true),Note(id:1,time:1,lane:1,chord:true)]
+        check(!ChartReport.inspect(malformed,duration:5,mode:.normal,analysis:analysis).valid,"Adjacent pair accepted")
+        let overlap=[Note(id:0,time:1,lane:0,hold:1),Note(id:1,time:1.2,lane:2)]
+        check(!ChartReport.inspect(overlap,duration:5,mode:.normal,analysis:analysis).valid,"Overlap accepted")
         let sparse = MusicAnalysis(events:[
             MusicEvent(time:0.2,strength:0.95,bass:0.8,high:0.8,layered:0.98,sustain:1.4,pitch:300,motion:[0,1,0,1]),
             MusicEvent(time:2.2,strength:0.9,pitch:400),

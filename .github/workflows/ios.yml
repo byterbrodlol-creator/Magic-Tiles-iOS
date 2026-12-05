@@ -16,14 +16,14 @@ jobs:
       - uses: actions/checkout@v4
       - name: Verify tile spacing and lane patterns
         run: |
-          swiftc -O Native/MusicAnalysis.swift Native/TileRules.swift Tests/TileRulesTests.swift -o /tmp/tile-rules-tests
+          swiftc -O Native/MusicAnalysis.swift Native/TileRules.swift Native/ChartDiagnostics.swift Tests/TileRulesTests.swift -o /tmp/tile-rules-tests
           /tmp/tile-rules-tests
       - name: Compile native SwiftUI application
         run: |
           set -euo pipefail
           mkdir -p Payload/MagicTiles.app
           SDK=$(xcrun --sdk iphoneos --show-sdk-path)
-          xcrun --sdk iphoneos swiftc -swift-version 5 -parse-as-library -O -module-name MagicTiles -target arm64-apple-ios16.0 -sdk "$SDK" Native/MagicTiles.swift Native/TileRules.swift Native/RhythmPolish.swift Native/MusicAnalysis.swift -o Payload/MagicTiles.app/MagicTiles
+          xcrun --sdk iphoneos swiftc -swift-version 5 -parse-as-library -O -module-name MagicTiles -target arm64-apple-ios16.0 -sdk "$SDK" Native/MagicTiles.swift Native/TileRules.swift Native/RhythmPolish.swift Native/MusicAnalysis.swift Native/ChartDiagnostics.swift Native/LibraryTools.swift -o Payload/MagicTiles.app/MagicTiles
           cp Native/AppIcon180.png Payload/MagicTiles.app/AppIcon60x60@3x.png
           sips -z 120 120 Native/AppIcon180.png --out Payload/MagicTiles.app/AppIcon60x60@2x.png
           cat > Payload/MagicTiles.app/Info.plist <<'PLIST'
@@ -36,8 +36,8 @@ jobs:
           <key>CFBundleDisplayName</key><string>Magic Tiles</string>
           <key>CFBundleIcons</key><dict><key>CFBundlePrimaryIcon</key><dict><key>CFBundleIconFiles</key><array><string>AppIcon60x60</string></array><key>UIPrerenderedIcon</key><true/></dict></dict>
           <key>CFBundlePackageType</key><string>APPL</string>
-          <key>CFBundleVersion</key><string>27</string>
-          <key>CFBundleShortVersionString</key><string>0.15.3</string>
+          <key>CFBundleVersion</key><string>28</string>
+          <key>CFBundleShortVersionString</key><string>0.16.0</string>
           <key>MinimumOSVersion</key><string>16.0</string>
           <key>LSRequiresIPhoneOS</key><true/>
           <key>CADisableMinimumFrameDurationOnPhone</key><true/>
@@ -58,8 +58,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if gh release view native-v0.15.3 >/dev/null 2>&1; then
-            gh release upload native-v0.15.3 Magic-Tiles.ipa --clobber
+          if gh release view native-v0.16.0 >/dev/null 2>&1; then
+            gh release upload native-v0.16.0 Magic-Tiles.ipa --clobber
           else
-            gh release create native-v0.15.3 Magic-Tiles.ipa --target "$GITHUB_SHA" --title "Magic Tiles iOS 0.15.3" --notes "Fix sustained musical accents swallowed by earlier holds; preserve paired hold series and zigzags with uniform original tile dimensions. Unsigned IPA."
+            gh release create native-v0.16.0 Magic-Tiles.ipa --target "$GITHUB_SHA" --title "Magic Tiles iOS 0.16.0" --notes "Music library with search, filters, favorites and sorting; embedded artwork and metadata; chart diagnostics for all difficulties; per-output audio calibration and Early/Late timing. Existing gameplay and icon retained. Unsigned IPA."
           fi
