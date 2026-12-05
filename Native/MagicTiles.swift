@@ -1036,7 +1036,7 @@ struct ContentView: View {
                         Button { reportSheet=true } label:{Label("Analysis",systemImage:"waveform.path")}
                         Button { editorSheet=true } label:{Label(game.customActive ? "Custom map":"Editor",systemImage:"pencil.and.outline")}
                         Button { statsTrack=game.library.first(where:{$0.id==game.selectedTrackID}) } label:{Label("Results",systemImage:"chart.bar")}
-                    }.font(.caption.bold()).foregroundStyle(ThemeStyle.accent(theme)).buttonStyle(.plain).disabled(game.loading || game.selectedTrackID==nil).opacity(game.selectedTrackID==nil ? 0.4:1).frame(height:23)
+                    }.font(.caption.bold()).foregroundStyle(ThemeStyle.accent(theme)).buttonStyle(RippleButtonStyle(radius:6)).disabled(game.loading || game.selectedTrackID==nil).opacity(game.selectedTrackID==nil ? 0.4:1).frame(height:23)
                     Text(!game.chartPlayable && !game.notes.isEmpty ? "Chart has structural issues. See analysis." : " ").font(.caption2).foregroundStyle(.orange).lineLimit(1).frame(height:13)
                     Text("DIFFICULTY").font(.caption.bold()).tracking(1.5).foregroundStyle(ThemeStyle.accent(theme))
                     HStack(spacing:6) {
@@ -1054,7 +1054,7 @@ struct ContentView: View {
                     Button { game.start() } label: {
                         Label("PLAY",systemImage:"play.fill").font(.headline).frame(maxWidth:.infinity).padding(14)
                             .foregroundStyle(.black).background(LinearGradient(colors:[.white,ThemeStyle.accent(theme)],startPoint:.topLeading,endPoint:.bottomTrailing),in:RoundedRectangle(cornerRadius:15))
-                    }.buttonStyle(RippleButtonStyle()).disabled(!game.chartPlayable || game.loading).opacity(!game.chartPlayable || game.loading ? 0.4:1)
+                    }.buttonStyle(RippleButtonStyle(radius:15,color:.black)).disabled(!game.chartPlayable || game.loading).opacity(!game.chartPlayable || game.loading ? 0.4:1)
                     Button { importing = true } label: {
                         Label("Import music",systemImage:"plus.circle").font(.headline).frame(maxWidth:.infinity).padding(12)
                             .foregroundStyle(ThemeStyle.accent(theme)).background(ThemeStyle.accent(theme).opacity(0.10),in:RoundedRectangle(cornerRadius:15))
@@ -1121,14 +1121,21 @@ struct ContentView: View {
             let h = geo.size.height
             let w = width / 4
             ZStack(alignment: .topLeading) {
+                ZStack {
                 TileBackdrop(clock: game.clock, progress: max(0, min(1, game.clock / max(0.01,game.duration))), combo: game.combo, effect: game.hitEffect)
-                    .frame(width: width, height: h).clipped().blur(radius:game.failed ? 9:0)
+                    .frame(width: width, height: h)
                 TileBoard(notes: game.waitingForStart ? [] : game.notes, removed: game.removed,
                           successful: game.successful, clock: game.clock, duration: game.duration,
                           holds: game.holds, releasedHolds:game.releasedHolds, failedNote: game.failedNote,
                           effects:game.tileEffects, scale: displayScale)
                     .frame(width: width, height: h)
-                    .allowsHitTesting(false).blur(radius:game.failed ? 9:0)
+                    .allowsHitTesting(false)
+                }
+                .frame(width:width,height:h)
+                .compositingGroup()
+                .blur(radius:game.failed ? 9:0,opaque:true)
+                .clipped()
+                .allowsHitTesting(false)
                 TouchBoard(onDown: { x,y,finger,timestamp in game.hit(x,at:y,finger:finger,timestamp:timestamp) },
                            onMove: { finger,x,y in game.move(finger,x:x,y:y) },
                            onUp: { finger in game.release(finger) })
@@ -1186,15 +1193,10 @@ struct ContentView: View {
                         .padding(3).allowsHitTesting(false)
                 }
                 if game.failed {
-                    Color.black.opacity(0.36).allowsHitTesting(false)
+                    Color.black.opacity(0.53).allowsHitTesting(false)
                     if let touch=game.missedTouch{MissTapMarker(touch:touch,boardSize:geo.size).blur(radius:7).opacity(0.5).allowsHitTesting(false)}
                     VStack(spacing:0){
-                        HStack{
-                            Button{game.togglePause()}label:{Image(systemName:"pause.fill").font(.system(size:18,weight:.heavy)).frame(width:38,height:38).background(.black.opacity(0.42),in:RoundedRectangle(cornerRadius:7))}.buttonStyle(RippleButtonStyle(radius:7)).disabled(true)
-                            Spacer()
-                            Button{game.stop()}label:{Image(systemName:"xmark").font(.system(size:20,weight:.heavy)).frame(width:38,height:38).background(.black.opacity(0.42),in:RoundedRectangle(cornerRadius:7))}.buttonStyle(RippleButtonStyle(radius:7))
-                        }.padding(.horizontal,12)
-                        starTrack.padding(.top,16).padding(.bottom,15)
+                        starTrack.padding(.top,max(24,h*0.015)).padding(.bottom,18)
                         ScrollView(showsIndicators:false){
                             FailurePanel(track:game.library.first(where:{$0.id==game.selectedTrackID}),title:game.title,mode:game.difficulty.rawValue,score:game.score,best:game.best,record:game.lastResult,continueGame:{game.revive()},retry:{game.start()},quit:{game.stop()})
                                 .frame(maxWidth:510).frame(maxWidth:.infinity).padding(.horizontal,2).padding(.bottom,12)
@@ -1274,7 +1276,9 @@ struct TileBoard: View {
             // Soft timing highlight, independent of input validation.
             let line = h*0.52
             let band = CGRect(x:0,y:line-32,width:size.width,height:64)
-            context.fill(Path(band),with:.linearGradient(Gradient(colors:[.clear,.white.opacity(0.06),.white.opacity(0.48),.white.opacity(0.06),.clear]),startPoint:CGPoint(x:0,y:band.minY),endPoint:CGPoint(x:0,y:band.maxY)))
+            if GamePreferences.theme != "Minimal" {
+                context.fill(Path(band),with:.linearGradient(Gradient(colors:[.clear,.white.opacity(0.06),.white.opacity(0.48),.white.opacity(0.06),.clear]),startPoint:CGPoint(x:0,y:band.minY),endPoint:CGPoint(x:0,y:band.maxY)))
+            }
             for note in TileRules.visible(notes, at: clock) {
                 let r = rect(note)
                 if r.maxY < 0 || r.minY > h { continue }
@@ -1648,7 +1652,7 @@ struct TileBackdrop: View {
             let palette = theme=="Classic" ? zip(Self.palettes[index],Self.palettes[next]).map { color($0.0*(1-blend)+$0.1*blend) } : ThemeStyle.background(theme)
             let full = Path(CGRect(origin:.zero,size:size))
             ctx.fill(full,with:.linearGradient(Gradient(colors:palette),startPoint:.zero,endPoint:CGPoint(x:w,y:h)))
-            ctx.fill(full,with:.radialGradient(Gradient(colors:[.white.opacity(0.32),.white.opacity(0.06),.clear]),center:CGPoint(x:w*0.52,y:h*0.43),startRadius:0,endRadius:h*0.54))
+            ctx.fill(full,with:.radialGradient(Gradient(colors:[.white.opacity(theme=="Minimal" ? 0.06:0.32),.white.opacity(theme=="Minimal" ? 0.02:0.06),.clear]),center:CGPoint(x:w*0.52,y:h*0.43),startRadius:0,endRadius:h*0.54))
             if theme=="Minimal" {
                 for i in 0..<Int(7*GamePreferences.particles){
                     let life=unit(seed(i,21)+t*0.026)

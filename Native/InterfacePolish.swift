@@ -92,12 +92,12 @@ struct RippleLayer:View {
                     for wave in waves{
                         let t=max(0,min(1,timeline.date.timeIntervalSince(wave.time)/0.48))
                         if t<1{
-                            let a=0.28*pow(1-t,1.3)
+                            let a=0.44*pow(1-t,1.1)
                             if reduced{ctx.fill(Path(CGRect(origin:.zero,size:size)),with:.color(color.opacity(a)))}
                             else{
                                 let radius=max(1,CGFloat(1-pow(1-t,2))*hypot(size.width,size.height))
                                 let r=CGRect(x:wave.point.x-radius,y:wave.point.y-radius,width:radius*2,height:radius*2)
-                                ctx.fill(Path(ellipseIn:r),with:.radialGradient(Gradient(colors:[color.opacity(a),color.opacity(a*0.65),.clear]),center:wave.point,startRadius:0,endRadius:radius))
+                                ctx.fill(Path(ellipseIn:r),with:.radialGradient(Gradient(colors:[color.opacity(a),color.opacity(a*0.90),color.opacity(a*0.25),.clear]),center:wave.point,startRadius:0,endRadius:radius))
                             }
                         }
                     }
@@ -108,26 +108,59 @@ struct RippleLayer:View {
 }
 struct RippleButtonStyle:ButtonStyle {
     var radius:CGFloat=12
-    func makeBody(configuration:Configuration)->some View {RippleButtonBody(configuration:configuration,radius:radius)}
+    var color:Color?=nil
+    func makeBody(configuration:Configuration)->some View {
+        RippleButtonBody(configuration:configuration,radius:radius,color:color ?? ThemeStyle.accent(GamePreferences.theme))
+    }
 }
 private struct RippleButtonBody:View {
     let configuration:ButtonStyle.Configuration
     let radius:CGFloat
+    let color:Color
     @Environment(\.accessibilityReduceMotion) var reduced
-    @State private var waves:[PressWave]=[]
+    @State private var pulse=0
+    @State private var active=false
     var body:some View {
-        configuration.label.overlay{
-            GeometryReader{geo in
-                RippleLayer(waves:waves,color:ThemeStyle.accent(GamePreferences.theme),reduced:reduced)
-                    .onChange(of:configuration.isPressed){pressed in
-                        if pressed{
-                            let wave=PressWave(point:CGPoint(x:geo.size.width/2,y:geo.size.height/2),time:Date())
-                            waves.append(wave);if waves.count>6{waves.removeFirst()}
-                            DispatchQueue.main.asyncAfter(deadline:.now()+0.5){waves.removeAll{$0.id==wave.id}}
+        configuration.label
+            .contentShape(Rectangle())
+            .overlay {
+                GeometryReader{geo in
+                    ZStack {
+                        // Immediate highlight is independent of animation timing.
+                        RoundedRectangle(cornerRadius:radius).fill(color.opacity(configuration.isPressed ? 0.20:0))
+                            .animation(.easeOut(duration:0.14),value:configuration.isPressed)
+                        if !reduced {
+                            RipplePulse(color:color,size:geo.size)
+                                .id(pulse)
+                                .opacity(active ? 1:0)
                         }
                     }
-            }.clipShape(RoundedRectangle(cornerRadius:radius)).allowsHitTesting(false)
-        }
+                }.clipShape(RoundedRectangle(cornerRadius:radius))
+                    .allowsHitTesting(false).accessibilityHidden(true)
+            }
+            .onChange(of:configuration.isPressed){pressed in
+                if pressed {
+                    pulse += 1
+                    active=true
+                    let current=pulse
+                    DispatchQueue.main.asyncAfter(deadline:.now()+0.52){
+                        if pulse==current{active=false}
+                    }
+                }
+            }
+    }
+}
+private struct RipplePulse:View {
+    let color:Color
+    let size:CGSize
+    @State private var expanded=false
+    var body:some View{
+        Circle().fill(color.opacity(0.42))
+            .frame(width:max(1,hypot(size.width,size.height)),height:max(1,hypot(size.width,size.height)))
+            .scaleEffect(expanded ? 1:0.05)
+            .opacity(expanded ? 0:1)
+            .position(x:size.width/2,y:size.height/2)
+            .onAppear{withAnimation(.easeOut(duration:0.48)){expanded=true}}
     }
 }
 struct SelectedSongOutline:View {
@@ -358,6 +391,10 @@ private struct WipeLine:View {
 // drag recognizer competes with the button, and the ripple never hit-tests.
 private final class NativeRippleControl:UIButton {
     var pressed:((CGPoint)->Void)?
+    var highlightChanged:((Bool)->Void)?
+    override var isHighlighted:Bool {
+        didSet { if oldValue != isHighlighted {highlightChanged?(isHighlighted)} }
+    }
     override func beginTracking(_ touch:UITouch,with event:UIEvent?)->Bool {
         pressed?(touch.location(in:self))
         return super.beginTracking(touch,with:event)
@@ -366,6 +403,7 @@ private final class NativeRippleControl:UIButton {
 private struct NativeRippleTarget:UIViewRepresentable {
     let label:String
     let press:(CGPoint)->Void
+    let highlight:(Bool)->Void
     let action:()->Void
     func makeCoordinator()->Coordinator{Coordinator(action)}
     func makeUIView(context:Context)->NativeRippleControl {
@@ -375,11 +413,11 @@ private struct NativeRippleTarget:UIViewRepresentable {
         v.accessibilityLabel=label
         v.accessibilityTraits = .button
         v.addTarget(context.coordinator,action:#selector(Coordinator.activate),for:.primaryActionTriggered)
-        v.pressed=press
+        v.pressed=press;v.highlightChanged=highlight
         return v
     }
     func updateUIView(_ uiView:NativeRippleControl,context:Context){
-        uiView.accessibilityLabel=label;uiView.pressed=press;context.coordinator.action=action
+        uiView.accessibilityLabel=label;uiView.pressed=press;uiView.highlightChanged=highlight;context.coordinator.action=action
     }
     final class Coordinator:NSObject {
         var action:()->Void
@@ -394,6 +432,7 @@ struct FailureRippleButton<Label:View>:View {
     let action:()->Void
     let content:()->Label
     @State private var waves:[PressWave]=[]
+    @State private var highlighted=false
     @Environment(\.accessibilityReduceMotion) private var reduced
     init(_ label:String,radius:CGFloat=8,color:Color,action:@escaping()->Void,@ViewBuilder content:@escaping()->Label){
         self.label=label;self.radius=radius;self.color=color;self.action=action;self.content=content
@@ -401,8 +440,10 @@ struct FailureRippleButton<Label:View>:View {
     var body:some View{
         content().accessibilityHidden(true).allowsHitTesting(false)
             .overlay{
-                RippleLayer(waves:waves,color:color,reduced:reduced)
-                    .clipShape(RoundedRectangle(cornerRadius:radius))
+                ZStack{
+                    RoundedRectangle(cornerRadius:radius).fill(color.opacity(highlighted ? 0.19:0))
+                    RippleLayer(waves:waves,color:color,reduced:reduced)
+                }.clipShape(RoundedRectangle(cornerRadius:radius))
                     .allowsHitTesting(false).accessibilityHidden(true)
             }
             .overlay{
@@ -410,7 +451,7 @@ struct FailureRippleButton<Label:View>:View {
                     let wave=PressWave(point:point,time:Date());waves.append(wave)
                     if waves.count>6{waves.removeFirst()}
                     DispatchQueue.main.asyncAfter(deadline:.now()+0.5){waves.removeAll{$0.id==wave.id}}
-                },action:action)
+                },highlight:{value in withAnimation(.easeOut(duration:0.12)){highlighted=value}},action:action)
             }
     }
 }

@@ -119,12 +119,12 @@ struct SongRowGestures:UIViewRepresentable {
             switch recognizer.state{
             case .began:moved=true;cancel()
             case .changed:
-                let width=max(1,(recognizer.view?.bounds.width ?? 280)+64)
-                parent.drag(x<0 ? max(-width*0.88,x*0.91):min(105,x*0.62))
+                // Both directions retain the original compact 105pt reveal.
+                // Left is slightly more resistant and needs a deliberate swipe.
+                parent.drag(x<0 ? max(-105,x*0.50):min(105,x*0.62))
             case .ended:
-                let width=max(1,(recognizer.view?.bounds.width ?? 280)+64)
                 parent.drag(0)
-                if x < -width*0.78 {parent.swiped(true)}
+                if x < -145 {parent.swiped(true)}
                 else if x > 100 {parent.swiped(false)}
             case .cancelled,.failed:parent.drag(0)
             default:break
@@ -172,7 +172,7 @@ struct LibrarySongRow:View {
                         else{withAnimation(.easeOut(duration:0.15)){fill=0}}
                     },held:{if !busy{stats()}},drag:{value in if !busy{offset=value}},swiped:{left in if !busy{if left{remove()}else{addPlaylist()}}})
                 }
-                Button(action:favorite){Image(systemName:track.favorite==true ? "heart.fill":"heart").foregroundStyle(track.favorite==true ? .pink:.secondary).font(.system(size:20))}.buttonStyle(.plain)
+                Button(action:favorite){Image(systemName:track.favorite==true ? "heart.fill":"heart").foregroundStyle(track.favorite==true ? .pink:.secondary).font(.system(size:20))}.buttonStyle(RippleButtonStyle(radius:10))
             }.padding(12).frame(height:104)
             .background {
                 GeometryReader{geo in
