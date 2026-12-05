@@ -258,7 +258,12 @@ enum TileRules {
                     let elapsed = following.time-time
                     // Preserve the next very strong musical accent once a
                     // meaningful hold is already possible.
-                    if elapsed>=0.48+gap && following.strength>=0.88 && following.beatWeight>=0.65 { break }
+                    // Preserve a second sustained layered attack as a new
+                    // paired hold rather than swallowing it inside the first.
+                    let nextHoldAccent = following.sustain >= 0.55 &&
+                        following.layered >= 0.75 && following.strength >= 0.66
+                    if elapsed >= 0.48+gap &&
+                        (nextHoldAccent || (following.strength>=0.88 && following.beatWeight>=0.65)) { break }
                     stop+=1
                 }
                 let limit = stop<selected.count ? selected[stop].time-time-gap : end-time

@@ -1,5 +1,12 @@
 import Foundation
 @main struct TileRulesTests {
+    // Emit the exact failed condition even in optimized CI builds.
+    static func check(_ condition: @autoclosure () -> Bool, _ message: String = "", line: Int = #line) {
+        guard condition() else {
+            FileHandle.standardError.write(Data("TileRulesTests.swift:\(line): \(message.isEmpty ? "Assertion failed" : message)\n".utf8))
+            exit(1)
+        }
+    }
     static func main() {
         // Dense syncopated synthetic onset map: difficult modes must add actual
         // attacks, not simply increase the rate of the same notes.
@@ -13,27 +20,27 @@ import Foundation
         var counts: [Int] = []
         for mode in Difficulty.allCases {
             let notes = TileRules.chart(analysis,duration:90,difficulty:mode)
-            precondition(!notes.isEmpty)
+            check(!notes.isEmpty)
             counts.append(notes.count)
             let times = Set(raw.map(\.time))
             for n in notes {
-                precondition(times.contains(n.time))
-                precondition(n.height==0.225 && n.height==mode.noteHeight)
-                precondition(n.scrollSpeed==mode.scrollSpeed)
-                precondition(TileRules.contains(n,at:n.time,y:TileRules.hitY))
+                check(times.contains(n.time))
+                check(n.height==0.225 && n.height==mode.noteHeight)
+                check(n.scrollSpeed==mode.scrollSpeed)
+                check(TileRules.contains(n,at:n.time,y:TileRules.hitY))
                 for f in stride(from:0.0,through:1.0,by:0.05) {
                     let x = Double(n.lane)+TileRules.pathOffset(n,fraction:f)
-                    precondition(x>=0 && x<=3)
+                    check(x>=0 && x<=3)
                 }
                 if n.chord {
                     guard let partner = TileRules.partner(of:n,in:notes) else { preconditionFailure("Missing pair") }
-                    precondition(abs(partner.lane-n.lane)==2)
-                    precondition(partner.hold==n.hold)
-                    precondition(partner.pathOffsets==n.pathOffsets)
+                    check(abs(partner.lane-n.lane)==2)
+                    check(partner.hold==n.hold)
+                    check(partner.pathOffsets==n.pathOffsets)
                 }
             }
             for (prev,next) in zip(notes,notes.dropFirst()) where next.time>prev.time {
-                precondition(TileRules.bottom(next,at:0)<TileRules.top(prev,at:0))
+                check(TileRules.bottom(next,at:0)<TileRules.top(prev,at:0))
             }
             print("\(mode.rawValue): \(notes.count) actual-onset tiles")
         }
@@ -52,17 +59,17 @@ import Foundation
         }
         for mode in Difficulty.allCases {
             let chart = TileRules.chart(MusicAnalysis(events:mixed,bpm:130),duration:58,difficulty:mode)
-            precondition(chart.contains{$0.hold>=0.32},"Sustained melody disappeared")
+            check(chart.contains{$0.hold>=0.32},"Sustained melody disappeared")
             for n in chart where n.chord {
-                precondition(abs(TileRules.partner(of:n,in:chart)!.lane-n.lane)==2)
+                check(abs(TileRules.partner(of:n,in:chart)!.lane-n.lane)==2)
             }
             let rows = Dictionary(grouping:chart,by:{$0.time}).sorted{$0.key<$1.key}
             for (prev,next) in zip(rows,rows.dropFirst()) {
-                precondition(Set(prev.value.map { $0.lane }).isDisjoint(with:next.value.map { $0.lane }))
+                check(Set(prev.value.map { $0.lane }).isDisjoint(with:next.value.map { $0.lane }))
                 if prev.value.count==2 && next.value.count==2 {
-                    precondition(prev.value.allSatisfy{$0.hold>0} && next.value.allSatisfy{$0.hold>0})
+                    check(prev.value.allSatisfy{$0.hold>0} && next.value.allSatisfy{$0.hold>0})
                 }
-                precondition(TileRules.bottom(next.value[0],at:0)<TileRules.top(prev.value[0],at:0))
+                check(TileRules.bottom(next.value[0],at:0)<TileRules.top(prev.value[0],at:0))
             }
         }
         let sparse = MusicAnalysis(events:[
@@ -71,7 +78,7 @@ import Foundation
             MusicEvent(time:5.7,strength:0.8,pitch:600)
         ],bpm:nil)
         let holds = TileRules.chart(sparse,duration:8,difficulty:.expert)
-        precondition(holds.contains{$0.hold>0 && $0.bends.count>2 && $0.chord},"Double zigzag missing")
+        check(holds.contains{$0.hold>0 && $0.bends.count>2 && $0.chord},"Double zigzag missing")
         // Real two-phrase attacks must still create the older double-hold series.
         let series = MusicAnalysis(events:[
             MusicEvent(time:0.3,strength:0.98,bass:0.9,layered:0.99,sustain:0.9,pitch:300,motion:[0,1,0,1]),
@@ -80,21 +87,22 @@ import Foundation
             MusicEvent(time:4.2,strength:0.8,pitch:440)
         ],bpm:nil)
         let paired = TileRules.chart(series,duration:6,difficulty:.normal)
-        precondition(paired.filter{$0.chord && $0.hold>0}.count==4,"Paired hold series missing")
-        precondition(paired.filter{$0.chord && $0.bends.count>2}.count==2,"Parallel zigzag missing")
+        print("Paired hold fixture: \(paired.map { "\($0.time)/\($0.lane)/\($0.hold)" })")
+        check(paired.filter{$0.chord && $0.hold>0}.count==4,"Paired hold series missing")
+        check(paired.filter{$0.chord && $0.bends.count>2}.count==2,"Parallel zigzag missing")
         let single = MusicAnalysis(events:[
             MusicEvent(time:0.5,strength:0.9,sustain:1.2,pitch:440,motion:[0,-1,0,-1]),
             MusicEvent(time:2.4,strength:0.85,pitch:550)
         ],bpm:nil)
         let singleChart = TileRules.chart(single,duration:4,difficulty:.normal)
-        precondition(singleChart.contains{$0.hold>0 && $0.bends.count>2 && !$0.chord},"Single zigzag missing")
+        check(singleChart.contains{$0.hold>0 && $0.bends.count>2 && !$0.chord},"Single zigzag missing")
         let diagonal = MusicAnalysis(events:[
             MusicEvent(time:0.5,strength:0.9,sustain:1.2,pitch:440,motion:[0,1]),
             MusicEvent(time:2.4,strength:0.85,pitch:550)
         ],bpm:nil)
-        precondition(TileRules.chart(diagonal,duration:4,difficulty:.normal).contains{$0.isSlide && $0.bends.count==2 && !$0.chord},"Diagonal slide missing")
-        precondition(holds.allSatisfy{[0.2,2.2,5.7].contains($0.time)})
-        precondition(TileRules.chart(MusicAnalysis(events:[],bpm:nil),duration:8).isEmpty)
+        check(TileRules.chart(diagonal,duration:4,difficulty:.normal).contains{$0.isSlide && $0.bends.count==2 && !$0.chord},"Diagonal slide missing")
+        check(holds.allSatisfy{[0.2,2.2,5.7].contains($0.time)})
+        check(TileRules.chart(MusicAnalysis(events:[],bpm:nil),duration:8).isEmpty)
         // Exercise the real DSP with separated bursts and an intervening silence.
         let sr = 22050.0
         var samples = Array(repeating:Float(0),count:Int(sr*5))
@@ -113,9 +121,9 @@ import Foundation
             if !detected.events.contains(where:{abs($0.time-hit)<0.09}) { print("Missed synthetic attack \(hit)"); exit(1) }
         }
         if detected.events.contains(where:{$0.time>2.2 && $0.time<3.2}) { print("Unexpected onset in silent region"); exit(1) }
-        precondition(MusicAnalyzer.analyze(Array(repeating:0,count:22050),sampleRate:sr).events.isEmpty)
-        precondition(ShieldRules.remaining(2,elapsed:0.5) == 1.5)
-        precondition(ShieldRules.remaining(0.1,elapsed:0.2) == 0)
+        check(MusicAnalyzer.analyze(Array(repeating:0,count:22050),sampleRate:sr).events.isEmpty)
+        check(ShieldRules.remaining(2,elapsed:0.5) == 1.5)
+        check(ShieldRules.remaining(0.1,elapsed:0.2) == 0)
         var clock = SmoothSongClock()
         clock.reset(audio:0,host:0)
         var previous = 0.0
@@ -123,22 +131,22 @@ import Foundation
             let time = Double(frame)/120
             let measured = floor(time*60)/60
             let next = clock.advance(audio:measured,host:time)
-            precondition(next >= previous && abs(next-time)<0.04)
+            check(next >= previous && abs(next-time)<0.04)
             previous = next
         }
-        precondition(RunTempo.medalProgress(lap:0,progress:1) == 0.5)
-        precondition(RunTempo.medalProgress(lap:1,progress:0) == 0.5)
-        precondition(RunTempo.medalProgress(lap:1,progress:1) == 1)
-        precondition(RunTempo.medalProgress(lap:12,progress:0) == 1)
-        precondition(RunTempo.rate(lap:0) == 1)
-        precondition(RunTempo.rate(lap:1) == 1.25)
-        precondition(RunTempo.rate(lap:2,progress:0.5) > RunTempo.rate(lap:2))
-        precondition(RunTempo.rate(lap:3) >= RunTempo.rate(lap:2,progress:1))
-        precondition(RunTempo.rate(lap:100) == 2)
+        check(RunTempo.medalProgress(lap:0,progress:1) == 0.5)
+        check(RunTempo.medalProgress(lap:1,progress:0) == 0.5)
+        check(RunTempo.medalProgress(lap:1,progress:1) == 1)
+        check(RunTempo.medalProgress(lap:12,progress:0) == 1)
+        check(RunTempo.rate(lap:0) == 1)
+        check(RunTempo.rate(lap:1) == 1.25)
+        check(RunTempo.rate(lap:2,progress:0.5) > RunTempo.rate(lap:2))
+        check(RunTempo.rate(lap:3) >= RunTempo.rate(lap:2,progress:1))
+        check(RunTempo.rate(lap:100) == 2)
         for i in 1...SlideCheckpoints.count {
             let at = SlideCheckpoints.position(i)
-            precondition(SlideCheckpoints.passed(at-0.001) == i-1)
-            precondition(SlideCheckpoints.passed(at) == i)
+            check(SlideCheckpoints.passed(at-0.001) == i-1)
+            check(SlideCheckpoints.passed(at) == i)
         }
         for rate in [1.25,1.5,2.0] {
             var fastClock = SmoothSongClock()
@@ -148,13 +156,13 @@ import Foundation
                 let time = host*rate
                 let measured = floor(time*60)/60
                 let next = fastClock.advance(audio:measured,host:host,rate:rate)
-                precondition(abs(next-time)<0.04)
+                check(abs(next-time)<0.04)
             }
         }
         let zig = Note(id:0,time:3,lane:0,hold:2,slide:1,bends:[0,1,0,1,0])
-        precondition(TileRules.pathOffset(zig,fraction:0.25)==1)
-        precondition(TileRules.pathOffset(zig,fraction:0.5)==0)
-        precondition(SlideCheckpoints.passed(1,count:zig.arrowCount)==8)
+        check(TileRules.pathOffset(zig,fraction:0.25)==1)
+        check(TileRules.pathOffset(zig,fraction:0.5)==0)
+        check(SlideCheckpoints.passed(1,count:zig.arrowCount)==8)
         print("Chart spacing, zigzag bounds, paired paths, slide checkpoints and audio clock passed")
     }
 }
