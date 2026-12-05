@@ -83,24 +83,24 @@ struct TimingCalibrationView: View {
                 VStack(alignment:.leading,spacing:22) {
                     Label(route,systemImage:"headphones").font(.title2.bold())
                     Text("Each audio output has its own saved offset. Positive values delay the tiles to match delayed audio.").font(.subheadline).foregroundStyle(.secondary)
-                    Text(String(format:"%+.0f ms",offset)).font(.system(size:50,weight:.heavy,design:.rounded)).foregroundStyle(.cyan).monospacedDigit()
-                    Slider(value:$offset,in:-250...350,step:5).tint(.cyan).disabled(running)
+                    Text(String(format:"%+.0f ms",offset)).font(.system(size:50,weight:.heavy,design:.rounded)).foregroundStyle(ThemeStyle.accent(GamePreferences.theme)).monospacedDigit()
+                    Slider(value:$offset,in:-250...350,step:5).tint(ThemeStyle.accent(GamePreferences.theme)).disabled(running)
                     HStack { Text("Earlier"); Spacer(); Text("Later") }.font(.caption).foregroundStyle(.secondary)
-                    Toggle("Show EARLY / LATE",isOn:$showTiming).tint(.cyan)
+                    Toggle("Show EARLY / LATE",isOn:$showTiming).tint(ThemeStyle.accent(GamePreferences.theme))
                     Divider()
-                    Text("RHYTHM CALIBRATION").font(.caption.bold()).tracking(2).foregroundStyle(.cyan)
+                    Text("RHYTHM CALIBRATION").font(.caption.bold()).tracking(2).foregroundStyle(ThemeStyle.accent(GamePreferences.theme))
                     Text(message).font(.subheadline)
-                    ProgressView(value:Double(samples.count),total:16).tint(.cyan)
+                    ProgressView(value:Double(samples.count),total:16).tint(ThemeStyle.accent(GamePreferences.theme))
                     Button { running ? tap() : begin() } label: {
                         Text(running ? "TAP · \(samples.count)/16" : "START METRONOME").font(.title3.bold())
                             .frame(maxWidth:.infinity).frame(height:105).foregroundStyle(.black)
-                            .background(LinearGradient(colors:[.white,.cyan],startPoint:.topLeading,endPoint:.bottomTrailing),in:RoundedRectangle(cornerRadius:22))
+                            .background(LinearGradient(colors:[.white,ThemeStyle.accent(GamePreferences.theme)],startPoint:.topLeading,endPoint:.bottomTrailing),in:RoundedRectangle(cornerRadius:22))
                     }.buttonStyle(.plain)
                     if running { Button("Cancel test") { stop(); message="Test cancelled." } }
                     Button("Reset to 0 ms") { offset=0 }.disabled(running)
                     Button { AudioTiming.save(offset,for:key); dismiss() } label: {
                         Label("Save calibration",systemImage:"checkmark.circle.fill").font(.headline).frame(maxWidth:.infinity).padding(14)
-                    }.buttonStyle(.borderedProminent).tint(.blue).disabled(running)
+                    }.buttonStyle(.borderedProminent).tint(ThemeStyle.accent(GamePreferences.theme)).disabled(running)
                     Text("The tap test estimates combined audio and response delay; manual adjustment is available.").font(.caption).foregroundStyle(.secondary)
                 }.padding(24)
             }.navigationTitle("Audio timing").navigationBarTitleDisplayMode(.inline)
@@ -161,7 +161,7 @@ struct ChartReportView: View {
                     HStack {
                         VStack(alignment:.leading) { Text(bpm.map{String(format:"%.0f BPM",$0)} ?? "BPM unknown").font(.largeTitle.bold()); Text("\(attacks) detected attacks").foregroundStyle(.secondary) }
                         Spacer()
-                        Image(systemName:"waveform.path").font(.largeTitle).foregroundStyle(.cyan)
+                        Image(systemName:"waveform.path").font(.largeTitle).foregroundStyle(ThemeStyle.accent(GamePreferences.theme))
                     }.padding(16).background(.white.opacity(0.08),in:RoundedRectangle(cornerRadius:18))
                     ForEach(reports) { report in
                         VStack(alignment:.leading,spacing:10) {
@@ -170,8 +170,8 @@ struct ChartReportView: View {
                                 Spacer()
                                 Label(report.valid ? "Valid" : "Issues",systemImage:report.valid ? "checkmark.shield.fill" : "exclamationmark.triangle.fill").foregroundStyle(report.valid ? .mint : .orange).font(.caption.bold())
                             }
-                            Text("\(report.notes) tiles · \(String(format:"%.2f",report.averageNPS)) NPS · peak \(report.peakNPS)/s").font(.subheadline).foregroundStyle(.cyan)
-                            ProgressView(value:Double(report.notes),total:Double(max(1,reports.map{$0.notes}.max() ?? 1))).tint(.cyan)
+                            Text("\(report.notes) tiles · \(String(format:"%.2f",report.averageNPS)) NPS · peak \(report.peakNPS)/s").font(.subheadline).foregroundStyle(ThemeStyle.accent(GamePreferences.theme))
+                            ProgressView(value:Double(report.notes),total:Double(max(1,reports.map{$0.notes}.max() ?? 1))).tint(ThemeStyle.accent(GamePreferences.theme))
                             HStack { Text("Taps \(report.taps)"); Spacer(); Text("Holds \(report.holds)") }
                             HStack { Text("Diagonals \(report.diagonals)"); Spacer(); Text("Zigzags \(report.zigzags)") }
                             HStack { Text("Pairs \(report.pairs)"); Spacer(); Text("Double holds \(report.doubleHolds)") }

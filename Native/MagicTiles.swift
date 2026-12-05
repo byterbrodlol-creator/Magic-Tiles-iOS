@@ -921,6 +921,7 @@ struct ContentView: View {
     @State private var playlistFilter:UUID?
     @State private var statsTrack:SavedTrack?
     @State private var deleteTrack:SavedTrack?
+    @State private var playlistTrack:SavedTrack?
     @State private var deleteError=""
     @AppStorage("MT.theme") private var theme="Classic"
     @State private var query = ""
@@ -935,6 +936,7 @@ struct ContentView: View {
             if game.playing { playScreen.frame(maxWidth:UIDevice.current.userInterfaceIdiom == .pad ? 650:.infinity) } else { menu.frame(maxWidth:UIDevice.current.userInterfaceIdiom == .pad ? 850:.infinity) }
         }
         .preferredColorScheme(.dark)
+        .tint(ThemeStyle.accent(theme))
         .background(FrameClock(running: game.playing && !game.paused && !game.failed && !game.waitingForStart, tick: { game.tick() }).frame(width: 0, height: 0))
         .onChange(of: phase) { value in if value == .background && game.playing && !game.paused { game.togglePause() } }
         .sheet(isPresented: $importing) {
@@ -948,6 +950,7 @@ struct ContentView: View {
         .sheet(isPresented:$settingsSheet){GameSettings(game:game)}
         .sheet(isPresented:$statsSheet){StatsScreen(game:game)}
         .sheet(item:$statsTrack){track in TrackResultsScreen(game:game,trackID:track.id)}
+        .sheet(item:$playlistTrack){track in AddSongPlaylist(game:game,track:track)}
         .alert("Delete song?",isPresented:Binding(get:{deleteTrack != nil},set:{if !$0{deleteTrack=nil}}),presenting:deleteTrack){track in
             Button("Delete",role:.destructive){deleteError=game.deleteSong(track);deleteTrack=nil}
             Button("Cancel",role:.cancel){deleteTrack=nil}
@@ -983,37 +986,37 @@ struct ContentView: View {
                 HStack(alignment:.center) {
                     VStack(alignment:.leading,spacing:4) {
                         Text("MAGIC TILES").font(.custom("AvenirNext-HeavyItalic",size:34))
-                            .foregroundStyle(LinearGradient(colors:[.white,.cyan],startPoint:.topLeading,endPoint:.bottomTrailing))
-                        Text("YOUR MUSIC. YOUR RHYTHM.").font(.system(size:10,weight:.bold)).tracking(2).foregroundStyle(.cyan)
+                            .foregroundStyle(LinearGradient(colors:[.white,ThemeStyle.accent(theme)],startPoint:.topLeading,endPoint:.bottomTrailing))
+                        Text("YOUR MUSIC. YOUR RHYTHM.").font(.system(size:10,weight:.bold)).tracking(2).foregroundStyle(ThemeStyle.accent(theme))
                     }
                     Spacer()
                     Button { settingsSheet=true } label: {
                         Image(systemName:"slider.horizontal.3").font(.system(size:25,weight:.medium))
-                            .foregroundStyle(.cyan).frame(width:52,height:52)
-                            .background(.cyan.opacity(0.13),in:RoundedRectangle(cornerRadius:16))
-                    }.buttonStyle(.plain).disabled(game.loading).accessibilityLabel("Settings")
+                            .foregroundStyle(ThemeStyle.accent(theme)).frame(width:52,height:52)
+                            .background(ThemeStyle.accent(theme).opacity(0.13),in:RoundedRectangle(cornerRadius:16))
+                    }.buttonStyle(RippleButtonStyle()).disabled(game.loading).accessibilityLabel("Settings")
                 }
                 HStack(spacing:8) {
-                    libraryStat("TRACKS",value:"\(game.library.count)",symbol:"music.note.list",tint:.cyan)
+                    libraryStat("TRACKS",value:"\(game.library.count)",symbol:"music.note.list",tint:ThemeStyle.accent(theme))
                     libraryStat("COMPLETED",value:"\(game.library.filter { $0.completions > 0 }.count)",symbol:"checkmark.seal.fill",tint:.mint)
                     Button{statsSheet=true}label:{
                         VStack(spacing:5){Image(systemName:"chart.bar.xaxis").font(.system(size:22,weight:.bold));Text("STATS").font(.system(size:9,weight:.bold))}
-                            .foregroundStyle(.cyan).frame(width:56,height:65).background(.cyan.opacity(0.10),in:RoundedRectangle(cornerRadius:16))
-                    }.buttonStyle(.plain)
+                            .foregroundStyle(ThemeStyle.accent(theme)).frame(width:56,height:65).background(ThemeStyle.accent(theme).opacity(0.10),in:RoundedRectangle(cornerRadius:16))
+                    }.buttonStyle(RippleButtonStyle())
                 }
                 if game.finished {
                     HStack {
                         Image(systemName:"trophy.fill").font(.system(size:30)).foregroundStyle(.yellow)
                         VStack(alignment:.leading,spacing:4) {
                             Text("SONG COMPLETE").font(.caption.bold()).foregroundStyle(.mint)
-                            Text("\(game.score) points").font(.title2.bold())
+                            HStack(spacing:4){RollingNumber(value:game.score,size:25,animateEntry:true);Text("points").font(.caption)}
                         }
                         Spacer()
                         Text("BEST \(game.best)").font(.caption.bold()).foregroundStyle(.yellow)
                     }.padding(16).background(.white.opacity(0.09),in:RoundedRectangle(cornerRadius:20))
                 }
                 VStack(alignment:.leading,spacing:12) {
-                    Text("NOW PLAYING").font(.caption.bold()).tracking(2).foregroundStyle(.cyan)
+                    Text("NOW PLAYING").font(.caption.bold()).tracking(2).foregroundStyle(ThemeStyle.accent(theme))
                     HStack(spacing:12){
                         if let track=game.library.first(where:{$0.id==game.selectedTrackID}){SongArtwork(track:track,size:62)}
                         else{RoundedRectangle(cornerRadius:12).fill(.white.opacity(0.08)).frame(width:62,height:62).overlay{Image(systemName:"music.note")}}
@@ -1024,38 +1027,38 @@ struct ContentView: View {
                     }.frame(height:68,alignment:.leading)
                     ZStack(alignment:.leading) {
                         VStack(alignment:.leading,spacing:6){
-                            Text(game.detectedBPM.map{"≈ \(Int($0.rounded())) BPM · \(game.notes.count) tiles"} ?? "\(game.notes.count) tiles").font(.caption.bold()).foregroundStyle(.cyan).lineLimit(1)
+                            Text(game.detectedBPM.map{"≈ \(Int($0.rounded())) BPM · \(game.notes.count) tiles"} ?? "\(game.notes.count) tiles").font(.caption.bold()).foregroundStyle(ThemeStyle.accent(theme)).lineLimit(1)
                             Text(game.status).font(.caption).foregroundStyle(.secondary).lineLimit(2)
                         }.opacity(game.loading ? 0:1)
-                        VStack(alignment:.leading,spacing:6){ProgressView(value:game.analysisProgress).tint(.cyan);Text(game.status).font(.caption2).foregroundStyle(.secondary).lineLimit(2)}.opacity(game.loading ? 1:0)
+                        VStack(alignment:.leading,spacing:6){ProgressView(value:game.analysisProgress).tint(ThemeStyle.accent(theme));Text(game.status).font(.caption2).foregroundStyle(.secondary).lineLimit(2)}.opacity(game.loading ? 1:0)
                     }.frame(height:48,alignment:.leading)
                     HStack(spacing:12) {
                         Button { reportSheet=true } label:{Label("Analysis",systemImage:"waveform.path")}
                         Button { editorSheet=true } label:{Label(game.customActive ? "Custom map":"Editor",systemImage:"pencil.and.outline")}
                         Button { statsTrack=game.library.first(where:{$0.id==game.selectedTrackID}) } label:{Label("Results",systemImage:"chart.bar")}
-                    }.font(.caption.bold()).foregroundStyle(.cyan).buttonStyle(.plain).disabled(game.loading || game.selectedTrackID==nil).opacity(game.selectedTrackID==nil ? 0.4:1).frame(height:23)
+                    }.font(.caption.bold()).foregroundStyle(ThemeStyle.accent(theme)).buttonStyle(RippleButtonStyle()).disabled(game.loading || game.selectedTrackID==nil).opacity(game.selectedTrackID==nil ? 0.4:1).frame(height:23)
                     Text(!game.chartPlayable && !game.notes.isEmpty ? "Chart has structural issues. See analysis." : " ").font(.caption2).foregroundStyle(.orange).lineLimit(1).frame(height:13)
-                    Text("DIFFICULTY").font(.caption.bold()).tracking(1.5).foregroundStyle(.cyan)
+                    Text("DIFFICULTY").font(.caption.bold()).tracking(1.5).foregroundStyle(ThemeStyle.accent(theme))
                     HStack(spacing:6) {
                         ForEach(Difficulty.allCases) { mode in
                             Button { game.changeDifficulty(mode) } label: {
                                 Text(mode.rawValue).font(.system(size:12,weight:.bold))
                                     .frame(maxWidth:.infinity).padding(.vertical,11)
                                     .foregroundStyle(game.difficulty == mode ? Color.black : Color.white)
-                                    .background(game.difficulty == mode ? Color.cyan : Color.white.opacity(0.09),in:RoundedRectangle(cornerRadius:10))
-                            }.buttonStyle(.plain).disabled(game.loading)
+                                    .background(game.difficulty == mode ? ThemeStyle.accent(theme) : Color.white.opacity(0.09),in:RoundedRectangle(cornerRadius:10))
+                            }.buttonStyle(RippleButtonStyle()).disabled(game.loading)
                         }
                     }
                     Text("\(game.notes.count) tiles · \(Int((game.difficulty.scrollSpeed/TileRules.speed*100).rounded()))% scroll speed · Best \(game.best)")
                         .font(.caption).foregroundStyle(.secondary)
                     Button { game.start() } label: {
                         Label("PLAY",systemImage:"play.fill").font(.headline).frame(maxWidth:.infinity).padding(14)
-                            .foregroundStyle(.black).background(LinearGradient(colors:[.white,.cyan],startPoint:.topLeading,endPoint:.bottomTrailing),in:RoundedRectangle(cornerRadius:15))
-                    }.buttonStyle(.plain).disabled(!game.chartPlayable || game.loading).opacity(!game.chartPlayable || game.loading ? 0.4:1)
+                            .foregroundStyle(.black).background(LinearGradient(colors:[.white,ThemeStyle.accent(theme)],startPoint:.topLeading,endPoint:.bottomTrailing),in:RoundedRectangle(cornerRadius:15))
+                    }.buttonStyle(RippleButtonStyle()).disabled(!game.chartPlayable || game.loading).opacity(!game.chartPlayable || game.loading ? 0.4:1)
                     Button { importing = true } label: {
                         Label("Import music",systemImage:"plus.circle").font(.headline).frame(maxWidth:.infinity).padding(12)
-                            .foregroundStyle(.cyan).background(.cyan.opacity(0.10),in:RoundedRectangle(cornerRadius:15))
-                    }.buttonStyle(.plain).disabled(game.loading)
+                            .foregroundStyle(ThemeStyle.accent(theme)).background(ThemeStyle.accent(theme).opacity(0.10),in:RoundedRectangle(cornerRadius:15))
+                    }.buttonStyle(RippleButtonStyle()).disabled(game.loading)
                 }.padding(18).background(.white.opacity(0.08),in:RoundedRectangle(cornerRadius:22))
                     .overlay(RoundedRectangle(cornerRadius:22).strokeBorder(.white.opacity(0.13),lineWidth:1))
                 VStack(alignment:.leading,spacing:12) {
@@ -1066,7 +1069,7 @@ struct ContentView: View {
                             Picker("Sort",selection:$sort) {
                                 ForEach(["Recent","Title","Artist","Best","BPM","Duration"],id:\.self) { Text($0).tag($0) }
                             }
-                        } label: { Label(sort,systemImage:"arrow.up.arrow.down").font(.caption.bold()).foregroundStyle(.cyan) }
+                        } label: { Label(sort,systemImage:"arrow.up.arrow.down").font(.caption.bold()).foregroundStyle(ThemeStyle.accent(theme)) }
                     }
                     HStack {
                         Image(systemName:"magnifyingglass").foregroundStyle(.secondary)
@@ -1079,15 +1082,15 @@ struct ContentView: View {
                                 Button { filter=item;playlistFilter=nil } label: {
                                     Text(item).font(.caption.bold()).padding(.horizontal,14).padding(.vertical,9)
                                         .foregroundStyle(filter==item && playlistFilter==nil ? Color.black : Color.white)
-                                        .background(filter==item && playlistFilter==nil ? Color.cyan : Color.white.opacity(0.09),in:Capsule())
-                                }.buttonStyle(.plain)
+                                        .background(filter==item && playlistFilter==nil ? ThemeStyle.accent(theme) : Color.white.opacity(0.09),in:Capsule())
+                                }.buttonStyle(RippleButtonStyle())
                             }
                             ForEach(game.playlists){list in
                                 Button{playlistFilter=list.id;filter="All"}label:{
                                     Label(list.name,systemImage:"music.note.list").font(.caption.bold()).padding(.horizontal,14).padding(.vertical,9)
                                         .foregroundStyle(playlistFilter==list.id ? Color.black:Color.white)
-                                        .background(playlistFilter==list.id ? Color.cyan:Color.white.opacity(0.09),in:Capsule())
-                                }.buttonStyle(.plain)
+                                        .background(playlistFilter==list.id ? ThemeStyle.accent(theme):Color.white.opacity(0.09),in:Capsule())
+                                }.buttonStyle(RippleButtonStyle())
                             }
                         }
                     }
@@ -1110,7 +1113,7 @@ struct ContentView: View {
         }.padding(13).frame(maxWidth:.infinity).background(.white.opacity(0.07),in:RoundedRectangle(cornerRadius:18))
     }
     func trackRow(_ track:SavedTrack)->some View {
-        LibrarySongRow(track:track,selected:game.selectedTrackID==track.id,busy:game.loading,select:{game.select(track)},favorite:{game.toggleFavorite(track)},stats:{statsTrack=track},remove:{deleteTrack=track})
+        LibrarySongRow(track:track,selected:game.selectedTrackID==track.id,busy:game.loading,select:{game.select(track)},favorite:{game.toggleFavorite(track)},stats:{statsTrack=track},remove:{deleteTrack=track},addPlaylist:{playlistTrack=track})
     }
     var playScreen: some View {
         GeometryReader { geo in
@@ -1119,30 +1122,28 @@ struct ContentView: View {
             let w = width / 4
             ZStack(alignment: .topLeading) {
                 TileBackdrop(clock: game.clock, progress: max(0, min(1, game.clock / max(0.01,game.duration))), combo: game.combo, effect: game.hitEffect)
-                    .frame(width: width, height: h).clipped()
+                    .frame(width: width, height: h).clipped().blur(radius:game.failed ? 9:0)
                 TileBoard(notes: game.waitingForStart ? [] : game.notes, removed: game.removed,
                           successful: game.successful, clock: game.clock, duration: game.duration,
                           holds: game.holds, releasedHolds:game.releasedHolds, failedNote: game.failedNote,
                           effects:game.tileEffects, scale: displayScale)
                     .frame(width: width, height: h)
-                    .allowsHitTesting(false)
+                    .allowsHitTesting(false).blur(radius:game.failed ? 9:0)
                 TouchBoard(onDown: { x,y,finger,timestamp in game.hit(x,at:y,finger:finger,timestamp:timestamp) },
                            onMove: { finger,x,y in game.move(finger,x:x,y:y) },
                            onUp: { finger in game.release(finger) })
                     .frame(width:width,height:h)
                 VStack(spacing: 3) {
-                    starTrack
-                    HStack(spacing:5) {
-                        Image(systemName:game.lap == 0 ? "star.fill" : game.lap == 1 ? "crown.fill" : "infinity")
+                    if !game.failed {starTrack}
+                    if !game.failed {HStack(spacing:5) {
+                        if game.lap==1{MedalMark(crown:true,earned:true,size:12)}else{Image(systemName:game.lap==0 ? "star.fill":"infinity")}
                         Text(game.stageLabel)
                         Text(String(format:"×%.2f",game.playbackRate)).monospacedDigit()
                     }.font(.system(size:10,weight:.heavy)).tracking(1)
                         .foregroundStyle(.white)
                         .padding(.horizontal,10).padding(.vertical,4)
-                        .background(.black.opacity(0.17),in:Capsule())
-                    ScoreHUD(score:game.score, best:game.best, chain:game.perfectChain,
-                             effect:game.hitEffect, clock:game.clock, rate:game.playbackRate)
-                        .frame(maxWidth:.infinity)
+                        .background(.black.opacity(0.17),in:Capsule())}
+                    if !game.failed {ScoreHUD(score:game.score,best:game.best,chain:game.perfectChain,effect:game.hitEffect,clock:game.clock,rate:game.playbackRate).frame(maxWidth:.infinity)}
                     if game.shieldRemaining > 0 {
                         ShieldBanner(remaining:game.shieldRemaining)
                     }
@@ -1150,7 +1151,7 @@ struct ContentView: View {
                 .padding(.horizontal, 15)
                 .padding(.top, h * 0.055)
                 .allowsHitTesting(false)
-                if game.medalIndex > 0 && !game.waitingForStart {
+                if game.medalIndex > 0 && !game.waitingForStart && !game.failed {
                     let age = (game.clock-game.medalAt)/max(0.01,game.playbackRate)
                     if age >= 0 && age < 1.65 {
                         MedalCelebration(index:game.medalIndex,age:age)
@@ -1170,14 +1171,14 @@ struct ContentView: View {
                     }
                     .position(x: width * 0.375, y: h * 0.66)
                 }
-                Button { game.togglePause() } label: {
+                if !game.failed {Button { game.togglePause() } label: {
                     Image(systemName:"pause.fill").font(.system(size:14,weight:.bold))
                         .frame(width:32,height:32).background(.black.opacity(0.13),in:Circle())
                 }.foregroundStyle(.white).position(x:30,y:h*0.025+9)
                 Button { game.stop() } label: {
                     Image(systemName:"xmark").font(.system(size:14,weight:.bold))
                         .frame(width:32,height:32).background(.black.opacity(0.13),in:Circle())
-                }.foregroundStyle(.white).position(x:width-30,y:h*0.025+9)
+                }.foregroundStyle(.white).position(x:width-30,y:h*0.025+9)}
                 if game.shieldRemaining > 0 && !game.failed {
                     RoundedRectangle(cornerRadius:28)
                         .strokeBorder(LinearGradient(colors:[.white,.cyan,.blue,.cyan,.white],startPoint:.topLeading,endPoint:.bottomTrailing),lineWidth:3)
@@ -1185,27 +1186,20 @@ struct ContentView: View {
                         .padding(3).allowsHitTesting(false)
                 }
                 if game.failed {
-                    Color.black.opacity(0.48)
-                    if let touch = game.missedTouch {
-                        MissTapMarker(touch:touch,boardSize:geo.size)
-                            .allowsHitTesting(false)
-                    }
-                    VStack(spacing:16) {
-                        Text(game.lap >= 2 ? "ENDLESS OVER" : "MISS").font(.custom("AvenirNext-HeavyItalic",size:34)).foregroundStyle(.white)
-                        if let result=game.lastResult{ResultsDetail(record:result)}else{Text("\(game.score)").font(.title.bold()).foregroundStyle(.yellow)}
-                        Text("BEST  \(game.best)").font(.headline).foregroundStyle(.white.opacity(0.8))
-                        Button { game.revive() } label: {
-                            VStack(spacing:4) {
-                                Label("CONTINUE",systemImage:"shield.lefthalf.filled").font(.system(size:20,weight:.heavy))
-                                Text("2s shield · Score resets to 0").font(.caption.bold())
-                            }.frame(maxWidth:240).padding(15)
-                                .foregroundStyle(.black)
-                                .background(LinearGradient(colors:[.white,.cyan],startPoint:.topLeading,endPoint:.bottomTrailing),in:RoundedRectangle(cornerRadius:20))
-                                .shadow(color:.cyan.opacity(0.55),radius:10)
-                        }.buttonStyle(.plain)
-                        Button { game.start() } label: { Label("RETRY",systemImage:"arrow.clockwise").font(.headline).frame(width:180).padding(14).foregroundStyle(.black).background(.white,in:Capsule()) }.buttonStyle(.plain)
-                        Button("QUIT") { game.stop() }.font(.subheadline.bold()).foregroundStyle(.white)
-                    }.padding(28).background(.ultraThinMaterial,in:RoundedRectangle(cornerRadius:28)).frame(maxWidth:.infinity,maxHeight:.infinity)
+                    Color.black.opacity(0.36).allowsHitTesting(false)
+                    if let touch=game.missedTouch{MissTapMarker(touch:touch,boardSize:geo.size).blur(radius:7).opacity(0.5).allowsHitTesting(false)}
+                    VStack(spacing:0){
+                        HStack{
+                            Button{game.togglePause()}label:{Image(systemName:"pause.fill").font(.system(size:18,weight:.heavy)).frame(width:38,height:38).background(.black.opacity(0.42),in:RoundedRectangle(cornerRadius:7))}.buttonStyle(RippleButtonStyle(radius:7)).disabled(true)
+                            Spacer()
+                            Button{game.stop()}label:{Image(systemName:"xmark").font(.system(size:20,weight:.heavy)).frame(width:38,height:38).background(.black.opacity(0.42),in:RoundedRectangle(cornerRadius:7))}.buttonStyle(RippleButtonStyle(radius:7))
+                        }.padding(.horizontal,12)
+                        starTrack.padding(.top,16).padding(.bottom,15)
+                        ScrollView(showsIndicators:false){
+                            FailurePanel(track:game.library.first(where:{$0.id==game.selectedTrackID}),title:game.title,mode:game.difficulty.rawValue,score:game.score,best:game.best,record:game.lastResult,continueGame:{game.revive()},retry:{game.start()},quit:{game.stop()})
+                                .frame(maxWidth:510).frame(maxWidth:.infinity).padding(.horizontal,2).padding(.bottom,12)
+                        }
+                    }.padding(.horizontal,17).padding(.top,max(27,h*0.045)).padding(.bottom,max(20,h*0.035)).foregroundStyle(.white).frame(width:width,height:h)
                 } else if game.paused {
                     Color.black.opacity(0.65)
                     VStack(spacing: 20) {
@@ -1239,10 +1233,8 @@ struct ContentView: View {
                 ForEach(0..<6) { i in
                     let fraction = Double(i+1)/6
                     let active = progress >= fraction
-                    Image(systemName:i<3 ? "star.fill":"crown.fill")
-                        .font(.system(size:22,weight:.heavy))
-                        .foregroundStyle(LinearGradient(colors:active ? [.white,.yellow,Color(red:1,green:0.68,blue:0.12)] : [.white,.white.opacity(0.85)],startPoint:.top,endPoint:.bottom))
-                        .shadow(color:active ? .yellow.opacity(0.85) : .white.opacity(0.35),radius:active ? 5:2)
+                    MedalMark(crown:i>=3,earned:active,size:22)
+                        .shadow(color:active ? .yellow.opacity(0.85):.white.opacity(0.25),radius:active ? 5:2)
                         .position(x:left+length*CGFloat(fraction),y:13)
                 }
                 ZStack {
@@ -1446,9 +1438,7 @@ struct MedalCelebration: View {
             VStack(spacing:6) {
                 HStack(spacing:5) {
                     ForEach(0..<count,id:\.self) { i in
-                        Image(systemName:index<=3 ? "star.fill":"crown.fill")
-                            .font(.system(size:major ? 42:35,weight:.heavy))
-                            .foregroundStyle(LinearGradient(colors:[.white,.yellow,.orange],startPoint:.top,endPoint:.bottom))
+                        MedalMark(crown:index>3,earned:true,size:major ? 42:35)
                             .shadow(color:.white,radius:2).shadow(color:.yellow,radius:9)
                             .rotationEffect(.degrees(Double(i-(count-1)/2)*12))
                     }
@@ -1529,13 +1519,10 @@ struct ScoreHUD: View {
                 ctx.fill(Path(streak),with:.linearGradient(Gradient(colors:[.clear,tint.opacity(fade),.white.opacity(fade),tint.opacity(fade),.clear]),startPoint:CGPoint(x:streak.minX,y:streak.midY),endPoint:CGPoint(x:streak.maxX,y:streak.midY)))
             }.frame(height:150).allowsHitTesting(false)
             VStack(spacing:0) {
-                Text("\(score)")
-                    .font(.custom("AvenirNext-Heavy",size:55))
-                    .monospacedDigit().tracking(-1.5)
-                    .foregroundStyle(LinearGradient(colors:[.white,.white,Color(red:0.93,green:0.95,blue:1)],startPoint:.top,endPoint:.bottom))
+                RollingNumber(value:score,size:55)
+                    .foregroundStyle(.white)
                     .shadow(color:.black.opacity(0.25),radius:3,x:0,y:3)
                     .shadow(color:tint.opacity(pulse*0.85),radius:12)
-                    .scaleEffect(1+0.09*pulse)
                 ZStack {
                     if live, let effect = effect {
                         JudgmentBanner(label:effect.label,perfect:effect.perfect,age:age)
@@ -1650,7 +1637,23 @@ struct TileBackdrop: View {
             let full = Path(CGRect(origin:.zero,size:size))
             ctx.fill(full,with:.linearGradient(Gradient(colors:palette),startPoint:.zero,endPoint:CGPoint(x:w,y:h)))
             ctx.fill(full,with:.radialGradient(Gradient(colors:[.white.opacity(0.32),.white.opacity(0.06),.clear]),center:CGPoint(x:w*0.52,y:h*0.43),startRadius:0,endRadius:h*0.54))
-            if theme=="Minimal" {return}
+            if theme=="Minimal" {
+                for i in 0..<Int(7*GamePreferences.particles){
+                    let life=unit(seed(i,21)+t*0.026)
+                    let center=CGPoint(x:w*CGFloat(seed(i,20))+CGFloat(sin(t*0.14+Double(i)))*w*0.12,y:h*CGFloat(1.1-life*1.25))
+                    let radius=w*CGFloat(0.20+seed(i,22)*0.25)
+                    let r=CGRect(x:center.x-radius,y:center.y-radius,width:2*radius,height:2*radius)
+                    ctx.fill(Path(ellipseIn:r),with:.radialGradient(Gradient(colors:[.gray.opacity(0.16*sin(life*Double.pi)),.clear]),center:center,startRadius:0,endRadius:radius))
+                }
+                for i in 0..<Int(36*GamePreferences.particles){
+                    let life=unit(seed(i,23)+t*(0.024+seed(i,24)*0.035))
+                    let x=w*CGFloat(seed(i,25))+CGFloat(sin(t*0.35+Double(i)))*w*0.05
+                    let y=h*CGFloat(1.12-life*1.24)
+                    let r=CGFloat(0.6+seed(i,26)*2)
+                    ctx.fill(Path(ellipseIn:CGRect(x:x,y:y,width:r*2,height:r*2)),with:.color(.black.opacity(0.19*sin(life*Double.pi))))
+                }
+                return
+            }
             // Oversized glass-like facets, with very slow parallax.
             for i in 0..<5 {
                 let offset = CGFloat(i)*w*0.54-w*1.1+CGFloat(sin(t*0.085))*w*0.15

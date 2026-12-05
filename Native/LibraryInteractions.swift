@@ -13,10 +13,27 @@ enum ThemeStyle {
         default:return [Color(red:0.57,green:0.43,blue:0.73),Color(red:0.60,green:0.40,blue:0.80)]
         }
     }
+    static func accent(_ name:String)->Color {
+        switch name{
+        case "Glass":return Color(red:0.73,green:0.73,blue:1)
+        case "Neon":return Color(red:0.35,green:0.93,blue:0.96)
+        case "Minimal":return Color(red:0.83,green:0.85,blue:0.89)
+        default:return .cyan
+        }
+    }
+    static func ring(_ name:String)->[Color] {
+        switch name{
+        case "Glass":return [.indigo,Color(red:0.50,green:0.80,blue:1),.white,Color(red:0.69,green:0.47,blue:0.99),.indigo]
+        case "Neon":return [.cyan,.blue,.purple,.cyan]
+        case "Minimal":return [Color(white:0.6),.white,Color(white:0.75),Color(white:0.6)]
+        default:return [.cyan,.blue,.white,.purple,.cyan]
+        }
+    }
     static func menu(_ name:String)->[Color] {
-        switch name {
+        switch name{
         case "Classic":return [Color(red:0.11,green:0.07,blue:0.27),.black]
-        case "Minimal":return [Color(white:0.30),Color(white:0.15)]
+        case "Minimal":return [Color(white:0.25),Color(white:0.12)]
+        case "Glass":return [Color(red:0.19,green:0.19,blue:0.32),Color(red:0.12,green:0.16,blue:0.26),Color(red:0.07,green:0.08,blue:0.14)]
         default:return background(name)+[Color(red:0.07,green:0.08,blue:0.14)]
         }
     }
@@ -55,10 +72,10 @@ struct SongArtwork:View {
 }
 struct SongRowGestures:UIViewRepresentable {
     var tap:()->Void
-    var pressing:(Bool)->Void
+    var pressing:(Bool,CGPoint)->Void
     var held:()->Void
     var drag:(CGFloat)->Void
-    var swiped:()->Void
+    var swiped:(Bool)->Void
     func makeCoordinator()->Coordinator{Coordinator(self)}
     func makeUIView(context:Context)->UIView {
         let v=UIView();v.backgroundColor = .clear
@@ -80,14 +97,14 @@ struct SongRowGestures:UIViewRepresentable {
         var didHold=false
         var moved=false
         init(_ parent:SongRowGestures){self.parent=parent}
-        func cancel(){timer?.cancel();timer=nil;parent.pressing(false)}
+        func cancel(){timer?.cancel();timer=nil;parent.pressing(false,origin)}
         @objc func didTap(_ recognizer:UITapGestureRecognizer){if !didHold && !moved{parent.tap()}}
         @objc func didPress(_ recognizer:UILongPressGestureRecognizer) {
             switch recognizer.state {
             case .began:
-                didHold=false;moved=false;origin=recognizer.location(in:recognizer.view);parent.pressing(true)
-                let task=DispatchWorkItem{[weak self] in guard let self=self,!self.moved else{return};self.didHold=true;self.parent.pressing(false);self.parent.held()}
-                timer=task;DispatchQueue.main.asyncAfter(deadline:.now()+5,execute:task)
+                didHold=false;moved=false;origin=recognizer.location(in:recognizer.view);parent.pressing(true,origin)
+                let task=DispatchWorkItem{[weak self] in guard let self=self,!self.moved else{return};self.didHold=true;self.parent.pressing(false,self.origin);self.parent.held()}
+                timer=task;DispatchQueue.main.asyncAfter(deadline:.now()+3,execute:task)
             case .changed:
                 let p=recognizer.location(in:recognizer.view)
                 if hypot(p.x-origin.x,p.y-origin.y)>12{moved=true;cancel()}
@@ -99,14 +116,14 @@ struct SongRowGestures:UIViewRepresentable {
             let x=recognizer.translation(in:recognizer.view).x
             switch recognizer.state{
             case .began:moved=true;cancel()
-            case .changed:parent.drag(min(0,max(-110,x)))
-            case .ended:parent.drag(0);if x < -55 {parent.swiped()}
+            case .changed:parent.drag(min(105,max(-105,x*0.62)))
+            case .ended:parent.drag(0);if abs(x)>100 {parent.swiped(x<0)}
             case .cancelled,.failed:parent.drag(0)
             default:break
             }
         }
         func gestureRecognizerShouldBegin(_ gestureRecognizer:UIGestureRecognizer)->Bool {
-            if let p=gestureRecognizer as? UIPanGestureRecognizer{let v=p.velocity(in:p.view);return v.x<0 && abs(v.x)>abs(v.y)*1.5}
+            if let p=gestureRecognizer as? UIPanGestureRecognizer{let v=p.velocity(in:p.view);return abs(v.x)>abs(v.y)*1.6}
             return true
         }
         func gestureRecognizer(_ gestureRecognizer:UIGestureRecognizer,shouldRecognizeSimultaneouslyWith otherGestureRecognizer:UIGestureRecognizer)->Bool{true}
@@ -120,11 +137,15 @@ struct LibrarySongRow:View {
     var favorite:()->Void
     var stats:()->Void
     var remove:()->Void
+    var addPlaylist:()->Void
+    @AppStorage("MT.theme") private var theme="Classic"
+    @Environment(\.accessibilityReduceMotion) var reduced
+    @State private var waves:[PressWave]=[]
     @State private var fill:CGFloat=0
     @State private var offset:CGFloat=0
     var body:some View {
         ZStack(alignment:.trailing) {
-            if offset<0{RoundedRectangle(cornerRadius:17).fill(.red.opacity(0.85));Image(systemName:"trash.fill").padding(.trailing,24)}
+            if offset != 0 {RoundedRectangle(cornerRadius:17).fill(offset<0 ? Color.red.opacity(0.85):ThemeStyle.accent(theme).opacity(0.32));HStack{if offset>0{Image(systemName:"music.note.list").padding(.leading,24);Spacer()}else{Spacer();Image(systemName:"trash.fill").padding(.trailing,24)}}}
             HStack(spacing:12){
                 HStack(spacing:12){
                     SongArtwork(track:track,size:56)
@@ -136,13 +157,13 @@ struct LibrarySongRow:View {
                         Text("Best \(track.best)").font(.caption2.bold()).foregroundStyle(.yellow)
                     }
                     Spacer(minLength:0)
-                    Image(systemName:selected ? "checkmark.circle.fill":"play.circle").font(.system(size:28)).foregroundStyle(.cyan)
+                    Image(systemName:"play.circle").font(.system(size:28)).foregroundStyle(ThemeStyle.accent(theme))
                 }.frame(maxWidth:.infinity,alignment:.leading).contentShape(Rectangle())
                 .overlay {
-                    SongRowGestures(tap:{if !busy{select()}},pressing:{ active in
-                        if active && !busy{fill=0;withAnimation(.linear(duration:5)){fill=1}}
+                    SongRowGestures(tap:{if !busy{select()}},pressing:{ active,point in
+                        if active && !busy{let wave=PressWave(point:CGPoint(x:point.x+12,y:point.y+12),time:Date());waves.append(wave);if waves.count>6{waves.removeFirst()};DispatchQueue.main.asyncAfter(deadline:.now()+0.5){waves.removeAll{$0.id==wave.id}};fill=0;withAnimation(.linear(duration:3)){fill=1}}
                         else{withAnimation(.easeOut(duration:0.15)){fill=0}}
-                    },held:{if !busy{stats()}},drag:{value in if !busy{offset=value}},swiped:{if !busy{remove()}})
+                    },held:{if !busy{stats()}},drag:{value in if !busy{offset=value}},swiped:{left in if !busy{if left{remove()}else{addPlaylist()}}})
                 }
                 Button(action:favorite){Image(systemName:track.favorite==true ? "heart.fill":"heart").foregroundStyle(track.favorite==true ? .pink:.secondary).font(.system(size:20))}.buttonStyle(.plain)
             }.padding(12).frame(height:104)
@@ -150,16 +171,19 @@ struct LibrarySongRow:View {
                 GeometryReader{geo in
                     ZStack(alignment:.leading){
                         RoundedRectangle(cornerRadius:17).fill(Color(red:0.15,green:0.15,blue:0.23))
-                        Rectangle().fill(Color.cyan.opacity(0.32)).frame(width:geo.size.width*fill)
+                        Rectangle().fill(ThemeStyle.accent(theme).opacity(0.32)).frame(width:geo.size.width*fill)
                     }.clipShape(RoundedRectangle(cornerRadius:17))
                 }
-            }.offset(x:offset).animation(.easeOut(duration:0.18),value:offset==0)
+            }.overlay{RippleLayer(waves:waves,color:ThemeStyle.accent(theme),reduced:reduced).clipShape(RoundedRectangle(cornerRadius:17))}
+            .overlay{if selected && offset==0{SelectedSongOutline(theme:theme)}}
+            .offset(x:offset).animation(.easeOut(duration:0.38),value:offset==0)
         }.accessibilityElement(children:.combine)
         .accessibilityAddTraits(.isButton)
         .accessibilityAction{if !busy{select()}}
         .accessibilityAction(named:Text("Song statistics")){stats()}
         .accessibilityAction(named:Text("Delete song")){if !busy{remove()}}
         .accessibilityAction(named:Text("Favorite")){favorite()}
+        .accessibilityAction(named:Text("Add to playlist")){if !busy{addPlaylist()}}
     }
 }
 struct TrackResultsScreen:View {

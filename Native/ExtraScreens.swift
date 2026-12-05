@@ -62,7 +62,7 @@ struct GameSettings:View {
                     Text("Requires iCloud key-value storage entitlement in the signed app. Music files stay local.").font(.caption).foregroundStyle(.secondary)
                 }
             }.navigationTitle("Settings").toolbar{ToolbarItem(placement:.confirmationAction){Button("Done"){dismiss()}}}
-        }.sheet(isPresented:$timing){TimingCalibrationView()}.sheet(isPresented:$playlists){PlaylistScreen(game:game)}
+        }.tint(ThemeStyle.accent(theme)).sheet(isPresented:$timing){TimingCalibrationView()}.sheet(isPresented:$playlists){PlaylistScreen(game:game)}
     }
 }
 struct PlaylistScreen:View {
@@ -100,10 +100,10 @@ struct ResultsDetail:View {
     var body:some View {
         VStack(spacing:8) {
             Text(record.title).font(.headline).lineLimit(1)
-            Text(record.mode.uppercased()+(record.custom ? " · CUSTOM":"")).font(.caption.bold()).foregroundStyle(.cyan)
-            Text("\(record.score)").font(.system(size:36,weight:.heavy,design:.rounded)).foregroundStyle(.yellow)
+            Text(record.mode.uppercased()+(record.custom ? " · CUSTOM":"")).font(.caption.bold()).foregroundStyle(ThemeStyle.accent(GamePreferences.theme))
+            RollingNumber(value:record.score,size:36,grouped:true,animateEntry:true).foregroundStyle(.yellow)
             Text(String(format:"%.1f%% ACCURACY",record.accuracy)).font(.headline).foregroundStyle(.mint)
-            HStack { ForEach(0..<6){i in Image(systemName:i<3 ? "star.fill":"crown.fill").foregroundStyle(i<3 ? (i<record.stars ? Color.yellow:.gray):(i-3<record.crowns ? Color.yellow:.gray))} }
+            HStack { ForEach(0..<6){i in MedalMark(crown:i>=3,earned:i<3 ? i<record.stars:i-3<record.crowns)} }
             HStack { metric("PERFECT",record.perfect,.yellow);metric("GREAT",record.great,.cyan);metric("COOL",record.cool,.mint) }
             HStack { metric("MISS",record.misses,.red);metric("SKIPPED",record.skipped,.orange);metric("MAX COMBO",record.maxCombo,.white) }
             Text(String(format:"%.2f× max speed · %.0f s",record.maxRate,record.seconds)).font(.caption)
@@ -128,8 +128,8 @@ struct StatsScreen:View {
                     else {
                         Text("Recent accuracy").font(.headline)
                         Chart(Array(records.prefix(30)).reversed()) { rec in
-                            LineMark(x:.value("Date",rec.date),y:.value("Accuracy",rec.accuracy)).foregroundStyle(.cyan)
-                            PointMark(x:.value("Date",rec.date),y:.value("Accuracy",rec.accuracy)).foregroundStyle(.cyan)
+                            LineMark(x:.value("Date",rec.date),y:.value("Accuracy",rec.accuracy)).foregroundStyle(ThemeStyle.accent(GamePreferences.theme))
+                            PointMark(x:.value("Date",rec.date),y:.value("Accuracy",rec.accuracy)).foregroundStyle(ThemeStyle.accent(GamePreferences.theme))
                         }.chartYScale(domain:0...100).frame(height:180)
                         Text("Judgments").font(.headline)
                         let totals=[("Perfect",records.reduce(0){$0+$1.perfect}),("Great",records.reduce(0){$0+$1.great}),("Cool",records.reduce(0){$0+$1.cool}),("Miss",records.reduce(0){$0+$1.misses})]

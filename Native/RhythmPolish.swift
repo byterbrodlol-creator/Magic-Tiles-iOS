@@ -35,8 +35,9 @@ enum RhythmPolish {
 
     static func hold(context:GraphicsContext,rect:CGRect,fingerY:CGFloat,clock:Double) {
         let y = min(rect.maxY,max(rect.minY,fingerY))
-        let aqua = Color(red:0.10,green:0.96,blue:1)
-        let blue = Color(red:0.07,green:0.42,blue:0.98)
+        let theme=GamePreferences.theme
+        let aqua = theme=="Classic" ? Color(red:0.10,green:0.96,blue:1):ThemeStyle.accent(theme)
+        let blue = theme=="Glass" ? Color.indigo:theme=="Minimal" ? Color(white:0.48):Color(red:0.07,green:0.42,blue:0.98)
         // The entire lane-width rectangle fills, not an inset tube.
         let fill = CGRect(x:rect.minX,y:y,width:rect.width,height:max(0,rect.maxY-y))
         var ctx = context
@@ -50,7 +51,7 @@ enum RhythmPolish {
         rounded.addQuadCurve(to:CGPoint(x:rect.maxX,y:y+capRadius),control:CGPoint(x:rect.maxX,y:y))
         rounded.addLine(to:CGPoint(x:rect.maxX,y:rect.maxY))
         rounded.closeSubpath()
-        ctx.fill(rounded,with:.linearGradient(Gradient(colors:[aqua,Color(red:0.09,green:0.75,blue:1),blue]),startPoint:CGPoint(x:rect.midX,y:y),endPoint:CGPoint(x:rect.midX,y:rect.maxY)))
+        ctx.fill(rounded,with:.linearGradient(Gradient(colors:[aqua,theme=="Classic" ? Color(red:0.09,green:0.75,blue:1):aqua,blue]),startPoint:CGPoint(x:rect.midX,y:y),endPoint:CGPoint(x:rect.midX,y:rect.maxY)))
         ctx.clip(to:rounded)
         let cap = CGRect(x:rect.minX,y:y-8,width:rect.width,height:16)
         ctx.fill(Path(cap),with:.linearGradient(Gradient(colors:[.clear,.white.opacity(0.94),aqua,.clear]),startPoint:CGPoint(x:rect.midX,y:cap.minY),endPoint:CGPoint(x:rect.midX,y:cap.maxY)))
@@ -89,9 +90,9 @@ enum RhythmPolish {
             let f = Double((rect.maxY-y)/max(1,rect.height))
             let q = point(f)
             let fill = CGRect(x:bounds.minX,y:y,width:bounds.width,height:max(0,rect.maxY-y))
-            ctx.fill(Path(fill),with:.linearGradient(Gradient(colors:[.pink,Color(red:0.55,green:0.06,blue:0.84)]),startPoint:q,endPoint:CGPoint(x:q.x,y:rect.maxY)))
+            ctx.fill(Path(fill),with:.linearGradient(Gradient(colors:theme=="Glass" ? [Color(red:0.16,green:0.46,blue:1),Color(red:0.47,green:0.19,blue:0.96)] : theme=="Classic" ? [.pink,Color(red:0.55,green:0.06,blue:0.84)] : [pink,purple]),startPoint:q,endPoint:CGPoint(x:q.x,y:rect.maxY)))
             let glow = CGRect(x:q.x-36,y:q.y-36,width:72,height:72)
-            ctx.fill(Path(ellipseIn:glow),with:.radialGradient(Gradient(colors:[.white,.pink.opacity(0.7),.clear]),center:q,startRadius:0,endRadius:36))
+            ctx.fill(Path(ellipseIn:glow),with:.radialGradient(Gradient(colors:[.white,(theme=="Glass" ? Color.blue:pink).opacity(0.7),.clear]),center:q,startRadius:0,endRadius:36))
         }
         if !done {
             var line = Path()
@@ -108,7 +109,7 @@ enum RhythmPolish {
                 var arrow = Path()
                 arrow.move(to:rotate(-7,6)); arrow.addLine(to:rotate(0,-6)); arrow.addLine(to:rotate(7,6))
                 let passed = (hold?.arrowCount ?? 0)>=i
-                if passed { ctx.stroke(arrow,with:.color(.pink.opacity(0.7)),lineWidth:7) }
+                if passed { ctx.stroke(arrow,with:.color((theme=="Glass" ? Color.blue:pink).opacity(0.7)),lineWidth:7) }
                 ctx.stroke(arrow,with:.color(passed ? .white:.white.opacity(0.8)),lineWidth:passed ? 3:2)
             }
         }
