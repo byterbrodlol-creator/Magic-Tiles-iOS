@@ -74,6 +74,31 @@ import Foundation
             precondition(next >= previous && abs(next-time)<0.04)
             previous = next
         }
-        print("Chord layout, full chart coverage, hold spacing and smooth clock passed")
+        precondition(RunTempo.medalProgress(lap:0,progress:1) == 0.5)
+        precondition(RunTempo.medalProgress(lap:1,progress:0) == 0.5)
+        precondition(RunTempo.medalProgress(lap:1,progress:1) == 1)
+        precondition(RunTempo.medalProgress(lap:12,progress:0) == 1)
+        precondition(RunTempo.rate(lap:0) == 1)
+        precondition(RunTempo.rate(lap:1) == 1.25)
+        precondition(RunTempo.rate(lap:2,progress:0.5) > RunTempo.rate(lap:2))
+        precondition(RunTempo.rate(lap:3) >= RunTempo.rate(lap:2,progress:1))
+        precondition(RunTempo.rate(lap:100) == 2)
+        for i in 1...SlideCheckpoints.count {
+            let at = SlideCheckpoints.position(i)
+            precondition(SlideCheckpoints.passed(at-0.001) == i-1)
+            precondition(SlideCheckpoints.passed(at) == i)
+        }
+        for rate in [1.25,1.5,2.0] {
+            var fastClock = SmoothSongClock()
+            fastClock.reset(audio:0,host:0)
+            for frame in 1...1200 {
+                let host = Double(frame)/120
+                let time = host*rate
+                let measured = floor(time*60)/60
+                let next = fastClock.advance(audio:measured,host:host,rate:rate)
+                precondition(abs(next-time)<0.04)
+            }
+        }
+        print("Chart spacing, slide checkpoints, stage progress and accelerated audio clock passed")
     }
 }

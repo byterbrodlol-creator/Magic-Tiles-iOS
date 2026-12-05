@@ -33,8 +33,8 @@ jobs:
           <key>CFBundleName</key><string>MagicTiles</string>
           <key>CFBundleDisplayName</key><string>Magic Tiles</string>
           <key>CFBundlePackageType</key><string>APPL</string>
-          <key>CFBundleVersion</key><string>15</string>
-          <key>CFBundleShortVersionString</key><string>0.10.0</string>
+          <key>CFBundleVersion</key><string>16</string>
+          <key>CFBundleShortVersionString</key><string>0.11.0</string>
           <key>MinimumOSVersion</key><string>16.0</string>
           <key>LSRequiresIPhoneOS</key><true/>
           <key>CADisableMinimumFrameDurationOnPhone</key><true/>
@@ -55,8 +55,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if gh release view native-v0.10.0 >/dev/null 2>&1; then
-            gh release upload native-v0.10.0 Magic-Tiles.ipa --clobber
+          if gh release view native-v0.11.0 >/dev/null 2>&1; then
+            gh release upload native-v0.11.0 Magic-Tiles.ipa --clobber
           else
-            gh release create native-v0.10.0 Magic-Tiles.ipa --target "$GITHUB_SHA" --title "Magic Tiles iOS 0.10.0" --notes "Unsigned native iOS build. Animated confetti and sparkling background, four difficulty levels with distinct scroll speed and density, per-level records. Sign with your own certificate."
+            gh release create native-v0.11.0 Magic-Tiles.ipa --target "$GITHUB_SHA" --title "Magic Tiles iOS 0.11.0" --notes "Unsigned native iOS build. Slide arrow haptics, three stars at original tempo, three crowns at 1.25x and escalating endless repeats. Sign with your own certificate."
           fi

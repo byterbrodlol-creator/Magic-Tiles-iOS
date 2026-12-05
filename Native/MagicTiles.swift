@@ -21,6 +21,7 @@ struct ActiveHold {
     var y: Double
     var x: Double
     var tracked: Double = 0
+    var arrowCount: Int = 0
 }
 
 struct SavedTrack: Codable, Identifiable {
@@ -77,6 +78,63 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
     private var file: URL?
     private var reachedEnd = false
     private var nextMissIndex = 0
+    @Published private(set) var lap = 0
+    @Published private(set) var playbackRate: Double = 1
+    private var clearedStars = false
+    private let slideHaptics = UISelectionFeedbackGenerator()
+    var medalProgress: Double {
+        RunTempo.medalProgress(lap:lap,progress:clock/max(0.01,duration))
+    }
+    var stageLabel: String {
+        if lap == 0 { return "STARS" }
+        if lap == 1 { return "CROWNS" }
+        return "ENDLESS · \(lap-1)"
+    }
+    private func applyRate(_ value: Double) {
+        playbackRate = value
+        player?.rate = Float(value)
+    }
+    private func resetLap() {
+        reachedEnd = false; nextMissIndex = 0
+        removed = []; successful = []; holds = [:]; fingers = [:]
+        hitEffect = nil; pairEffect = nil; failedNote = nil
+        preRoll = true
+        clock = -1.3*playbackRate
+        startAt = CACurrentMediaTime()+1.3
+        player?.stop()
+        player?.currentTime = 0
+        player?.rate = Float(playbackRate)
+        player?.prepareToPlay()
+        slideHaptics.prepare()
+    }
+    private func advanceLap() {
+        if lap == 0 && !clearedStars {
+            clearedStars = true
+            recordResult(completed:true)
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
+        } else {
+            recordResult(completed:false)
+        }
+        lap += 1
+        applyRate(RunTempo.rate(lap:lap))
+        resetLap()
+        feedback = stageLabel
+    }
+    private func updateSlide(_ note: Note, _ hold: inout ActiveHold) {
+        let target = TileRules.xCenter(note,at:clock,y:hold.y)
+        guard abs(hold.x-target) <= 0.125,
+              TileRules.contains(note,at:clock,y:hold.y) else { return }
+        let span = max(0.001,TileRules.bottom(note,at:clock)-TileRules.top(note,at:clock))
+        let progress = min(1,max(0,(TileRules.bottom(note,at:clock)-hold.y)/span))
+        hold.tracked = max(hold.tracked,progress)
+        let crossed = SlideCheckpoints.passed(progress)
+        // Each printed arrow emits exactly one pulse, never one per frame.
+        while hold.arrowCount < crossed {
+            hold.arrowCount += 1
+            slideHaptics.selectionChanged()
+            slideHaptics.prepare()
+        }
+    }
     @Published private(set) var difficulty: Difficulty = .normal
     private var rawChart: [Note] = []
     func changeDifficulty(_ mode: Difficulty) {
@@ -281,7 +339,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
 
     func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
         DispatchQueue.main.async { [weak self] in
-            guard let self = self, self.player === player, self.playing else { return }
+            guard let self = self, self.player === player, self.playing, !self.failed, !self.preRoll, !self.reachedEnd else { return }
             if flag {
                 // AVAudioPlayer delegate signals the actual end of the original file.
                 self.reachedEnd = true
@@ -289,7 +347,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
                 for id in Array(self.holds.keys) { self.completeHold(id) }
                 if let missed = self.notes.first(where: { !self.successful.contains($0.id) }) {
                     self.fail(missed.id)
-                } else { self.finish() }
+                } else { self.advanceLap() }
             } else {
                 self.paused = true
                 self.feedback = "Playback interrupted"
@@ -299,8 +357,10 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
 
     func start() {
         guard !loading, player != nil, !notes.isEmpty else { return }
-        player?.stop(); player?.currentTime = 0
-        player?.prepareToPlay()
+        player?.stop()
+        lap = 0; clearedStars = false
+        applyRate(1)
+        resetLap()
         haptics.prepare()
         removed = []; successful = []; score = 0; combo = 0; perfectChain = 0; misses = 0; feedback = ""; clock = -1.3
         reachedEnd = false; nextMissIndex = 0; hitEffect = nil; pairEffect = nil
@@ -312,7 +372,11 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         guard waitingForStart else { return }
         waitingForStart = false; startAt = CACurrentMediaTime() + 1.3
     }
-    func stop() { player?.stop(); playing = false; paused = false; waitingForStart = false; finished = false; failed = false; holds = [:]; fingers = [:] }
+    func stop() {
+        if playing && !failed && score > 0 { recordResult(completed:false) }
+        player?.stop(); playing = false; paused = false; waitingForStart = false
+        finished = false; failed = false; holds = [:]; fingers = [:]
+    }
     func togglePause() {
         guard playing, !failed else { return }
         if paused {
@@ -332,11 +396,12 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
     func tick() {
         guard playing, !paused, !failed, !waitingForStart, let p = player else { return }
         if preRoll {
-            clock = CACurrentMediaTime() - startAt
+            clock = (CACurrentMediaTime() - startAt)*playbackRate
             if clock >= 0 {
                 p.currentTime = 0
                 preRoll = false
                 clock = 0
+                p.rate = Float(playbackRate)
                 if !p.play() { paused = true; feedback = "Tap to resume audio" }
                 smoothClock.reset(audio:0,host:CACurrentMediaTime())
             }
@@ -351,19 +416,21 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
                 }
                 return
             }
-            clock = min(duration,smoothClock.advance(audio:p.currentTime,host:CACurrentMediaTime()))
+            let host = CACurrentMediaTime()
+            clock = min(duration,smoothClock.advance(audio:p.currentTime,host:host,rate:playbackRate))
+            if lap >= 2 {
+                let nextRate = RunTempo.rate(lap:lap,progress:clock/max(0.01,duration))
+                if nextRate-playbackRate >= 0.01 {
+                    applyRate(nextRate)
+                }
+            }
         }
         for id in Array(holds.keys) {
             guard var hold = holds[id], notes.indices.contains(id) else { continue }
             let note = notes[id]
             if note.slide != 0 {
-                let target = TileRules.xCenter(note,at:clock,y:hold.y)
-                if abs(hold.x-target) < 0.145 {
-                    let progress = (TileRules.bottom(note,at:clock)-hold.y) /
-                        max(0.001,TileRules.bottom(note,at:clock)-TileRules.top(note,at:clock))
-                    hold.tracked = max(hold.tracked,min(1,max(0,progress)))
-                    holds[id] = hold
-                }
+                updateSlide(note,&hold)
+                holds[id] = hold
             }
             if clock >= hold.end || TileRules.top(note,at:clock) >= hold.y {
                 completeHold(id)
@@ -421,7 +488,16 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         let points = distance < 0.11 ? 3 : distance < 0.26 ? 2 : 1
         if note.hold > 0 {
             let tailTime = clock + max(0.10,(touchY-TileRules.top(note,at:clock))/note.scrollSpeed)
-            holds[note.id] = ActiveHold(start:clock,end:min(duration,tailTime),points:points,y:touchY,x:touchX)
+            var hold = ActiveHold(start:clock,end:min(duration,tailTime),points:points,y:touchY,x:touchX)
+            if note.slide != 0 {
+                let span = max(0.001,TileRules.bottom(note,at:clock)-TileRules.top(note,at:clock))
+                let fraction = min(1,max(0,(TileRules.bottom(note,at:clock)-touchY)/span))
+                // Do not replay vibration for arrows already below the initial touch.
+                hold.arrowCount = SlideCheckpoints.passed(fraction)
+                hold.tracked = fraction
+                slideHaptics.prepare()
+            }
+            holds[note.id] = hold
             fingers[finger] = note.id
             feedback = note.slide == 0 ? "HOLD" : "SLIDE"
             hitEffect = HitEffect(lane:note.lane,noteTime:note.time,time:clock,perfect:true,y:touchY,label:feedback)
@@ -436,6 +512,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
               var hold = holds[id] else { return }
         hold.y = min(1,max(0,y))
         hold.x = min(1,max(0,x))
+        if notes.indices.contains(id), notes[id].slide != 0 { updateSlide(notes[id],&hold) }
         holds[id] = hold
     }
 
@@ -611,6 +688,14 @@ struct ContentView: View {
                     .frame(width:width,height:h)
                 VStack(spacing: 3) {
                     starTrack
+                    HStack(spacing:5) {
+                        Image(systemName:game.lap == 0 ? "star.fill" : game.lap == 1 ? "crown.fill" : "infinity")
+                        Text(game.stageLabel)
+                        Text(String(format:"×%.2f",game.playbackRate)).monospacedDigit()
+                    }.font(.system(size:10,weight:.heavy)).tracking(1)
+                        .foregroundStyle(.white)
+                        .padding(.horizontal,10).padding(.vertical,4)
+                        .background(.black.opacity(0.17),in:Capsule())
                     ZStack(alignment: .topLeading) {
                         HStack(spacing: 4) {
                             Image(systemName: "music.note").foregroundStyle(.orange)
@@ -667,7 +752,7 @@ struct ContentView: View {
                 if game.failed {
                     Color.black.opacity(0.48)
                     VStack(spacing:16) {
-                        Text("MISS").font(.custom("AvenirNext-HeavyItalic",size:48)).foregroundStyle(.white)
+                        Text(game.lap >= 2 ? "ENDLESS OVER" : "MISS").font(.custom("AvenirNext-HeavyItalic",size:48)).foregroundStyle(.white)
                         Text("\(game.score)").font(.system(size:36,weight:.heavy,design:.rounded)).foregroundStyle(.yellow)
                         Text("BEST  \(game.best)").font(.headline).foregroundStyle(.white.opacity(0.8))
                         Button { game.start() } label: { Label("RETRY",systemImage:"arrow.clockwise").font(.headline).frame(width:180).padding(14).foregroundStyle(.black).background(.white,in:Capsule()) }.buttonStyle(.plain)
@@ -692,7 +777,7 @@ struct ContentView: View {
     var starTrack: some View {
         GeometryReader { geo in
             let width = geo.size.width
-            let progress = min(1.0,max(0.0,game.clock/max(0.01,game.duration)))
+            let progress = game.medalProgress
             let left: CGFloat = 12
             let length = max(1,width-24)
             let filled = length*CGFloat(progress)

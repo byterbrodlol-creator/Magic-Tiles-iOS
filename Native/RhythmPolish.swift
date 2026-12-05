@@ -71,15 +71,19 @@ enum RhythmPolish {
             line.move(to:CGPoint(x:rect.midX+shift,y:rect.minY+12))
             line.addLine(to:CGPoint(x:rect.midX,y:rect.maxY-12))
             ctx.stroke(line,with:.color(.white.opacity(0.9)),lineWidth:1.6)
-            for i in 1...4 {
-                let f = CGFloat(i)/5
+            for i in 1...SlideCheckpoints.count {
+                let f = CGFloat(SlideCheckpoints.position(i))
                 let x = rect.midX+shift*f
                 let y = rect.maxY-rect.height*f
                 var arrow = Path()
                 arrow.move(to:CGPoint(x:x-7,y:y+6))
                 arrow.addLine(to:CGPoint(x:x,y:y-6))
                 arrow.addLine(to:CGPoint(x:x+7,y:y+6))
-                ctx.stroke(arrow,with:.color(.white.opacity(0.92)),lineWidth:2)
+                let passed = (hold?.arrowCount ?? 0) >= i
+                if passed {
+                    ctx.stroke(arrow,with:.color(.pink.opacity(0.55)),lineWidth:7)
+                }
+                ctx.stroke(arrow,with:.color(passed ? .white : .white.opacity(0.72)),lineWidth:passed ? 3:2)
             }
         }
     }

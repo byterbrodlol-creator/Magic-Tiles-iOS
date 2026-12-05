@@ -40,6 +40,29 @@ struct Note: Identifiable {
     var scrollSpeed: Double = 0.55
 }
 
+// A run is two full passes of the same chart, followed by unlimited laps.
+// Audio time is the common clock for tile geometry and scoring.
+enum RunTempo {
+    static func rate(lap: Int, progress: Double = 0) -> Double {
+        if lap <= 0 { return 1 }
+        if lap == 1 { return 1.25 }
+        let fraction = min(1,max(0,progress))
+        return min(2, 1.40 + Double(lap-2)*0.15 + fraction*0.15)
+    }
+    static func medalProgress(lap: Int, progress: Double) -> Double {
+        min(1,max(0,(Double(lap)+min(1,max(0,progress)))/2))
+    }
+}
+enum SlideCheckpoints {
+    static let count = 4
+    static func position(_ index: Int) -> Double {
+        Double(index)/Double(count+1)
+    }
+    static func passed(_ fraction: Double) -> Int {
+        min(count,max(0,Int(floor(min(1,max(0,fraction))*Double(count+1)+1e-8))))
+    }
+}
+
 enum TileRules {
     static let tileHeight = 0.225
     static let speed = 0.55
@@ -158,13 +181,13 @@ struct SmoothSongClock {
     mutating func reset(audio: Double, host: Double) {
         value = audio; lastHost = host
     }
-    mutating func advance(audio: Double, host: Double) -> Double {
+    mutating func advance(audio: Double, host: Double, rate: Double = 1) -> Double {
         let dt = max(0,host-lastHost)
         lastHost = host
-        let predicted = value+dt
+        let predicted = value+dt*rate
         let error = audio-predicted
         if abs(error) > 0.22 { value = max(value,audio); return value }
-        let correction = min(dt*0.10,max(-dt*0.10,error*0.045))
+        let correction = min(dt*rate*0.10,max(-dt*rate*0.10,error*0.045))
         value = max(value,predicted+correction)
         return value
     }
