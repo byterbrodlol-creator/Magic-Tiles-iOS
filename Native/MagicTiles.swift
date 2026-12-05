@@ -84,6 +84,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
     private var shieldLastHost: CFTimeInterval = 0
     @Published var failed = false
     @Published var failedNote: Int?
+    @Published private(set) var missedTouch: CGPoint?
     private var fingers: [ObjectIdentifier: Int] = [:]
     private var player: AVAudioPlayer?
     private var startAt: CFTimeInterval = 0
@@ -112,7 +113,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
     private func resetLap() {
         reachedEnd = false; nextMissIndex = 0
         removed = []; successful = []; holds = [:]; fingers = [:]; releasedHolds = [:]
-        hitEffect = nil; pairEffect = nil; failedNote = nil
+        hitEffect = nil; pairEffect = nil; failedNote = nil; missedTouch = nil
         preRoll = true
         clock = -1.3*playbackRate
         startAt = CACurrentMediaTime()+1.3
@@ -393,7 +394,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
     func stop() {
         if playing && !failed && score > 0 { recordResult(completed:false) }
         player?.stop(); playing = false; paused = false; waitingForStart = false
-        finished = false; failed = false; holds = [:]; fingers = [:]; releasedHolds = [:]; shieldRemaining = 0
+        finished = false; failed = false; holds = [:]; fingers = [:]; releasedHolds = [:]; shieldRemaining = 0; missedTouch = nil
     }
     func togglePause() {
         guard playing, !failed else { return }
@@ -495,7 +496,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         for note in notes where TileRules.expired(note,at:clock) && !successful.contains(note.id) {
             skipNote(note.id)
         }
-        failedNote = nil; failed = false; paused = false
+        failedNote = nil; missedTouch = nil; failed = false; paused = false
         hitEffect = nil; pairEffect = nil
         shieldRemaining = ShieldRules.duration
         shieldLastHost = CACurrentMediaTime()
@@ -517,9 +518,10 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         }
     }
 
-    func fail(_ id: Int?) {
+    func fail(_ id: Int?, touch: CGPoint? = nil) {
         guard playing, !failed else { return }
         player?.pause()
+        missedTouch = touch
         failed = true; failedNote = id; misses += 1
         combo = 0; perfectChain = 0; feedback = "MISS"
         holds = [:]; fingers = [:]; recordResult(completed: false)
@@ -551,7 +553,9 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
             TileRules.contains($0,at:clock,x:touchX,y:touchY)
         }
         guard let note = visible.first(where: { !successful.contains($0.id) && holds[$0.id] == nil }) else {
-            if visible.isEmpty && shieldRemaining <= 0 { fail(nil) }
+            if visible.isEmpty && shieldRemaining <= 0 {
+                fail(nil,touch:CGPoint(x:CGFloat(min(1,max(0,touchX))),y:CGFloat(min(1,max(0,touchY)))))
+            }
             return
         }
         let distance = abs(clock-note.time)
@@ -805,6 +809,10 @@ struct ContentView: View {
                 }
                 if game.failed {
                     Color.black.opacity(0.48)
+                    if let touch = game.missedTouch {
+                        MissTapMarker(touch:touch,boardSize:geo.size)
+                            .allowsHitTesting(false)
+                    }
                     VStack(spacing:16) {
                         Text(game.lap >= 2 ? "ENDLESS OVER" : "MISS").font(.custom("AvenirNext-HeavyItalic",size:48)).foregroundStyle(.white)
                         Text("\(game.score)").font(.system(size:36,weight:.heavy,design:.rounded)).foregroundStyle(.yellow)
@@ -999,6 +1007,26 @@ struct FrameClock: UIViewRepresentable {
             }
         }
         @objc private func frame() { tick?() }
+    }
+}
+
+// Wrong taps remain marked on the frozen board until the player retries or continues.
+struct MissTapMarker: View {
+    let touch: CGPoint
+    let boardSize: CGSize
+    var body: some View {
+        let side = boardSize.width/4
+        let x = min(boardSize.width-side/2,max(side/2,touch.x*boardSize.width))
+        let y = min(boardSize.height-side/2,max(side/2,touch.y*boardSize.height))
+        let red = Color(red:1,green:0.12,blue:0.22)
+        ZStack {
+            RoundedRectangle(cornerRadius:3)
+                .fill(LinearGradient(colors:[red,Color(red:0.72,green:0.01,blue:0.12)],startPoint:.topLeading,endPoint:.bottomTrailing))
+            RoundedRectangle(cornerRadius:3).strokeBorder(.white.opacity(0.9),lineWidth:2)
+            Image(systemName:"xmark").font(.system(size:side*0.32,weight:.heavy)).foregroundStyle(.white)
+        }.frame(width:side,height:side)
+            .shadow(color:red.opacity(0.9),radius:12)
+            .position(x:x,y:y)
     }
 }
 
