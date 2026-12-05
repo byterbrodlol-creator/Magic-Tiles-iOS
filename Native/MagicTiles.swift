@@ -141,7 +141,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         if lap == 0 && !clearedStars {
             clearedStars = true
             recordResult(completed:true)
-            UINotificationFeedbackGenerator().notificationOccurred(.success)
+            if GamePreferences.vibration>0 {UINotificationFeedbackGenerator().notificationOccurred(.success)}
         } else {
             recordResult(completed:false)
         }
@@ -154,7 +154,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
     private func showMedal(_ index: Int) {
         guard index > lastMedal, index <= 6 else { return }
         lastMedal = index; medalIndex = index; medalAt = clock
-        UIImpactFeedbackGenerator(style:.medium).impactOccurred()
+        if GamePreferences.vibration>0 {UIImpactFeedbackGenerator(style:.medium).impactOccurred(intensity:CGFloat(GamePreferences.vibration))}
     }
     private func updateSlide(_ note: Note, _ hold: inout ActiveHold) {
         let target = TileRules.xCenter(note,at:clock,y:hold.y)
@@ -167,7 +167,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         // Each printed arrow emits exactly one pulse, never one per frame.
         while hold.arrowCount < crossed {
             hold.arrowCount += 1
-            slideHaptics.selectionChanged()
+            if GamePreferences.vibration>0 {UIImpactFeedbackGenerator(style:.light).impactOccurred(intensity:CGFloat(GamePreferences.vibration))}
             slideHaptics.prepare()
         }
     }
@@ -180,6 +180,90 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
     private var audioEndHost: Double?
     private var pendingImports: [(URL,String)] = []
     private var metadataRefreshing = false
+    @Published private(set) var history:[PlayRecord] = Game.decode("MT.history",fallback:[])
+    @Published private(set) var playlists:[SongPlaylist] = Game.decode("MT.playlists",fallback:[])
+    @Published private(set) var lastResult:PlayRecord?
+    @Published private(set) var cloudStatus="Local progress is always saved."
+    @Published private(set) var customActive=false
+    private var session:PlayRecord?
+    private var sessionHost:Double?
+    private var customMaps:[String:EditableMap] = Game.decode("MT.customMaps",fallback:[:])
+    private var cloudBackup:ProgressBackup = Game.decode("MT.cloudBackup",fallback:ProgressBackup())
+    private var syncing=false
+    static func decode<T:Decodable>(_ key:String,fallback:T)->T {
+        guard let data=UserDefaults.standard.data(forKey:key),let value=try? JSONDecoder().decode(T.self,from:data) else{return fallback};return value
+    }
+    private func persist<T:Encodable>(_ value:T,_ key:String) {if let data=try? JSONEncoder().encode(value){UserDefaults.standard.set(data,forKey:key)}}
+    var currentFingerprint:String {library.first(where:{$0.id==selectedTrackID})?.fingerprint ?? ""}
+    var originalMap:[Note]{preparedCharts[difficulty.rawValue] ?? []}
+    private var mapKey:String{currentFingerprint+"|"+difficulty.rawValue}
+    func inspectMap(_ map:[Note])->ChartReport{ChartReport.inspect(map,duration:duration,mode:difficulty,analysis:rawChart)}
+    func saveCustomMap(_ map:EditableMap)->String {
+        guard !playing,!loading,map.fingerprint==currentFingerprint,map.mode==difficulty.rawValue,map.notes.count<=30000 else{return "Map does not match selected track."}
+        let normalized=map.normalized(for:difficulty)
+        let report=inspectMap(normalized)
+        guard report.valid else{return report.issues.joined(separator:", ")}
+        customMaps[mapKey]=map;persist(customMaps,"MT.customMaps");applyCustomMap();return "Saved"
+    }
+    func resetCustomMap(){customMaps.removeValue(forKey:mapKey);persist(customMaps,"MT.customMaps");applyCustomMap()}
+    private func applyCustomMap(){
+        let base=originalMap
+        let candidate=customMaps[mapKey]?.normalized(for:difficulty)
+        let chosen=candidate.flatMap{inspectMap($0).valid ? $0:nil}
+        customActive=chosen != nil;notes=chosen ?? base
+        let report=inspectMap(notes)
+        if let i=chartReports.firstIndex(where:{$0.mode==difficulty.rawValue}){chartReports[i]=report}
+        status="\(notes.count) tiles"+(customActive ? " · Custom map":" · Automatic map")
+    }
+    func editorPlayer()->AVAudioPlayer?{guard let file=file else{return nil};return try? AVAudioPlayer(contentsOf:file)}
+    func createPlaylist(_ name:String)->UUID {let item=SongPlaylist(name:name);playlists.append(item);persist(playlists,"MT.playlists");return item.id}
+    func removePlaylist(_ id:UUID){playlists.removeAll{$0.id==id};persist(playlists,"MT.playlists")}
+    func togglePlaylistTrack(_ id:UUID,_ fingerprint:String){
+        guard let i=playlists.firstIndex(where:{$0.id==id})else{return}
+        if playlists[i].fingerprints.contains(fingerprint){playlists[i].fingerprints.removeAll{$0==fingerprint}}else{playlists[i].fingerprints.append(fingerprint)}
+        persist(playlists,"MT.playlists")
+    }
+    private func beginSession(){
+        session=PlayRecord(title:title,fingerprint:currentFingerprint,mode:difficulty.rawValue,custom:customActive)
+        sessionHost=nil;lastResult=nil
+    }
+    private func saveSession(){
+        guard var record=session else{return}
+        record.score=score
+        record.stars=max(record.stars,lap>=1 ? 3:min(3,Int(max(0,medalProgress)*6)))
+        record.crowns=max(record.crowns,lap>=2 ? 3:max(0,min(3,Int(max(0,medalProgress)*6)-3)))
+        lastResult=record;session=nil;sessionHost=nil
+        if record.meaningful{history.insert(record,at:0);persist(history,"MT.history");syncProgress()}
+    }
+    func syncProgress(){
+        guard !syncing,UserDefaults.standard.bool(forKey:"MT.cloud") else{return}
+        syncing=true;defer{syncing=false}
+        guard FileManager.default.ubiquityIdentityToken != nil else{cloudStatus="iCloud unavailable. Progress saved locally.";return}
+        let store=NSUbiquitousKeyValueStore.default
+        _=store.synchronize()
+        var local=cloudBackup
+        for track in library {
+            let item=ProgressEntry(best:track.best,completions:track.completions,records:track.modeBests ?? ["Normal":track.best],clears:track.modeCompletions ?? ["Normal":track.completions],lastPlayed:track.lastPlayed)
+            if var old=local.tracks[track.fingerprint]{old.merge(item);local.tracks[track.fingerprint]=old}else{local.tracks[track.fingerprint]=item}
+        }
+        local.merge(ProgressBackup(history:history))
+        if let data=store.data(forKey:"MT.progress.v1"),let remote=try? JSONDecoder().decode(ProgressBackup.self,from:data){local.merge(remote)}
+        for i in library.indices{
+            if let value=local.tracks[library[i].fingerprint]{
+                library[i].best=value.best;library[i].completions=value.completions
+                library[i].modeBests=value.records;library[i].modeCompletions=value.clears
+                library[i].lastPlayed=value.lastPlayed
+            }
+        }
+        history=local.history;cloudBackup=local
+        persist(history,"MT.history");persist(cloudBackup,"MT.cloudBackup");persistLibrary()
+        if let id=selectedTrackID,let track=library.first(where:{$0.id==id}){best=track.record(for:difficulty)}
+        // KVS is quota limited. Preserve the full local history even when upload is too large.
+        var upload=local;upload.history=Array(upload.history.prefix(500))
+        guard let data=try? JSONEncoder().encode(upload),data.count<850000 else{cloudStatus="Cloud quota reached. Full progress remains local.";return}
+        if store.data(forKey:"MT.progress.v1") != data {store.set(data,forKey:"MT.progress.v1")}
+        cloudStatus=store.synchronize() ? "Sync requested. Requires a valid iCloud entitlement." : "Cloud not available or pending. Local copy retained."
+    }
     var chartPlayable: Bool { !notes.isEmpty && chartReports.first(where:{$0.mode==difficulty.rawValue})?.valid != false }
     private var clockCorrection: Double { TimingRules.correction(runOffsetMS,rate:playbackRate) }
     @Published private(set) var analysisProgress: Double = 0
@@ -193,7 +277,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
             persistLibrary()
         }
         if player != nil {
-            notes = preparedCharts[mode.rawValue] ?? TileRules.chart(rawChart,duration:duration,difficulty:mode)
+            applyCustomMap()
             status = "\(Int(duration)/60):\(String(format:"%02d",Int(duration)%60)) · \(notes.count) tiles"
         }
     }
@@ -257,6 +341,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
     }
     private func recordResult(completed: Bool) {
         best = max(best, score)
+        guard !customActive else{return}
         guard let id = selectedTrackID, let i = library.firstIndex(where: { $0.id == id }) else { return }
         var records = library[i].modeBests ?? ["Normal":library[i].best]
         var clears = library[i].modeCompletions ?? ["Normal":library[i].completions]
@@ -269,6 +354,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         library[i].lastDifficulty = difficulty.rawValue
         library[i].lastPlayed = Date()
         persistLibrary()
+        syncProgress()
     }
     func select(_ track: SavedTrack) {
         guard !loading else { return }
@@ -387,6 +473,8 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
                         self.title = track.displayTitle
                         self.best = track.record(for:mode)
                         self.status = "\(track.timeLabel) · \(notes.count) tiles"
+                        self.applyCustomMap()
+                        self.syncProgress()
                         self.analysisProgress=1
                         self.finishLoading()
                         if autoplay && !self.loading { self.start() }
@@ -480,6 +568,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
     }
     func start() {
         guard !loading, player != nil, chartPlayable else { return }
+        if playing {saveSession()}
         runOffsetMS=AudioTiming.offset(for:AudioTiming.routeKey)
         player?.stop()
         lap = 0; clearedStars = false; shieldRemaining = 0; lastMedal = 0; medalIndex = 0; medalAt = -100
@@ -491,13 +580,15 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         holds = [:]; fingers = [:]; failed = false; failedNote = nil
         preRoll = true; waitingForStart = true
         finished = false; paused = false; playing = true
+        player?.volume=Float(GamePreferences.volume)
+        beginSession()
     }
     func beginRound() {
         guard waitingForStart else { return }
         waitingForStart = false; startAt = CACurrentMediaTime() + 1.3
     }
     func stop() {
-        if playing && !failed && score > 0 { recordResult(completed:false) }
+        if playing && !failed { if score>0{recordResult(completed:false)};saveSession() }
         player?.stop(); playing = false; paused = false; waitingForStart = false
         finished = false; failed = false; holds = [:]; fingers = [:]; releasedHolds = [:]; shieldRemaining = 0; missedTouch = nil
     }
@@ -512,6 +603,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
                 smoothClock.reset(audio: player?.currentTime ?? clock, host: CACurrentMediaTime())
             }
             shieldLastHost = CACurrentMediaTime()
+            sessionHost=nil
             paused = false
         } else {
             pauseAt = CACurrentMediaTime(); player?.pause(); paused = true
@@ -522,6 +614,9 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
     func tick() {
         guard playing, !paused, !failed, !waitingForStart, let p = player else { return }
         let frameHost = CACurrentMediaTime()
+        if let previous=sessionHost, !preRoll {session?.seconds += min(0.2,max(0,frameHost-previous))}
+        sessionHost=frameHost
+        session?.maxRate=max(session?.maxRate ?? 1,playbackRate)
         let wasPreRoll = preRoll
         if preRoll {
             let raw = (frameHost-startAt)*playbackRate
@@ -600,6 +695,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
     }
 
     private func skipNote(_ id: Int) {
+        if !successful.contains(id){session?.skipped += 1}
         removed.insert(id); successful.insert(id)
         holds.removeValue(forKey:id)
         fingers = fingers.filter { $0.value != id }
@@ -609,6 +705,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         guard playing, failed, let p = player else { return }
         // The pre-revive record has already been saved by fail().
         score = 0; combo = 0; perfectChain = 0
+        beginSession()
         if let id = failedNote { skipNote(id) }
         for note in notes where TileRules.expired(note,at:clock) && !successful.contains(note.id) {
             skipNote(note.id)
@@ -618,7 +715,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         shieldRemaining = ShieldRules.duration
         shieldLastHost = CACurrentMediaTime()
         feedback = "SHIELD"
-        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        if GamePreferences.vibration>0 {UINotificationFeedbackGenerator().notificationOccurred(.success)}
         if reachedEnd {
             for note in notes where !successful.contains(note.id) { skipNote(note.id) }
             advanceLap()
@@ -643,14 +740,17 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         missedTouch = touch
         failed = true; failedNote = id; misses += 1
         combo = 0; perfectChain = 0; feedback = "MISS"
+        session?.misses += 1
         holds = [:]; fingers = [:]; recordResult(completed: false)
-        UINotificationFeedbackGenerator().notificationOccurred(.error)
+        saveSession()
+        if GamePreferences.vibration>0 {UINotificationFeedbackGenerator().notificationOccurred(.error)}
     }
 
     func finish() {
         player?.stop(); playing = false; paused = false; finished = true
         holds = [:]; fingers = [:]
         recordResult(completed: true)
+        saveSession()
     }
 
     func award(_ note: Note, points: Int, y: Double, x: Double? = nil, rating: Int? = nil, timingMS: Double? = nil) {
@@ -659,13 +759,16 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         combo += 1
         score += points
         let quality = rating ?? points
+        if quality>=3{session?.perfect += 1}else if quality==2{session?.great += 1}else{session?.cool += 1}
+        session?.maxCombo=max(session?.maxCombo ?? 0,combo)
+        if let ms=timingMS{session?.timingSum += ms;session?.timingCount += 1}
         perfectChain = quality >= 3 ? perfectChain + 1 : 0
         feedback = quality >= 3 ? "PERFECT" : quality == 2 ? "GREAT" : "COOL"
         let fx = HitEffect(lane:note.lane,noteTime:note.time,time:clock,perfect:quality >= 3,y:y,label:feedback,points:points,x:x,rate:playbackRate,timingMS:timingMS)
         hitEffect = fx
         tileEffects.append(fx)
         if tileEffects.count > 24 { tileEffects.removeFirst(tileEffects.count-24) }
-        haptics.impactOccurred(); haptics.prepare()
+        if GamePreferences.vibration>0 {haptics.impactOccurred(intensity:CGFloat(GamePreferences.vibration));haptics.prepare()}
     }
 
     func hit(_ touchX: Double, at touchY: Double, finger: ObjectIdentifier, timestamp: Double) {
@@ -703,7 +806,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
             pairEffect = hitEffect.flatMap { clock-$0.time < 0.13 && $0.lane != note.lane ? $0 : nil }
             let fx = HitEffect(lane:note.lane,noteTime:note.time,time:clock,perfect:true,y:touchY,label:feedback,x:touchX,rate:playbackRate,timingMS:timing)
             hitEffect = fx; tileEffects.append(fx)
-            haptics.impactOccurred(); haptics.prepare()
+            if GamePreferences.vibration>0 {haptics.impactOccurred(intensity:CGFloat(GamePreferences.vibration));haptics.prepare()}
         } else {
             award(note,points:points,y:touchY,x:touchX,timingMS:timing)
         }
@@ -744,6 +847,11 @@ struct ContentView: View {
     @State private var importing = false
     @State private var calibration = false
     @State private var reportSheet = false
+    @State private var settingsSheet=false
+    @State private var playlistsSheet=false
+    @State private var statsSheet=false
+    @State private var editorSheet=false
+    @State private var playlistFilter:UUID?
     @State private var query = ""
     @State private var filter = "All"
     @State private var sort = "Recent"
@@ -753,7 +861,7 @@ struct ContentView: View {
     var body: some View {
         ZStack {
             LinearGradient(colors: [Color(red:0.11,green:0.07,blue:0.27), .black], startPoint: .top, endPoint: .bottom).ignoresSafeArea()
-            if game.playing { playScreen } else { menu }
+            if game.playing { playScreen.frame(maxWidth:UIDevice.current.userInterfaceIdiom == .pad ? 650:.infinity) } else { menu.frame(maxWidth:UIDevice.current.userInterfaceIdiom == .pad ? 850:.infinity) }
         }
         .preferredColorScheme(.dark)
         .background(FrameClock(running: game.playing && !game.paused && !game.failed && !game.waitingForStart, tick: { game.tick() }).frame(width: 0, height: 0))
@@ -767,13 +875,19 @@ struct ContentView: View {
         }
         .sheet(isPresented:$calibration) { TimingCalibrationView() }
         .sheet(isPresented:$reportSheet) { ChartReportView(reports:game.chartReports,bpm:game.detectedBPM,attacks:game.detectedAttacks) }
-        .onAppear { game.refreshMetadata() }
+        .sheet(isPresented:$settingsSheet){GameSettings(game:game)}
+        .sheet(isPresented:$playlistsSheet){PlaylistScreen(game:game)}
+        .sheet(isPresented:$statsSheet){StatsScreen(game:game)}
+        .sheet(isPresented:$editorSheet){MapEditor(game:game)}
+        .onAppear { game.refreshMetadata();game.syncProgress() }
+        .onReceive(NotificationCenter.default.publisher(for:NSUbiquitousKeyValueStore.didChangeExternallyNotification)){_ in if !game.playing{game.syncProgress()}}
     }
     var filteredTracks: [SavedTrack] {
         let term=query.trimmingCharacters(in:.whitespacesAndNewlines)
         let tracks=game.library.filter { track in
             let matches=term.isEmpty || [track.displayTitle,track.title,track.artist,track.metadata?.album ?? ""].contains{ $0.localizedCaseInsensitiveContains(term) }
-            return matches && (filter=="All" || (filter=="Completed" && track.completions>0) || (filter=="New" && track.completions==0) || (filter=="Favorites" && track.favorite==true))
+            let inPlaylist=playlistFilter == nil || game.playlists.first(where:{$0.id==playlistFilter})?.fingerprints.contains(track.fingerprint)==true
+            return inPlaylist && matches && (filter=="All" || (filter=="Completed" && track.completions>0) || (filter=="New" && track.completions==0) || (filter=="Favorites" && track.favorite==true))
         }
         switch sort {
         case "Title": return tracks.sorted{$0.displayTitle.localizedStandardCompare($1.displayTitle) == .orderedAscending}
@@ -800,6 +914,13 @@ struct ContentView: View {
                             .background(.cyan.opacity(0.13),in:RoundedRectangle(cornerRadius:16))
                     }.buttonStyle(.plain).disabled(game.loading).accessibilityLabel("Audio calibration")
                 }
+                HStack(spacing:8) {
+                    Button{settingsSheet=true}label:{Label("Settings",systemImage:"gearshape").font(.caption.bold())}
+                    Spacer()
+                    Button{playlistsSheet=true}label:{Label("Playlists",systemImage:"music.note.list").font(.caption.bold())}
+                    Spacer()
+                    Button{statsSheet=true}label:{Label("Stats",systemImage:"chart.bar").font(.caption.bold())}
+                }.padding(12).background(.white.opacity(0.08),in:RoundedRectangle(cornerRadius:14)).disabled(game.loading)
                 HStack(spacing:12) {
                     libraryStat("TRACKS",value:"\(game.library.count)",symbol:"music.note.list",tint:.cyan)
                     libraryStat("COMPLETED",value:"\(game.library.filter { $0.completions > 0 }.count)",symbol:"checkmark.seal.fill",tint:.mint)
@@ -839,6 +960,7 @@ struct ContentView: View {
                         Button { reportSheet=true } label: {
                             Label("Chart analysis · 4 difficulties",systemImage:"waveform.path").font(.caption.bold()).foregroundStyle(.cyan)
                         }.buttonStyle(.plain)
+                        Button{editorSheet=true}label:{Label(game.customActive ? "Edit custom chart":"Chart editor",systemImage:"pencil.and.outline").font(.caption.bold()).foregroundStyle(.cyan)}.buttonStyle(.plain)
                         if !game.chartPlayable { Text("Selected chart has structural issues. See analysis.").font(.caption).foregroundStyle(.orange) }
                     }
                     Text("DIFFICULTY").font(.caption.bold()).tracking(1.5).foregroundStyle(.cyan)
@@ -890,6 +1012,7 @@ struct ContentView: View {
                             }
                         }
                     }
+                    Menu { Button("All playlists"){playlistFilter=nil};ForEach(game.playlists){list in Button(list.name){playlistFilter=list.id}} }label:{Label(game.playlists.first(where:{$0.id==playlistFilter})?.name ?? "All playlists",systemImage:"music.note.list").font(.caption.bold()).foregroundStyle(.cyan)}
                     Text("\(filteredTracks.count) tracks").font(.caption).foregroundStyle(.secondary)
                     if filteredTracks.isEmpty { Text("No matching tracks. Import music to get started.").font(.subheadline).foregroundStyle(.secondary) }
                     LazyVStack(spacing:10) { ForEach(filteredTracks) { track in trackRow(track) } }
@@ -1020,8 +1143,8 @@ struct ContentView: View {
                             .allowsHitTesting(false)
                     }
                     VStack(spacing:16) {
-                        Text(game.lap >= 2 ? "ENDLESS OVER" : "MISS").font(.custom("AvenirNext-HeavyItalic",size:48)).foregroundStyle(.white)
-                        Text("\(game.score)").font(.system(size:36,weight:.heavy,design:.rounded)).foregroundStyle(.yellow)
+                        Text(game.lap >= 2 ? "ENDLESS OVER" : "MISS").font(.custom("AvenirNext-HeavyItalic",size:34)).foregroundStyle(.white)
+                        if let result=game.lastResult{ResultsDetail(record:result)}else{Text("\(game.score)").font(.title.bold()).foregroundStyle(.yellow)}
                         Text("BEST  \(game.best)").font(.headline).foregroundStyle(.white.opacity(0.8))
                         Button { game.revive() } label: {
                             VStack(spacing:4) {
@@ -1171,9 +1294,9 @@ struct TileBoard: View {
                     let y = h*CGFloat(fx.y)
                     let tint = fx.perfect ? Color(red:1,green:0.78,blue:0.45) : Color(red:0.55,green:0.96,blue:1)
                     let flash = CGRect(x:edge(fx.lane),y:y-h*0.16,width:edge(fx.lane+1)-edge(fx.lane),height:h*0.32)
-                    context.fill(Path(flash),with:.linearGradient(Gradient(colors:[.clear,tint.opacity(fade*0.25),.white.opacity(fade*0.42),tint.opacity(fade*0.25),.clear]),startPoint:CGPoint(x:x,y:flash.minY),endPoint:CGPoint(x:x,y:flash.maxY)))
-                    RhythmPolish.burst(context:context,center:CGPoint(x:x,y:y),progress:t,tint:tint,fade:fade)
-                    RhythmPolish.glass(context:context,center:CGPoint(x:x,y:y),age:age,quality:fx.label)
+                    if GamePreferences.flashes {context.fill(Path(flash),with:.linearGradient(Gradient(colors:[.clear,tint.opacity(fade*0.25),.white.opacity(fade*0.42),tint.opacity(fade*0.25),.clear]),startPoint:CGPoint(x:x,y:flash.minY),endPoint:CGPoint(x:x,y:flash.maxY)))}
+                    if GamePreferences.particles>0 {RhythmPolish.burst(context:context,center:CGPoint(x:x,y:y),progress:t,tint:tint,fade:fade)
+                    RhythmPolish.glass(context:context,center:CGPoint(x:x,y:y),age:age,quality:fx.label)}
 
                 }
             }
@@ -1213,7 +1336,8 @@ struct FrameClock: UIViewRepresentable {
         func setRunning(_ running: Bool) {
             if running && link == nil {
                 let display = CADisplayLink(target: self, selector: #selector(frame))
-                let maximum = Float(min(120, UIScreen.main.maximumFramesPerSecond))
+                let requested=GamePreferences.fps==0 ? 120:GamePreferences.fps
+                let maximum = Float(min(requested, UIScreen.main.maximumFramesPerSecond))
                 display.preferredFrameRateRange = CAFrameRateRange(minimum: min(60, maximum), maximum: maximum, preferred: maximum)
                 display.add(to: .main, forMode: .common)
                 link = display
@@ -1505,7 +1629,7 @@ struct TileBackdrop: View {
                 ctx.draw(symbol,at:CGPoint(x:x,y:y))
             }
             // Confetti has distinct downward speeds, lifetimes and rotation.
-            for i in 0..<18 {
+            for i in 0..<Int(18*GamePreferences.particles) {
                 let speed = 0.075+seed(i,7)*0.12
                 let life = unit(seed(i,8)+t*speed)
                 let x = w*CGFloat(seed(i,9))+CGFloat(sin(t*(0.6+seed(i,10))+Double(i)*2.1))*w*0.042
@@ -1520,7 +1644,7 @@ struct TileBackdrop: View {
                 ctx.fill(p,with:.color(tint.opacity(alpha)))
             }
             // A second independent layer of tiny moving glints and soft halos.
-            for i in 0..<26 {
+            for i in 0..<Int(26*GamePreferences.particles) {
                 let rate = 0.28+seed(i,15)*0.62
                 let cycle = unit(t*rate+seed(i,16))
                 let pulse = pow(max(0,sin(cycle*Double.pi)),7)
@@ -1538,7 +1662,7 @@ struct TileBackdrop: View {
                 }
             }
             // Short, local colored bloom following a successful touch.
-            if let fx = effect {
+            if GamePreferences.flashes, let fx = effect {
                 let age = clock-fx.time
                 if age >= 0 && age < 0.55 {
                     let fade = pow(1-age/0.55,2)

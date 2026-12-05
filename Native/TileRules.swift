@@ -48,7 +48,7 @@ enum Difficulty: String, CaseIterable, Identifiable {
     }
 }
 
-struct Note: Identifiable {
+struct Note: Identifiable, Codable {
     let id: Int
     let time: Double
     let lane: Int

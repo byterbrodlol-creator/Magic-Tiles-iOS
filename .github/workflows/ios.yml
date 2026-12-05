@@ -16,14 +16,14 @@ jobs:
       - uses: actions/checkout@v4
       - name: Verify tile spacing and lane patterns
         run: |
-          swiftc -O Native/MusicAnalysis.swift Native/TileRules.swift Native/ChartDiagnostics.swift Tests/TileRulesTests.swift -o /tmp/tile-rules-tests
+          swiftc -O Native/MusicAnalysis.swift Native/TileRules.swift Native/ChartDiagnostics.swift Native/ProgressModels.swift Tests/TileRulesTests.swift -o /tmp/tile-rules-tests
           /tmp/tile-rules-tests
       - name: Compile native SwiftUI application
         run: |
           set -euo pipefail
           mkdir -p Payload/MagicTiles.app
           SDK=$(xcrun --sdk iphoneos --show-sdk-path)
-          xcrun --sdk iphoneos swiftc -swift-version 5 -parse-as-library -O -module-name MagicTiles -target arm64-apple-ios16.0 -sdk "$SDK" Native/MagicTiles.swift Native/TileRules.swift Native/RhythmPolish.swift Native/MusicAnalysis.swift Native/ChartDiagnostics.swift Native/LibraryTools.swift -o Payload/MagicTiles.app/MagicTiles
+          xcrun --sdk iphoneos swiftc -swift-version 5 -parse-as-library -O -module-name MagicTiles -target arm64-apple-ios16.0 -sdk "$SDK" Native/MagicTiles.swift Native/TileRules.swift Native/RhythmPolish.swift Native/MusicAnalysis.swift Native/ChartDiagnostics.swift Native/LibraryTools.swift Native/ProgressModels.swift Native/ExtraScreens.swift -o Payload/MagicTiles.app/MagicTiles
           cp Native/AppIcon180.png Payload/MagicTiles.app/AppIcon60x60@3x.png
           sips -z 120 120 Native/AppIcon180.png --out Payload/MagicTiles.app/AppIcon60x60@2x.png
           cat > Payload/MagicTiles.app/Info.plist <<'PLIST'
@@ -36,13 +36,14 @@ jobs:
           <key>CFBundleDisplayName</key><string>Magic Tiles</string>
           <key>CFBundleIcons</key><dict><key>CFBundlePrimaryIcon</key><dict><key>CFBundleIconFiles</key><array><string>AppIcon60x60</string></array><key>UIPrerenderedIcon</key><true/></dict></dict>
           <key>CFBundlePackageType</key><string>APPL</string>
-          <key>CFBundleVersion</key><string>28</string>
-          <key>CFBundleShortVersionString</key><string>0.16.0</string>
+          <key>CFBundleVersion</key><string>29</string>
+          <key>CFBundleShortVersionString</key><string>0.17.0</string>
           <key>MinimumOSVersion</key><string>16.0</string>
           <key>LSRequiresIPhoneOS</key><true/>
           <key>CADisableMinimumFrameDurationOnPhone</key><true/>
           <key>CFBundleSupportedPlatforms</key><array><string>iPhoneOS</string></array>
-          <key>UIDeviceFamily</key><array><integer>1</integer></array>
+          <key>UIDeviceFamily</key><array><integer>1</integer><integer>2</integer></array>
+          <key>UISupportedInterfaceOrientations~ipad</key><array><string>UIInterfaceOrientationPortrait</string><string>UIInterfaceOrientationPortraitUpsideDown</string><string>UIInterfaceOrientationLandscapeLeft</string><string>UIInterfaceOrientationLandscapeRight</string></array>
           <key>UISupportedInterfaceOrientations</key><array><string>UIInterfaceOrientationPortrait</string></array>
           <key>UILaunchScreen</key><dict/>
           </dict></plist>
@@ -58,8 +59,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if gh release view native-v0.16.0 >/dev/null 2>&1; then
-            gh release upload native-v0.16.0 Magic-Tiles.ipa --clobber
+          if gh release view native-v0.17.0 >/dev/null 2>&1; then
+            gh release upload native-v0.17.0 Magic-Tiles.ipa --clobber
           else
-            gh release create native-v0.16.0 Magic-Tiles.ipa --target "$GITHUB_SHA" --title "Magic Tiles iOS 0.16.0" --notes "Music library with search, filters, favorites and sorting; embedded artwork and metadata; chart diagnostics for all difficulties; per-output audio calibration and Early/Late timing. Existing gameplay and icon retained. Unsigned IPA."
+            gh release create native-v0.17.0 Magic-Tiles.ipa --target "$GITHUB_SHA" --title "Magic Tiles iOS 0.17.0" --notes "Settings, tile themes, playlists, session stats and results, custom map editor and JSON import/export, iPad layout, optional iCloud progress sync (requires entitlement). Existing gameplay retained. Unsigned IPA."
           fi

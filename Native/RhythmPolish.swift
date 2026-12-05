@@ -1,13 +1,19 @@
 import SwiftUI
 
 enum RhythmPolish {
-    static func tile(context:GraphicsContext,rect:CGRect,done:Bool,long:Bool) {
+    static func tile(context:GraphicsContext,rect:CGRect,done:Bool,long:Bool,theme:String=GamePreferences.theme) {
         let colors: [Color]
         if done { colors = long ? [.gray.opacity(0.45),.gray.opacity(0.25)] : [.black.opacity(0.20),.black.opacity(0.28)] }
         else if long { colors = [Color(red:0.02,green:0.36,blue:0.66),Color(red:0.01,green:0.12,blue:0.22),.black] }
         else { colors = [.black,.black] }
-        context.fill(Path(rect),with:.linearGradient(Gradient(colors:colors),startPoint:CGPoint(x:rect.midX,y:rect.minY),endPoint:CGPoint(x:rect.midX,y:rect.maxY)))
+        let palette:[Color]
+        if done || theme=="Classic" {palette=colors}
+        else if theme=="Neon" {palette=long ? [.indigo,.black]:[Color(red:0.06,green:0.13,blue:0.26),.black]}
+        else if theme=="Glass" {palette=[.white.opacity(0.72),.blue.opacity(0.5),.black.opacity(0.55)]}
+        else {palette=[Color(white:0.22),Color(white:0.13)]}
+        context.fill(Path(rect),with:.linearGradient(Gradient(colors:palette),startPoint:CGPoint(x:rect.midX,y:rect.minY),endPoint:CGPoint(x:rect.midX,y:rect.maxY)))
         if !done {
+            if theme=="Neon" || theme=="Glass" {context.stroke(Path(rect.insetBy(dx:1,dy:1)),with:.color(theme=="Neon" ? .cyan:.white.opacity(0.8)),lineWidth:2)}
             let edge = CGRect(x:rect.minX,y:rect.minY,width:rect.width,height:1.5)
             context.fill(Path(edge),with:.color(.white.opacity(0.16)))
         }

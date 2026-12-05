@@ -18,6 +18,13 @@ import Foundation
         }
         let analysis = MusicAnalysis(events:raw,bpm:120)
         var counts: [Int] = []
+        var backup=ProgressBackup(tracks:["song":ProgressEntry(best:10,completions:1,records:["Normal":10],clears:["Normal":1])])
+        backup.merge(ProgressBackup(tracks:["song":ProgressEntry(best:30,completions:2,records:["Normal":20],clears:["Normal":2])]))
+        check(backup.tracks["song"]?.best==30 && backup.tracks["song"]?.clears["Normal"]==2)
+        let fixture=EditableMap(fingerprint:"song",mode:"Normal",duration:10,notes:[Note(id:8,time:2,lane:1),Note(id:7,time:1,lane:0)])
+        let restored=try! JSONDecoder().decode(EditableMap.self,from:JSONEncoder().encode(fixture))
+        check(restored.normalized(for:.normal).map{$0.id}==[0,1])
+        check(restored.normalized(for:.normal).map{$0.time}==[1,2])
         check(TimingRules.label(-80)=="EARLY" && TimingRules.label(80)=="LATE" && TimingRules.label(20)=="ON BEAT")
         check(abs(TimingRules.correction(100,rate:1.5)-0.15)<1e-8)
         check(TimingRules.median([10,30,20,40])==25)
