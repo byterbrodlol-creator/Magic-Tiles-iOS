@@ -36,8 +36,8 @@ jobs:
           <key>CFBundleDisplayName</key><string>Magic Tiles</string>
           <key>CFBundleIcons</key><dict><key>CFBundlePrimaryIcon</key><dict><key>CFBundleIconFiles</key><array><string>AppIcon60x60</string></array><key>UIPrerenderedIcon</key><true/></dict></dict>
           <key>CFBundlePackageType</key><string>APPL</string>
-          <key>CFBundleVersion</key><string>31</string>
-          <key>CFBundleShortVersionString</key><string>0.18.0</string>
+          <key>CFBundleVersion</key><string>32</string>
+          <key>CFBundleShortVersionString</key><string>0.18.1</string>
           <key>MinimumOSVersion</key><string>16.0</string>
           <key>LSRequiresIPhoneOS</key><true/>
           <key>CADisableMinimumFrameDurationOnPhone</key><true/>
@@ -59,8 +59,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if gh release view native-v0.18.0 >/dev/null 2>&1; then
-            gh release upload native-v0.18.0 Magic-Tiles.ipa --clobber
+          if gh release view native-v0.18.1 >/dev/null 2>&1; then
+            gh release upload native-v0.18.1 Magic-Tiles.ipa --clobber
           else
-            gh release create native-v0.18.0 Magic-Tiles.ipa --target "$GITHUB_SHA" --title "Magic Tiles iOS 0.18.0" --notes "Swipe-to-delete with confirmation, five-second hold to song statistics, local artwork and metadata edits, unified settings and playlist tabs, stable library selection and cached charts, coordinated theme backgrounds. Existing rhythm mechanics retained. Unsigned IPA."
+            gh release create native-v0.18.1 Magic-Tiles.ipa --target "$GITHUB_SHA" --title "Magic Tiles iOS 0.18.1" --notes "Swipe-to-delete with confirmation, five-second hold to song statistics, local artwork and metadata edits, unified settings and playlist tabs, stable library selection and cached charts, coordinated theme backgrounds. Existing rhythm mechanics retained. Unsigned IPA."
           fi

@@ -227,7 +227,7 @@ struct TrackResultsScreen:View {
                     do{
                         guard let data=try await item.loadTransferable(type:Data.self),let jpeg=CoverCache.jpeg(data) else{throw CocoaError(.fileReadCorruptFile)}
                         if artwork==item{pendingCover=jpeg;removeCover=false}
-                    }catch{error="Cannot read image."}
+                    }catch{self.error="Cannot read image."}
                     readingCover=false
                 }
             }
