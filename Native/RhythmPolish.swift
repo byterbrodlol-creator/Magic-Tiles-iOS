@@ -2,7 +2,10 @@ import SwiftUI
 
 enum RhythmPolish {
     static func tile(context:GraphicsContext,rect:CGRect,done:Bool,long:Bool) {
-        let colors: [Color] = done ? [.white.opacity(0.32),.gray.opacity(long ? 0.48 : 0.22)] : [Color(red:0.035,green:0.025,blue:0.075),.black,.black]
+        let colors: [Color]
+        if done { colors = long ? [.gray.opacity(0.45),.gray.opacity(0.25)] : [.black.opacity(0.20),.black.opacity(0.28)] }
+        else if long { colors = [Color(red:0.02,green:0.36,blue:0.66),Color(red:0.01,green:0.12,blue:0.22),.black] }
+        else { colors = [.black,.black] }
         context.fill(Path(rect),with:.linearGradient(Gradient(colors:colors),startPoint:CGPoint(x:rect.midX,y:rect.minY),endPoint:CGPoint(x:rect.midX,y:rect.maxY)))
         if !done {
             let edge = CGRect(x:rect.minX,y:rect.minY,width:rect.width,height:1.5)
@@ -32,7 +35,16 @@ enum RhythmPolish {
         let fill = CGRect(x:rect.minX,y:y,width:rect.width,height:max(0,rect.maxY-y))
         var ctx = context
         ctx.clip(to:Path(rect))
-        ctx.fill(Path(fill),with:.linearGradient(Gradient(colors:[aqua,Color(red:0.09,green:0.75,blue:1),blue]),startPoint:CGPoint(x:rect.midX,y:y),endPoint:CGPoint(x:rect.midX,y:rect.maxY)))
+        let capRadius = min(rect.width/2, max(0,fill.height))
+        var rounded = Path()
+        rounded.move(to:CGPoint(x:rect.minX,y:rect.maxY))
+        rounded.addLine(to:CGPoint(x:rect.minX,y:y+capRadius))
+        rounded.addQuadCurve(to:CGPoint(x:rect.midX,y:y),control:CGPoint(x:rect.minX,y:y))
+        rounded.addQuadCurve(to:CGPoint(x:rect.maxX,y:y+capRadius),control:CGPoint(x:rect.maxX,y:y))
+        rounded.addLine(to:CGPoint(x:rect.maxX,y:rect.maxY))
+        rounded.closeSubpath()
+        ctx.fill(rounded,with:.linearGradient(Gradient(colors:[aqua,Color(red:0.09,green:0.75,blue:1),blue]),startPoint:CGPoint(x:rect.midX,y:y),endPoint:CGPoint(x:rect.midX,y:rect.maxY)))
+        ctx.clip(to:rounded)
         let cap = CGRect(x:rect.minX,y:y-8,width:rect.width,height:16)
         ctx.fill(Path(cap),with:.linearGradient(Gradient(colors:[.clear,.white.opacity(0.94),aqua,.clear]),startPoint:CGPoint(x:rect.midX,y:cap.minY),endPoint:CGPoint(x:rect.midX,y:cap.maxY)))
         let radius = min(rect.width*0.52,42)
@@ -44,47 +56,73 @@ enum RhythmPolish {
         ctx.fill(Path(shine),with:.color(.white.opacity(0.16)))
     }
 
-    static func slide(context:GraphicsContext,rect:CGRect,shift:CGFloat,done:Bool,hold:ActiveHold?,screenHeight:CGFloat) {
+    static func slide(context:GraphicsContext,rect:CGRect,note:Note,done:Bool,hold:ActiveHold?,screenHeight:CGFloat) {
+        let offsets = note.pathOffsets
+        func point(_ f:Double)->CGPoint {
+            CGPoint(x:rect.midX+rect.width*CGFloat(TileRules.pathOffset(note,fraction:f)),y:rect.maxY-rect.height*CGFloat(f))
+        }
+        let points = offsets.indices.map { point(Double($0)/Double(offsets.count-1)) }
         var shape = Path()
-        shape.move(to:CGPoint(x:rect.minX+shift,y:rect.minY))
-        shape.addLine(to:CGPoint(x:rect.maxX+shift,y:rect.minY))
-        shape.addLine(to:CGPoint(x:rect.maxX,y:rect.maxY))
-        shape.addLine(to:CGPoint(x:rect.minX,y:rect.maxY))
+        for (i,q) in points.enumerated() {
+            let v = CGPoint(x:q.x-rect.width/2,y:q.y)
+            if i==0 { shape.move(to:v) } else { shape.addLine(to:v) }
+        }
+        for q in points.reversed() { shape.addLine(to:CGPoint(x:q.x+rect.width/2,y:q.y)) }
         shape.closeSubpath()
-        let pink = Color(red:0.97,green:0.06,blue:0.61)
-        let purple = Color(red:0.33,green:0.08,blue:0.79)
         var ctx = context
         ctx.clip(to:shape)
         let bounds = shape.boundingRect
-        let colors: [Color] = done ? [.gray.opacity(0.44),.gray.opacity(0.25)] : [pink,purple]
+        let pink = Color(red:0.98,green:0.06,blue:0.62)
+        let purple = Color(red:0.37,green:0.07,blue:0.79)
+        let colors:[Color] = done ? [.gray.opacity(0.45),.gray.opacity(0.25)] : [pink,purple,pink,purple]
         ctx.fill(Path(bounds),with:.linearGradient(Gradient(colors:colors),startPoint:CGPoint(x:bounds.midX,y:rect.minY),endPoint:CGPoint(x:bounds.midX,y:rect.maxY)))
         if let hold = hold {
             let y = min(rect.maxY,max(rect.minY,screenHeight*CGFloat(hold.y)))
+            let f = Double((rect.maxY-y)/max(1,rect.height))
+            let q = point(f)
             let fill = CGRect(x:bounds.minX,y:y,width:bounds.width,height:max(0,rect.maxY-y))
-            ctx.fill(Path(fill),with:.linearGradient(Gradient(colors:[Color(red:1,green:0.49,blue:0.98),Color(red:0.55,green:0.06,blue:0.84)]),startPoint:CGPoint(x:bounds.midX,y:y),endPoint:CGPoint(x:bounds.midX,y:rect.maxY)))
-            let x = rect.midX + shift*(rect.maxY-y)/max(1,rect.height)
-            let glow = CGRect(x:x-34,y:y-34,width:68,height:68)
-            ctx.fill(Path(ellipseIn:glow),with:.radialGradient(Gradient(colors:[.white,.pink.opacity(0.65),.clear]),center:CGPoint(x:x,y:y),startRadius:0,endRadius:34))
+            ctx.fill(Path(fill),with:.linearGradient(Gradient(colors:[.pink,Color(red:0.55,green:0.06,blue:0.84)]),startPoint:q,endPoint:CGPoint(x:q.x,y:rect.maxY)))
+            let glow = CGRect(x:q.x-36,y:q.y-36,width:72,height:72)
+            ctx.fill(Path(ellipseIn:glow),with:.radialGradient(Gradient(colors:[.white,.pink.opacity(0.7),.clear]),center:q,startRadius:0,endRadius:36))
         }
         if !done {
             var line = Path()
-            line.move(to:CGPoint(x:rect.midX+shift,y:rect.minY+12))
-            line.addLine(to:CGPoint(x:rect.midX,y:rect.maxY-12))
-            ctx.stroke(line,with:.color(.white.opacity(0.9)),lineWidth:1.6)
-            for i in 1...SlideCheckpoints.count {
-                let f = CGFloat(SlideCheckpoints.position(i))
-                let x = rect.midX+shift*f
-                let y = rect.maxY-rect.height*f
-                var arrow = Path()
-                arrow.move(to:CGPoint(x:x-7,y:y+6))
-                arrow.addLine(to:CGPoint(x:x,y:y-6))
-                arrow.addLine(to:CGPoint(x:x+7,y:y+6))
-                let passed = (hold?.arrowCount ?? 0) >= i
-                if passed {
-                    ctx.stroke(arrow,with:.color(.pink.opacity(0.55)),lineWidth:7)
+            line.addLines(points)
+            ctx.stroke(line,with:.color(.white.opacity(0.7)),lineWidth:1.6)
+            for i in 1...note.arrowCount {
+                let f = SlideCheckpoints.position(i,count:note.arrowCount)
+                let q = point(f)
+                let next = point(min(1,f+0.02))
+                let theta = atan2(next.y-q.y,next.x-q.x)+CGFloat.pi/2
+                func rotate(_ x:CGFloat,_ y:CGFloat)->CGPoint {
+                    CGPoint(x:q.x+x*cos(theta)-y*sin(theta),y:q.y+x*sin(theta)+y*cos(theta))
                 }
-                ctx.stroke(arrow,with:.color(passed ? .white : .white.opacity(0.72)),lineWidth:passed ? 3:2)
+                var arrow = Path()
+                arrow.move(to:rotate(-7,6)); arrow.addLine(to:rotate(0,-6)); arrow.addLine(to:rotate(7,6))
+                let passed = (hold?.arrowCount ?? 0)>=i
+                if passed { ctx.stroke(arrow,with:.color(.pink.opacity(0.7)),lineWidth:7) }
+                ctx.stroke(arrow,with:.color(passed ? .white:.white.opacity(0.8)),lineWidth:passed ? 3:2)
             }
+        }
+    }
+
+    static func glass(context:GraphicsContext,center:CGPoint,age:Double,quality:String) {
+        let fade = max(0,1-age/0.5)
+        let large = quality == "PERFECT" || quality == "HOLD" || quality == "SLIDE"
+        let count = large ? 9 : 5
+        for i in 0..<count {
+            let angle = Double(i)*2.39996+age
+            let distance = CGFloat(12+age*Double(105+i%3*65))
+            let x = center.x+CGFloat(cos(angle))*distance
+            let y = center.y+CGFloat(sin(angle))*distance+CGFloat(50*age*age)
+            let r = CGFloat(large ? 5+i%4*2 : 2+i%3)
+            var p = Path()
+            p.move(to:CGPoint(x:x-r,y:y-r*0.5))
+            p.addLine(to:CGPoint(x:x+r,y:y-r))
+            p.addLine(to:CGPoint(x:x+r*0.5,y:y+r*1.3))
+            p.closeSubpath()
+            context.fill(p,with:.color(Color(red:0.65,green:0.97,blue:1).opacity(fade*0.85)))
+            context.stroke(p,with:.color(.white.opacity(fade)),lineWidth:0.8)
         }
     }
 

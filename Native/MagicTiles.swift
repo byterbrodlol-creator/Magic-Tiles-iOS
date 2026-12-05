@@ -14,6 +14,8 @@ struct HitEffect {
     let y: Double
     let label: String
     var points: Int = 0
+    var x: Double? = nil
+    var rate: Double = 1
 }
 struct ActiveHold {
     let start: Double
@@ -77,6 +79,10 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
     @Published var duration = 0.0
     @Published var hitEffect: HitEffect?
     @Published var pairEffect: HitEffect?
+    @Published private(set) var tileEffects: [HitEffect] = []
+    @Published private(set) var medalIndex = 0
+    @Published private(set) var medalAt = -100.0
+    private var lastMedal = 0
     private var smoothClock = SmoothSongClock()
     @Published var holds: [Int: ActiveHold] = [:]
     @Published private(set) var releasedHolds: [Int:ReleasedHold] = [:]
@@ -113,7 +119,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
     private func resetLap() {
         reachedEnd = false; nextMissIndex = 0
         removed = []; successful = []; holds = [:]; fingers = [:]; releasedHolds = [:]
-        hitEffect = nil; pairEffect = nil; failedNote = nil; missedTouch = nil
+        hitEffect = nil; pairEffect = nil; tileEffects = []; failedNote = nil; missedTouch = nil
         preRoll = true
         clock = -1.3*playbackRate
         startAt = CACurrentMediaTime()+1.3
@@ -135,6 +141,12 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         applyRate(RunTempo.rate(lap:lap))
         resetLap()
         feedback = stageLabel
+        if lap <= 2 { showMedal(lap*3) }
+    }
+    private func showMedal(_ index: Int) {
+        guard index > lastMedal, index <= 6 else { return }
+        lastMedal = index; medalIndex = index; medalAt = clock
+        UIImpactFeedbackGenerator(style:.medium).impactOccurred()
     }
     private func updateSlide(_ note: Note, _ hold: inout ActiveHold) {
         let target = TileRules.xCenter(note,at:clock,y:hold.y)
@@ -143,7 +155,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         let span = max(0.001,TileRules.bottom(note,at:clock)-TileRules.top(note,at:clock))
         let progress = min(1,max(0,(TileRules.bottom(note,at:clock)-hold.y)/span))
         hold.tracked = max(hold.tracked,progress)
-        let crossed = SlideCheckpoints.passed(progress)
+        let crossed = SlideCheckpoints.passed(progress,count:note.arrowCount)
         // Each printed arrow emits exactly one pulse, never one per frame.
         while hold.arrowCount < crossed {
             hold.arrowCount += 1
@@ -377,7 +389,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
     func start() {
         guard !loading, player != nil, !notes.isEmpty else { return }
         player?.stop()
-        lap = 0; clearedStars = false; shieldRemaining = 0
+        lap = 0; clearedStars = false; shieldRemaining = 0; lastMedal = 0; medalIndex = 0; medalAt = -100
         applyRate(1)
         resetLap()
         haptics.prepare()
@@ -447,6 +459,12 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
                 }
             }
         }
+        let medal = min(6,Int(floor(medalProgress*6+1e-8)))
+        if medal != 3 && medal != 6 { showMedal(medal) }
+        if !tileEffects.isEmpty {
+            let live = tileEffects.filter { clock-$0.time < $0.rate*0.85 }
+            if live.count != tileEffects.count { tileEffects = live }
+        }
         // Wall-clock protection, independent of playback speed; pauses and preroll do not consume it.
         let protectedThisFrame = shieldRemaining > 0
         if protectedThisFrame {
@@ -462,7 +480,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         for id in Array(holds.keys) {
             guard var hold = holds[id], notes.indices.contains(id) else { continue }
             let note = notes[id]
-            if note.slide != 0 {
+            if note.isSlide {
                 updateSlide(note,&hold)
                 holds[id] = hold
             }
@@ -497,7 +515,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
             skipNote(note.id)
         }
         failedNote = nil; missedTouch = nil; failed = false; paused = false
-        hitEffect = nil; pairEffect = nil
+        hitEffect = nil; pairEffect = nil; tileEffects = []
         shieldRemaining = ShieldRules.duration
         shieldLastHost = CACurrentMediaTime()
         feedback = "SHIELD"
@@ -534,14 +552,18 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         recordResult(completed: true)
     }
 
-    func award(_ note: Note, points: Int, y: Double) {
+    func award(_ note: Note, points: Int, y: Double, x: Double? = nil, rating: Int? = nil) {
         pairEffect = hitEffect.flatMap { clock-$0.time < 0.13 && $0.lane != note.lane ? $0 : nil }
         removed.insert(note.id); successful.insert(note.id)
         combo += 1
         score += points
-        perfectChain = points >= 3 ? perfectChain + 1 : 0
-        feedback = points >= 3 ? "PERFECT" : points == 2 ? "GREAT" : "COOL"
-        hitEffect = HitEffect(lane:note.lane,noteTime:note.time,time:clock,perfect:points >= 3,y:y,label:feedback,points:points)
+        let quality = rating ?? points
+        perfectChain = quality >= 3 ? perfectChain + 1 : 0
+        feedback = quality >= 3 ? "PERFECT" : quality == 2 ? "GREAT" : "COOL"
+        let fx = HitEffect(lane:note.lane,noteTime:note.time,time:clock,perfect:quality >= 3,y:y,label:feedback,points:points,x:x,rate:playbackRate)
+        hitEffect = fx
+        tileEffects.append(fx)
+        if tileEffects.count > 24 { tileEffects.removeFirst(tileEffects.count-24) }
         haptics.impactOccurred(); haptics.prepare()
     }
 
@@ -563,22 +585,23 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         if note.hold > 0 {
             let tailTime = clock + max(0.10,(touchY-TileRules.top(note,at:clock))/note.scrollSpeed)
             var hold = ActiveHold(start:clock,end:min(duration,tailTime),points:points,y:touchY,x:touchX)
-            if note.slide != 0 {
+            if note.isSlide {
                 let span = max(0.001,TileRules.bottom(note,at:clock)-TileRules.top(note,at:clock))
                 let fraction = min(1,max(0,(TileRules.bottom(note,at:clock)-touchY)/span))
                 // Do not replay vibration for arrows already below the initial touch.
-                hold.arrowCount = SlideCheckpoints.passed(fraction)
+                hold.arrowCount = SlideCheckpoints.passed(fraction,count:note.arrowCount)
                 hold.tracked = fraction
                 slideHaptics.prepare()
             }
             holds[note.id] = hold
             fingers[finger] = note.id
-            feedback = note.slide == 0 ? "HOLD" : "SLIDE"
+            feedback = !note.isSlide ? "HOLD" : "SLIDE"
             pairEffect = hitEffect.flatMap { clock-$0.time < 0.13 && $0.lane != note.lane ? $0 : nil }
-            hitEffect = HitEffect(lane:note.lane,noteTime:note.time,time:clock,perfect:true,y:touchY,label:feedback)
+            let fx = HitEffect(lane:note.lane,noteTime:note.time,time:clock,perfect:true,y:touchY,label:feedback,x:touchX,rate:playbackRate)
+            hitEffect = fx; tileEffects.append(fx)
             haptics.impactOccurred(); haptics.prepare()
         } else {
-            award(note,points:points,y:touchY)
+            award(note,points:points,y:touchY,x:touchX)
         }
     }
 
@@ -587,7 +610,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
               var hold = holds[id] else { return }
         hold.y = min(1,max(0,y))
         hold.x = min(1,max(0,x))
-        if notes.indices.contains(id), notes[id].slide != 0 { updateSlide(notes[id],&hold) }
+        if notes.indices.contains(id), notes[id].isSlide { updateSlide(notes[id],&hold) }
         holds[id] = hold
     }
 
@@ -595,13 +618,13 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         guard let hold = holds.removeValue(forKey:id), notes.indices.contains(id) else { return }
         fingers = fingers.filter { $0.value != id }
         let fraction = partial ? min(1,max(0,(clock-hold.start)/max(0.01,hold.end-hold.start))) : 1
-        let accuracy = notes[id].slide == 0 ? 1.0 : hold.tracked
+        let accuracy = !notes[id].isSlide ? 1.0 : hold.tracked
         let note = notes[id]
         let span = max(0.001,TileRules.bottom(note,at:clock)-TileRules.top(note,at:clock))
         let fill = min(1,max(0,(TileRules.bottom(note,at:clock)-hold.y)/span))
         releasedHolds[id] = ReleasedHold(hold:hold,fraction:fill,time:clock,rate:playbackRate)
         let bonus = Int(Double(max(2,Int(note.hold*4)))*fraction*accuracy)
-        award(note,points:hold.points+bonus,y:hold.y)
+        award(note,points:hold.points+bonus,y:hold.y,x:hold.x,rating:hold.points)
     }
 
     func release(_ finger: ObjectIdentifier) {
@@ -753,7 +776,7 @@ struct ContentView: View {
                 TileBoard(notes: game.waitingForStart ? [] : game.notes, removed: game.removed,
                           successful: game.successful, clock: game.clock, duration: game.duration,
                           holds: game.holds, releasedHolds:game.releasedHolds, failedNote: game.failedNote,
-                          effect: game.hitEffect, pairEffect: game.pairEffect, scale: displayScale)
+                          effects:game.tileEffects, scale: displayScale)
                     .frame(width: width, height: h)
                     .allowsHitTesting(false)
                 TouchBoard(onDown: { x,y,finger in game.hit(x,at:y,finger:finger) },
@@ -780,6 +803,13 @@ struct ContentView: View {
                 .padding(.horizontal, 15)
                 .padding(.top, h * 0.055)
                 .allowsHitTesting(false)
+                if game.medalIndex > 0 && !game.waitingForStart {
+                    let age = (game.clock-game.medalAt)/max(0.01,game.playbackRate)
+                    if age >= 0 && age < 1.65 {
+                        MedalCelebration(index:game.medalIndex,age:age)
+                            .position(x:width/2,y:h*0.34).allowsHitTesting(false)
+                    }
+                }
                 if game.waitingForStart {
                     VStack(spacing: 10) {
                         Text(game.title).font(.headline).foregroundStyle(.white).lineLimit(2)
@@ -887,8 +917,7 @@ struct TileBoard: View {
     let holds: [Int:ActiveHold]
     let releasedHolds: [Int:ReleasedHold]
     let failedNote: Int?
-    let effect: HitEffect?
-    let pairEffect: HitEffect?
+    let effects: [HitEffect]
     let scale: CGFloat
 
     var body: some View {
@@ -917,8 +946,8 @@ struct TileBoard: View {
                 let done = successful.contains(note.id)
                 let release = releasedHolds[note.id]
                 let fade = release?.fade(at:clock) ?? 0
-                if note.slide != 0 {
-                    RhythmPolish.slide(context:context,rect:r,shift:CGFloat(note.slide)*r.width,
+                if note.isSlide {
+                    RhythmPolish.slide(context:context,rect:r,note:note,
                                        done:done,hold:holds[note.id],screenHeight:h)
                     if let release = release, fade > 0 {
                         var old = context
@@ -926,7 +955,7 @@ struct TileBoard: View {
                         var snapshot = release.hold
                         snapshot.y = Double((r.maxY-r.height*CGFloat(release.fraction))/max(1,h))
                         old.drawLayer { layer in
-                            RhythmPolish.slide(context:layer,rect:r,shift:CGFloat(note.slide)*r.width,done:false,hold:snapshot,screenHeight:h)
+                            RhythmPolish.slide(context:layer,rect:r,note:note,done:false,hold:snapshot,screenHeight:h)
                         }
                     }
                     continue
@@ -957,18 +986,29 @@ struct TileBoard: View {
                     }
                 }
             }
-            for fx in [effect,pairEffect].compactMap({ $0 }) {
-                let age = clock-fx.time
+            for fx in effects {
+                let age = (clock-fx.time)/max(0.01,fx.rate)
                 if age >= 0 && age < 0.50 {
                     let t = age/0.50
                     let fade = pow(1-t,2)
-                    let x = (edge(fx.lane)+edge(fx.lane+1))/2
+                    let x = fx.x.map { CGFloat($0)*size.width } ?? (edge(fx.lane)+edge(fx.lane+1))/2
                     let y = h*CGFloat(fx.y)
                     let tint = fx.perfect ? Color(red:1,green:0.78,blue:0.45) : Color(red:0.55,green:0.96,blue:1)
                     let flash = CGRect(x:edge(fx.lane),y:y-h*0.16,width:edge(fx.lane+1)-edge(fx.lane),height:h*0.32)
                     context.fill(Path(flash),with:.linearGradient(Gradient(colors:[.clear,tint.opacity(fade*0.25),.white.opacity(fade*0.42),tint.opacity(fade*0.25),.clear]),startPoint:CGPoint(x:x,y:flash.minY),endPoint:CGPoint(x:x,y:flash.maxY)))
                     RhythmPolish.burst(context:context,center:CGPoint(x:x,y:y),progress:t,tint:tint,fade:fade)
+                    RhythmPolish.glass(context:context,center:CGPoint(x:x,y:y),age:age,quality:fx.label)
 
+                }
+            }
+            for fx in effects where fx.points > 0 {
+                let age = (clock-fx.time)/max(0.01,fx.rate)
+                if age >= 0 && age < 0.80 {
+                    let x = fx.x.map { CGFloat($0)*size.width } ?? (edge(fx.lane)+edge(fx.lane+1))/2
+                    let y = max(24,h*CGFloat(fx.y)-CGFloat(32+age*90))
+                    var layer = context
+                    layer.opacity = min(1,(0.8-age)*4)
+                    layer.draw(Text("+\(fx.points)").font(.custom("AvenirNext-Heavy",size:26)).foregroundColor(.white),at:CGPoint(x:x,y:y))
                 }
             }
             for lane in 1..<4 {
@@ -1030,6 +1070,52 @@ struct MissTapMarker: View {
     }
 }
 
+struct MedalCelebration: View {
+    let index: Int
+    let age: Double
+    var body: some View {
+        let major = index == 3 || index == 6
+        let fade = min(1,max(0,(1.65-age)*3))
+        let count = major ? 3 : 1
+        ZStack {
+            Canvas { ctx,size in
+                let center = CGPoint(x:size.width/2,y:size.height/2)
+                for i in 0..<(major ? 32 : 14) {
+                    let a = Double(i)*2.39996
+                    let distance = CGFloat(24+age*Double(48+i%5*20))
+                    let x = center.x+CGFloat(cos(a))*distance
+                    let y = center.y+CGFloat(sin(a))*distance+CGFloat(32*age*age)
+                    let r = CGFloat(3+i%4)
+                    var p = Path()
+                    p.move(to:CGPoint(x:x,y:y-r))
+                    p.addLine(to:CGPoint(x:x+r,y:y))
+                    p.addLine(to:CGPoint(x:x,y:y+r))
+                    p.addLine(to:CGPoint(x:x-r,y:y))
+                    p.closeSubpath()
+                    ctx.fill(p,with:.color((i%3==0 ? Color.white:Color.yellow).opacity(fade*0.85)))
+                }
+            }
+            VStack(spacing:6) {
+                HStack(spacing:5) {
+                    ForEach(0..<count,id:\.self) { i in
+                        Image(systemName:index<=3 ? "star.fill":"crown.fill")
+                            .font(.system(size:major ? 42:35,weight:.heavy))
+                            .foregroundStyle(LinearGradient(colors:[.white,.yellow,.orange],startPoint:.top,endPoint:.bottom))
+                            .shadow(color:.white,radius:2).shadow(color:.yellow,radius:9)
+                            .rotationEffect(.degrees(Double(i-(count-1)/2)*12))
+                    }
+                }
+                Text(index == 3 ? "UNBELIEVABLE" : index == 6 ? "ENDLESS MODE" : index<=3 ? "STAR EARNED" : "CROWN EARNED")
+                    .font(.custom("AvenirNext-HeavyItalic",size:major ? 29:21))
+                    .foregroundStyle(LinearGradient(colors:[.white,.yellow,.orange],startPoint:.top,endPoint:.bottom))
+                    .shadow(color:.purple,radius:3,x:1,y:3)
+            }
+        }.frame(width:330,height:145)
+            .scaleEffect(1+0.32*exp(-age*6)*cos(age*14))
+            .opacity(fade)
+    }
+}
+
 struct ShieldBanner: View {
     let remaining: Double
     var body: some View {
@@ -1071,7 +1157,7 @@ struct ScoreHUD: View {
                 let radius = CGFloat(52+age*95)
                 let glow = CGRect(x:center.x-radius,y:center.y-radius,width:radius*2,height:radius*2)
                 ctx.fill(Path(ellipseIn:glow),with:.radialGradient(Gradient(colors:[.white.opacity(fade*0.52),tint.opacity(fade*0.22),.clear]),center:center,startRadius:0,endRadius:radius))
-                for i in 0..<12 {
+                for i in 0..<(perfect ? 14 : 8) {
                     let angle = Double(i)*Double.pi/6+0.24
                     let distance = CGFloat(28+age*110)
                     let x = center.x+CGFloat(cos(angle))*distance
@@ -1082,7 +1168,12 @@ struct ScoreHUD: View {
                     shard.addLine(to:CGPoint(x:x+r,y:y+r))
                     shard.addLine(to:CGPoint(x:x-r*1.3,y:y+r*0.7))
                     shard.closeSubpath()
-                    ctx.fill(shard,with:.color((i%3==0 ? tint:.white).opacity(fade*0.85)))
+                    if perfect {
+                        ctx.fill(shard,with:.color(.white.opacity(fade*0.15)))
+                        ctx.stroke(shard,with:.color(.white.opacity(fade*0.9)),lineWidth:1.2)
+                    } else {
+                        ctx.fill(Path(ellipseIn:CGRect(x:x-r/2,y:y-r/2,width:r,height:r)),with:.color((effect?.label == "GREAT" ? Color.cyan:Color.mint).opacity(fade)))
+                    }
                     if i%2==0 { ctx.stroke(shard,with:.color(.white.opacity(fade)),lineWidth:0.8) }
                 }
                 let streak = CGRect(x:center.x-108,y:center.y+12,width:216,height:4)
@@ -1215,7 +1306,8 @@ struct TileBackdrop: View {
                 let x = w*CGFloat(seed(i,2))
                 let y = h*CGFloat(1.24-unit(seed(i,3)+t*(0.012+seed(i,4)*0.012))*1.48)
                 let radius = w*CGFloat(0.13+seed(i,5)*0.22)
-                let p = polygon(CGPoint(x:x,y:y),radius,i%2==0 ? 6:4,Double.pi/4+t*0.035+Double(i))
+                let sides = index == 1 ? 6 : index == 3 ? 5 : 4
+                let p = polygon(CGPoint(x:x,y:y),radius,sides,Double.pi/4+t*0.035+Double(i))
                 ctx.fill(p,with:.color(.white.opacity(0.027)))
                 ctx.stroke(p,with:.color(.white.opacity(0.09)),lineWidth:3)
             }
@@ -1223,7 +1315,7 @@ struct TileBackdrop: View {
             for i in 0..<3 {
                 let x = w*CGFloat(0.15+seed(i,24)*0.70)
                 let y = h*CGFloat(unit(seed(i,25)+t*0.012))
-                let symbol = Text("♪").font(.system(size:w*0.13,weight:.light)).foregroundColor(.white.opacity(0.085))
+                let symbol = Text(["◇","⬡","♪","☆","◇"][index]).font(.system(size:w*0.13,weight:.light)).foregroundColor(.white.opacity(0.085))
                 ctx.draw(symbol,at:CGPoint(x:x,y:y))
             }
             // Confetti has distinct downward speeds, lifetimes and rotation.

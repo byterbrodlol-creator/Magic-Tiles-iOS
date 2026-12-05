@@ -36,7 +36,12 @@ import Foundation
                         let partner = TileRules.partner(of:n,in:notes)
                         precondition(partner != nil)
                         precondition(partner!.hold == n.hold)
-                        precondition(n.slide == 0 && partner!.slide == 0)
+                        precondition(n.pathOffsets == partner!.pathOffsets)
+                        for f in stride(from:0.0,through:1.0,by:0.05) {
+                            let a = Double(n.lane)+TileRules.pathOffset(n,fraction:f)
+                            let b = Double(partner!.lane)+TileRules.pathOffset(partner!,fraction:f)
+                            precondition(abs(a-b)>=1)
+                        }
                     }
                     if let last = row.last, n.time != last.time {
                         previousRow = row
@@ -56,10 +61,17 @@ import Foundation
         for mode in Difficulty.allCases {
             let notes = TileRules.chart(raw,duration:120,difficulty:mode)
             precondition(notes.count > previousCount)
+            if mode != .easy {
+                precondition(notes.contains { $0.bends.count > 2 && $0.chord })
+            }
             precondition(notes.contains { $0.chord && $0.hold > 0 && TileRules.partner(of:$0,in:notes)?.hold == $0.hold })
             previousCount = notes.count
             for n in notes {
                 precondition(n.scrollSpeed == mode.scrollSpeed)
+                for f in stride(from:0.0,through:1.0,by:0.05) {
+                    let x = Double(n.lane)+TileRules.pathOffset(n,fraction:f)
+                    precondition(x >= 0 && x <= 3)
+                }
                 precondition(abs(TileRules.center(n,at:1)-TileRules.center(n,at:0)-mode.scrollSpeed)<1e-8)
                 precondition(TileRules.contains(n,at:n.time,y:TileRules.hitY))
             }
@@ -104,6 +116,10 @@ import Foundation
                 precondition(abs(next-time)<0.04)
             }
         }
-        print("Chart spacing, slide checkpoints, stage progress and accelerated audio clock passed")
+        let zig = Note(id:0,time:3,lane:0,hold:2,slide:1,bends:[0,1,0,1,0])
+        precondition(TileRules.pathOffset(zig,fraction:0.25)==1)
+        precondition(TileRules.pathOffset(zig,fraction:0.5)==0)
+        precondition(SlideCheckpoints.passed(1,count:zig.arrowCount)==8)
+        print("Chart spacing, zigzag bounds, paired paths, slide checkpoints and audio clock passed")
     }
 }

@@ -33,8 +33,8 @@ jobs:
           <key>CFBundleName</key><string>MagicTiles</string>
           <key>CFBundleDisplayName</key><string>Magic Tiles</string>
           <key>CFBundlePackageType</key><string>APPL</string>
-          <key>CFBundleVersion</key><string>18</string>
-          <key>CFBundleShortVersionString</key><string>0.12.1</string>
+          <key>CFBundleVersion</key><string>19</string>
+          <key>CFBundleShortVersionString</key><string>0.13.0</string>
           <key>MinimumOSVersion</key><string>16.0</string>
           <key>LSRequiresIPhoneOS</key><true/>
           <key>CADisableMinimumFrameDurationOnPhone</key><true/>
@@ -55,8 +55,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if gh release view native-v0.12.1 >/dev/null 2>&1; then
-            gh release upload native-v0.12.1 Magic-Tiles.ipa --clobber
+          if gh release view native-v0.13.0 >/dev/null 2>&1; then
+            gh release upload native-v0.13.0 Magic-Tiles.ipa --clobber
           else
-            gh release create native-v0.12.1 Magic-Tiles.ipa --target "$GITHUB_SHA" --title "Magic Tiles iOS 0.12.1" --notes "Unsigned native iOS build. Red wrong-tap marker, score HUD, continue shield, paired holds and animated release. Sign with your own certificate."
+            gh release create native-v0.13.0 Magic-Tiles.ipa --target "$GITHUB_SHA" --title "Magic Tiles iOS 0.13.0" --notes "Zigzag and parallel zigzag holds, adjacent paired hold sequences, variable lengths, rounded hold fill, per-tile points, medal celebrations, glass particles and themed backgrounds. Unsigned IPA."
           fi

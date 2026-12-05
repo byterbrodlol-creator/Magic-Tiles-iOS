@@ -38,6 +38,11 @@ struct Note: Identifiable {
     var chord: Bool = false
     var slide: Int = 0
     var scrollSpeed: Double = 0.55
+    // Relative lane offsets, ordered from bottom to top.
+    var bends: [Double] = []
+    var pathOffsets: [Double] { bends.isEmpty ? [0,Double(slide)] : bends }
+    var arrowCount: Int { bends.count > 2 ? (bends.count-1)*2 : 4 }
+    var isSlide: Bool { slide != 0 || !bends.isEmpty }
 }
 
 // A run is two full passes of the same chart, followed by unlimited laps.
@@ -61,10 +66,10 @@ enum ShieldRules {
 }
 enum SlideCheckpoints {
     static let count = 4
-    static func position(_ index: Int) -> Double {
+    static func position(_ index: Int, count: Int = 4) -> Double {
         Double(index)/Double(count+1)
     }
-    static func passed(_ fraction: Double) -> Int {
+    static func passed(_ fraction: Double, count: Int = 4) -> Int {
         min(count,max(0,Int(floor(min(1,max(0,fraction))*Double(count+1)+1e-8))))
     }
 }
@@ -90,7 +95,13 @@ enum TileRules {
     static func xCenter(_ note: Note, at time: Double, y: Double) -> Double {
         let span = max(0.001,bottom(note,at:time)-top(note,at:time))
         let fraction = min(1,max(0,(bottom(note,at:time)-y)/span))
-        return (Double(note.lane)+0.5+Double(note.slide)*fraction)/4
+        return (Double(note.lane)+0.5+pathOffset(note,fraction:fraction))/4
+    }
+    static func pathOffset(_ note: Note, fraction: Double) -> Double {
+        let path = note.pathOffsets
+        let u = min(1,max(0,fraction))*Double(path.count-1)
+        let i = min(path.count-2,Int(u))
+        return path[i]+(path[i+1]-path[i])*(u-Double(i))
     }
     static func contains(_ note: Note, at time: Double, x: Double, y: Double) -> Bool {
         contains(note,at:time,y:y) && abs(x-xCenter(note,at:time,y:y)) <= 0.125
@@ -100,8 +111,8 @@ enum TileRules {
     }
     static func visible(_ notes: [Note], at time: Double) -> ArraySlice<Note> {
         // Chart holds span at most two beats (1.3 s); allow a conservative 3s margin.
-        let lower = time - 4.0
-        let upper = time + 4.0
+        let lower = time - 8.0
+        let upper = time + 8.0
         func bound(_ value: Double) -> Int {
             var lo = 0, hi = notes.count
             while lo < hi {
@@ -133,22 +144,37 @@ enum TileRules {
         var lastPairSlot = -20
         var holdCount = 0
         var nextDoubleHoldSlot = 10
+        var seriesLeft = 0
+        var doubleRows = 0
         while time <= end {
             let wantsPair = slot >= 4 && slot-lastPairSlot >= difficulty.pairInterval-3 && slot % difficulty.pairInterval == 6
             let pairs = [[0,2],[1,3]].filter { previousLanes.isDisjoint(with:$0) }
-            if slot >= nextDoubleHoldSlot, !pairs.isEmpty, time+beat*2+0.9 < duration {
-                let pair = pairs[(slot / 3) % pairs.count]
-                let hold = beat
-                for lane in pair {
-                    result.append(Note(id:result.count,time:time,lane:lane,hold:hold,chord:true,scrollSpeed:difficulty.scrollSpeed))
+            if slot >= nextDoubleHoldSlot || seriesLeft > 0 {
+                let allPairs = [[0,2],[1,3],[0,1],[2,3],[1,2],[0,3]].filter { previousLanes.isDisjoint(with:$0) }
+                if !allPairs.isEmpty && time+beat*2+0.9 < duration {
+                    if seriesLeft == 0 { seriesLeft = difficulty == .easy ? 2 : 3 }
+                    let zig = difficulty != .easy && doubleRows % 4 == 2 && !pairs.isEmpty
+                    let pair = zig ? pairs[0] : allPairs[doubleRows % allPairs.count]
+                    let desired = zig ? 4 : (doubleRows%5 == 3 ? 5 : 2+doubleRows%2)
+                    let slots = time+Double(desired-1)*beat+0.18 <= end ? desired : 2
+                    let hold = Double(slots-1)*beat
+                    let direction = pair[1] == 3 ? -1 : 1
+                    let bends: [Double] = zig ? [0,Double(direction),0,Double(direction),0] : []
+                    for lane in pair {
+                        result.append(Note(id:result.count,time:time,lane:lane,hold:hold,chord:true,slide:zig ? direction : 0,scrollSpeed:difficulty.scrollSpeed,bends:bends))
+                    }
+                    previousLanes = Set(pair)
+                    lastSingle = nil
+                    lastPairSlot = slot
+                    doubleRows += 1
+                    seriesLeft -= 1
+                    time += Double(slots)*beat
+                    slot += slots
+                    if seriesLeft == 0 {
+                        nextDoubleHoldSlot = slot + (difficulty == .easy ? 28 : difficulty == .normal ? 20 : difficulty == .hard ? 15 : 10)
+                    }
+                    continue
                 }
-                previousLanes = Set(pair)
-                lastSingle = nil
-                lastPairSlot = slot
-                nextDoubleHoldSlot = slot + (difficulty == .easy ? 30 : difficulty == .normal ? 24 : difficulty == .hard ? 18 : 14)
-                time += beat*2
-                slot += 2
-                continue
             }
             if wantsPair, !pairs.isEmpty {
                 let pair = pairs[(slot / difficulty.pairInterval) % pairs.count]
@@ -166,17 +192,20 @@ enum TileRules {
             if choices.isEmpty { choices = (0..<4).filter { !previousLanes.contains($0) } }
             let lane = choices.isEmpty ? 0 : choices[(slot * 7 + slot / 3) % choices.count]
             let wantsHold = slot >= 4 && (slot % 9 == 4 || slot % 13 == 8)
-            let slots = wantsHold && time+beat*2+0.9 < duration ? (slot%2 == 0 ? 2 : 3) : 1
+            let desired = holdCount%5 == 3 ? 5 : (holdCount%3 == 2 ? 4 : 2+slot%2)
+            let slots = wantsHold && time+Double(desired-1)*beat+0.9 < duration ? desired : 1
             let hold = Double(slots-1)*beat
             if time+hold > end { break }
             var slide = 0
+            var bends: [Double] = []
             if hold > 0 {
                 holdCount += 1
                 if difficulty != .easy && holdCount % (difficulty == .expert ? 2 : 3) == 1 {
                     slide = lane == 0 ? 1 : lane == 3 ? -1 : (slot % 2 == 0 ? 1 : -1)
+                    if slots >= 3 { bends = [0,Double(slide),0,Double(slide)] }
                 }
             }
-            result.append(Note(id:result.count,time:time,lane:lane,hold:hold,slide:slide,scrollSpeed:difficulty.scrollSpeed))
+            result.append(Note(id:result.count,time:time,lane:lane,hold:hold,slide:slide,scrollSpeed:difficulty.scrollSpeed,bends:bends))
             lastSingle = previousLanes.count == 1 ? previousLanes.first : nil
             previousLanes = [lane]
             time += Double(slots)*beat
@@ -188,7 +217,7 @@ enum TileRules {
         guard note.chord else { return nil }
         for index in [note.id-1,note.id+1] where notes.indices.contains(index) {
             let other = notes[index]
-            if other.chord && other.time == note.time && abs(other.lane-note.lane) == 2 { return other }
+            if other.chord && other.time == note.time && other.lane != note.lane { return other }
         }
         return nil
     }
