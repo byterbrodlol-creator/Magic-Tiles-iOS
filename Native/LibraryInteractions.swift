@@ -163,8 +163,7 @@ struct LibrarySongRow:View {
                         HStack(spacing:5){Text(track.timeLabel);if let bpm=track.bpm{Text("· \(Int(bpm.rounded())) BPM")};if track.completions>0{Image(systemName:"checkmark.seal.fill").foregroundStyle(.mint)}}
                             .font(.caption2).foregroundStyle(.secondary)
                         Text("Best \(track.best)").font(.caption2.bold()).foregroundStyle(.yellow)
-                    }
-                    Spacer(minLength:0)
+                    }.frame(maxWidth:.infinity,alignment:.leading).layoutPriority(1)
                 }.frame(maxWidth:.infinity,alignment:.leading).contentShape(Rectangle())
                 .overlay {
                     SongRowGestures(tap:{if !busy{select()}},pressing:{ active,point in
@@ -177,7 +176,7 @@ struct LibrarySongRow:View {
             .background {
                 GeometryReader{geo in
                     ZStack(alignment:.leading){
-                        RoundedRectangle(cornerRadius:17).fill(selected ? ThemeStyle.selectedCard(theme):ThemeStyle.card(theme))
+                        RoundedRectangle(cornerRadius:17).fill(LinearGradient(colors:[selected ? ThemeStyle.selectedCard(theme):ThemeStyle.card(theme),ThemeStyle.card(theme)],startPoint:.topLeading,endPoint:.bottomTrailing))
                         Rectangle().fill(ThemeStyle.accent(theme).opacity(0.32)).frame(width:geo.size.width*fill)
                     }.clipShape(RoundedRectangle(cornerRadius:17))
                 }

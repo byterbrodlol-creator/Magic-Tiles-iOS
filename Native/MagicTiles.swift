@@ -1065,10 +1065,10 @@ struct ContentView: View {
                     }
                     Text("\(game.notes.count) tiles · \(Int((game.difficulty.scrollSpeed/TileRules.speed*100).rounded()))% scroll speed · Best \(game.best)")
                         .font(.caption).foregroundStyle(.secondary)
-                    Button { game.start() } label: {
+                    StartRippleButton(label:"Play",radius:15,enabled:game.chartPlayable && !game.loading,accent:ThemeStyle.accent(theme),onLight:true,action:{game.start()}) {
                         Label("PLAY",systemImage:"play.fill").font(.headline).frame(maxWidth:.infinity).padding(14)
                             .foregroundStyle(.black).background(LinearGradient(colors:[.white,ThemeStyle.accent(theme)],startPoint:.topLeading,endPoint:.bottomTrailing),in:RoundedRectangle(cornerRadius:15))
-                    }.buttonStyle(RippleButtonStyle(radius:15,color:.black)).disabled(!game.chartPlayable || game.loading).opacity(!game.chartPlayable || game.loading ? 0.4:1)
+                    }.opacity(!game.chartPlayable || game.loading ? 0.4:1)
                     Button { importing = true } label: {
                         Label("Import music",systemImage:"plus.circle").font(.headline).frame(maxWidth:.infinity).padding(12)
                             .foregroundStyle(ThemeStyle.accent(theme)).background(ThemeStyle.accent(theme).opacity(0.10),in:RoundedRectangle(cornerRadius:15))
@@ -1182,13 +1182,13 @@ struct ContentView: View {
                 if game.waitingForStart {
                     VStack(spacing: 10) {
                         Text(game.title).font(.headline).foregroundStyle(.white).lineLimit(2)
-                        Button { game.beginRound() } label: {
+                        StartRippleButton(label:"Start",radius:2,enabled:true,accent:ThemeStyle.accent(theme),onLight:false,action:{game.beginRound()}) {
                             Text("НАЧАТЬ")
                                 .font(.system(size: 15, weight: .heavy))
                                 .foregroundStyle(.white)
                                 .frame(width: w-1, height: h * CGFloat(game.difficulty.noteHeight))
                                 .background(.black)
-                        }.buttonStyle(.plain)
+                        }
                     }
                     .position(x: width * 0.375, y: h * 0.66)
                 }
@@ -1549,7 +1549,7 @@ struct ScoreHUD: View {
                 ctx.fill(Path(streak),with:.linearGradient(Gradient(colors:[.clear,tint.opacity(fade),.white.opacity(fade),tint.opacity(fade),.clear]),startPoint:CGPoint(x:streak.minX,y:streak.midY),endPoint:CGPoint(x:streak.maxX,y:streak.midY)))
             }.frame(height:150).allowsHitTesting(false)
             VStack(spacing:0) {
-                Group{if GamePreferences.rollingScore{RollingNumber(value:score,size:55)}else{Text(String(score)).font(.system(size:55,weight:.heavy,design:.rounded)).monospacedDigit()}}
+                GameScoreReveal(score:score)
                     .foregroundStyle(.white)
                     .shadow(color:.black.opacity(0.25),radius:3,x:0,y:3)
                     .shadow(color:tint.opacity(pulse*0.85),radius:12)

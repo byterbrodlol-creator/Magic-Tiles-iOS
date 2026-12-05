@@ -62,5 +62,5 @@ jobs:
           if gh release view native-v0.20.2 >/dev/null 2>&1; then
             gh release upload native-v0.20.2 Magic-Tiles.ipa --clobber
           else
-            gh release create native-v0.20.2 Magic-Tiles.ipa --target "$GITHUB_SHA" --title "Magic Tiles iOS 0.20.2" --notes "Remove duplicate failure header controls, fix opaque board blur and Minimal highlight, restore compact resistant swipe and strengthen native press feedback without competing gestures. Unsigned IPA."
+            gh release create native-v0.20.2 Magic-Tiles.ipa --target "$GITHUB_SHA" --title "Magic Tiles iOS 0.20.2" --notes "Stable song title layout, matching card colors, in-game score reveal, record confetti and green GREAT, native start ripples, continued-run statistics and shield misses without double counting. Unsigned IPA."
           fi

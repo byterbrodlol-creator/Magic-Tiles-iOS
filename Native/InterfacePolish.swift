@@ -273,21 +273,20 @@ struct FailurePanel:View {
 }
 
 extension ThemeStyle {
-    // Tinted surfaces complement, rather than duplicate, the selected outline.
     static func card(_ theme:String)->Color {
         switch theme {
-        case "Glass":return Color(red:0.18,green:0.19,blue:0.30)
-        case "Neon":return Color(red:0.16,green:0.13,blue:0.26)
-        case "Minimal":return Color(red:0.20,green:0.21,blue:0.23)
-        default:return Color(red:0.17,green:0.15,blue:0.25)
+        case "Glass":return Color(red:0.19,green:0.22,blue:0.35)
+        case "Neon":return Color(red:0.08,green:0.24,blue:0.29)
+        case "Minimal":return Color(red:0.24,green:0.25,blue:0.27)
+        default:return Color(red:0.12,green:0.22,blue:0.30)
         }
     }
     static func selectedCard(_ theme:String)->Color{
         switch theme{
-        case "Glass":return Color(red:0.23,green:0.20,blue:0.31)
-        case "Neon":return Color(red:0.22,green:0.14,blue:0.30)
-        case "Minimal":return Color(red:0.25,green:0.24,blue:0.27)
-        default:return Color(red:0.23,green:0.17,blue:0.31)
+        case "Glass":return Color(red:0.25,green:0.23,blue:0.39)
+        case "Neon":return Color(red:0.12,green:0.30,blue:0.32)
+        case "Minimal":return Color(red:0.31,green:0.32,blue:0.34)
+        default:return Color(red:0.14,green:0.29,blue:0.36)
         }
     }
 }
@@ -310,39 +309,39 @@ struct WavySongTitle:View {
     @Environment(\.accessibilityReduceMotion) private var reduced
     @State private var began:Date?
     private let font=UIFont.systemFont(ofSize:14,weight:.semibold)
+    private func measure(_ text:String)->CGFloat{ceil((text as NSString).size(withAttributes:[.font:font]).width)}
     private func display(_ width:CGFloat)->[String]{
         let parts=title.map{String($0)}
-        let measure:(String)->CGFloat={($0 as NSString).size(withAttributes:[.font:font]).width}
-        if parts.reduce(CGFloat(0),{ $0+measure($1) })<=width{return parts}
-        var result:[String]=[];var used:CGFloat=measure("…")
-        for part in parts{let w=measure(part);if used+w>width{break};result.append(part);used+=w}
+        if parts.reduce(CGFloat(0),{$0+measure($1)})<=width{return parts}
+        var result:[String]=[];var used=measure("…")
+        for part in parts {let w=measure(part);if used+w>width{break};result.append(part);used+=w}
         return result+["…"]
     }
     var body:some View {
         GeometryReader{geo in
-            if !reduced,let start=began{
-                TimelineView(.animation(minimumInterval:1.0/60)){timeline in
-                    let age=timeline.date.timeIntervalSince(start)
-                    HStack(spacing:0){
-                        ForEach(Array(display(geo.size.width).enumerated()),id:\.offset){entry in
-                            let phase=age-Double(entry.offset)*0.035
-                            let bob=phase>0 && phase<0.65 ? -5*sin(phase/0.65*Double.pi)*sin(phase/0.65*Double.pi) : 0
-                            Text(entry.element).font(.system(size:14,weight:.semibold)).fixedSize().offset(y:CGFloat(bob))
-                        }
-                    }.frame(maxWidth:.infinity,alignment:.leading)
-                }
-            }else{
-                Text(title).font(.system(size:14,weight:.semibold)).lineLimit(1).frame(maxWidth:.infinity,alignment:.leading)
+            TimelineView(.animation(minimumInterval:1.0/60,paused:reduced || began==nil)){timeline in
+                let age=began.map{timeline.date.timeIntervalSince($0)} ?? 10
+                HStack(spacing:0){
+                    ForEach(Array(display(geo.size.width).enumerated()),id:\.offset){entry in
+                        let phase=age-Double(entry.offset)*0.035
+                        let bob=(!reduced && phase>0 && phase<0.65) ? -4*pow(sin(phase/0.65*Double.pi),2):0
+                        Text(entry.element).font(.system(size:14,weight:.semibold)).fixedSize()
+                            .frame(width:measure(entry.element),height:20)
+                            .offset(y:CGFloat(bob))
+                    }
+                }.frame(width:geo.size.width,height:20,alignment:.leading)
             }
-        }.frame(height:20).accessibilityElement(children:.ignore).accessibilityLabel(Text(title))
+        }.frame(height:20).frame(maxWidth:.infinity,alignment:.leading)
+        .accessibilityElement(children:.ignore).accessibilityLabel(Text(title))
         .onChange(of:selected){v in
-            if v && !reduced{
+            if v && !reduced {
                 let start=Date();began=start
                 DispatchQueue.main.asyncAfter(deadline:.now()+1.8){if began==start{began=nil}}
             }else{began=nil}
         }
     }
 }
+
 struct HeadlineWipe:View {
     let title:String
     @Environment(\.accessibilityReduceMotion) private var reduced
@@ -407,6 +406,7 @@ private struct NativeRippleTarget:UIViewRepresentable {
     let label:String
     let press:(CGPoint)->Void
     let highlight:(Bool)->Void
+    var enabled=true
     let action:()->Void
     func makeCoordinator()->Coordinator{Coordinator(action)}
     func makeUIView(context:Context)->NativeRippleControl {
@@ -416,11 +416,11 @@ private struct NativeRippleTarget:UIViewRepresentable {
         v.accessibilityLabel=label
         v.accessibilityTraits = .button
         v.addTarget(context.coordinator,action:#selector(Coordinator.activate),for:.primaryActionTriggered)
-        v.pressed=press;v.highlightChanged=highlight
+        v.isEnabled=enabled;v.pressed=press;v.highlightChanged=highlight
         return v
     }
     func updateUIView(_ uiView:NativeRippleControl,context:Context){
-        uiView.accessibilityLabel=label;uiView.pressed=press;uiView.highlightChanged=highlight;context.coordinator.action=action
+        uiView.isEnabled=enabled;uiView.accessibilityLabel=label;uiView.pressed=press;uiView.highlightChanged=highlight;context.coordinator.action=action
     }
     final class Coordinator:NSObject {
         var action:()->Void
@@ -488,5 +488,66 @@ struct RecordConfetti:View {
             began=Date()
             DispatchQueue.main.asyncAfter(deadline:.now()+1.65){began=nil}
         }
+    }
+}
+
+
+struct GameScoreReveal:View {
+    let score:Int
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @State private var reveal:CGFloat=0
+    var body:some View {
+        Group {
+            if GamePreferences.rollingScore {RollingNumber(value:score,size:55)}
+            else{Text(String(score)).font(.system(size:55,weight:.heavy,design:.rounded)).monospacedDigit()}
+        }
+        .mask(alignment:.leading){GeometryReader{geo in Rectangle().frame(width:geo.size.width*(reduced || !GamePreferences.rollingScore ? 1:reveal))}}
+        .onAppear{if reduced || !GamePreferences.rollingScore{reveal=1}else{withAnimation(.easeOut(duration:0.38)){reveal=1}}}
+        .accessibilityElement(children:.ignore).accessibilityLabel(Text(String(score)))
+    }
+}
+struct StartRippleButton<Label:View>:View {
+    let label:String
+    let radius:CGFloat
+    let enabled:Bool
+    let accent:Color
+    let onLight:Bool
+    let action:()->Void
+    @ViewBuilder let content:()->Label
+    @State private var waves:[PressWave]=[]
+    @State private var highlighted=false
+    @State private var running=false
+    @State private var outline=false
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    var body:some View {
+        content().allowsHitTesting(false).accessibilityHidden(true)
+            .overlay {
+                ZStack {
+                    RoundedRectangle(cornerRadius:radius).fill((onLight ? Color.black:accent).opacity(highlighted ? 0.13:0))
+                    RippleLayer(waves:waves,color:onLight ? .black:accent,reduced:reduced)
+                }.clipShape(RoundedRectangle(cornerRadius:radius)).allowsHitTesting(false)
+            }
+            .overlay {
+                if outline && !reduced {
+                    RoundedRectangle(cornerRadius:radius+3).strokeBorder(accent.opacity(0.85),lineWidth:1.6)
+                        .padding(-3).transition(.opacity).allowsHitTesting(false)
+                }
+            }
+            .overlay {
+                NativeRippleTarget(label:label,press:{point in
+                    let wave=PressWave(point:point,time:Date())
+                    waves.append(wave);if waves.count>6{waves.removeFirst()}
+                    withAnimation(.easeOut(duration:0.13)){outline=true}
+                    DispatchQueue.main.asyncAfter(deadline:.now()+0.48){
+                        waves.removeAll{$0.id==wave.id}
+                        if waves.isEmpty{withAnimation(.easeOut(duration:0.12)){outline=false}}
+                    }
+                },highlight:{value in highlighted=value},enabled:enabled && !running,action:{
+                    guard enabled,!running else{return}
+                    running=true
+                    if reduced{action();running=false}
+                    else{DispatchQueue.main.asyncAfter(deadline:.now()+0.14){action();running=false}}
+                })
+            }
     }
 }
