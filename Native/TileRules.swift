@@ -8,7 +8,7 @@ enum Difficulty: String, CaseIterable, Identifiable {
         case .easy: return 0.43
         case .normal: return 0.55
         case .hard: return 0.83
-        case .expert: return 1.20
+        case .expert: return 1.25
         }
     }
     var beatFactor: Double {
@@ -19,13 +19,8 @@ enum Difficulty: String, CaseIterable, Identifiable {
         case .expert: return 0.54
         }
     }
-    var noteHeight: Double {
-        switch self {
-        case .easy,.normal: return 0.225
-        case .hard: return 0.215
-        case .expert: return 0.205
-        }
-    }
+    // Same physical tile size for every mode, as in the original chart.
+    var noteHeight: Double { TileRules.tileHeight }
     var minimumGap: Double { (noteHeight+0.012)/scrollSpeed }
     var onsetThreshold: Double {
         switch self {
@@ -181,7 +176,10 @@ enum TileRules {
         var lastHoldEnd = -100.0
         var lastPairTime = -100.0
         var lastDoubleHold = -100.0
+        var lastDoubleZig = -100.0
         var previousWasPair = false
+        var previousDoubleHold = false
+        var doubleSeries = 0
         var shortRows = 10
         var row = 0
         func laneHint(_ e: MusicEvent) -> Int {
@@ -190,12 +188,48 @@ enum TileRules {
             }
             return e.bass > e.high ? 0:3
         }
-        func path(_ e: MusicEvent, lanes: [Int]) -> [Double] {
-            guard difficulty != .easy, e.motion.count>=2 else { return [] }
+        // A slide path comes from the sustained note's measured pitch
+        // contour, or the real pitched attacks inside the same held phrase.
+        func contour(_ e: MusicEvent, hold: Double) -> [Double] {
+            guard hold >= 0.48 else { return [] }
+            var p = e.motion
+            if p.count < 2 {
+                let phrase = all.filter { $0.time >= e.time && $0.time <= e.time+hold && $0.pitch>0 && $0.strength>=0.18 }
+                if phrase.count>=2 {
+                    let step = max(1,phrase.count/5)
+                    let pitches = stride(from:0,to:phrase.count,by:step).prefix(5).map { phrase[$0].pitch }
+                    let offsets = pitches.map { 12*log2($0/max(1,pitches[0])) }
+                    let span = offsets.map{abs($0)}.max() ?? 0
+                    if span>=2 { p=offsets.map{$0/span} }
+                }
+            }
+            guard p.count>=2, p.allSatisfy({$0.isFinite}) else { return [] }
+            // Quantize bends to actual lane offsets; don't create invented
+            // zigzags from a constant pitch. Remove stationary duplicate points.
+            let origin = p[0]
+            let span = p.map{abs($0-origin)}.max() ?? 0
+            guard span>0.24 else { return [] }
+            var result: [Double] = [0]
+            for value in p.dropFirst() {
+                let q = ((value-origin)/span).rounded()
+                if q != result.last { result.append(q) }
+            }
+            return result.count>=2 ? result : []
+        }
+        func path(_ motion: [Double], lanes: [Int]) -> [Double] {
+            guard difficulty != .easy, motion.count>=2 else { return [] }
             for sign in [1.0,-1.0] {
-                let p = e.motion.map { $0*sign }
+                let p = motion.map { $0*sign }
                 if lanes.allSatisfy({ lane in p.allSatisfy { Double(lane)+$0 >= 0 && Double(lane)+$0 <= 3 } }) {
                     return p
+                }
+            }
+            // A two-lane pair can only move together within its free adjacent
+            // lanes. Preserve actual pitch turns using the magnitude contour.
+            if lanes.count==2 {
+                for sign in [1.0,-1.0] {
+                    let p = motion.map { abs($0)*sign }
+                    if p.contains(where:{$0 != 0}) && lanes.allSatisfy({ lane in p.allSatisfy { Double(lane)+$0 >= 0 && Double(lane)+$0 <= 3 } }) { return p }
                 }
             }
             return []
@@ -210,7 +244,13 @@ enum TileRules {
             let holdGap = difficulty == .expert ? 3.8 : 4.5
             // A sustained melody may run over drum attacks. Let the player
             // hold through the first portion instead of turning every drum into a tap.
-            if e.sustain>=0.34 && e.strength>=0.30 && shortRows>=5 && time-lastHoldEnd>=holdGap {
+            // A second real sustained accent can extend a paired-hold
+            // phrase. At most two paired rows, then return to ordinary taps.
+            let continuePairPhrase = previousDoubleHold && doubleSeries<2 &&
+                e.sustain>=0.55 && e.layered>=0.75 && e.strength>=0.66 &&
+                time-lastHoldEnd<=1.4
+            if e.sustain>=0.34 && e.strength>=0.30 &&
+                ((shortRows>=5 && time-lastHoldEnd>=holdGap) || continuePairPhrase) {
                 let desired = min(e.sustain,2.4,max(0,end-time))
                 var stop = next
                 while stop<selected.count && selected[stop].time<time+desired+gap {
@@ -225,21 +265,23 @@ enum TileRules {
                 let available = min(desired,max(0,limit))
                 if available>=0.32 { hold=available; next=stop }
             }
+            let motion = contour(e,hold:hold)
             let canPair = !previousWasPair && e.layered>=difficulty.pairThreshold && e.strength>=0.72 &&
                 time-lastPairTime >= (difficulty == .expert ? 0.85 : difficulty == .hard ? 1.4 : 2.4)
-            let doubleHold = hold>0 && canPair && e.layered>=0.88 && time-lastDoubleHold>=18
+            let holdLayer = difficulty == .easy ? 0.88 : difficulty == .normal ? 0.76 : 0.66
+            let doubleHold = hold>=0.45 && ((canPair && e.layered>=holdLayer && time-lastDoubleHold>=10) || continuePairPhrase)
             var lanes: [Int] = []
             let hint = laneHint(e)
             let choices = (0..<4).filter { !previousLanes.contains($0) }
             let available = choices.isEmpty ? Array(0..<4):choices
-            if canPair && (hold==0 || doubleHold) {
+            if (canPair && hold==0) || doubleHold {
                 let options = [[0,2],[1,3]].filter { previousLanes.isDisjoint(with:$0) }
                 if let pair = options.min(by:{ lhs,rhs in
                     let l = min(abs(lhs[0]-hint),abs(lhs[1]-hint))
                     let r = min(abs(rhs[0]-hint),abs(rhs[1]-hint))
                     if l != r { return l<r }
-                    let lp = path(e,lanes:lhs).isEmpty
-                    let rp = path(e,lanes:rhs).isEmpty
+                    let lp = path(motion,lanes:lhs).isEmpty
+                    let rp = path(motion,lanes:rhs).isEmpty
                     if lp != rp { return !lp }
                     return abs(lhs[1]-lhs[0])>abs(rhs[1]-rhs[0])
                 }) { lanes=pair; lastPairTime=time }
@@ -247,15 +289,15 @@ enum TileRules {
             if lanes.isEmpty {
                 // Use the detected register to choose a lane, but don't repeat
                 // the previous row's lanes. No random pattern scheduling.
-                let usable = available.filter { hold<0.65 || e.motion.isEmpty || !path(e,lanes:[$0]).isEmpty }
+                let usable = available.filter { hold<0.48 || motion.isEmpty || !path(motion,lanes:[$0]).isEmpty }
                 let pool = usable.isEmpty ? available : usable
                 lanes=[pool.min(by:{abs($0-hint)<abs($1-hint)}) ?? 0]
             }
             var bends: [Double] = []
-            if hold>=0.65 {
-                bends=path(e,lanes:lanes)
-                // No double zigzag unless both layered attack and contour support it.
-                if lanes.count==2 && (hold<0.9 || time-lastDoubleHold<18) { bends=[] }
+            if hold>=0.48 {
+                bends=path(motion,lanes:lanes)
+                // Keep double slides rare and long enough for both fingers.
+                if lanes.count==2 && (hold<0.8 || time-lastDoubleZig<18) { bends=[] }
             }
             for lane in lanes {
                 notes.append(Note(id:notes.count,time:time,lane:lane,hold:hold,chord:lanes.count==2,
@@ -263,8 +305,14 @@ enum TileRules {
             }
             if hold>0 {
                 lastHoldEnd=time+hold; shortRows=0
-                if lanes.count==2 { lastDoubleHold=time }
+                if lanes.count==2 {
+                    lastDoubleHold=time
+                    if bends.count>1 { lastDoubleZig=time }
+                }
             } else { shortRows+=1 }
+            let pairedHold = hold>0 && lanes.count==2
+            doubleSeries = pairedHold ? (previousDoubleHold ? doubleSeries+1:1) : 0
+            previousDoubleHold = pairedHold
             previousLanes=Set(lanes)
             previousWasPair = lanes.count == 2
             row=next

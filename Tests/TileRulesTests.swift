@@ -18,7 +18,7 @@ import Foundation
             let times = Set(raw.map(\.time))
             for n in notes {
                 precondition(times.contains(n.time))
-                precondition(n.height==mode.noteHeight)
+                precondition(n.height==0.225 && n.height==mode.noteHeight)
                 precondition(n.scrollSpeed==mode.scrollSpeed)
                 precondition(TileRules.contains(n,at:n.time,y:TileRules.hitY))
                 for f in stride(from:0.0,through:1.0,by:0.05) {
@@ -59,7 +59,9 @@ import Foundation
             let rows = Dictionary(grouping:chart,by:{$0.time}).sorted{$0.key<$1.key}
             for (prev,next) in zip(rows,rows.dropFirst()) {
                 precondition(Set(prev.value.map { $0.lane }).isDisjoint(with:next.value.map { $0.lane }))
-                precondition(!(prev.value.count==2 && next.value.count==2))
+                if prev.value.count==2 && next.value.count==2 {
+                    precondition(prev.value.allSatisfy{$0.hold>0} && next.value.allSatisfy{$0.hold>0})
+                }
                 precondition(TileRules.bottom(next.value[0],at:0)<TileRules.top(prev.value[0],at:0))
             }
         }
@@ -69,7 +71,28 @@ import Foundation
             MusicEvent(time:5.7,strength:0.8,pitch:600)
         ],bpm:nil)
         let holds = TileRules.chart(sparse,duration:8,difficulty:.expert)
-        precondition(holds.contains{$0.hold>0 && $0.isSlide})
+        precondition(holds.contains{$0.hold>0 && $0.bends.count>2 && $0.chord},"Double zigzag missing")
+        // Real two-phrase attacks must still create the older double-hold series.
+        let series = MusicAnalysis(events:[
+            MusicEvent(time:0.3,strength:0.98,bass:0.9,layered:0.99,sustain:0.9,pitch:300,motion:[0,1,0,1]),
+            MusicEvent(time:1.6,strength:0.95,bass:0.8,layered:0.98,sustain:0.8,pitch:420),
+            MusicEvent(time:3.0,strength:0.8,pitch:250),
+            MusicEvent(time:4.2,strength:0.8,pitch:440)
+        ],bpm:nil)
+        let paired = TileRules.chart(series,duration:6,difficulty:.normal)
+        precondition(paired.filter{$0.chord && $0.hold>0}.count==4,"Paired hold series missing")
+        precondition(paired.filter{$0.chord && $0.bends.count>2}.count==2,"Parallel zigzag missing")
+        let single = MusicAnalysis(events:[
+            MusicEvent(time:0.5,strength:0.9,sustain:1.2,pitch:440,motion:[0,-1,0,-1]),
+            MusicEvent(time:2.4,strength:0.85,pitch:550)
+        ],bpm:nil)
+        let singleChart = TileRules.chart(single,duration:4,difficulty:.normal)
+        precondition(singleChart.contains{$0.hold>0 && $0.bends.count>2 && !$0.chord},"Single zigzag missing")
+        let diagonal = MusicAnalysis(events:[
+            MusicEvent(time:0.5,strength:0.9,sustain:1.2,pitch:440,motion:[0,1]),
+            MusicEvent(time:2.4,strength:0.85,pitch:550)
+        ],bpm:nil)
+        precondition(TileRules.chart(diagonal,duration:4,difficulty:.normal).contains{$0.isSlide && $0.bends.count==2 && !$0.chord},"Diagonal slide missing")
         precondition(holds.allSatisfy{[0.2,2.2,5.7].contains($0.time)})
         precondition(TileRules.chart(MusicAnalysis(events:[],bpm:nil),duration:8).isEmpty)
         // Exercise the real DSP with separated bursts and an intervening silence.
