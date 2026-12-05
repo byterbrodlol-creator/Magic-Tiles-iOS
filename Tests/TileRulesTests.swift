@@ -1,89 +1,68 @@
 import Foundation
 @main struct TileRulesTests {
     static func main() {
-        precondition(TileRules.speed*TileRules.minimumGap > TileRules.tileHeight)
-        for duration in [0.2,1.0,4.0,60.0,240.0,1800.0] {
-            for step in [0.02,0.18,0.32,0.52,2.0,20.0] {
-                let raw = stride(from:0.0,to:duration,by:step).enumerated().map { Note(id:$0.offset,time:$0.element,lane:0) }
-                let notes = TileRules.chart(raw,duration:duration)
-                precondition(!notes.isEmpty)
-                precondition(duration-(notes.last!.time+notes.last!.hold) <= 0.85)
-                if duration > 60 {
-                    precondition(notes.contains { $0.hold > 0 })
-                    precondition(notes.contains { $0.chord })
-                }
-                for time in [0.0,duration/2,duration] {
-                    let visible = Set(TileRules.visible(notes,at:time).map(\.id))
-                    for note in notes where TileRules.bottom(note,at:time) >= 0 && TileRules.top(note,at:time) <= 1 {
-                        precondition(visible.contains(note.id))
-                    }
-                }
-                var previousRow = [Note]()
-                var row = [Note]()
-                for i in notes.indices {
-                    let n = notes[i]
-                    precondition(n.id == i)
-                    precondition(abs(TileRules.center(n,at:1)-TileRules.center(n,at:0)-TileRules.speed)<1e-8)
-                    precondition(TileRules.contains(n,at:n.time,y:TileRules.hitY))
-                    if n.slide != 0 {
-                        precondition(n.hold > 0)
-                        precondition((0..<4).contains(n.lane+n.slide))
-                        let y = TileRules.top(n,at:n.time)+0.01
-                        let x = TileRules.xCenter(n,at:n.time,y:y)
-                        if y >= 0 { precondition(TileRules.contains(n,at:n.time,x:x,y:y)) }
-                    }
-                    if n.chord {
-                        let partner = TileRules.partner(of:n,in:notes)
-                        precondition(partner != nil)
-                        precondition(partner!.hold == n.hold)
-                        precondition(n.pathOffsets == partner!.pathOffsets)
-                        for f in stride(from:0.0,through:1.0,by:0.05) {
-                            let a = Double(n.lane)+TileRules.pathOffset(n,fraction:f)
-                            let b = Double(partner!.lane)+TileRules.pathOffset(partner!,fraction:f)
-                            precondition(abs(a-b)>=1)
-                        }
-                    }
-                    if let last = row.last, n.time != last.time {
-                        previousRow = row
-                        row = []
-                        precondition(n.time-last.time-last.hold+1e-8 >= TileRules.minimumGap)
-                        precondition(TileRules.bottom(n,at:0) < TileRules.top(last,at:0))
-                    }
-                    precondition(!row.contains { $0.lane == n.lane })
-                    precondition(!previousRow.contains { $0.lane == n.lane })
-                    row.append(n)
-                    precondition(row.count <= 2)
-                }
-            }
+        // Dense syncopated synthetic onset map: difficult modes must add actual
+        // attacks, not simply increase the rate of the same notes.
+        let raw = (0..<720).map { i -> MusicEvent in
+            let time = Double(i)*0.125+(i%3==0 ? 0.009:0)
+            let accent = i%4==0 ? 0.95 : i%2==0 ? 0.54 : 0.20
+            return MusicEvent(time:time,strength:accent,bass:i%4==0 ? 0.88:0.1,
+                              high:0.42,layered:i%16==0 ? 0.93:0.12,pitch:Double(160+i%4*120))
         }
-        let raw = stride(from:0.0,to:120.0,by:0.5).enumerated().map { Note(id:$0.offset,time:$0.element,lane:0) }
-        var previousCount = 0
+        let analysis = MusicAnalysis(events:raw,bpm:120)
+        var counts: [Int] = []
         for mode in Difficulty.allCases {
-            let notes = TileRules.chart(raw,duration:120,difficulty:mode)
-            precondition(notes.count > previousCount)
-            let short = notes.filter { $0.hold == 0 }.count
-            precondition(Double(short)/Double(notes.count) >= 0.80)
-            let doubleZig = notes.filter { $0.chord && $0.isSlide }.count
-            precondition(Double(doubleZig)/Double(notes.count) <= 0.04)
-            print("\(mode.rawValue): \(short)/\(notes.count) short, \(doubleZig) double-zigzag tiles")
-            if mode != .easy {
-                precondition(notes.contains { $0.bends.count > 2 && $0.chord })
-            }
-            precondition(notes.contains { $0.chord && $0.hold > 0 && TileRules.partner(of:$0,in:notes)?.hold == $0.hold })
-            previousCount = notes.count
+            let notes = TileRules.chart(analysis,duration:90,difficulty:mode)
+            precondition(!notes.isEmpty)
+            counts.append(notes.count)
+            let times = Set(raw.map(\.time))
             for n in notes {
-                precondition(n.scrollSpeed == mode.scrollSpeed)
+                precondition(times.contains(n.time))
+                precondition(n.height==mode.noteHeight)
+                precondition(n.scrollSpeed==mode.scrollSpeed)
+                precondition(TileRules.contains(n,at:n.time,y:TileRules.hitY))
                 for f in stride(from:0.0,through:1.0,by:0.05) {
                     let x = Double(n.lane)+TileRules.pathOffset(n,fraction:f)
-                    precondition(x >= 0 && x <= 3)
+                    precondition(x>=0 && x<=3)
                 }
-                precondition(abs(TileRules.center(n,at:1)-TileRules.center(n,at:0)-mode.scrollSpeed)<1e-8)
-                precondition(TileRules.contains(n,at:n.time,y:TileRules.hitY))
+                if n.chord {
+                    guard let partner = TileRules.partner(of:n,in:notes) else { preconditionFailure("Missing pair") }
+                    precondition(partner.hold==n.hold)
+                    precondition(partner.pathOffsets==n.pathOffsets)
+                }
             }
-            for (prev,next) in zip(notes,notes.dropFirst()) where next.time > prev.time {
-                precondition(TileRules.bottom(next,at:0) < TileRules.top(prev,at:0))
+            for (prev,next) in zip(notes,notes.dropFirst()) where next.time>prev.time {
+                precondition(TileRules.bottom(next,at:0)<TileRules.top(prev,at:0))
+            }
+            print("\(mode.rawValue): \(notes.count) actual-onset tiles")
+        }
+        precondition(counts[0]<counts[1] && counts[1]<counts[2] && counts[2]<counts[3])
+        precondition(counts[3]>=counts[1]*2)
+        let sparse = MusicAnalysis(events:[
+            MusicEvent(time:0.2,strength:0.95,bass:0.8,high:0.8,layered:0.98,sustain:1.4,pitch:300,motion:[0,1,0,1]),
+            MusicEvent(time:2.2,strength:0.9,pitch:400),
+            MusicEvent(time:5.7,strength:0.8,pitch:600)
+        ],bpm:nil)
+        let holds = TileRules.chart(sparse,duration:8,difficulty:.expert)
+        precondition(holds.contains{$0.hold>0 && $0.isSlide})
+        precondition(holds.allSatisfy{[0.2,2.2,5.7].contains($0.time)})
+        precondition(TileRules.chart(MusicAnalysis(events:[],bpm:nil),duration:8).isEmpty)
+        // Exercise the real DSP with separated bursts and an intervening silence.
+        let sr = 22050.0
+        var samples = Array(repeating:Float(0),count:Int(sr*5))
+        let hits = [0.43,0.93,1.43,1.93,3.43,3.93,4.43]
+        for time in hits {
+            let start = Int(time*sr)
+            for i in 0..<Int(sr*0.08) {
+                let x = Double(i)/sr
+                let wave = sin(2*Double.pi*95*x)+0.4*sin(2*Double.pi*2400*x)
+                samples[start+i] += Float(0.35*wave*exp(-x*65))
             }
         }
+        let detected = MusicAnalyzer.analyze(samples,sampleRate:sr)
+        for hit in hits { precondition(detected.events.contains{abs($0.time-hit)<0.09}) }
+        precondition(!detected.events.contains{$0.time>2.2 && $0.time<3.2})
+        precondition(MusicAnalyzer.analyze(Array(repeating:0,count:22050),sampleRate:sr).events.isEmpty)
         precondition(ShieldRules.remaining(2,elapsed:0.5) == 1.5)
         precondition(ShieldRules.remaining(0.1,elapsed:0.2) == 0)
         var clock = SmoothSongClock()

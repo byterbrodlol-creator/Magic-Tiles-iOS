@@ -19,7 +19,30 @@ enum Difficulty: String, CaseIterable, Identifiable {
         case .expert: return 0.54
         }
     }
-    var minimumGap: Double { max(0.24, 0.242 / scrollSpeed) }
+    var noteHeight: Double {
+        switch self {
+        case .easy,.normal: return 0.225
+        case .hard: return 0.185
+        case .expert: return 0.135
+        }
+    }
+    var minimumGap: Double { (noteHeight+0.012)/scrollSpeed }
+    var onsetThreshold: Double {
+        switch self {
+        case .easy: return 0.63
+        case .normal: return 0.42
+        case .hard: return 0.23
+        case .expert: return 0.075
+        }
+    }
+    var pairThreshold: Double {
+        switch self {
+        case .easy: return 0.95
+        case .normal: return 0.83
+        case .hard: return 0.68
+        case .expert: return 0.54
+        }
+    }
     var pairInterval: Int {
         switch self {
         case .easy: return 29
@@ -40,6 +63,7 @@ struct Note: Identifiable {
     var scrollSpeed: Double = 0.55
     // Relative lane offsets, ordered from bottom to top.
     var bends: [Double] = []
+    var height: Double = 0.225
     var pathOffsets: [Double] { bends.isEmpty ? [0,Double(slide)] : bends }
     var arrowCount: Int { bends.count > 2 ? (bends.count-1)*2 : 4 }
     var isSlide: Bool { slide != 0 || !bends.isEmpty }
@@ -84,10 +108,10 @@ enum TileRules {
         hitY + (time-note.time)*note.scrollSpeed
     }
     static func top(_ note: Note, at time: Double) -> Double {
-        center(note, at:time)-tileHeight/2-note.hold*note.scrollSpeed
+        center(note, at:time)-note.height/2-note.hold*note.scrollSpeed
     }
     static func bottom(_ note: Note, at time: Double) -> Double {
-        center(note, at:time)+tileHeight/2
+        center(note, at:time)+note.height/2
     }
     static func contains(_ note: Note, at time: Double, y: Double) -> Bool {
         y >= max(0,top(note,at:time)) && y <= min(1,bottom(note,at:time))
@@ -123,106 +147,120 @@ enum TileRules {
         }
         return notes[bound(lower)..<bound(upper)]
     }
-    static func chart(_ raw: [Note], duration: Double, difficulty: Difficulty = .normal) -> [Note] {
+    static func chart(_ analysis: MusicAnalysis, duration: Double, difficulty: Difficulty = .normal) -> [Note] {
         guard duration.isFinite, duration > 0 else { return [] }
-        // Constant scroll velocity. Quantize to a single beat grid for the
-        // entire song, so the distance between rows never fluctuates.
-        let sorted = raw.map(\.time).filter { $0.isFinite && $0 >= 0 && $0 < duration }.sorted()
-        let intervals = zip(sorted.dropFirst(), sorted).map { $0.0-$0.1 }.filter { $0 >= 0.18 && $0 <= 1.0 }
-        let median = intervals.sorted()
-        var beat = median.isEmpty ? 0.50 : median[median.count/2]
-        while beat < minimumGap { beat *= 2 }
-        beat = min(0.65,max(minimumGap,beat))
-        beat = max(difficulty.minimumGap,beat*difficulty.beatFactor)
-        let end = max(0.01,duration-0.18)
-        let first = min(0.35,end*0.5)
-        var result: [Note] = []
-        var time = first
-        var slot = 0
-        var previousLanes = Set<Int>()
-        var lastSingle: Int? = nil
-        var lastPairSlot = -20
-        var holdCount = 0
-        // Keep taps dominant by scheduling holds on sparse, independent cooldowns.
-        let doubleGap = difficulty == .easy ? 76 : difficulty == .normal ? 64 : difficulty == .hard ? 54 : 46
-        let singleGap = difficulty == .easy ? 20 : difficulty == .normal ? 17 : difficulty == .hard ? 15 : 13
-        var nextDoubleHoldSlot = 22
-        var nextSingleHoldSlot = 9
-        var seriesLeft = 0
-        var doubleRows = 0
-        var doubleGroups = 0
-        while time <= end {
-            let wantsPair = slot >= 4 && slot-lastPairSlot >= difficulty.pairInterval-3 && slot % difficulty.pairInterval == 6
-            let pairs = [[0,2],[1,3]].filter { previousLanes.isDisjoint(with:$0) }
-            if slot >= nextDoubleHoldSlot || seriesLeft > 0 {
-                let allPairs = [[0,2],[1,3],[0,1],[2,3],[1,2],[0,3]].filter { previousLanes.isDisjoint(with:$0) }
-                if !allPairs.isEmpty && time+beat*2+0.9 < duration {
-                    if seriesLeft == 0 {
-                        doubleGroups += 1
-                        // A short two-row sequence is an occasional accent, not the default.
-                        seriesLeft = doubleGroups % 3 == 0 ? 2 : 1
-                    }
-                    let zig = difficulty != .easy && doubleRows % 4 == 1 && !pairs.isEmpty
-                    let pair = zig ? pairs[0] : allPairs[doubleRows % allPairs.count]
-                    let desired = zig ? 3 : (doubleRows%7 == 5 ? 4 : 2)
-                    let slots = time+Double(desired-1)*beat+0.18 <= end ? desired : 2
-                    let hold = Double(slots-1)*beat
-                    let direction = pair[1] == 3 ? -1 : 1
-                    let bends: [Double] = zig ? [0,Double(direction),0,Double(direction),0] : []
-                    for lane in pair {
-                        result.append(Note(id:result.count,time:time,lane:lane,hold:hold,chord:true,slide:zig ? direction : 0,scrollSpeed:difficulty.scrollSpeed,bends:bends))
-                    }
-                    previousLanes = Set(pair)
-                    lastSingle = nil
-                    lastPairSlot = slot
-                    doubleRows += 1
-                    seriesLeft -= 1
-                    time += Double(slots)*beat
-                    slot += slots
-                    if seriesLeft == 0 {
-                        nextDoubleHoldSlot = slot + doubleGap
-                        nextSingleHoldSlot = max(nextSingleHoldSlot,slot+8)
-                    }
-                    continue
-                }
-            }
-            if wantsPair, !pairs.isEmpty {
-                let pair = pairs[(slot / difficulty.pairInterval) % pairs.count]
-                for lane in pair {
-                    result.append(Note(id:result.count,time:time,lane:lane,hold:0,chord:true,scrollSpeed:difficulty.scrollSpeed))
-                }
-                previousLanes = Set(pair)
-                lastSingle = nil
-                lastPairSlot = slot
-                time += beat
-                slot += 1
-                continue
-            }
-            var choices = (0..<4).filter { !previousLanes.contains($0) && $0 != lastSingle }
-            if choices.isEmpty { choices = (0..<4).filter { !previousLanes.contains($0) } }
-            let lane = choices.isEmpty ? 0 : choices[(slot * 7 + slot / 3) % choices.count]
-            let wantsHold = slot >= nextSingleHoldSlot && slot+7 < nextDoubleHoldSlot
-            let desired = holdCount%9 == 7 ? 5 : (holdCount%3 == 1 ? 3 : 2)
-            let slots = wantsHold && time+Double(desired-1)*beat+0.9 < duration ? desired : 1
-            let hold = Double(slots-1)*beat
-            if time+hold > end { break }
-            var slide = 0
-            var bends: [Double] = []
-            if hold > 0 {
-                holdCount += 1
-                nextSingleHoldSlot = slot + slots + singleGap
-                if difficulty != .easy && holdCount % (difficulty == .expert ? 4 : 5) == 2 {
-                    slide = lane == 0 ? 1 : lane == 3 ? -1 : (slot % 2 == 0 ? 1 : -1)
-                    if slots >= 3 { bends = [0,Double(slide),0,Double(slide)] }
-                }
-            }
-            result.append(Note(id:result.count,time:time,lane:lane,hold:hold,slide:slide,scrollSpeed:difficulty.scrollSpeed,bends:bends))
-            lastSingle = previousLanes.count == 1 ? previousLanes.first : nil
-            previousLanes = [lane]
-            time += Double(slots)*beat
-            slot += slots
+        let end = max(0.01,duration-0.06)
+        let gap = difficulty.minimumGap
+        let all = analysis.events.filter { $0.time.isFinite && $0.time >= 0 && $0.time <= end }.sorted { $0.time < $1.time }
+        guard !all.isEmpty else { return [] }
+        func priority(_ event: MusicEvent) -> Double {
+            event.strength + event.beatWeight*(difficulty == .easy ? 0.22:0.10) + event.bass*0.08
         }
-        return result
+        var candidates = all.filter { priority($0) >= difficulty.onsetThreshold }
+        if candidates.isEmpty, let strongest = all.max(by:{priority($0)<priority($1)}) { candidates = [strongest] }
+
+        // Keep real onset timestamps. Pick the strongest nearby event only
+        // when two tiles would overlap, using a tighter gap at higher levels.
+        var selected: [MusicEvent] = []
+        var i = 0
+        while i < candidates.count {
+            let first = candidates[i].time
+            var best = i, j = i+1
+            while j<candidates.count && candidates[j].time-first<gap {
+                if priority(candidates[j]) > priority(candidates[best])+0.07 { best=j }
+                j+=1
+            }
+            let event = candidates[best]
+            selected.append(event)
+            i = best+1
+            while i<candidates.count && candidates[i].time-event.time<gap { i+=1 }
+        }
+
+        var notes: [Note] = []
+        var previousLanes = Set<Int>()
+        var lastHoldEnd = -100.0
+        var lastPairTime = -100.0
+        var lastDoubleHold = -100.0
+        var shortRows = 10
+        var row = 0
+        func laneHint(_ e: MusicEvent) -> Int {
+            if e.pitch > 0 {
+                return min(3,max(0,Int(log2(max(110,e.pitch)/110))))
+            }
+            return e.bass > e.high ? 0:3
+        }
+        func path(_ e: MusicEvent, lanes: [Int]) -> [Double] {
+            guard difficulty != .easy, e.motion.count>=2 else { return [] }
+            for sign in [1.0,-1.0] {
+                let p = e.motion.map { $0*sign }
+                if lanes.allSatisfy({ lane in p.allSatisfy { Double(lane)+$0 >= 0 && Double(lane)+$0 <= 3 } }) {
+                    return p
+                }
+            }
+            return []
+        }
+        while row<selected.count {
+            let e = selected[row]
+            let time = e.time
+            var hold = 0.0
+            var next = row+1
+            // Holds only follow actual sustained tonal material. Preserve
+            // strong attacks; a few weak onsets may be covered by the hold.
+            let holdGap = difficulty == .expert ? 5.0 : 6.5
+            if e.sustain>=0.48 && e.strength>=0.46 && shortRows>=8 && time-lastHoldEnd>=holdGap {
+                let desired = min(e.sustain,2.4,max(0,end-time))
+                var stop = next
+                while stop<selected.count && selected[stop].time<time+desired+gap {
+                    let following = selected[stop]
+                    if following.strength>=0.43 || following.bass>=0.52 || stop-next>=2 { break }
+                    stop+=1
+                }
+                let limit = stop<selected.count ? selected[stop].time-time-gap : end-time
+                let available = min(desired,max(0,limit))
+                if available>=0.43 { hold=available; next=stop }
+            }
+            let canPair = e.layered>=difficulty.pairThreshold && e.strength>=0.72 &&
+                time-lastPairTime >= (difficulty == .expert ? 0.85 : difficulty == .hard ? 1.4 : 2.4)
+            let doubleHold = hold>0 && canPair && e.layered>=0.88 && time-lastDoubleHold>=18
+            var lanes: [Int] = []
+            let hint = laneHint(e)
+            let choices = (0..<4).filter { !previousLanes.contains($0) }
+            let available = choices.isEmpty ? Array(0..<4):choices
+            if canPair && (hold==0 || doubleHold) {
+                let options = [[0,2],[1,3],[0,1],[1,2],[2,3],[0,3]].filter { previousLanes.isDisjoint(with:$0) }
+                if let pair = options.min(by:{ lhs,rhs in
+                    let l = min(abs(lhs[0]-hint),abs(lhs[1]-hint))
+                    let r = min(abs(rhs[0]-hint),abs(rhs[1]-hint))
+                    if l != r { return l<r }
+                    let lp = path(e,lanes:lhs).isEmpty
+                    let rp = path(e,lanes:rhs).isEmpty
+                    if lp != rp { return !lp }
+                    return abs(lhs[1]-lhs[0])>abs(rhs[1]-rhs[0])
+                }) { lanes=pair; lastPairTime=time }
+            }
+            if lanes.isEmpty {
+                // Use the detected register to choose a lane, but don't repeat
+                // the previous row's lanes. No random pattern scheduling.
+                lanes=[available.min(by:{abs($0-hint)<abs($1-hint)}) ?? 0]
+            }
+            var bends: [Double] = []
+            if hold>=0.65 {
+                bends=path(e,lanes:lanes)
+                // No double zigzag unless both layered attack and contour support it.
+                if lanes.count==2 && (hold<0.9 || time-lastDoubleHold<18) { bends=[] }
+            }
+            for lane in lanes {
+                notes.append(Note(id:notes.count,time:time,lane:lane,hold:hold,chord:lanes.count==2,
+                                  slide:0,scrollSpeed:difficulty.scrollSpeed,bends:bends,height:difficulty.noteHeight))
+            }
+            if hold>0 {
+                lastHoldEnd=time+hold; shortRows=0
+                if lanes.count==2 { lastDoubleHold=time }
+            } else { shortRows+=1 }
+            previousLanes=Set(lanes)
+            row=next
+        }
+        return notes
     }
     static func partner(of note: Note, in notes: [Note]) -> Note? {
         guard note.chord else { return nil }

@@ -164,7 +164,9 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         }
     }
     @Published private(set) var difficulty: Difficulty = .normal
-    private var rawChart: [Note] = []
+    private var rawChart = MusicAnalysis(events:[],bpm:nil)
+    @Published private(set) var analysisProgress: Double = 0
+    @Published private(set) var detectedBPM: Double? = nil
     func changeDifficulty(_ mode: Difficulty) {
         guard !playing, !loading else { return }
         difficulty = mode
@@ -258,11 +260,17 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
     private func prepare(_ url: URL, existing: SavedTrack?, importedTitle: String? = nil, autoplay: Bool = false) {
         stop()
         loading = true
-        status = "Analyzing audio…"
+        status = "Analyzing rhythm and frequencies…"
+        analysisProgress = 0
         DispatchQueue.global(qos: .userInitiated).async {
             do {
                 let fingerprint = try existing?.fingerprint ?? Self.fingerprint(url)
-                let chart = try Self.analyze(url)
+                let chart = try Self.cachedAnalysis(url,fingerprint:fingerprint) { value in
+                    DispatchQueue.main.async {
+                        self.analysisProgress = value
+                        self.status = value<0.25 ? "Reading audio…" : value<0.84 ? "Analyzing musical attacks…" : "Mapping tempo and sustained notes…"
+                    }
+                }
                 DispatchQueue.main.async {
                     var newlyCopied: URL?
                     defer { if existing == nil { try? FileManager.default.removeItem(at: url) } }
@@ -281,7 +289,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
                         let p = try AVAudioPlayer(contentsOf:dst)
                         let mode = Difficulty(rawValue: existing?.lastDifficulty ?? duplicate?.lastDifficulty ?? self.difficulty.rawValue) ?? .normal
                         let notes = TileRules.chart(chart,duration:p.duration,difficulty:mode)
-                        guard !notes.isEmpty else { throw CocoaError(.fileReadCorruptFile) }
+                        guard !notes.isEmpty else { throw NSError(domain:"MagicTiles.Audio",code:1,userInfo:[NSLocalizedDescriptionKey:"No playable musical attacks detected in this audio file."]) }
                         p.delegate = self
                         p.numberOfLoops = 0
                         p.enableRate = true
@@ -296,6 +304,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
                         self.selectedTrackID = id
                         self.duration = p.duration
                         self.rawChart = chart
+                        self.detectedBPM = chart.bpm
                         self.difficulty = mode
                         self.notes = notes
                         self.title = track.title
@@ -316,52 +325,56 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         }
     }
 
-    static func analyze(_ url: URL) throws -> [Note] {
-        let f = try AVAudioFile(forReading: url, commonFormat: .pcmFormatFloat32, interleaved: false)
-        let rate = f.processingFormat.sampleRate
-        let size = AVAudioFrameCount(max(1, Int(rate * 0.02)))
-        guard let b = AVAudioPCMBuffer(pcmFormat: f.processingFormat, frameCapacity: size) else { throw CocoaError(.fileReadCorruptFile) }
-        var envelope: [Double] = []
-        while f.framePosition < f.length {
-            try f.read(into: b, frameCount: size)
-            let count = Int(b.frameLength)
-            guard count > 0 else { break }
-            guard let channels = b.floatChannelData else { throw CocoaError(.fileReadCorruptFile) }
-            var sum = 0.0
-            let channelCount = Int(b.format.channelCount)
-            for c in 0..<channelCount {
-                for i in stride(from: 0, to: count, by: 4) {
-                    let x = Double(channels[c][i]); sum += x*x
+    private static func cachedAnalysis(_ url: URL, fingerprint: String, progress: @escaping (Double)->Void) throws -> MusicAnalysis {
+        let root = try FileManager.default.url(for:.applicationSupportDirectory,in:.userDomainMask,appropriateFor:nil,create:true)
+        let folder = root.appendingPathComponent("MusicAnalysis",isDirectory:true)
+        try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true)
+        let cache = folder.appendingPathComponent("v\(MusicAnalyzer.cacheVersion)-\(fingerprint).json")
+        if let data = try? Data(contentsOf:cache), let analysis = try? JSONDecoder().decode(MusicAnalysis.self,from:data) {
+            progress(1)
+            return analysis
+        }
+        let analysis = try analyze(url,progress:progress)
+        if let data = try? JSONEncoder().encode(analysis) { try? data.write(to:cache,options:.atomic) }
+        return analysis
+    }
+
+    static func analyze(_ url: URL, progress: (Double)->Void) throws -> MusicAnalysis {
+        let file = try AVAudioFile(forReading:url,commonFormat:.pcmFormatFloat32,interleaved:false)
+        let format = file.processingFormat
+        let divisor = max(1,Int((format.sampleRate/22050).rounded()))
+        let sampleRate = format.sampleRate/Double(divisor)
+        let capacity: AVAudioFrameCount = 8192
+        guard let buffer = AVAudioPCMBuffer(pcmFormat:format,frameCapacity:capacity) else { throw CocoaError(.fileReadCorruptFile) }
+        var samples: [Float] = []
+        // Box-filter before decimating the PCM; analyze both channels through a mono mix.
+        var accumulator: Float = 0
+        var accumulated = 0
+        var lastPercent = -1
+        while file.framePosition < file.length {
+            try file.read(into:buffer,frameCount:capacity)
+            let count = Int(buffer.frameLength)
+            guard count>0,let channels = buffer.floatChannelData else { break }
+            let channelsCount = Int(format.channelCount)
+            for i in 0..<count {
+                var value: Float = 0
+                for c in 0..<channelsCount { value += channels[c][i] }
+                accumulator += value/Float(max(1,channelsCount))
+                accumulated += 1
+                if accumulated==divisor {
+                    samples.append(accumulator/Float(divisor)); accumulator=0; accumulated=0
                 }
             }
-            envelope.append(sqrt(sum / Double(max(1, ((count + 3)/4)*channelCount))))
+            let fraction = Double(file.framePosition)/Double(max(1,file.length))
+            let percent = Int(fraction*20)
+            if percent != lastPercent { lastPercent=percent; progress(fraction*0.2) }
         }
-        let dt = Double(size)/rate
-        let n = envelope.count
-        var peaks: [Double] = []
-        var previous = -10.0
-        if n > 3 {
-            var flux = Array(repeating: 0.0, count: n)
-            for i in 1..<n { flux[i] = max(0, envelope[i]-envelope[i-1]) }
-            for i in 1..<(n-1) {
-                let lo = max(0, i-22), hi = min(n-1, i+22)
-                let mean = flux[lo...hi].reduce(0,+)/Double(hi-lo+1)
-                let t = Double(i)*dt
-                if t >= 0.25 && t-previous >= 0.20 && flux[i] > max(0.004, mean*2.15) && flux[i] >= flux[i-1] && flux[i] >= flux[i+1] {
-                    peaks.append(t); previous = t
-                }
-            }
-        }
-        let length = Double(envelope.count)*dt
-        if peaks.count < max(2, Int(length/4)) {
-            peaks = stride(from: 0.4, to: max(0.4, length-0.1), by: 0.55).map { $0 }
-        }
-        var last = -1
-        return peaks.enumerated().map { i, t in
-            var lane = (i * 3 + i / 3 + 1) % 4
-            if lane == last { lane = (lane + 1) % 4 }
-            last = lane
-            return Note(id: i, time: t, lane: lane)
+        if accumulated>0 { samples.append(accumulator/Float(accumulated)) }
+        var previous = -1
+        return MusicAnalyzer.analyze(samples,sampleRate:sampleRate) { fraction in
+            let value = 0.2+fraction*0.8
+            let percent = Int(value*100)
+            if percent != previous { previous=percent; progress(value) }
         }
     }
 
@@ -689,7 +702,14 @@ struct ContentView: View {
                 VStack(alignment:.leading,spacing:12) {
                     Text("NOW PLAYING").font(.caption.bold()).tracking(2).foregroundStyle(.cyan)
                     Label(game.title,systemImage:"music.note").font(.title3.bold()).lineLimit(2)
-                    if game.loading { ProgressView().tint(.cyan) }
+                    if game.loading {
+                        ProgressView(value:game.analysisProgress).tint(.cyan)
+                        Text("\(Int(game.analysisProgress*100))% · On-device music analysis")
+                            .font(.caption2).foregroundStyle(.secondary)
+                    } else if let bpm = game.detectedBPM {
+                        Text("≈ \(Int(bpm.rounded())) BPM · \(game.notes.count) tiles")
+                            .font(.caption.bold()).foregroundStyle(.cyan)
+                    }
                     Text(game.status).font(.caption).foregroundStyle(.secondary)
                     Text("DIFFICULTY").font(.caption.bold()).tracking(1.5).foregroundStyle(.cyan)
                     HStack(spacing:6) {
@@ -702,7 +722,7 @@ struct ContentView: View {
                             }.buttonStyle(.plain).disabled(game.loading)
                         }
                     }
-                    Text("\(Int((game.difficulty.scrollSpeed/TileRules.speed*100).rounded()))% scroll speed · Best \(game.best)")
+                    Text("\(game.notes.count) tiles · \(Int((game.difficulty.scrollSpeed/TileRules.speed*100).rounded()))% scroll speed · Best \(game.best)")
                         .font(.caption).foregroundStyle(.secondary)
                     Button { game.start() } label: {
                         Label("PLAY",systemImage:"play.fill").font(.headline).frame(maxWidth:.infinity).padding(14)
@@ -817,7 +837,7 @@ struct ContentView: View {
                             Text("НАЧАТЬ")
                                 .font(.system(size: 15, weight: .heavy))
                                 .foregroundStyle(.white)
-                                .frame(width: w-1, height: h * CGFloat(TileRules.tileHeight))
+                                .frame(width: w-1, height: h * CGFloat(game.difficulty.noteHeight))
                                 .background(.black)
                         }.buttonStyle(.plain)
                     }
