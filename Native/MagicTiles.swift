@@ -339,7 +339,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         return analysis
     }
 
-    static func analyze(_ url: URL, progress: (Double)->Void) throws -> MusicAnalysis {
+    static func analyze(_ url: URL, progress: @escaping (Double)->Void) throws -> MusicAnalysis {
         let file = try AVAudioFile(forReading:url,commonFormat:.pcmFormatFloat32,interleaved:false)
         let format = file.processingFormat
         let divisor = max(1,Int((format.sampleRate/22050).rounded()))

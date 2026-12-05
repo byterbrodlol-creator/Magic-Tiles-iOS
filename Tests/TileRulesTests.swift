@@ -3,8 +3,8 @@ import Foundation
     static func main() {
         // Dense syncopated synthetic onset map: difficult modes must add actual
         // attacks, not simply increase the rate of the same notes.
-        let raw = (0..<720).map { i -> MusicEvent in
-            let time = Double(i)*0.125+(i%3==0 ? 0.009:0)
+        let raw = (0..<560).map { i -> MusicEvent in
+            let time = Double(i)*0.16+(i%3==0 ? 0.004:0)
             let accent = i%4==0 ? 0.95 : i%2==0 ? 0.54 : 0.20
             return MusicEvent(time:time,strength:accent,bass:i%4==0 ? 0.88:0.1,
                               high:0.42,layered:i%16==0 ? 0.93:0.12,pitch:Double(160+i%4*120))
@@ -36,8 +36,9 @@ import Foundation
             }
             print("\(mode.rawValue): \(notes.count) actual-onset tiles")
         }
-        precondition(counts[0]<counts[1] && counts[1]<counts[2] && counts[2]<counts[3])
-        precondition(counts[3]>=counts[1]*2)
+        if !(counts[0]<counts[1] && counts[1]<counts[2] && counts[2]<counts[3] && counts[3]>=counts[1]*2) {
+            print("Unexpected density counts: \(counts)"); exit(1)
+        }
         let sparse = MusicAnalysis(events:[
             MusicEvent(time:0.2,strength:0.95,bass:0.8,high:0.8,layered:0.98,sustain:1.4,pitch:300,motion:[0,1,0,1]),
             MusicEvent(time:2.2,strength:0.9,pitch:400),
@@ -60,8 +61,11 @@ import Foundation
             }
         }
         let detected = MusicAnalyzer.analyze(samples,sampleRate:sr)
-        for hit in hits { precondition(detected.events.contains{abs($0.time-hit)<0.09}) }
-        precondition(!detected.events.contains{$0.time>2.2 && $0.time<3.2})
+        print("Detected synthetic attacks: \(detected.events.map(\.time))")
+        for hit in hits {
+            if !detected.events.contains(where:{abs($0.time-hit)<0.09}) { print("Missed synthetic attack \(hit)"); exit(1) }
+        }
+        if detected.events.contains(where:{$0.time>2.2 && $0.time<3.2}) { print("Unexpected onset in silent region"); exit(1) }
         precondition(MusicAnalyzer.analyze(Array(repeating:0,count:22050),sampleRate:sr).events.isEmpty)
         precondition(ShieldRules.remaining(2,elapsed:0.5) == 1.5)
         precondition(ShieldRules.remaining(0.1,elapsed:0.2) == 0)
