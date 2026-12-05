@@ -199,6 +199,7 @@ struct FailurePanel:View {
     let score:Int
     let best:Int
     let record:PlayRecord?
+    let newRecord:Bool
     let continueGame:()->Void
     let retry:()->Void
     let quit:()->Void
@@ -212,20 +213,22 @@ struct FailurePanel:View {
                 if let track=track{SongArtwork(track:track,size:94)}
                 else{RoundedRectangle(cornerRadius:9).fill(accent.opacity(0.16)).frame(width:94,height:94).overlay{Image(systemName:"music.note").font(.largeTitle)}}
                 VStack(alignment:.leading,spacing:10){
-                    HeadlineWipe(title:title)
+                    Text(title).font(.system(size:20,weight:.bold)).lineLimit(2).fixedSize(horizontal:false,vertical:true)
                     Text(mode.uppercased()).font(.system(size:12,weight:.heavy)).tracking(1).padding(.horizontal,11).padding(.vertical,6).background(accent.opacity(0.27),in:RoundedRectangle(cornerRadius:6))
                 }.frame(maxWidth:.infinity,alignment:.leading)
             }
             VStack(spacing:1){
                 Text("SCORE").font(.system(size:13,weight:.heavy)).tracking(1).foregroundStyle(muted)
                 RollingNumber(value:score,size:57,grouped:true,animateEntry:true)
+                    .overlay{if newRecord && !reduced{RecordConfetti().allowsHitTesting(false).accessibilityHidden(true)}}
+                if newRecord{Text("NEW BEST").font(.caption.bold()).tracking(1).foregroundStyle(.yellow)}
                 Text(String(format:"%.1f%% ACCURACY",record?.accuracy ?? 0)).font(.system(size:17,weight:.bold)).foregroundStyle(muted)
             }
             HStack(spacing:13){ForEach(0..<6){i in MedalMark(crown:i>=3,earned:i<3 ? i<(record?.stars ?? 0):i-3<(record?.crowns ?? 0),size:24)}}
             Divider()
             HStack(spacing:0){
                 metric("PERFECT",record?.perfect ?? 0,.yellow);line
-                metric("GREAT",record?.great ?? 0,accent);line
+                metric("GREAT",record?.great ?? 0,Color(red:0.31,green:0.89,blue:0.47));line
                 metric("COOL",record?.cool ?? 0,Color(red:0.52,green:0.86,blue:1));line
                 metric("MAX COMBO",record?.maxCombo ?? 0,.white)
             }
@@ -453,5 +456,37 @@ struct FailureRippleButton<Label:View>:View {
                     DispatchQueue.main.asyncAfter(deadline:.now()+0.5){waves.removeAll{$0.id==wave.id}}
                 },highlight:{value in withAnimation(.easeOut(duration:0.12)){highlighted=value}},action:action)
             }
+    }
+}
+
+
+struct RecordConfetti:View {
+    @State private var began:Date?
+    private let colors:[Color]=[.yellow,.white,.mint,.cyan,.pink,.orange,.purple]
+    var body:some View {
+        TimelineView(.animation(minimumInterval:1.0/60,paused:began==nil)){timeline in
+            Canvas{ctx,size in
+                guard let start=began else{return}
+                let t=timeline.date.timeIntervalSince(start)
+                guard t>=0 && t<1.6 else{return}
+                let origin=CGPoint(x:size.width/2,y:size.height/2)
+                for i in 0..<38 {
+                    let angle=Double(i)*2.399963
+                    let velocity=70+Double((i*37)%120)
+                    let x=origin.x+CGFloat(cos(angle)*velocity*t)
+                    let y=origin.y+CGFloat(sin(angle)*velocity*t-65*t+115*t*t)
+                    var part=ctx
+                    part.translateBy(x:x,y:y)
+                    part.rotate(by:.radians(angle+t*Double(i%7-3)*2))
+                    part.opacity=max(0,min(1,(1.6-t)/0.5))
+                    let rect=CGRect(x:-2.2,y:-4,width:4.4,height:8)
+                    if i%4==0{part.fill(Path(ellipseIn:rect),with:.color(colors[i%colors.count]))}
+                    else{part.fill(Path(rect),with:.color(colors[i%colors.count]))}
+                }
+            }
+        }.frame(width:300,height:180).onAppear{
+            began=Date()
+            DispatchQueue.main.asyncAfter(deadline:.now()+1.65){began=nil}
+        }
     }
 }

@@ -196,6 +196,8 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
     @Published private(set) var cloudStatus="Local progress is always saved."
     @Published private(set) var customActive=false
     private var session:PlayRecord?
+    private var recordThreshold=0
+    @Published private(set) var newRecordOnFailure=false
     private var sessionHost:Double?
     private var customMaps:[String:EditableMap] = Game.decode("MT.customMaps",fallback:[:])
     private var cloudBackup:ProgressBackup = Game.decode("MT.cloudBackup",fallback:ProgressBackup())
@@ -237,16 +239,24 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         persist(playlists,"MT.playlists")
     }
     private func beginSession(){
-        session=PlayRecord(title:title,fingerprint:currentFingerprint,mode:difficulty.rawValue,custom:customActive)
+        var record=PlayRecord(title:title,fingerprint:currentFingerprint,mode:difficulty.rawValue,custom:customActive)
+        record.skippedIncludedInMisses=true
+        session=record
+        recordThreshold=best;newRecordOnFailure=false
         sessionHost=nil;lastResult=nil
     }
-    private func saveSession(){
+    private func saveSession(finalize:Bool=true){
         guard var record=session else{return}
-        record.score=score
+        record.score=max(record.score,score)
+        record.updatedAt=Date()
         record.stars=max(record.stars,lap>=1 ? 3:min(3,Int(max(0,medalProgress)*6)))
         record.crowns=max(record.crowns,lap>=2 ? 3:max(0,min(3,Int(max(0,medalProgress)*6)-3)))
-        lastResult=record;session=nil;sessionHost=nil
-        if record.meaningful{history.insert(record,at:0);persist(history,"MT.history");syncProgress()}
+        lastResult=record;session=finalize ? nil:record;sessionHost=nil
+        if record.meaningful {
+            history.removeAll{$0.id==record.id}
+            history.insert(record,at:0)
+            persist(history,"MT.history");syncProgress()
+        }
     }
     func syncProgress(){
         guard !syncing,UserDefaults.standard.bool(forKey:"MT.cloud") else{return}
@@ -655,7 +665,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         waitingForStart = false; startAt = CACurrentMediaTime() + 1.3
     }
     func stop() {
-        if playing && !failed { if score>0{recordResult(completed:false)};saveSession() }
+        if playing { if !failed && score>0{recordResult(completed:false)};saveSession() }
         player?.stop(); playing = false; paused = false; waitingForStart = false
         finished = false; failed = false; holds = [:]; fingers = [:]; releasedHolds = [:]; shieldRemaining = 0; missedTouch = nil
     }
@@ -762,8 +772,11 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         }
     }
 
-    private func skipNote(_ id: Int) {
-        if !successful.contains(id){session?.skipped += 1}
+    private func skipNote(_ id: Int,alreadyMissed:Bool=false) {
+        if !successful.contains(id) && !alreadyMissed {
+            misses += 1
+            session?.countMiss(shielded:true)
+        }
         removed.insert(id); successful.insert(id)
         holds.removeValue(forKey:id)
         fingers = fingers.filter { $0.value != id }
@@ -771,10 +784,10 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
 
     func revive() {
         guard playing, failed, let p = player else { return }
-        // The pre-revive record has already been saved by fail().
+        // Continue resets points, not cumulative run statistics.
         score = 0; combo = 0; perfectChain = 0
-        beginSession()
-        if let id = failedNote { skipNote(id) }
+        sessionHost=nil;lastResult=nil;recordThreshold=best;newRecordOnFailure=false
+        if let id = failedNote { skipNote(id,alreadyMissed:true) }
         for note in notes where TileRules.expired(note,at:clock) && !successful.contains(note.id) {
             skipNote(note.id)
         }
@@ -808,9 +821,10 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         missedTouch = touch
         failed = true; failedNote = id; misses += 1
         combo = 0; perfectChain = 0; feedback = "MISS"
-        session?.misses += 1
+        session?.countMiss(shielded:false)
+        newRecordOnFailure = !customActive && score>recordThreshold
         holds = [:]; fingers = [:]; recordResult(completed: false)
-        saveSession()
+        saveSession(finalize:false)
         if GamePreferences.vibration>0 {UINotificationFeedbackGenerator().notificationOccurred(.error)}
     }
 
@@ -1198,7 +1212,7 @@ struct ContentView: View {
                     VStack(spacing:0){
                         starTrack.padding(.top,max(24,h*0.015)).padding(.bottom,18)
                         ScrollView(showsIndicators:false){
-                            FailurePanel(track:game.library.first(where:{$0.id==game.selectedTrackID}),title:game.title,mode:game.difficulty.rawValue,score:game.score,best:game.best,record:game.lastResult,continueGame:{game.revive()},retry:{game.start()},quit:{game.stop()})
+                            FailurePanel(track:game.library.first(where:{$0.id==game.selectedTrackID}),title:game.title,mode:game.difficulty.rawValue,score:game.score,best:game.best,record:game.lastResult,newRecord:game.newRecordOnFailure,continueGame:{game.revive()},retry:{game.start()},quit:{game.stop()})
                                 .frame(maxWidth:510).frame(maxWidth:.infinity).padding(.horizontal,2).padding(.bottom,12)
                         }
                     }.padding(.horizontal,17).padding(.top,max(27,h*0.045)).padding(.bottom,max(20,h*0.035)).foregroundStyle(.white).frame(width:width,height:h)

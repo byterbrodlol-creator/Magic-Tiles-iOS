@@ -13,8 +13,17 @@ struct PlayRecord: Codable, Identifiable {
     var maxRate=1.0
     var stars=0, crowns=0
     var custom=false
+    var skippedIncludedInMisses:Bool? = nil
+    var updatedAt:Date? = nil
     var hits:Int { perfect+great+cool }
-    var accuracy:Double { 100*Double(perfect*3+great*2+cool)/Double(max(1,3*(hits+misses+skipped))) }
+    var accuracy:Double {
+        let errors=misses+(skippedIncludedInMisses==true ? 0:skipped)
+        return 100*Double(perfect*3+great*2+cool)/Double(max(1,3*(hits+errors)))
+    }
+    mutating func countMiss(shielded:Bool) {
+        misses+=1
+        if shielded { skipped+=1; skippedIncludedInMisses=true }
+    }
     var meaningful:Bool { hits+misses+skipped>0 || seconds>0 }
 }
 struct SongPlaylist: Codable, Identifiable {
@@ -42,9 +51,12 @@ struct ProgressBackup: Codable {
         for (key,value) in other.tracks {
             if var current=tracks[key] { current.merge(value); tracks[key]=current } else { tracks[key]=value }
         }
-        var seen=Set(history.map{$0.id})
-        history += other.history.filter{seen.insert($0.id).inserted}
-        history.sort{$0.date>$1.date}
+        var records=Dictionary(history.map{($0.id,$0)},uniquingKeysWith:{a,b in (a.updatedAt ?? a.date)>=(b.updatedAt ?? b.date) ? a:b})
+        for item in other.history {
+            if let previous=records[item.id],(previous.updatedAt ?? previous.date)>=(item.updatedAt ?? item.date){continue}
+            records[item.id]=item
+        }
+        history=records.values.sorted{$0.date>$1.date}
     }
 }
 struct EditableMap: Codable {

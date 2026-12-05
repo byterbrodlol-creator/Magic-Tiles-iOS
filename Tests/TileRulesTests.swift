@@ -18,6 +18,18 @@ import Foundation
         }
         let analysis = MusicAnalysis(events:raw,bpm:120)
         var counts: [Int] = []
+        var run=PlayRecord(title:"Fixture",fingerprint:"song",mode:"Normal")
+        run.skippedIncludedInMisses=true;run.perfect=3
+        run.countMiss(shielded:false);run.countMiss(shielded:true)
+        check(run.misses==2 && run.skipped==1 && abs(run.accuracy-60)<0.001,"Shield misses counted twice")
+        run.updatedAt=Date(timeIntervalSince1970:1)
+        var snapshot=ProgressBackup(history:[run])
+        run.countMiss(shielded:true);run.updatedAt=Date(timeIntervalSince1970:2)
+        snapshot.merge(ProgressBackup(history:[run]))
+        check(snapshot.history.count==1 && snapshot.history[0].misses==3,"Continued run snapshot not replaced")
+        var legacy=PlayRecord(title:"Legacy",fingerprint:"song",mode:"Normal")
+        legacy.perfect=3;legacy.misses=1;legacy.skipped=1
+        check(abs(legacy.accuracy-60)<0.001,"Legacy accuracy changed")
         var backup=ProgressBackup(tracks:["song":ProgressEntry(best:10,completions:1,records:["Normal":10],clears:["Normal":1])])
         backup.merge(ProgressBackup(tracks:["song":ProgressEntry(best:30,completions:2,records:["Normal":20],clears:["Normal":2])]))
         check(backup.tracks["song"]?.best==30 && backup.tracks["song"]?.clears["Normal"]==2)
