@@ -33,8 +33,10 @@ import Foundation
                         if y >= 0 { precondition(TileRules.contains(n,at:n.time,x:x,y:y)) }
                     }
                     if n.chord {
-                        precondition(n.hold == 0)
-                        precondition(TileRules.partner(of:n,in:notes) != nil)
+                        let partner = TileRules.partner(of:n,in:notes)
+                        precondition(partner != nil)
+                        precondition(partner!.hold == n.hold)
+                        precondition(n.slide == 0 && partner!.slide == 0)
                     }
                     if let last = row.last, n.time != last.time {
                         previousRow = row
@@ -54,6 +56,7 @@ import Foundation
         for mode in Difficulty.allCases {
             let notes = TileRules.chart(raw,duration:120,difficulty:mode)
             precondition(notes.count > previousCount)
+            precondition(notes.contains { $0.chord && $0.hold > 0 && TileRules.partner(of:$0,in:notes)?.hold == $0.hold })
             previousCount = notes.count
             for n in notes {
                 precondition(n.scrollSpeed == mode.scrollSpeed)
@@ -64,6 +67,8 @@ import Foundation
                 precondition(TileRules.bottom(next,at:0) < TileRules.top(prev,at:0))
             }
         }
+        precondition(ShieldRules.remaining(2,elapsed:0.5) == 1.5)
+        precondition(ShieldRules.remaining(0.1,elapsed:0.2) == 0)
         var clock = SmoothSongClock()
         clock.reset(audio:0,host:0)
         var previous = 0.0

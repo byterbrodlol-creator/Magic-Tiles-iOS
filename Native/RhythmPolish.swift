@@ -88,6 +88,19 @@ enum RhythmPolish {
         }
     }
 
+    static func releaseSpark(context:GraphicsContext,rect:CGRect,y:CGFloat,fade:Double) {
+        var ctx = context
+        ctx.clip(to:Path(rect))
+        let band = CGRect(x:rect.minX,y:y-8,width:rect.width,height:16)
+        ctx.fill(Path(band),with:.linearGradient(Gradient(colors:[.clear,.white.opacity(fade*0.8),.clear]),startPoint:CGPoint(x:rect.midX,y:band.minY),endPoint:CGPoint(x:rect.midX,y:band.maxY)))
+        for i in 0..<6 {
+            let x = rect.minX+rect.width*CGFloat(i+1)/7
+            let yy = y+CGFloat(1-fade)*CGFloat((i%2==0 ? 1 : -1)*(14+i*5))
+            let radius = CGFloat(1.5+Double(i%3))*CGFloat(fade)
+            ctx.fill(Path(ellipseIn:CGRect(x:x-radius,y:yy-radius,width:radius*2,height:radius*2)),with:.color(.white.opacity(fade)))
+        }
+    }
+
     static func burst(context:GraphicsContext,center:CGPoint,progress:Double,tint:Color,fade:Double) {
         let x = center.x, y = center.y
         let radius = CGFloat(16+66*progress)

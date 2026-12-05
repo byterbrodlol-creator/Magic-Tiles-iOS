@@ -13,6 +13,7 @@ struct HitEffect {
     let perfect: Bool
     let y: Double
     let label: String
+    var points: Int = 0
 }
 struct ActiveHold {
     let start: Double
@@ -22,6 +23,17 @@ struct ActiveHold {
     var x: Double
     var tracked: Double = 0
     var arrowCount: Int = 0
+}
+
+struct ReleasedHold {
+    let hold: ActiveHold
+    let fraction: Double
+    let time: Double
+    let rate: Double
+    func fade(at clock: Double) -> Double {
+        let t = min(1,max(0,(clock-time)/max(0.01,rate)/0.42))
+        return 1-t*t*(3-2*t)
+    }
 }
 
 struct SavedTrack: Codable, Identifiable {
@@ -67,6 +79,9 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
     @Published var pairEffect: HitEffect?
     private var smoothClock = SmoothSongClock()
     @Published var holds: [Int: ActiveHold] = [:]
+    @Published private(set) var releasedHolds: [Int:ReleasedHold] = [:]
+    @Published private(set) var shieldRemaining: Double = 0
+    private var shieldLastHost: CFTimeInterval = 0
     @Published var failed = false
     @Published var failedNote: Int?
     private var fingers: [ObjectIdentifier: Int] = [:]
@@ -96,7 +111,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
     }
     private func resetLap() {
         reachedEnd = false; nextMissIndex = 0
-        removed = []; successful = []; holds = [:]; fingers = [:]
+        removed = []; successful = []; holds = [:]; fingers = [:]; releasedHolds = [:]
         hitEffect = nil; pairEffect = nil; failedNote = nil
         preRoll = true
         clock = -1.3*playbackRate
@@ -345,6 +360,9 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
                 self.reachedEnd = true
                 self.clock = self.duration
                 for id in Array(self.holds.keys) { self.completeHold(id) }
+                if self.shieldRemaining > 0 {
+                    for note in self.notes where !self.successful.contains(note.id) { self.skipNote(note.id) }
+                }
                 if let missed = self.notes.first(where: { !self.successful.contains($0.id) }) {
                     self.fail(missed.id)
                 } else { self.advanceLap() }
@@ -358,7 +376,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
     func start() {
         guard !loading, player != nil, !notes.isEmpty else { return }
         player?.stop()
-        lap = 0; clearedStars = false
+        lap = 0; clearedStars = false; shieldRemaining = 0
         applyRate(1)
         resetLap()
         haptics.prepare()
@@ -375,7 +393,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
     func stop() {
         if playing && !failed && score > 0 { recordResult(completed:false) }
         player?.stop(); playing = false; paused = false; waitingForStart = false
-        finished = false; failed = false; holds = [:]; fingers = [:]
+        finished = false; failed = false; holds = [:]; fingers = [:]; releasedHolds = [:]; shieldRemaining = 0
     }
     func togglePause() {
         guard playing, !failed else { return }
@@ -386,6 +404,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
                 guard player?.play() == true else { feedback = "Tap to resume audio"; return }
                 smoothClock.reset(audio: player?.currentTime ?? clock, host: CACurrentMediaTime())
             }
+            shieldLastHost = CACurrentMediaTime()
             paused = false
         } else {
             pauseAt = CACurrentMediaTime(); player?.pause(); paused = true
@@ -395,8 +414,10 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
     }
     func tick() {
         guard playing, !paused, !failed, !waitingForStart, let p = player else { return }
+        let frameHost = CACurrentMediaTime()
+        let wasPreRoll = preRoll
         if preRoll {
-            clock = (CACurrentMediaTime() - startAt)*playbackRate
+            clock = (frameHost - startAt)*playbackRate
             if clock >= 0 {
                 p.currentTime = 0
                 preRoll = false
@@ -425,6 +446,18 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
                 }
             }
         }
+        // Wall-clock protection, independent of playback speed; pauses and preroll do not consume it.
+        let protectedThisFrame = shieldRemaining > 0
+        if protectedThisFrame {
+            if !wasPreRoll && p.isPlaying {
+                shieldRemaining = ShieldRules.remaining(shieldRemaining,elapsed:frameHost-shieldLastHost)
+            }
+            shieldLastHost = frameHost
+        }
+        if !releasedHolds.isEmpty {
+            let visible = releasedHolds.filter { $0.value.fade(at:clock) > 0 }
+            if visible.count != releasedHolds.count { releasedHolds = visible }
+        }
         for id in Array(holds.keys) {
             guard var hold = holds[id], notes.indices.contains(id) else { continue }
             let note = notes[id]
@@ -443,7 +476,44 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
             if successful.contains(note.id) { nextMissIndex += 1; continue }
             if !TileRules.expired(note,at:clock) { break }
             if holds[note.id] != nil { break }
+            if protectedThisFrame { skipNote(note.id); nextMissIndex += 1; continue }
             fail(note.id); return
+        }
+    }
+
+    private func skipNote(_ id: Int) {
+        removed.insert(id); successful.insert(id)
+        holds.removeValue(forKey:id)
+        fingers = fingers.filter { $0.value != id }
+    }
+
+    func revive() {
+        guard playing, failed, let p = player else { return }
+        // The pre-revive record has already been saved by fail().
+        score = 0; combo = 0; perfectChain = 0
+        if let id = failedNote { skipNote(id) }
+        for note in notes where TileRules.expired(note,at:clock) && !successful.contains(note.id) {
+            skipNote(note.id)
+        }
+        failedNote = nil; failed = false; paused = false
+        hitEffect = nil; pairEffect = nil
+        shieldRemaining = ShieldRules.duration
+        shieldLastHost = CACurrentMediaTime()
+        feedback = "SHIELD"
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        if reachedEnd {
+            for note in notes where !successful.contains(note.id) { skipNote(note.id) }
+            advanceLap()
+            return
+        }
+        if preRoll {
+            startAt = shieldLastHost-clock/playbackRate
+        } else {
+            try? AVAudioSession.sharedInstance().setActive(true)
+            p.rate = Float(playbackRate)
+            smoothClock.reset(audio:p.currentTime,host:shieldLastHost)
+            clock = p.currentTime
+            if !p.play() { paused = true; feedback = "Tap to resume audio" }
         }
     }
 
@@ -463,13 +533,13 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
     }
 
     func award(_ note: Note, points: Int, y: Double) {
-        pairEffect = nil
+        pairEffect = hitEffect.flatMap { clock-$0.time < 0.13 && $0.lane != note.lane ? $0 : nil }
         removed.insert(note.id); successful.insert(note.id)
         combo += 1
         score += points
         perfectChain = points >= 3 ? perfectChain + 1 : 0
         feedback = points >= 3 ? "PERFECT" : points == 2 ? "GREAT" : "COOL"
-        hitEffect = HitEffect(lane:note.lane,noteTime:note.time,time:clock,perfect:points >= 3,y:y,label:feedback)
+        hitEffect = HitEffect(lane:note.lane,noteTime:note.time,time:clock,perfect:points >= 3,y:y,label:feedback,points:points)
         haptics.impactOccurred(); haptics.prepare()
     }
 
@@ -481,7 +551,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
             TileRules.contains($0,at:clock,x:touchX,y:touchY)
         }
         guard let note = visible.first(where: { !successful.contains($0.id) && holds[$0.id] == nil }) else {
-            if visible.isEmpty { fail(nil) }
+            if visible.isEmpty && shieldRemaining <= 0 { fail(nil) }
             return
         }
         let distance = abs(clock-note.time)
@@ -500,6 +570,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
             holds[note.id] = hold
             fingers[finger] = note.id
             feedback = note.slide == 0 ? "HOLD" : "SLIDE"
+            pairEffect = hitEffect.flatMap { clock-$0.time < 0.13 && $0.lane != note.lane ? $0 : nil }
             hitEffect = HitEffect(lane:note.lane,noteTime:note.time,time:clock,perfect:true,y:touchY,label:feedback)
             haptics.impactOccurred(); haptics.prepare()
         } else {
@@ -521,13 +592,12 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         fingers = fingers.filter { $0.value != id }
         let fraction = partial ? min(1,max(0,(clock-hold.start)/max(0.01,hold.end-hold.start))) : 1
         let accuracy = notes[id].slide == 0 ? 1.0 : hold.tracked
-        let bonus = Int(Double(max(2,Int(notes[id].hold*4)))*fraction*accuracy)
-        award(notes[id],points:hold.points+bonus,y:hold.y)
-        if partial {
-            // The note remains a successful, translucent tile. No game-over
-            // and no loss of the base points when the player releases early.
-            hitEffect = nil
-        }
+        let note = notes[id]
+        let span = max(0.001,TileRules.bottom(note,at:clock)-TileRules.top(note,at:clock))
+        let fill = min(1,max(0,(TileRules.bottom(note,at:clock)-hold.y)/span))
+        releasedHolds[id] = ReleasedHold(hold:hold,fraction:fill,time:clock,rate:playbackRate)
+        let bonus = Int(Double(max(2,Int(note.hold*4)))*fraction*accuracy)
+        award(note,points:hold.points+bonus,y:hold.y)
     }
 
     func release(_ finger: ObjectIdentifier) {
@@ -678,7 +748,7 @@ struct ContentView: View {
                     .frame(width: width, height: h).clipped()
                 TileBoard(notes: game.waitingForStart ? [] : game.notes, removed: game.removed,
                           successful: game.successful, clock: game.clock, duration: game.duration,
-                          holds: game.holds, failedNote: game.failedNote,
+                          holds: game.holds, releasedHolds:game.releasedHolds, failedNote: game.failedNote,
                           effect: game.hitEffect, pairEffect: game.pairEffect, scale: displayScale)
                     .frame(width: width, height: h)
                     .allowsHitTesting(false)
@@ -696,33 +766,11 @@ struct ContentView: View {
                         .foregroundStyle(.white)
                         .padding(.horizontal,10).padding(.vertical,4)
                         .background(.black.opacity(0.17),in:Capsule())
-                    ZStack(alignment: .topLeading) {
-                        HStack(spacing: 4) {
-                            Image(systemName: "music.note").foregroundStyle(.orange)
-                            Text("0").foregroundStyle(.indigo)
-                        }
-                        .font(.system(size: 12, weight: .heavy, design: .rounded))
-                        .padding(.horizontal, 8).padding(.vertical, 5)
-                        .background(.white.opacity(0.94), in: Capsule())
-                        VStack(spacing: 2) {
-                            Text("\(game.score)")
-                                .font(.custom("Futura-CondensedExtraBold",size:43))
-                                .monospacedDigit()
-                                .foregroundStyle(.white)
-                                .shadow(color: .black.opacity(0.16), radius: 3, y: 1)
-                            if let effect = game.hitEffect {
-                                let age = game.clock - effect.time
-                                if age >= 0 && age < 0.7 {
-                                    JudgmentBanner(label: effect.label, perfect: effect.perfect, age: age)
-                                    if game.perfectChain > 1 {
-                                        Text("× \(game.perfectChain)")
-                                            .font(.system(size: 15, weight: .heavy, design: .rounded))
-                                            .foregroundStyle(.white)
-                                            .offset(x: 55)
-                                    }
-                                }
-                            }
-                        }.frame(maxWidth: .infinity)
+                    ScoreHUD(score:game.score, best:game.best, chain:game.perfectChain,
+                             effect:game.hitEffect, clock:game.clock, rate:game.playbackRate)
+                        .frame(maxWidth:.infinity)
+                    if game.shieldRemaining > 0 {
+                        ShieldBanner(remaining:game.shieldRemaining)
                     }
                 }
                 .padding(.horizontal, 15)
@@ -749,12 +797,27 @@ struct ContentView: View {
                     Image(systemName:"xmark").font(.system(size:14,weight:.bold))
                         .frame(width:32,height:32).background(.black.opacity(0.13),in:Circle())
                 }.foregroundStyle(.white).position(x:width-30,y:h*0.025+9)
+                if game.shieldRemaining > 0 && !game.failed {
+                    RoundedRectangle(cornerRadius:28)
+                        .strokeBorder(LinearGradient(colors:[.white,.cyan,.blue,.cyan,.white],startPoint:.topLeading,endPoint:.bottomTrailing),lineWidth:3)
+                        .shadow(color:.cyan.opacity(0.8),radius:12)
+                        .padding(3).allowsHitTesting(false)
+                }
                 if game.failed {
                     Color.black.opacity(0.48)
                     VStack(spacing:16) {
                         Text(game.lap >= 2 ? "ENDLESS OVER" : "MISS").font(.custom("AvenirNext-HeavyItalic",size:48)).foregroundStyle(.white)
                         Text("\(game.score)").font(.system(size:36,weight:.heavy,design:.rounded)).foregroundStyle(.yellow)
                         Text("BEST  \(game.best)").font(.headline).foregroundStyle(.white.opacity(0.8))
+                        Button { game.revive() } label: {
+                            VStack(spacing:4) {
+                                Label("CONTINUE",systemImage:"shield.lefthalf.filled").font(.system(size:20,weight:.heavy))
+                                Text("2s shield · Score resets to 0").font(.caption.bold())
+                            }.frame(maxWidth:240).padding(15)
+                                .foregroundStyle(.black)
+                                .background(LinearGradient(colors:[.white,.cyan],startPoint:.topLeading,endPoint:.bottomTrailing),in:RoundedRectangle(cornerRadius:20))
+                                .shadow(color:.cyan.opacity(0.55),radius:10)
+                        }.buttonStyle(.plain)
                         Button { game.start() } label: { Label("RETRY",systemImage:"arrow.clockwise").font(.headline).frame(width:180).padding(14).foregroundStyle(.black).background(.white,in:Capsule()) }.buttonStyle(.plain)
                         Button("QUIT") { game.stop() }.font(.subheadline.bold()).foregroundStyle(.white)
                     }.padding(28).background(.ultraThinMaterial,in:RoundedRectangle(cornerRadius:28)).frame(maxWidth:.infinity,maxHeight:.infinity)
@@ -814,6 +877,7 @@ struct TileBoard: View {
     let clock: Double
     let duration: Double
     let holds: [Int:ActiveHold]
+    let releasedHolds: [Int:ReleasedHold]
     let failedNote: Int?
     let effect: HitEffect?
     let pairEffect: HitEffect?
@@ -843,9 +907,20 @@ struct TileBoard: View {
                     continue
                 }
                 let done = successful.contains(note.id)
+                let release = releasedHolds[note.id]
+                let fade = release?.fade(at:clock) ?? 0
                 if note.slide != 0 {
                     RhythmPolish.slide(context:context,rect:r,shift:CGFloat(note.slide)*r.width,
                                        done:done,hold:holds[note.id],screenHeight:h)
+                    if let release = release, fade > 0 {
+                        var old = context
+                        old.opacity = fade
+                        var snapshot = release.hold
+                        snapshot.y = Double((r.maxY-r.height*CGFloat(release.fraction))/max(1,h))
+                        old.drawLayer { layer in
+                            RhythmPolish.slide(context:layer,rect:r,shift:CGFloat(note.slide)*r.width,done:false,hold:snapshot,screenHeight:h)
+                        }
+                    }
                     continue
                 }
                 RhythmPolish.tile(context:context,rect:r,done:done,long:note.hold > 0)
@@ -861,7 +936,16 @@ struct TileBoard: View {
                     context.stroke(Path(ellipseIn:ring),with:.color(idle),lineWidth:2)
                     if let hold = holds[note.id] {
                         RhythmPolish.hold(context:context,rect:r,fingerY:h*CGFloat(hold.y),clock:clock)
-
+                    }
+                    if let release = release, fade > 0 {
+                        let y = r.maxY-r.height*CGFloat(release.fraction)
+                        var old = context
+                        old.opacity = fade
+                        old.drawLayer { layer in
+                            RhythmPolish.tile(context:layer,rect:r,done:false,long:true)
+                            RhythmPolish.hold(context:layer,rect:r,fingerY:y,clock:release.time)
+                        }
+                        RhythmPolish.releaseSpark(context:context,rect:r,y:y,fade:fade)
                     }
                 }
             }
@@ -918,36 +1002,123 @@ struct FrameClock: UIViewRepresentable {
     }
 }
 
+struct ShieldBanner: View {
+    let remaining: Double
+    var body: some View {
+        VStack(spacing:4) {
+            Label(String(format:"SHIELD %.1fs",remaining),systemImage:"shield.fill")
+                .font(.system(size:12,weight:.heavy,design:.rounded)).monospacedDigit()
+                .foregroundStyle(.white)
+            GeometryReader { geo in
+                Capsule().fill(.white.opacity(0.22))
+                    .overlay(alignment:.leading) {
+                        Capsule().fill(LinearGradient(colors:[.white,.cyan],startPoint:.leading,endPoint:.trailing))
+                            .frame(width:geo.size.width*CGFloat(remaining/ShieldRules.duration))
+                    }
+            }.frame(width:112,height:4)
+        }.padding(9).background(.blue.opacity(0.6),in:RoundedRectangle(cornerRadius:12))
+            .shadow(color:.cyan.opacity(0.8),radius:7)
+    }
+}
+
+struct ScoreHUD: View {
+    let score: Int
+    let best: Int
+    let chain: Int
+    let effect: HitEffect?
+    let clock: Double
+    let rate: Double
+    var body: some View {
+        let age = effect.map { max(0,(clock-$0.time)/max(0.01,rate)) } ?? 10
+        let live = age < 0.75
+        let pulse = live ? exp(-age*10) : 0
+        let perfect = effect?.perfect == true
+        let tint: Color = perfect ? Color(red:1,green:0.72,blue:0.31) : .cyan
+        ZStack(alignment:.top) {
+            // Small, single-canvas impact flourish directly behind the judgment.
+            Canvas { ctx,size in
+                guard live else { return }
+                let fade = max(0,1-age/0.75)
+                let center = CGPoint(x:size.width/2,y:88)
+                let radius = CGFloat(52+age*95)
+                let glow = CGRect(x:center.x-radius,y:center.y-radius,width:radius*2,height:radius*2)
+                ctx.fill(Path(ellipseIn:glow),with:.radialGradient(Gradient(colors:[.white.opacity(fade*0.52),tint.opacity(fade*0.22),.clear]),center:center,startRadius:0,endRadius:radius))
+                for i in 0..<12 {
+                    let angle = Double(i)*Double.pi/6+0.24
+                    let distance = CGFloat(28+age*110)
+                    let x = center.x+CGFloat(cos(angle))*distance
+                    let y = center.y+CGFloat(sin(angle))*distance*0.55
+                    let r = CGFloat(3+Double(i%3)*1.8)*CGFloat(fade)
+                    var shard = Path()
+                    shard.move(to:CGPoint(x:x,y:y-r*2))
+                    shard.addLine(to:CGPoint(x:x+r,y:y+r))
+                    shard.addLine(to:CGPoint(x:x-r*1.3,y:y+r*0.7))
+                    shard.closeSubpath()
+                    ctx.fill(shard,with:.color((i%3==0 ? tint:.white).opacity(fade*0.85)))
+                    if i%2==0 { ctx.stroke(shard,with:.color(.white.opacity(fade)),lineWidth:0.8) }
+                }
+                let streak = CGRect(x:center.x-108,y:center.y+12,width:216,height:4)
+                ctx.fill(Path(streak),with:.linearGradient(Gradient(colors:[.clear,tint.opacity(fade),.white.opacity(fade),tint.opacity(fade),.clear]),startPoint:CGPoint(x:streak.minX,y:streak.midY),endPoint:CGPoint(x:streak.maxX,y:streak.midY)))
+            }.frame(height:150).allowsHitTesting(false)
+            VStack(spacing:0) {
+                Text("\(score)")
+                    .font(.custom("AvenirNext-Heavy",size:55))
+                    .monospacedDigit().tracking(-1.5)
+                    .foregroundStyle(LinearGradient(colors:[.white,.white,Color(red:0.93,green:0.95,blue:1)],startPoint:.top,endPoint:.bottom))
+                    .shadow(color:.black.opacity(0.25),radius:3,x:0,y:3)
+                    .shadow(color:tint.opacity(pulse*0.85),radius:12)
+                    .scaleEffect(1+0.09*pulse)
+                ZStack {
+                    if live, let effect = effect {
+                        JudgmentBanner(label:effect.label,perfect:effect.perfect,age:age)
+                        if effect.points > 0 {
+                            Text("+\(effect.points)").font(.custom("AvenirNext-HeavyItalic",size:19))
+                                .foregroundStyle(.white)
+                                .shadow(color:tint,radius:5)
+                                .offset(x:115,y:CGFloat(-15-age*38))
+                                .opacity(max(0,1-age/0.75))
+                        }
+                    }
+                }.frame(height:44)
+                if chain > 1 {
+                    HStack(spacing:4) {
+                        Image(systemName:"bolt.fill").foregroundStyle(.yellow)
+                        Text("×\(chain)").monospacedDigit()
+                        Text("COMBO").font(.system(size:9,weight:.heavy)).tracking(1)
+                    }.font(.custom("AvenirNext-HeavyItalic",size:17))
+                        .foregroundStyle(.white).padding(.horizontal,10).padding(.vertical,4)
+                        .background(.black.opacity(0.15),in:Capsule())
+                        .shadow(color:tint.opacity(pulse),radius:7)
+                }
+            }
+        }.frame(height:147)
+    }
+}
+
 struct JudgmentBanner: View {
     let label: String
     let perfect: Bool
     let age: Double
     var body: some View {
-        let fade = min(1,max(0,(0.65-age)*5))
-        let punch = 1 + 0.28 * exp(-age*13) * cos(age*24)
+        let fade = min(1,max(0,(0.75-age)*6))
+        let punch = 1+0.32*exp(-age*11)*cos(age*24)
+        let isGreat = label == "GREAT"
+        let colors: [Color] = label == "PERFECT" ? [Color(red:1,green:0.86,blue:0.99),Color(red:0.98,green:0.32,blue:0.68),Color(red:1,green:0.78,blue:0.32)] : isGreat ? [.white,.mint,Color(red:0.03,green:0.65,blue:0.58)] : [.white,.cyan,Color(red:0.24,green:0.45,blue:1)]
         ZStack {
-            if perfect {
-                Capsule()
-                    .fill(LinearGradient(colors:[.clear,.white.opacity(0.75),.clear],startPoint:.leading,endPoint:.trailing))
-                    .frame(width:185,height:8)
-                    .rotationEffect(.degrees(-8))
-                    .opacity(0.8)
-                    .opacity(max(0,1-age*3))
-                Image(systemName:"sparkle")
-                    .font(.system(size:16,weight:.bold))
-                    .foregroundStyle(.white)
-                    .offset(x:70+CGFloat(age*35),y:-12)
-                    .opacity(fade)
-            }
-            Text(label)
-                .font(.custom("AvenirNext-HeavyItalic",size:32))
-                .tracking(0.8)
-                .foregroundStyle(LinearGradient(colors:perfect ? [Color(red:1,green:0.72,blue:0.92),Color(red:1,green:0.39,blue:0.58),Color(red:1,green:0.83,blue:0.33)] : [.white,.cyan,Color(red:0.08,green:0.64,blue:0.98)],startPoint:.topLeading,endPoint:.bottomTrailing))
-                .shadow(color:.white,radius:1,x:1,y:1)
-                .shadow(color:.white,radius:1,x:-1,y:-1)
-                .shadow(color:perfect ? .pink.opacity(0.65) : .cyan.opacity(0.65),radius:5)
-                .shadow(color:.indigo.opacity(0.22),radius:3,y:3)
-        }.scaleEffect(punch).offset(y:CGFloat(-age*12)).opacity(fade)
+            Text(label).font(.custom("AvenirNext-HeavyItalic",size:35)).tracking(0.6)
+                .foregroundStyle(.indigo.opacity(0.6)).offset(x:2,y:4)
+            Text(label).font(.custom("AvenirNext-HeavyItalic",size:35)).tracking(0.6)
+                .foregroundStyle(LinearGradient(colors:colors,startPoint:.topLeading,endPoint:.bottomTrailing))
+                .shadow(color:.white,radius:0,x:1,y:0)
+                .shadow(color:.white,radius:0,x:-1,y:0)
+                .shadow(color:.white,radius:0,x:0,y:1)
+                .shadow(color:.white,radius:0,x:0,y:-1)
+                .shadow(color:colors[1].opacity(0.8),radius:8)
+            Image(systemName:"sparkle").font(.system(size:16,weight:.heavy)).foregroundStyle(.white)
+                .offset(x:-82-CGFloat(age*20),y:-13).opacity(fade)
+            Image(systemName:"sparkle").font(.system(size:12,weight:.heavy)).foregroundStyle(.white)
+                .offset(x:86+CGFloat(age*20),y:11).opacity(fade)
+        }.scaleEffect(punch).offset(y:CGFloat(-age*8)).opacity(fade)
     }
 }
 

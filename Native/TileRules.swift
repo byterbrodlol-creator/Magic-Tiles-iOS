@@ -53,6 +53,12 @@ enum RunTempo {
         min(1,max(0,(Double(lap)+min(1,max(0,progress)))/2))
     }
 }
+enum ShieldRules {
+    static let duration = 2.0
+    static func remaining(_ value: Double, elapsed: Double) -> Double {
+        max(0,value-max(0,elapsed))
+    }
+}
 enum SlideCheckpoints {
     static let count = 4
     static func position(_ index: Int) -> Double {
@@ -126,9 +132,24 @@ enum TileRules {
         var lastSingle: Int? = nil
         var lastPairSlot = -20
         var holdCount = 0
+        var nextDoubleHoldSlot = 10
         while time <= end {
             let wantsPair = slot >= 4 && slot-lastPairSlot >= difficulty.pairInterval-3 && slot % difficulty.pairInterval == 6
             let pairs = [[0,2],[1,3]].filter { previousLanes.isDisjoint(with:$0) }
+            if slot >= nextDoubleHoldSlot, !pairs.isEmpty, time+beat*2+0.9 < duration {
+                let pair = pairs[(slot / 3) % pairs.count]
+                let hold = beat
+                for lane in pair {
+                    result.append(Note(id:result.count,time:time,lane:lane,hold:hold,chord:true,scrollSpeed:difficulty.scrollSpeed))
+                }
+                previousLanes = Set(pair)
+                lastSingle = nil
+                lastPairSlot = slot
+                nextDoubleHoldSlot = slot + (difficulty == .easy ? 30 : difficulty == .normal ? 24 : difficulty == .hard ? 18 : 14)
+                time += beat*2
+                slot += 2
+                continue
+            }
             if wantsPair, !pairs.isEmpty {
                 let pair = pairs[(slot / difficulty.pairInterval) % pairs.count]
                 for lane in pair {
