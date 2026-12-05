@@ -22,16 +22,22 @@ struct GameSettings:View {
     @AppStorage("MT.vibration") var vibration=1.0
     @AppStorage("MT.fps") var fps=0
     @AppStorage("MT.cloud") var cloud=false
+    @State private var timing=false
+    @State private var playlists=false
     var body:some View {
         NavigationStack {
             Form {
+                Section("Library and timing") {
+                    Button{timing=true}label:{Label("Audio Timing",systemImage:"headphones")}
+                    Button{playlists=true}label:{Label("Manage playlists",systemImage:"music.note.list")}
+                }
                 Section("Appearance") {
                     Picker("Tile theme",selection:$theme) { ForEach(["Classic","Neon","Glass","Minimal"],id:\.self){Text($0).tag($0)} }
                     HStack { ForEach(["Classic","Neon","Glass","Minimal"],id:\.self) { name in
                         VStack {
                             Canvas { ctx,size in
                                 let r=CGRect(origin:.zero,size:size)
-                                ctx.fill(Path(r),with:.color(name=="Minimal" ? .gray:.purple.opacity(0.65)))
+                                ctx.fill(Path(r),with:.linearGradient(Gradient(colors:ThemeStyle.background(name)),startPoint:.zero,endPoint:CGPoint(x:size.width,y:size.height)))
                                 RhythmPolish.tile(context:ctx,rect:CGRect(x:size.width*0.25,y:10,width:size.width*0.5,height:size.height-20),done:false,long:false,theme:name)
                             }.frame(height:70).clipShape(RoundedRectangle(cornerRadius:8))
                             Text(name).font(.caption2)
@@ -56,7 +62,7 @@ struct GameSettings:View {
                     Text("Requires iCloud key-value storage entitlement in the signed app. Music files stay local.").font(.caption).foregroundStyle(.secondary)
                 }
             }.navigationTitle("Settings").toolbar{ToolbarItem(placement:.confirmationAction){Button("Done"){dismiss()}}}
-        }
+        }.sheet(isPresented:$timing){TimingCalibrationView()}.sheet(isPresented:$playlists){PlaylistScreen(game:game)}
     }
 }
 struct PlaylistScreen:View {
@@ -129,7 +135,7 @@ struct StatsScreen:View {
                         let totals=[("Perfect",records.reduce(0){$0+$1.perfect}),("Great",records.reduce(0){$0+$1.great}),("Cool",records.reduce(0){$0+$1.cool}),("Miss",records.reduce(0){$0+$1.misses})]
                         Chart { ForEach(totals.indices,id:\.self){i in BarMark(x:.value("Rating",totals[i].0),y:.value("Count",totals[i].1)).foregroundStyle(by:.value("Rating",totals[i].0))} }.frame(height:170)
                         ForEach(records.prefix(50)){rec in
-                            NavigationLink{ScrollView{ResultsDetail(record:rec)}.navigationTitle("Results")}label:{
+                            NavigationLink{ScrollView{VStack{ResultsDetail(record:rec);if let track=game.library.first(where:{$0.fingerprint==rec.fingerprint}){NavigationLink("Song information and statistics"){TrackResultsScreen(game:game,trackID:track.id)}}}.padding()}.navigationTitle("Results")}label:{
                                 HStack{VStack(alignment:.leading){Text(rec.title).lineLimit(1);Text(rec.date.formatted(date:.abbreviated,time:.shortened)).font(.caption).foregroundStyle(.secondary)};Spacer();Text(String(format:"%.1f%%",rec.accuracy));Text("\(rec.score)").foregroundStyle(.yellow)}
                             }.padding(10).background(.white.opacity(0.07),in:RoundedRectangle(cornerRadius:12))
                         }

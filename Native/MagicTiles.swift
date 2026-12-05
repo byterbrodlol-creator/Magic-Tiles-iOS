@@ -56,8 +56,11 @@ struct SavedTrack: Codable, Identifiable {
     var bpm: Double? = nil
     var favorite: Bool? = nil
     var addedAt: Date? = nil
-    var displayTitle: String { if let value=metadata?.title, !value.isEmpty { return value }; return title }
-    var artist: String { if let value=metadata?.artist, !value.isEmpty { return value }; return "Unknown artist" }
+    var userTitle: String? = nil
+    var userArtist: String? = nil
+    var customCover: Bool? = nil
+    var displayTitle: String { if let value=userTitle, !value.isEmpty{return value};if let value=metadata?.title, !value.isEmpty { return value }; return title }
+    var artist: String { if let value=userArtist{return value.isEmpty ? "Unknown artist":value};if let value=metadata?.artist, !value.isEmpty { return value }; return "Unknown artist" }
     func record(for mode: Difficulty) -> Int { modeBests?[mode.rawValue] ?? (mode == .normal ? best : 0) }
     func clears(for mode: Difficulty) -> Int { modeCompletions?[mode.rawValue] ?? (mode == .normal ? completions : 0) }
     var timeLabel: String {
@@ -180,6 +183,13 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
     private var audioEndHost: Double?
     private var pendingImports: [(URL,String)] = []
     private var metadataRefreshing = false
+    private struct PreparedSong {
+        let analysis:MusicAnalysis
+        let maps:[String:[Note]]
+        let reports:[ChartReport]
+    }
+    private var preparedCache:[String:PreparedSong]=[:]
+    private var preparedOrder:[String]=[]
     @Published private(set) var history:[PlayRecord] = Game.decode("MT.history",fallback:[])
     @Published private(set) var playlists:[SongPlaylist] = Game.decode("MT.playlists",fallback:[])
     @Published private(set) var lastResult:PlayRecord?
@@ -211,8 +221,11 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         let candidate=customMaps[mapKey]?.normalized(for:difficulty)
         let chosen=candidate.flatMap{inspectMap($0).valid ? $0:nil}
         customActive=chosen != nil;notes=chosen ?? base
-        let report=inspectMap(notes)
-        if let i=chartReports.firstIndex(where:{$0.mode==difficulty.rawValue}){chartReports[i]=report}
+        if let i=chartReports.firstIndex(where:{$0.mode==difficulty.rawValue}) {
+            if chosen != nil {chartReports[i]=inspectMap(notes)}
+            else if let saved=preparedCache[currentFingerprint]?.reports.first(where:{$0.mode==difficulty.rawValue}){chartReports[i]=saved}
+            else {chartReports[i]=inspectMap(notes)}
+        }
         status="\(notes.count) tiles"+(customActive ? " · Custom map":" · Automatic map")
     }
     func editorPlayer()->AVAudioPlayer?{guard let file=file else{return nil};return try? AVAudioPlayer(contentsOf:file)}
@@ -304,6 +317,47 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
     }
     static func coverURL(_ track: SavedTrack) -> URL? {
         (try? trackFolder())?.appendingPathComponent(track.id.uuidString+".jpg")
+    }
+    static func customCoverURL(_ track:SavedTrack)->URL? {
+        (try? trackFolder())?.appendingPathComponent(track.id.uuidString+"-custom.jpg")
+    }
+    static func displayCoverURL(_ track:SavedTrack)->URL? {
+        if track.customCover==true,let url=customCoverURL(track),FileManager.default.fileExists(atPath:url.path){return url}
+        return track.metadata?.artwork==true ? coverURL(track):nil
+    }
+    func updateSongInfo(_ id:UUID,title:String,artist:String,cover:Data?,restoreCover:Bool)->String {
+        guard let i=library.firstIndex(where:{$0.id==id}) else{return "Song not found."}
+        let clean=title.trimmingCharacters(in:.whitespacesAndNewlines)
+        guard !clean.isEmpty else{return "Enter a title."}
+        if let cover=cover {
+            guard let url=Self.customCoverURL(library[i]) else{return "Cannot access artwork folder."}
+            do{try cover.write(to:url,options:.atomic);CoverCache.shared.invalidate(url);library[i].customCover=true}catch{return error.localizedDescription}
+        }else if restoreCover {
+            if let url=Self.customCoverURL(library[i]){try? FileManager.default.removeItem(at:url);CoverCache.shared.invalidate(url)}
+            library[i].customCover=false
+        }
+        library[i].userTitle=clean;library[i].userArtist=artist.trimmingCharacters(in:.whitespacesAndNewlines)
+        if selectedTrackID==id{self.title=library[i].displayTitle}
+        persistLibrary();return ""
+    }
+    func deleteSong(_ track:SavedTrack)->String {
+        guard !loading,!playing,library.contains(where:{$0.id==track.id}) else{return "Song is busy. Try again."}
+        do {
+            let audio=try Self.trackFolder().appendingPathComponent(track.filename)
+            if selectedTrackID==track.id {
+                player?.stop();player=nil;file=nil;selectedTrackID=nil;notes=[];preparedCharts=[:];chartReports=[];detectedBPM=nil;detectedAttacks=0;duration=0;best=0;customActive=false;title="Choose your song";status="MP3, WAV, M4A"
+            }
+            if FileManager.default.fileExists(atPath:audio.path){try FileManager.default.removeItem(at:audio)}
+            for url in [Self.coverURL(track),Self.customCoverURL(track)].compactMap({$0}) {try? FileManager.default.removeItem(at:url);CoverCache.shared.invalidate(url)}
+            let root=try FileManager.default.url(for:.applicationSupportDirectory,in:.userDomainMask,appropriateFor:nil,create:true)
+            let cache=root.appendingPathComponent("MusicAnalysis",isDirectory:true)
+            if let files=try? FileManager.default.contentsOfDirectory(at:cache,includingPropertiesForKeys:nil){for url in files where url.lastPathComponent.hasSuffix("-"+track.fingerprint+".json"){try? FileManager.default.removeItem(at:url)}}
+            preparedCache.removeValue(forKey:track.fingerprint);preparedOrder.removeAll{$0==track.fingerprint}
+            for i in playlists.indices{playlists[i].fingerprints.removeAll{$0==track.fingerprint}}
+            persist(playlists,"MT.playlists")
+            customMaps=customMaps.filter{!$0.key.hasPrefix(track.fingerprint+"|")};persist(customMaps,"MT.customMaps")
+            library.removeAll{$0.id==track.id};persistLibrary();return ""
+        }catch{return error.localizedDescription}
     }
     func toggleFavorite(_ track: SavedTrack) {
         guard let i=library.firstIndex(where:{$0.id==track.id}) else { return }
@@ -405,26 +459,33 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         status = "Analyzing rhythm and frequencies…"
         analysisProgress = 0
         let previousDifficulty=difficulty
+        let cached=existing.flatMap{preparedCache[$0.fingerprint]}
         DispatchQueue.global(qos: .userInitiated).async {
             do {
                 let fingerprint = try existing?.fingerprint ?? Self.fingerprint(url)
-                let chart = try Self.cachedAnalysis(url,fingerprint:fingerprint) { value in
+                let chart = try cached?.analysis ?? Self.cachedAnalysis(url,fingerprint:fingerprint) { value in
+                    guard existing == nil else{return}
                     DispatchQueue.main.async {
                         self.analysisProgress = value*0.86
                         self.status = value<0.25 ? "Reading audio…" : value<0.84 ? "Analyzing musical attacks…" : "Mapping tempo and sustained notes…"
                     }
                 }
-                let measuredDuration=try AVAudioPlayer(contentsOf:url).duration
-                var maps: [String:[Note]]=[:]
-                var reports: [ChartReport]=[]
-                for (index,mode) in Difficulty.allCases.enumerated() {
-                    let map=TileRules.chart(chart,duration:measuredDuration,difficulty:mode)
-                    maps[mode.rawValue]=map
-                    reports.append(ChartReport.inspect(map,duration:measuredDuration,mode:mode,analysis:chart))
-                    DispatchQueue.main.async { self.analysisProgress=0.86+Double(index+1)*0.025; self.status="Checking \(mode.rawValue) chart…" }
+                let preparedPlayer=try AVAudioPlayer(contentsOf:url)
+                let measuredDuration=preparedPlayer.duration
+                var maps=cached?.maps ?? [:]
+                var reports=cached?.reports ?? []
+                if cached==nil {
+                    for (index,mode) in Difficulty.allCases.enumerated() {
+                        let map=TileRules.chart(chart,duration:measuredDuration,difficulty:mode)
+                        maps[mode.rawValue]=map
+                        reports.append(ChartReport.inspect(map,duration:measuredDuration,mode:mode,analysis:chart))
+                        if existing==nil{DispatchQueue.main.async { self.analysisProgress=0.86+Double(index+1)*0.025; self.status="Checking \(mode.rawValue) chart…" }}
+                    }
                 }
+                preparedPlayer.enableRate=true;preparedPlayer.rate=1
+                if existing != nil{preparedPlayer.prepareToPlay()}
                 let tempCover=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString+".jpg")
-                let metadata=TrackMetadata.read(url,cover:tempCover)
+                let metadata=existing?.metadata ?? TrackMetadata.read(url,cover:tempCover)
                 DispatchQueue.main.async {
                     var newlyCopied: URL?
                     defer { try? FileManager.default.removeItem(at:tempCover) }
@@ -439,9 +500,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
                             try FileManager.default.copyItem(at:url,to:dst)
                             newlyCopied = dst
                         }
-                        try AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
-                        try AVAudioSession.sharedInstance().setActive(true)
-                        let p = try AVAudioPlayer(contentsOf:dst)
+                        let p = existing != nil ? preparedPlayer : try AVAudioPlayer(contentsOf:dst)
                         let mode = Difficulty(rawValue: existing?.lastDifficulty ?? duplicate?.lastDifficulty ?? previousDifficulty.rawValue) ?? .normal
                         let notes = maps[mode.rawValue] ?? []
                         guard !notes.isEmpty else { throw NSError(domain:"MagicTiles.Audio",code:1,userInfo:[NSLocalizedDescriptionKey:"No playable musical attacks detected in this audio file."]) }
@@ -449,19 +508,25 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
                         p.numberOfLoops = 0
                         p.enableRate = true
                         p.rate = 1
-                        p.prepareToPlay()
                         var track = existing ?? duplicate ?? SavedTrack(id:id,title:importedTitle ?? "Untitled",filename:filename,fingerprint:fingerprint,duration:p.duration)
                         // Merge current records and favorites rather than overwriting them with a stale snapshot.
                         if let current=self.library.first(where:{$0.id==id}) { track=current }
-                        var info=metadata
-                        if info.artwork, let cover=Self.coverURL(track), let bytes=try? Data(contentsOf:tempCover) {
-                            do { try bytes.write(to:cover,options:.atomic) } catch { info.artwork=false }
-                        } else { info.artwork=false }
-                        track.metadata=info; track.bpm=chart.bpm
-                        if track.addedAt==nil { track.addedAt=Date() }
-                        if let i=self.library.firstIndex(where:{$0.id==id}) { self.library[i]=track }
-                        else { self.library.append(track) }
-                        self.persistLibrary()
+                        var changed=false
+                        if track.metadata==nil {
+                            var info=metadata
+                            if info.artwork, let cover=Self.coverURL(track), let bytes=try? Data(contentsOf:tempCover) {
+                                do { try bytes.write(to:cover,options:.atomic);CoverCache.shared.invalidate(cover) } catch { info.artwork=false }
+                            } else { info.artwork=false }
+                            track.metadata=info;changed=true
+                        }
+                        if track.bpm != chart.bpm {track.bpm=chart.bpm;changed=true}
+                        if existing==nil && duplicate==nil {track.addedAt=Date();changed=true}
+                        if let i=self.library.firstIndex(where:{$0.id==id}) {if changed{self.library[i]=track}}
+                        else{self.library.append(track);changed=true}
+                        if changed{self.persistLibrary()}
+                        self.preparedCache[fingerprint]=PreparedSong(analysis:chart,maps:maps,reports:reports)
+                        self.preparedOrder.removeAll{$0==fingerprint};self.preparedOrder.append(fingerprint)
+                        if self.preparedOrder.count>4{let old=self.preparedOrder.removeFirst();self.preparedCache.removeValue(forKey:old)}
                         self.file = dst; self.player = p
                         self.selectedTrackID = id
                         self.duration = p.duration
@@ -474,7 +539,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
                         self.best = track.record(for:mode)
                         self.status = "\(track.timeLabel) · \(notes.count) tiles"
                         self.applyCustomMap()
-                        self.syncProgress()
+                        if existing==nil{self.syncProgress()}
                         self.analysisProgress=1
                         self.finishLoading()
                         if autoplay && !self.loading { self.start() }
@@ -569,6 +634,8 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
     func start() {
         guard !loading, player != nil, chartPlayable else { return }
         if playing {saveSession()}
+        try? AVAudioSession.sharedInstance().setCategory(.playback,mode:.default)
+        try? AVAudioSession.sharedInstance().setActive(true)
         runOffsetMS=AudioTiming.offset(for:AudioTiming.routeKey)
         player?.stop()
         lap = 0; clearedStars = false; shieldRemaining = 0; lastMedal = 0; medalIndex = 0; medalAt = -100
@@ -847,13 +914,15 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
 struct ContentView: View {
     @StateObject private var game = Game()
     @State private var importing = false
-    @State private var calibration = false
     @State private var reportSheet = false
     @State private var settingsSheet=false
-    @State private var playlistsSheet=false
     @State private var statsSheet=false
     @State private var editorSheet=false
     @State private var playlistFilter:UUID?
+    @State private var statsTrack:SavedTrack?
+    @State private var deleteTrack:SavedTrack?
+    @State private var deleteError=""
+    @AppStorage("MT.theme") private var theme="Classic"
     @State private var query = ""
     @State private var filter = "All"
     @State private var sort = "Recent"
@@ -862,7 +931,7 @@ struct ContentView: View {
 
     var body: some View {
         ZStack {
-            LinearGradient(colors: [Color(red:0.11,green:0.07,blue:0.27), .black], startPoint: .top, endPoint: .bottom).ignoresSafeArea()
+            LinearGradient(colors:ThemeStyle.menu(theme),startPoint:.topLeading,endPoint:.bottomTrailing).ignoresSafeArea()
             if game.playing { playScreen.frame(maxWidth:UIDevice.current.userInterfaceIdiom == .pad ? 650:.infinity) } else { menu.frame(maxWidth:UIDevice.current.userInterfaceIdiom == .pad ? 850:.infinity) }
         }
         .preferredColorScheme(.dark)
@@ -875,11 +944,16 @@ struct ContentView: View {
             }, onCancel: { importing = false })
                 .ignoresSafeArea()
         }
-        .sheet(isPresented:$calibration) { TimingCalibrationView() }
         .sheet(isPresented:$reportSheet) { ChartReportView(reports:game.chartReports,bpm:game.detectedBPM,attacks:game.detectedAttacks) }
         .sheet(isPresented:$settingsSheet){GameSettings(game:game)}
-        .sheet(isPresented:$playlistsSheet){PlaylistScreen(game:game)}
         .sheet(isPresented:$statsSheet){StatsScreen(game:game)}
+        .sheet(item:$statsTrack){track in TrackResultsScreen(game:game,trackID:track.id)}
+        .alert("Delete song?",isPresented:Binding(get:{deleteTrack != nil},set:{if !$0{deleteTrack=nil}}),presenting:deleteTrack){track in
+            Button("Delete",role:.destructive){deleteError=game.deleteSong(track);deleteTrack=nil}
+            Button("Cancel",role:.cancel){deleteTrack=nil}
+        }message:{track in Text("Remove \(track.displayTitle) from this device? Its imported audio, local cover and custom maps will be deleted. Original source file and past results are kept.")}
+        .alert("Could not delete",isPresented:Binding(get:{!deleteError.isEmpty},set:{if !$0{deleteError=""}})){Button("OK",role:.cancel){deleteError=""}}message:{Text(deleteError)}
+        .onChange(of:game.playlists.map{$0.id}){ids in if let id=playlistFilter,!ids.contains(id){playlistFilter=nil;filter="All"}}
         .sheet(isPresented:$editorSheet){MapEditor(game:game)}
         .onAppear { game.refreshMetadata();game.syncProgress() }
         .onReceive(NotificationCenter.default.publisher(for:NSUbiquitousKeyValueStore.didChangeExternallyNotification)){_ in if !game.playing{game.syncProgress()}}
@@ -889,7 +963,7 @@ struct ContentView: View {
         let tracks=game.library.filter { track in
             let matches=term.isEmpty || [track.displayTitle,track.title,track.artist,track.metadata?.album ?? ""].contains{ $0.localizedCaseInsensitiveContains(term) }
             let inPlaylist=playlistFilter == nil || game.playlists.first(where:{$0.id==playlistFilter})?.fingerprints.contains(track.fingerprint)==true
-            return inPlaylist && matches && (filter=="All" || (filter=="Completed" && track.completions>0) || (filter=="New" && track.completions==0) || (filter=="Favorites" && track.favorite==true))
+            return inPlaylist && matches && (playlistFilter != nil || filter=="All" || (filter=="Completed" && track.completions>0) || (filter=="New" && track.completions==0) || (filter=="Favorites" && track.favorite==true))
         }
         switch sort {
         case "Title": return tracks.sorted{$0.displayTitle.localizedStandardCompare($1.displayTitle) == .orderedAscending}
@@ -897,7 +971,10 @@ struct ContentView: View {
         case "Best": return tracks.sorted{$0.best>$1.best}
         case "BPM": return tracks.sorted{($0.bpm ?? 0)>($1.bpm ?? 0)}
         case "Duration": return tracks.sorted{$0.duration>$1.duration}
-        default: return tracks.sorted{($0.lastPlayed ?? $0.addedAt ?? .distantPast)>($1.lastPlayed ?? $1.addedAt ?? .distantPast)}
+        default: return tracks.sorted{a,b in
+            let x=a.lastPlayed ?? a.addedAt ?? .distantPast, y=b.lastPlayed ?? b.addedAt ?? .distantPast
+            if x != y{return x>y};return a.id.uuidString<b.id.uuidString
+        }
         }
     }
     var menu: some View {
@@ -910,22 +987,19 @@ struct ContentView: View {
                         Text("YOUR MUSIC. YOUR RHYTHM.").font(.system(size:10,weight:.bold)).tracking(2).foregroundStyle(.cyan)
                     }
                     Spacer()
-                    Button { calibration=true } label: {
+                    Button { settingsSheet=true } label: {
                         Image(systemName:"slider.horizontal.3").font(.system(size:25,weight:.medium))
                             .foregroundStyle(.cyan).frame(width:52,height:52)
                             .background(.cyan.opacity(0.13),in:RoundedRectangle(cornerRadius:16))
-                    }.buttonStyle(.plain).disabled(game.loading).accessibilityLabel("Audio calibration")
+                    }.buttonStyle(.plain).disabled(game.loading).accessibilityLabel("Settings")
                 }
                 HStack(spacing:8) {
-                    Button{settingsSheet=true}label:{Label("Settings",systemImage:"gearshape").font(.caption.bold())}
-                    Spacer()
-                    Button{playlistsSheet=true}label:{Label("Playlists",systemImage:"music.note.list").font(.caption.bold())}
-                    Spacer()
-                    Button{statsSheet=true}label:{Label("Stats",systemImage:"chart.bar").font(.caption.bold())}
-                }.padding(12).background(.white.opacity(0.08),in:RoundedRectangle(cornerRadius:14)).disabled(game.loading)
-                HStack(spacing:12) {
                     libraryStat("TRACKS",value:"\(game.library.count)",symbol:"music.note.list",tint:.cyan)
                     libraryStat("COMPLETED",value:"\(game.library.filter { $0.completions > 0 }.count)",symbol:"checkmark.seal.fill",tint:.mint)
+                    Button{statsSheet=true}label:{
+                        VStack(spacing:5){Image(systemName:"chart.bar.xaxis").font(.system(size:22,weight:.bold));Text("STATS").font(.system(size:9,weight:.bold))}
+                            .foregroundStyle(.cyan).frame(width:56,height:65).background(.cyan.opacity(0.10),in:RoundedRectangle(cornerRadius:16))
+                    }.buttonStyle(.plain)
                 }
                 if game.finished {
                     HStack {
@@ -940,31 +1014,27 @@ struct ContentView: View {
                 }
                 VStack(alignment:.leading,spacing:12) {
                     Text("NOW PLAYING").font(.caption.bold()).tracking(2).foregroundStyle(.cyan)
-                    if let track=game.library.first(where:{$0.id==game.selectedTrackID}) {
-                        HStack(spacing:12) {
-                            trackCover(track,size:62)
-                            VStack(alignment:.leading,spacing:4) {
-                                Text(track.displayTitle).font(.title3.bold()).lineLimit(2)
-                                Text(track.artist).font(.caption).foregroundStyle(.secondary)
-                            }
-                        }
-                    } else { Label(game.title,systemImage:"music.note").font(.title3.bold()).lineLimit(2) }
-                    if game.loading {
-                        ProgressView(value:game.analysisProgress).tint(.cyan)
-                        Text("\(Int(game.analysisProgress*100))% · On-device music analysis")
-                            .font(.caption2).foregroundStyle(.secondary)
-                    } else if let bpm = game.detectedBPM {
-                        Text("≈ \(Int(bpm.rounded())) BPM · \(game.notes.count) tiles")
-                            .font(.caption.bold()).foregroundStyle(.cyan)
-                    }
-                    Text(game.status).font(.caption).foregroundStyle(.secondary)
-                    if !game.loading && !game.chartReports.isEmpty {
-                        Button { reportSheet=true } label: {
-                            Label("Chart analysis · 4 difficulties",systemImage:"waveform.path").font(.caption.bold()).foregroundStyle(.cyan)
-                        }.buttonStyle(.plain)
-                        Button{editorSheet=true}label:{Label(game.customActive ? "Edit custom chart":"Chart editor",systemImage:"pencil.and.outline").font(.caption.bold()).foregroundStyle(.cyan)}.buttonStyle(.plain)
-                        if !game.chartPlayable { Text("Selected chart has structural issues. See analysis.").font(.caption).foregroundStyle(.orange) }
-                    }
+                    HStack(spacing:12){
+                        if let track=game.library.first(where:{$0.id==game.selectedTrackID}){SongArtwork(track:track,size:62)}
+                        else{RoundedRectangle(cornerRadius:12).fill(.white.opacity(0.08)).frame(width:62,height:62).overlay{Image(systemName:"music.note")}}
+                        VStack(alignment:.leading,spacing:4){
+                            Text(game.title).font(.title3.bold()).lineLimit(2)
+                            Text(game.library.first(where:{$0.id==game.selectedTrackID})?.artist ?? "Import or select a song").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        };Spacer(minLength:0)
+                    }.frame(height:68,alignment:.leading)
+                    ZStack(alignment:.leading) {
+                        VStack(alignment:.leading,spacing:6){
+                            Text(game.detectedBPM.map{"≈ \(Int($0.rounded())) BPM · \(game.notes.count) tiles"} ?? "\(game.notes.count) tiles").font(.caption.bold()).foregroundStyle(.cyan).lineLimit(1)
+                            Text(game.status).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                        }.opacity(game.loading ? 0:1)
+                        VStack(alignment:.leading,spacing:6){ProgressView(value:game.analysisProgress).tint(.cyan);Text(game.status).font(.caption2).foregroundStyle(.secondary).lineLimit(2)}.opacity(game.loading ? 1:0)
+                    }.frame(height:48,alignment:.leading)
+                    HStack(spacing:12) {
+                        Button { reportSheet=true } label:{Label("Analysis",systemImage:"waveform.path")}
+                        Button { editorSheet=true } label:{Label(game.customActive ? "Custom map":"Editor",systemImage:"pencil.and.outline")}
+                        Button { statsTrack=game.library.first(where:{$0.id==game.selectedTrackID}) } label:{Label("Results",systemImage:"chart.bar")}
+                    }.font(.caption.bold()).foregroundStyle(.cyan).buttonStyle(.plain).disabled(game.loading || game.selectedTrackID==nil).opacity(game.selectedTrackID==nil ? 0.4:1).frame(height:23)
+                    Text(!game.chartPlayable && !game.notes.isEmpty ? "Chart has structural issues. See analysis." : " ").font(.caption2).foregroundStyle(.orange).lineLimit(1).frame(height:13)
                     Text("DIFFICULTY").font(.caption.bold()).tracking(1.5).foregroundStyle(.cyan)
                     HStack(spacing:6) {
                         ForEach(Difficulty.allCases) { mode in
@@ -1006,15 +1076,21 @@ struct ContentView: View {
                     ScrollView(.horizontal,showsIndicators:false) {
                         HStack(spacing:8) {
                             ForEach(["All","Completed","New","Favorites"],id:\.self) { item in
-                                Button { filter=item } label: {
+                                Button { filter=item;playlistFilter=nil } label: {
                                     Text(item).font(.caption.bold()).padding(.horizontal,14).padding(.vertical,9)
-                                        .foregroundStyle(filter==item ? Color.black : Color.white)
-                                        .background(filter==item ? Color.cyan : Color.white.opacity(0.09),in:Capsule())
+                                        .foregroundStyle(filter==item && playlistFilter==nil ? Color.black : Color.white)
+                                        .background(filter==item && playlistFilter==nil ? Color.cyan : Color.white.opacity(0.09),in:Capsule())
+                                }.buttonStyle(.plain)
+                            }
+                            ForEach(game.playlists){list in
+                                Button{playlistFilter=list.id;filter="All"}label:{
+                                    Label(list.name,systemImage:"music.note.list").font(.caption.bold()).padding(.horizontal,14).padding(.vertical,9)
+                                        .foregroundStyle(playlistFilter==list.id ? Color.black:Color.white)
+                                        .background(playlistFilter==list.id ? Color.cyan:Color.white.opacity(0.09),in:Capsule())
                                 }.buttonStyle(.plain)
                             }
                         }
                     }
-                    Menu { Button("All playlists"){playlistFilter=nil};ForEach(game.playlists){list in Button(list.name){playlistFilter=list.id}} }label:{Label(game.playlists.first(where:{$0.id==playlistFilter})?.name ?? "All playlists",systemImage:"music.note.list").font(.caption.bold()).foregroundStyle(.cyan)}
                     Text("\(filteredTracks.count) tracks").font(.caption).foregroundStyle(.secondary)
                     if filteredTracks.isEmpty { Text("No matching tracks. Import music to get started.").font(.subheadline).foregroundStyle(.secondary) }
                     LazyVStack(spacing:10) { ForEach(filteredTracks) { track in trackRow(track) } }
@@ -1033,38 +1109,8 @@ struct ContentView: View {
             Spacer(minLength:0)
         }.padding(13).frame(maxWidth:.infinity).background(.white.opacity(0.07),in:RoundedRectangle(cornerRadius:18))
     }
-    func trackCover(_ track:SavedTrack,size:CGFloat) -> some View {
-        ZStack {
-            RoundedRectangle(cornerRadius:12).fill(LinearGradient(colors:track.completions>0 ? [.mint.opacity(0.5),.blue.opacity(0.5)] : [.purple.opacity(0.65),.blue.opacity(0.4)],startPoint:.topLeading,endPoint:.bottomTrailing))
-            if track.metadata?.artwork==true,let url=Game.coverURL(track),let image=UIImage(contentsOfFile:url.path) {
-                Image(uiImage:image).resizable().scaledToFill()
-            } else { Image(systemName:"music.note").font(.system(size:22,weight:.semibold)).foregroundStyle(.white) }
-        }.frame(width:size,height:size).clipShape(RoundedRectangle(cornerRadius:12))
-    }
-    func trackRow(_ track:SavedTrack) -> some View {
-        HStack(spacing:12) {
-            Button { game.select(track) } label: {
-                HStack(spacing:12) {
-                    trackCover(track,size:56)
-                    VStack(alignment:.leading,spacing:4) {
-                        Text(track.displayTitle).font(.subheadline.bold()).lineLimit(2).foregroundStyle(.white)
-                        Text(track.artist).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                        HStack(spacing:5) {
-                            Text(track.timeLabel)
-                            if let bpm=track.bpm { Text("· \(Int(bpm.rounded())) BPM") }
-                            if track.completions>0 { Image(systemName:"checkmark.seal.fill").foregroundStyle(.mint) }
-                        }.font(.caption2).foregroundStyle(.secondary)
-                        Text("Best \(track.best)").font(.caption2.bold()).foregroundStyle(.yellow)
-                    }
-                    Spacer(minLength:0)
-                    Image(systemName:game.selectedTrackID==track.id ? "checkmark.circle.fill":"play.circle").font(.system(size:28)).foregroundStyle(.cyan)
-                }
-            }.buttonStyle(.plain).disabled(game.loading)
-            Button { game.toggleFavorite(track) } label: {
-                Image(systemName:track.favorite==true ? "heart.fill":"heart").foregroundStyle(track.favorite==true ? .pink : .secondary).font(.system(size:20))
-            }.buttonStyle(.plain).accessibilityLabel(track.favorite==true ? "Remove favorite":"Favorite")
-        }.padding(12).background(.white.opacity(0.07),in:RoundedRectangle(cornerRadius:17))
-        .contextMenu { Button { game.toggleFavorite(track) } label: { Label(track.favorite==true ? "Remove favorite":"Favorite",systemImage:"heart") } }
+    func trackRow(_ track:SavedTrack)->some View {
+        LibrarySongRow(track:track,selected:game.selectedTrackID==track.id,busy:game.loading,select:{game.select(track)},favorite:{game.toggleFavorite(track)},stats:{statsTrack=track},remove:{deleteTrack=track})
     }
     var playScreen: some View {
         GeometryReader { geo in
@@ -1599,10 +1645,12 @@ struct TileBackdrop: View {
             let next = (index+1)%Self.palettes.count
             let f = min(1,max(0,(unit(phase)-0.66)/0.34))
             let blend = f*f*(3-2*f)
-            let palette = zip(Self.palettes[index],Self.palettes[next]).map { color($0.0*(1-blend)+$0.1*blend) }
+            let theme=GamePreferences.theme
+            let palette = theme=="Classic" ? zip(Self.palettes[index],Self.palettes[next]).map { color($0.0*(1-blend)+$0.1*blend) } : ThemeStyle.background(theme)
             let full = Path(CGRect(origin:.zero,size:size))
             ctx.fill(full,with:.linearGradient(Gradient(colors:palette),startPoint:.zero,endPoint:CGPoint(x:w,y:h)))
             ctx.fill(full,with:.radialGradient(Gradient(colors:[.white.opacity(0.32),.white.opacity(0.06),.clear]),center:CGPoint(x:w*0.52,y:h*0.43),startRadius:0,endRadius:h*0.54))
+            if theme=="Minimal" {return}
             // Oversized glass-like facets, with very slow parallax.
             for i in 0..<5 {
                 let offset = CGFloat(i)*w*0.54-w*1.1+CGFloat(sin(t*0.085))*w*0.15

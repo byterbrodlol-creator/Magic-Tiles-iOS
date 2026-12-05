@@ -1,0 +1,236 @@
+import SwiftUI
+import UIKit
+import PhotosUI
+import ImageIO
+import Charts
+
+enum ThemeStyle {
+    static func background(_ name:String)->[Color] {
+        switch name {
+        case "Neon":return [Color(red:0.06,green:0.09,blue:0.23),Color(red:0.16,green:0.09,blue:0.32),Color(red:0.05,green:0.25,blue:0.36)]
+        case "Glass":return [Color(red:0.63,green:0.72,blue:0.90),Color(red:0.57,green:0.54,blue:0.80),Color(red:0.48,green:0.68,blue:0.83)]
+        case "Minimal":return [Color(red:0.84,green:0.84,blue:0.86),Color(red:0.72,green:0.74,blue:0.77),Color(red:0.82,green:0.82,blue:0.83)]
+        default:return [Color(red:0.57,green:0.43,blue:0.73),Color(red:0.60,green:0.40,blue:0.80)]
+        }
+    }
+    static func menu(_ name:String)->[Color] {
+        switch name {
+        case "Classic":return [Color(red:0.11,green:0.07,blue:0.27),.black]
+        case "Minimal":return [Color(white:0.30),Color(white:0.15)]
+        default:return background(name)+[Color(red:0.07,green:0.08,blue:0.14)]
+        }
+    }
+}
+final class CoverCache {
+    static let shared=CoverCache()
+    private let cache=NSCache<NSString,UIImage>()
+    private init(){cache.countLimit=100}
+    func image(_ url:URL)->UIImage? {
+        let key=url.path as NSString
+        if let value=cache.object(forKey:key){return value}
+        guard let value=UIImage(contentsOfFile:url.path) else{return nil}
+        cache.setObject(value,forKey:key);return value
+    }
+    func invalidate(_ url:URL){cache.removeObject(forKey:url.path as NSString)}
+    static func jpeg(_ data:Data)->Data? {
+        guard let source=CGImageSourceCreateWithData(data as CFData,nil),
+              let image=CGImageSourceCreateThumbnailAtIndex(source,0,[
+                kCGImageSourceCreateThumbnailFromImageAlways:true,
+                kCGImageSourceCreateThumbnailWithTransform:true,
+                kCGImageSourceThumbnailMaxPixelSize:600
+              ] as CFDictionary) else{return nil}
+        return UIImage(cgImage:image).jpegData(compressionQuality:0.87)
+    }
+}
+struct SongArtwork:View {
+    let track:SavedTrack
+    let size:CGFloat
+    var body:some View {
+        ZStack {
+            RoundedRectangle(cornerRadius:12).fill(LinearGradient(colors:track.completions>0 ? [.mint.opacity(0.5),.blue.opacity(0.5)] : [.purple.opacity(0.65),.blue.opacity(0.4)],startPoint:.topLeading,endPoint:.bottomTrailing))
+            if let url=Game.displayCoverURL(track),let image=CoverCache.shared.image(url){Image(uiImage:image).resizable().scaledToFill()}
+            else{Image(systemName:"music.note").font(.system(size:22,weight:.semibold)).foregroundStyle(.white)}
+        }.frame(width:size,height:size).clipShape(RoundedRectangle(cornerRadius:12))
+    }
+}
+struct SongRowGestures:UIViewRepresentable {
+    var tap:()->Void
+    var pressing:(Bool)->Void
+    var held:()->Void
+    var drag:(CGFloat)->Void
+    var swiped:()->Void
+    func makeCoordinator()->Coordinator{Coordinator(self)}
+    func makeUIView(context:Context)->UIView {
+        let v=UIView();v.backgroundColor = .clear
+        let c=context.coordinator
+        let tap=UITapGestureRecognizer(target:c,action:#selector(Coordinator.didTap(_:)))
+        let touch=UILongPressGestureRecognizer(target:c,action:#selector(Coordinator.didPress(_:)))
+        touch.minimumPressDuration=0;touch.allowableMovement=12;touch.delegate=c;touch.cancelsTouchesInView=false
+        let pan=UIPanGestureRecognizer(target:c,action:#selector(Coordinator.didPan(_:)));pan.delegate=c
+        tap.delegate=c;tap.require(toFail:pan)
+        v.addGestureRecognizer(tap);v.addGestureRecognizer(touch);v.addGestureRecognizer(pan)
+        return v
+    }
+    func updateUIView(_ uiView:UIView,context:Context){context.coordinator.parent=self}
+    static func dismantleUIView(_ uiView:UIView,coordinator:Coordinator){coordinator.timer?.cancel()}
+    final class Coordinator:NSObject,UIGestureRecognizerDelegate {
+        var parent:SongRowGestures
+        var timer:DispatchWorkItem?
+        var origin=CGPoint.zero
+        var didHold=false
+        var moved=false
+        init(_ parent:SongRowGestures){self.parent=parent}
+        func cancel(){timer?.cancel();timer=nil;parent.pressing(false)}
+        @objc func didTap(_ recognizer:UITapGestureRecognizer){if !didHold && !moved{parent.tap()}}
+        @objc func didPress(_ recognizer:UILongPressGestureRecognizer) {
+            switch recognizer.state {
+            case .began:
+                didHold=false;moved=false;origin=recognizer.location(in:recognizer.view);parent.pressing(true)
+                let task=DispatchWorkItem{[weak self] in guard let self=self,!self.moved else{return};self.didHold=true;self.parent.pressing(false);self.parent.held()}
+                timer=task;DispatchQueue.main.asyncAfter(deadline:.now()+5,execute:task)
+            case .changed:
+                let p=recognizer.location(in:recognizer.view)
+                if hypot(p.x-origin.x,p.y-origin.y)>12{moved=true;cancel()}
+            case .ended,.cancelled,.failed:cancel()
+            default:break
+            }
+        }
+        @objc func didPan(_ recognizer:UIPanGestureRecognizer){
+            let x=recognizer.translation(in:recognizer.view).x
+            switch recognizer.state{
+            case .began:moved=true;cancel()
+            case .changed:parent.drag(min(0,max(-110,x)))
+            case .ended:parent.drag(0);if x < -55 {parent.swiped()}
+            case .cancelled,.failed:parent.drag(0)
+            default:break
+            }
+        }
+        func gestureRecognizerShouldBegin(_ gestureRecognizer:UIGestureRecognizer)->Bool {
+            if let p=gestureRecognizer as? UIPanGestureRecognizer{let v=p.velocity(in:p.view);return v.x<0 && abs(v.x)>abs(v.y)*1.5}
+            return true
+        }
+        func gestureRecognizer(_ gestureRecognizer:UIGestureRecognizer,shouldRecognizeSimultaneouslyWith otherGestureRecognizer:UIGestureRecognizer)->Bool{true}
+    }
+}
+struct LibrarySongRow:View {
+    let track:SavedTrack
+    let selected:Bool
+    let busy:Bool
+    var select:()->Void
+    var favorite:()->Void
+    var stats:()->Void
+    var remove:()->Void
+    @State private var fill:CGFloat=0
+    @State private var offset:CGFloat=0
+    var body:some View {
+        ZStack(alignment:.trailing) {
+            if offset<0{RoundedRectangle(cornerRadius:17).fill(.red.opacity(0.85));Image(systemName:"trash.fill").padding(.trailing,24)}
+            HStack(spacing:12){
+                HStack(spacing:12){
+                    SongArtwork(track:track,size:56)
+                    VStack(alignment:.leading,spacing:4){
+                        Text(track.displayTitle).font(.subheadline.bold()).lineLimit(2).foregroundStyle(.white)
+                        Text(track.artist).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        HStack(spacing:5){Text(track.timeLabel);if let bpm=track.bpm{Text("· \(Int(bpm.rounded())) BPM")};if track.completions>0{Image(systemName:"checkmark.seal.fill").foregroundStyle(.mint)}}
+                            .font(.caption2).foregroundStyle(.secondary)
+                        Text("Best \(track.best)").font(.caption2.bold()).foregroundStyle(.yellow)
+                    }
+                    Spacer(minLength:0)
+                    Image(systemName:selected ? "checkmark.circle.fill":"play.circle").font(.system(size:28)).foregroundStyle(.cyan)
+                }.frame(maxWidth:.infinity,alignment:.leading).contentShape(Rectangle())
+                .overlay {
+                    SongRowGestures(tap:{if !busy{select()}},pressing:{ active in
+                        if active && !busy{fill=0;withAnimation(.linear(duration:5)){fill=1}}
+                        else{withAnimation(.easeOut(duration:0.15)){fill=0}}
+                    },held:{if !busy{stats()}},drag:{value in if !busy{offset=value}},swiped:{if !busy{remove()}})
+                }
+                Button(action:favorite){Image(systemName:track.favorite==true ? "heart.fill":"heart").foregroundStyle(track.favorite==true ? .pink:.secondary).font(.system(size:20))}.buttonStyle(.plain)
+            }.padding(12).frame(height:104)
+            .background {
+                GeometryReader{geo in
+                    ZStack(alignment:.leading){
+                        RoundedRectangle(cornerRadius:17).fill(Color(red:0.15,green:0.15,blue:0.23))
+                        Rectangle().fill(Color.cyan.opacity(0.32)).frame(width:geo.size.width*fill)
+                    }.clipShape(RoundedRectangle(cornerRadius:17))
+                }
+            }.offset(x:offset).animation(.easeOut(duration:0.18),value:offset==0)
+        }.accessibilityElement(children:.combine)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction{if !busy{select()}}
+        .accessibilityAction(named:Text("Song statistics")){stats()}
+        .accessibilityAction(named:Text("Delete song")){if !busy{remove()}}
+        .accessibilityAction(named:Text("Favorite")){favorite()}
+    }
+}
+struct TrackResultsScreen:View {
+    @ObservedObject var game:Game
+    let trackID:UUID
+    @Environment(\.dismiss) var dismiss
+    @State private var editing=false
+    @State private var name=""
+    @State private var artist=""
+    @State private var artwork:PhotosPickerItem?
+    @State private var pendingCover:Data?
+    @State private var removeCover=false
+    @State private var error=""
+    @State private var readingCover=false
+    var body:some View {
+        NavigationStack {
+            ScrollView {
+                if let track=game.library.first(where:{$0.id==trackID}){
+                    VStack(alignment:.leading,spacing:18){
+                        HStack(spacing:16){
+                            SongArtwork(track:track,size:88)
+                            VStack(alignment:.leading,spacing:6){Text(track.displayTitle).font(.title2.bold());Text(track.artist).foregroundStyle(.secondary);Text(track.timeLabel).font(.caption)}
+                            Spacer(minLength:0)
+                        }
+                        Button{ name=track.displayTitle;artist=track.userArtist ?? track.metadata?.artist ?? "";pendingCover=nil;removeCover=false;artwork=nil;error="";editing=true }label:{Label("Edit song information",systemImage:"pencil").frame(maxWidth:.infinity)}.buttonStyle(.bordered)
+                        Text("Records by difficulty").font(.headline)
+                        ForEach(Difficulty.allCases){ mode in
+                            HStack{Text(mode.rawValue);Spacer();Text("\(track.record(for:mode)) pts").foregroundStyle(.yellow);Text("\(track.clears(for:mode)) clears").foregroundStyle(.secondary)}.font(.subheadline)
+                        }
+                        let records=game.history.filter{$0.fingerprint==track.fingerprint}
+                        Text("\(records.count) sessions · \(records.reduce(0){$0+$1.misses}) misses").font(.headline)
+                        if let latest=records.first{ResultsDetail(record:latest).background(.white.opacity(0.06),in:RoundedRectangle(cornerRadius:16))}
+                        if records.count>1{
+                            Chart(Array(records.prefix(30)).reversed()){rec in LineMark(x:.value("Date",rec.date),y:.value("Accuracy",rec.accuracy)).foregroundStyle(.cyan);PointMark(x:.value("Date",rec.date),y:.value("Accuracy",rec.accuracy)).foregroundStyle(.cyan)}.chartYScale(domain:0...100).frame(height:170)
+                        }
+                        ForEach(records.prefix(50)){rec in NavigationLink{ScrollView{ResultsDetail(record:rec)}.navigationTitle("Session results")}label:{HStack{Text(rec.date.formatted(date:.abbreviated,time:.shortened));Spacer();Text(rec.mode);Text(String(format:"%.1f%%",rec.accuracy)).foregroundStyle(.mint)}}.font(.caption)}
+                        if records.isEmpty{Text("Detailed results will appear after playing this song. Existing best scores are preserved.").font(.caption).foregroundStyle(.secondary)}
+                    }.padding(20)
+                }else{Text("Song removed").padding()}
+            }.navigationTitle("Song statistics").navigationBarTitleDisplayMode(.inline).toolbar{ToolbarItem(placement:.confirmationAction){Button("Done"){dismiss()}}}
+        }.sheet(isPresented:$editing){
+            NavigationStack{
+                Form{
+                    Section("Local song information"){
+                        TextField("Title",text:$name)
+                        TextField("Artist",text:$artist)
+                        if let pendingCover=pendingCover,let image=UIImage(data:pendingCover){Image(uiImage:image).resizable().scaledToFit().frame(maxHeight:160)}
+                        PhotosPicker(selection:$artwork,matching:.images){Label("Choose cover from Photos",systemImage:"photo")}
+                        Button("Restore embedded cover"){pendingCover=nil;removeCover=true;artwork=nil}
+                        if readingCover{ProgressView()}
+                        if !error.isEmpty{Text(error).foregroundStyle(.orange)}
+                        Text("Only this app's local library is changed. The original audio file and iCloud progress are unchanged.").font(.caption).foregroundStyle(.secondary)
+                    }
+                }.navigationTitle("Edit song").toolbar{
+                    ToolbarItem(placement:.cancellationAction){Button("Cancel"){editing=false}}
+                    ToolbarItem(placement:.confirmationAction){Button("Save"){
+                        error=game.updateSongInfo(trackID,title:name,artist:artist,cover:pendingCover,restoreCover:removeCover)
+                        if error.isEmpty{editing=false}
+                    }.disabled(name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || readingCover)}
+                }
+            }.onChange(of:artwork){item in
+                guard let item=item else{return}
+                readingCover=true;error=""
+                Task{
+                    do{
+                        guard let data=try await item.loadTransferable(type:Data.self),let jpeg=CoverCache.jpeg(data) else{throw CocoaError(.fileReadCorruptFile)}
+                        if artwork==item{pendingCover=jpeg;removeCover=false}
+                    }catch{error="Cannot read image."}
+                    readingCover=false
+                }
+            }
+        }
+    }
+}

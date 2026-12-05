@@ -79,8 +79,9 @@ enum RhythmPolish {
         var ctx = context
         ctx.clip(to:shape)
         let bounds = shape.boundingRect
-        let pink = Color(red:0.98,green:0.06,blue:0.62)
-        let purple = Color(red:0.37,green:0.07,blue:0.79)
+        let theme=GamePreferences.theme
+        let pink:Color = theme=="Minimal" ? Color(white:0.34):theme=="Neon" ? .cyan:theme=="Glass" ? Color(red:0.75,green:0.88,blue:1):Color(red:0.98,green:0.06,blue:0.62)
+        let purple:Color = theme=="Minimal" ? Color(white:0.17):theme=="Neon" ? .indigo:theme=="Glass" ? Color(red:0.44,green:0.50,blue:0.78):Color(red:0.37,green:0.07,blue:0.79)
         let colors:[Color] = done ? [.gray.opacity(0.45),.gray.opacity(0.25)] : [pink,purple,pink,purple]
         ctx.fill(Path(bounds),with:.linearGradient(Gradient(colors:colors),startPoint:CGPoint(x:bounds.midX,y:rect.minY),endPoint:CGPoint(x:bounds.midX,y:rect.maxY)))
         if let hold = hold {
