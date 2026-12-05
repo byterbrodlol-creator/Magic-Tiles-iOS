@@ -7,8 +7,8 @@ enum Difficulty: String, CaseIterable, Identifiable {
         switch self {
         case .easy: return 0.43
         case .normal: return 0.55
-        case .hard: return 0.73
-        case .expert: return 1.0
+        case .hard: return 0.83
+        case .expert: return 1.20
         }
     }
     var beatFactor: Double {
@@ -22,8 +22,8 @@ enum Difficulty: String, CaseIterable, Identifiable {
     var noteHeight: Double {
         switch self {
         case .easy,.normal: return 0.225
-        case .hard: return 0.185
-        case .expert: return 0.135
+        case .hard: return 0.215
+        case .expert: return 0.205
         }
     }
     var minimumGap: Double { (noteHeight+0.012)/scrollSpeed }
@@ -181,6 +181,7 @@ enum TileRules {
         var lastHoldEnd = -100.0
         var lastPairTime = -100.0
         var lastDoubleHold = -100.0
+        var previousWasPair = false
         var shortRows = 10
         var row = 0
         func laneHint(_ e: MusicEvent) -> Int {
@@ -206,20 +207,25 @@ enum TileRules {
             var next = row+1
             // Holds only follow actual sustained tonal material. Preserve
             // strong attacks; a few weak onsets may be covered by the hold.
-            let holdGap = difficulty == .expert ? 5.0 : 6.5
-            if e.sustain>=0.48 && e.strength>=0.46 && shortRows>=8 && time-lastHoldEnd>=holdGap {
+            let holdGap = difficulty == .expert ? 3.8 : 4.5
+            // A sustained melody may run over drum attacks. Let the player
+            // hold through the first portion instead of turning every drum into a tap.
+            if e.sustain>=0.34 && e.strength>=0.30 && shortRows>=5 && time-lastHoldEnd>=holdGap {
                 let desired = min(e.sustain,2.4,max(0,end-time))
                 var stop = next
                 while stop<selected.count && selected[stop].time<time+desired+gap {
                     let following = selected[stop]
-                    if following.strength>=0.43 || following.bass>=0.52 || stop-next>=2 { break }
+                    let elapsed = following.time-time
+                    // Preserve the next very strong musical accent once a
+                    // meaningful hold is already possible.
+                    if elapsed>=0.48+gap && following.strength>=0.88 && following.beatWeight>=0.65 { break }
                     stop+=1
                 }
                 let limit = stop<selected.count ? selected[stop].time-time-gap : end-time
                 let available = min(desired,max(0,limit))
-                if available>=0.43 { hold=available; next=stop }
+                if available>=0.32 { hold=available; next=stop }
             }
-            let canPair = e.layered>=difficulty.pairThreshold && e.strength>=0.72 &&
+            let canPair = !previousWasPair && e.layered>=difficulty.pairThreshold && e.strength>=0.72 &&
                 time-lastPairTime >= (difficulty == .expert ? 0.85 : difficulty == .hard ? 1.4 : 2.4)
             let doubleHold = hold>0 && canPair && e.layered>=0.88 && time-lastDoubleHold>=18
             var lanes: [Int] = []
@@ -227,7 +233,7 @@ enum TileRules {
             let choices = (0..<4).filter { !previousLanes.contains($0) }
             let available = choices.isEmpty ? Array(0..<4):choices
             if canPair && (hold==0 || doubleHold) {
-                let options = [[0,2],[1,3],[0,1],[1,2],[2,3],[0,3]].filter { previousLanes.isDisjoint(with:$0) }
+                let options = [[0,2],[1,3]].filter { previousLanes.isDisjoint(with:$0) }
                 if let pair = options.min(by:{ lhs,rhs in
                     let l = min(abs(lhs[0]-hint),abs(lhs[1]-hint))
                     let r = min(abs(rhs[0]-hint),abs(rhs[1]-hint))
@@ -241,7 +247,9 @@ enum TileRules {
             if lanes.isEmpty {
                 // Use the detected register to choose a lane, but don't repeat
                 // the previous row's lanes. No random pattern scheduling.
-                lanes=[available.min(by:{abs($0-hint)<abs($1-hint)}) ?? 0]
+                let usable = available.filter { hold<0.65 || e.motion.isEmpty || !path(e,lanes:[$0]).isEmpty }
+                let pool = usable.isEmpty ? available : usable
+                lanes=[pool.min(by:{abs($0-hint)<abs($1-hint)}) ?? 0]
             }
             var bends: [Double] = []
             if hold>=0.65 {
@@ -258,6 +266,7 @@ enum TileRules {
                 if lanes.count==2 { lastDoubleHold=time }
             } else { shortRows+=1 }
             previousLanes=Set(lanes)
+            previousWasPair = lanes.count == 2
             row=next
         }
         return notes
@@ -266,7 +275,7 @@ enum TileRules {
         guard note.chord else { return nil }
         for index in [note.id-1,note.id+1] where notes.indices.contains(index) {
             let other = notes[index]
-            if other.chord && other.time == note.time && other.lane != note.lane { return other }
+            if other.chord && other.time == note.time && abs(other.lane-note.lane) == 2 { return other }
         }
         return nil
     }

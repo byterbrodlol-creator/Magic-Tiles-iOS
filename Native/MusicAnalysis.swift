@@ -19,7 +19,7 @@ struct MusicAnalysis: Codable {
 
 // Offline multiband spectral-flux onset detection. No cloud service or random chart.
 enum MusicAnalyzer {
-    static let cacheVersion = 1
+    static let cacheVersion = 2
     private struct Frame {
         var energy: Double = 0
         var low: Double = 0
@@ -223,18 +223,25 @@ enum MusicAnalyzer {
             let initial = frames[begin]
             var tail = begin
             var pitches: [Double] = []
-            if initial.tonal >= 0.13 && initial.pitch>0 && initial.energy>=energyFloor {
-                let minimum = max(energyFloor,initial.energy*0.24)
-                for j in begin...limit {
+            // Find tonal energy shortly after the attack, allowing a brief
+            // interruption from a kick or snare rather than cutting the hold.
+            let lookEnd = min(limit,begin+Int(0.12/dt))
+            if let anchor = (begin...lookEnd).first(where:{ frames[$0].tonal>=0.075 && frames[$0].pitch>0 && frames[$0].energy>=energyFloor }) {
+                let minimum = max(energyFloor,frames[anchor].energy*0.16)
+                let tolerated = max(2,Int(0.095/dt))
+                var bad = 0
+                for j in anchor...limit {
                     let g = frames[j]
-                    if g.energy < minimum || g.tonal < 0.09 || g.pitch <= 0 { break }
-                    if j>begin+Int(0.17/dt), signal[j]>reference*0.92 && frames[j].low>lowScale*0.85 { break }
-                    tail = j
-                    pitches.append(g.pitch)
+                    if g.energy >= minimum && g.tonal >= 0.055 && g.pitch > 0 {
+                        tail = j; bad = 0; pitches.append(g.pitch)
+                    } else {
+                        bad += 1
+                        if bad > tolerated { break }
+                    }
                 }
             }
             var sustain = tail>begin ? Double(tail-i)*dt : 0
-            if sustain < 0.42 { sustain = 0 }
+            if sustain < 0.34 { sustain = 0 }
             var motion: [Double] = []
             if sustain >= 0.65 && pitches.count >= 8 {
                 let chunks = min(5,max(2,Int(sustain/0.26)))

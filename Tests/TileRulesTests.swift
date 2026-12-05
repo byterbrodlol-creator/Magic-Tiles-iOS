@@ -3,8 +3,8 @@ import Foundation
     static func main() {
         // Dense syncopated synthetic onset map: difficult modes must add actual
         // attacks, not simply increase the rate of the same notes.
-        let raw = (0..<560).map { i -> MusicEvent in
-            let time = Double(i)*0.16+(i%3==0 ? 0.004:0)
+        let raw = (0..<450).map { i -> MusicEvent in
+            let time = Double(i)*0.20+(i%3==0 ? 0.004:0)
             let accent = i%4==0 ? 0.95 : i%2==0 ? 0.54 : 0.20
             return MusicEvent(time:time,strength:accent,bass:i%4==0 ? 0.88:0.1,
                               high:0.42,layered:i%16==0 ? 0.93:0.12,pitch:Double(160+i%4*120))
@@ -27,6 +27,7 @@ import Foundation
                 }
                 if n.chord {
                     guard let partner = TileRules.partner(of:n,in:notes) else { preconditionFailure("Missing pair") }
+                    precondition(abs(partner.lane-n.lane)==2)
                     precondition(partner.hold==n.hold)
                     precondition(partner.pathOffsets==n.pathOffsets)
                 }
@@ -38,6 +39,26 @@ import Foundation
         }
         if !(counts[0]<counts[1] && counts[1]<counts[2] && counts[2]<counts[3] && counts[3]>=counts[1]*2) {
             print("Unexpected density counts: \(counts)"); exit(1)
+        }
+        // Dense percussion with sustained melody: the chart must retain holds,
+        // never generate adjacent pairs, and keep the original attack timestamps.
+        let mixed = (0..<250).map { i in
+            MusicEvent(time:Double(i)*0.23,strength:i%4==0 ? 0.95 : 0.66,
+                       bass:0.7,high:0.8,layered:0.95,
+                       sustain:i%16==0 ? 1.2:0,pitch:440)
+        }
+        for mode in Difficulty.allCases {
+            let chart = TileRules.chart(MusicAnalysis(events:mixed,bpm:130),duration:58,difficulty:mode)
+            precondition(chart.contains{$0.hold>=0.32},"Sustained melody disappeared")
+            for n in chart where n.chord {
+                precondition(abs(TileRules.partner(of:n,in:chart)!.lane-n.lane)==2)
+            }
+            let rows = Dictionary(grouping:chart,by:{$0.time}).sorted{$0.key<$1.key}
+            for (prev,next) in zip(rows,rows.dropFirst()) {
+                precondition(Set(prev.value.map(\.lane)).isDisjoint(with:next.value.map(\.lane)))
+                precondition(!(prev.value.count==2 && next.value.count==2))
+                precondition(TileRules.bottom(next.value[0],at:0)<TileRules.top(prev.value[0],at:0))
+            }
         }
         let sparse = MusicAnalysis(events:[
             MusicEvent(time:0.2,strength:0.95,bass:0.8,high:0.8,layered:0.98,sustain:1.4,pitch:300,motion:[0,1,0,1]),

@@ -24,6 +24,8 @@ jobs:
           mkdir -p Payload/MagicTiles.app
           SDK=$(xcrun --sdk iphoneos --show-sdk-path)
           xcrun --sdk iphoneos swiftc -swift-version 5 -parse-as-library -O -module-name MagicTiles -target arm64-apple-ios16.0 -sdk "$SDK" Native/MagicTiles.swift Native/TileRules.swift Native/RhythmPolish.swift Native/MusicAnalysis.swift -o Payload/MagicTiles.app/MagicTiles
+          cp Native/AppIcon180.png Payload/MagicTiles.app/AppIcon60x60@3x.png
+          sips -z 120 120 Native/AppIcon180.png --out Payload/MagicTiles.app/AppIcon60x60@2x.png
           cat > Payload/MagicTiles.app/Info.plist <<'PLIST'
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -32,9 +34,10 @@ jobs:
           <key>CFBundleIdentifier</key><string>com.byterbrod.magictiles</string>
           <key>CFBundleName</key><string>MagicTiles</string>
           <key>CFBundleDisplayName</key><string>Magic Tiles</string>
+          <key>CFBundleIcons</key><dict><key>CFBundlePrimaryIcon</key><dict><key>CFBundleIconFiles</key><array><string>AppIcon60x60</string></array><key>UIPrerenderedIcon</key><true/></dict></dict>
           <key>CFBundlePackageType</key><string>APPL</string>
-          <key>CFBundleVersion</key><string>23</string>
-          <key>CFBundleShortVersionString</key><string>0.14.1</string>
+          <key>CFBundleVersion</key><string>24</string>
+          <key>CFBundleShortVersionString</key><string>0.15.0</string>
           <key>MinimumOSVersion</key><string>16.0</string>
           <key>LSRequiresIPhoneOS</key><true/>
           <key>CADisableMinimumFrameDurationOnPhone</key><true/>
@@ -55,8 +58,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if gh release view native-v0.14.1 >/dev/null 2>&1; then
-            gh release upload native-v0.14.1 Magic-Tiles.ipa --clobber
+          if gh release view native-v0.15.0 >/dev/null 2>&1; then
+            gh release upload native-v0.15.0 Magic-Tiles.ipa --clobber
           else
-            gh release create native-v0.14.1 Magic-Tiles.ipa --target "$GITHUB_SHA" --title "Magic Tiles iOS 0.14.1" --notes "On-device FFT music analysis, multiband onset detection, approximate BPM, sustained pitch contours, true difficulty-dependent onset density, compact Expert tiles and cached analysis. Unsigned IPA."
+            gh release create native-v0.15.0 Magic-Tiles.ipa --target "$GITHUB_SHA" --title "Magic Tiles iOS 0.15.0" --notes "Larger playable tiles, alternating nonadjacent pairs, restored sustained notes across percussion, new user-provided app icon. Unsigned IPA."
           fi
