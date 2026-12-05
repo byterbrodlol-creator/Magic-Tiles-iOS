@@ -61,6 +61,11 @@ import Foundation
         for mode in Difficulty.allCases {
             let notes = TileRules.chart(raw,duration:120,difficulty:mode)
             precondition(notes.count > previousCount)
+            let short = notes.filter { $0.hold == 0 }.count
+            precondition(Double(short)/Double(notes.count) >= 0.80)
+            let doubleZig = notes.filter { $0.chord && $0.isSlide }.count
+            precondition(Double(doubleZig)/Double(notes.count) <= 0.04)
+            print("\(mode.rawValue): \(short)/\(notes.count) short, \(doubleZig) double-zigzag tiles")
             if mode != .easy {
                 precondition(notes.contains { $0.bends.count > 2 && $0.chord })
             }

@@ -143,19 +143,28 @@ enum TileRules {
         var lastSingle: Int? = nil
         var lastPairSlot = -20
         var holdCount = 0
-        var nextDoubleHoldSlot = 10
+        // Keep taps dominant by scheduling holds on sparse, independent cooldowns.
+        let doubleGap = difficulty == .easy ? 76 : difficulty == .normal ? 64 : difficulty == .hard ? 54 : 46
+        let singleGap = difficulty == .easy ? 20 : difficulty == .normal ? 17 : difficulty == .hard ? 15 : 13
+        var nextDoubleHoldSlot = 22
+        var nextSingleHoldSlot = 9
         var seriesLeft = 0
         var doubleRows = 0
+        var doubleGroups = 0
         while time <= end {
             let wantsPair = slot >= 4 && slot-lastPairSlot >= difficulty.pairInterval-3 && slot % difficulty.pairInterval == 6
             let pairs = [[0,2],[1,3]].filter { previousLanes.isDisjoint(with:$0) }
             if slot >= nextDoubleHoldSlot || seriesLeft > 0 {
                 let allPairs = [[0,2],[1,3],[0,1],[2,3],[1,2],[0,3]].filter { previousLanes.isDisjoint(with:$0) }
                 if !allPairs.isEmpty && time+beat*2+0.9 < duration {
-                    if seriesLeft == 0 { seriesLeft = difficulty == .easy ? 2 : 3 }
-                    let zig = difficulty != .easy && doubleRows % 4 == 2 && !pairs.isEmpty
+                    if seriesLeft == 0 {
+                        doubleGroups += 1
+                        // A short two-row sequence is an occasional accent, not the default.
+                        seriesLeft = doubleGroups % 3 == 0 ? 2 : 1
+                    }
+                    let zig = difficulty != .easy && doubleRows % 4 == 1 && !pairs.isEmpty
                     let pair = zig ? pairs[0] : allPairs[doubleRows % allPairs.count]
-                    let desired = zig ? 4 : (doubleRows%5 == 3 ? 5 : 2+doubleRows%2)
+                    let desired = zig ? 3 : (doubleRows%7 == 5 ? 4 : 2)
                     let slots = time+Double(desired-1)*beat+0.18 <= end ? desired : 2
                     let hold = Double(slots-1)*beat
                     let direction = pair[1] == 3 ? -1 : 1
@@ -171,7 +180,8 @@ enum TileRules {
                     time += Double(slots)*beat
                     slot += slots
                     if seriesLeft == 0 {
-                        nextDoubleHoldSlot = slot + (difficulty == .easy ? 28 : difficulty == .normal ? 20 : difficulty == .hard ? 15 : 10)
+                        nextDoubleHoldSlot = slot + doubleGap
+                        nextSingleHoldSlot = max(nextSingleHoldSlot,slot+8)
                     }
                     continue
                 }
@@ -191,8 +201,8 @@ enum TileRules {
             var choices = (0..<4).filter { !previousLanes.contains($0) && $0 != lastSingle }
             if choices.isEmpty { choices = (0..<4).filter { !previousLanes.contains($0) } }
             let lane = choices.isEmpty ? 0 : choices[(slot * 7 + slot / 3) % choices.count]
-            let wantsHold = slot >= 4 && (slot % 9 == 4 || slot % 13 == 8)
-            let desired = holdCount%5 == 3 ? 5 : (holdCount%3 == 2 ? 4 : 2+slot%2)
+            let wantsHold = slot >= nextSingleHoldSlot && slot+7 < nextDoubleHoldSlot
+            let desired = holdCount%9 == 7 ? 5 : (holdCount%3 == 1 ? 3 : 2)
             let slots = wantsHold && time+Double(desired-1)*beat+0.9 < duration ? desired : 1
             let hold = Double(slots-1)*beat
             if time+hold > end { break }
@@ -200,7 +210,8 @@ enum TileRules {
             var bends: [Double] = []
             if hold > 0 {
                 holdCount += 1
-                if difficulty != .easy && holdCount % (difficulty == .expert ? 2 : 3) == 1 {
+                nextSingleHoldSlot = slot + slots + singleGap
+                if difficulty != .easy && holdCount % (difficulty == .expert ? 4 : 5) == 2 {
                     slide = lane == 0 ? 1 : lane == 3 ? -1 : (slot % 2 == 0 ? 1 : -1)
                     if slots >= 3 { bends = [0,Double(slide),0,Double(slide)] }
                 }
