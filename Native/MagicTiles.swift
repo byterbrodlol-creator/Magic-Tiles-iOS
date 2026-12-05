@@ -621,7 +621,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         let accuracy = !notes[id].isSlide ? 1.0 : hold.tracked
         let note = notes[id]
         let span = max(0.001,TileRules.bottom(note,at:clock)-TileRules.top(note,at:clock))
-        let fill = min(1,max(0,(TileRules.bottom(note,at:clock)-hold.y)/span))
+        let fill = partial ? min(1,max(0,(TileRules.bottom(note,at:clock)-hold.y)/span)) : 1.0
         releasedHolds[id] = ReleasedHold(hold:hold,fraction:fill,time:clock,rate:playbackRate)
         let bonus = Int(Double(max(2,Int(note.hold*4)))*fraction*accuracy)
         award(note,points:hold.points+bonus,y:hold.y,x:hold.x,rating:hold.points)

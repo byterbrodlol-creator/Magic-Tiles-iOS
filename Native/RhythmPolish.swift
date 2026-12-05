@@ -35,7 +35,8 @@ enum RhythmPolish {
         let fill = CGRect(x:rect.minX,y:y,width:rect.width,height:max(0,rect.maxY-y))
         var ctx = context
         ctx.clip(to:Path(rect))
-        let capRadius = min(rect.width/2, max(0,fill.height))
+        // Flatten the rounded leading edge as it reaches the top, leaving no black corners.
+        let capRadius = min(rect.width/2,max(0,fill.height),max(0,y-rect.minY))
         var rounded = Path()
         rounded.move(to:CGPoint(x:rect.minX,y:rect.maxY))
         rounded.addLine(to:CGPoint(x:rect.minX,y:y+capRadius))
