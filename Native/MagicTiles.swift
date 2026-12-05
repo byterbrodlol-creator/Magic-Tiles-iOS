@@ -1132,7 +1132,7 @@ struct ContentView: View {
                 TouchBoard(onDown: { x,y,finger,timestamp in game.hit(x,at:y,finger:finger,timestamp:timestamp) },
                            onMove: { finger,x,y in game.move(finger,x:x,y:y) },
                            onUp: { finger in game.release(finger) })
-                    .frame(width:width,height:h)
+                    .frame(width:width,height:h).allowsHitTesting(!game.failed && !game.paused)
                 VStack(spacing: 3) {
                     if !game.failed {starTrack}
                     if !game.failed {HStack(spacing:5) {
@@ -1340,7 +1340,7 @@ struct TileBoard: View {
 
                 }
             }
-            for fx in effects where fx.points > 0 {
+            for fx in effects where fx.points > 0 && GamePreferences.floatingPoints {
                 let age = (clock-fx.time)/max(0.01,fx.rate)
                 if age >= 0 && age < 0.80 {
                     let x = fx.x.map { CGFloat($0)*size.width } ?? (edge(fx.lane)+edge(fx.lane+1))/2
@@ -1490,43 +1490,55 @@ struct ScoreHUD: View {
         ZStack(alignment:.top) {
             // Small, single-canvas impact flourish directly behind the judgment.
             Canvas { ctx,size in
-                guard live else { return }
+                guard live,GamePreferences.particles>0 else { return }
                 let fade = max(0,1-age/0.75)
                 let center = CGPoint(x:size.width/2,y:88)
                 let radius = CGFloat(52+age*95)
                 let glow = CGRect(x:center.x-radius,y:center.y-radius,width:radius*2,height:radius*2)
                 ctx.fill(Path(ellipseIn:glow),with:.radialGradient(Gradient(colors:[.white.opacity(fade*0.52),tint.opacity(fade*0.22),.clear]),center:center,startRadius:0,endRadius:radius))
-                for i in 0..<(perfect ? 14 : 8) {
+                for i in 0..<Int(Double(perfect ? 14 : 8)*GamePreferences.particles) {
                     let angle = Double(i)*Double.pi/6+0.24
                     let distance = CGFloat(28+age*110)
                     let x = center.x+CGFloat(cos(angle))*distance
                     let y = center.y+CGFloat(sin(angle))*distance*0.55
                     let r = CGFloat(3+Double(i%3)*1.8)*CGFloat(fade)
-                    var shard = Path()
-                    shard.move(to:CGPoint(x:x,y:y-r*2))
-                    shard.addLine(to:CGPoint(x:x+r,y:y+r))
-                    shard.addLine(to:CGPoint(x:x-r*1.3,y:y+r*0.7))
-                    shard.closeSubpath()
-                    if perfect {
-                        ctx.fill(shard,with:.color(.white.opacity(fade*0.15)))
-                        ctx.stroke(shard,with:.color(.white.opacity(fade*0.9)),lineWidth:1.2)
-                    } else {
-                        ctx.fill(Path(ellipseIn:CGRect(x:x-r/2,y:y-r/2,width:r,height:r)),with:.color((effect?.label == "GREAT" ? Color.cyan:Color.mint).opacity(fade)))
+                    var shard=Path()
+                    let kind=i%5
+                    let shapeTint:Color=perfect ? .yellow:(effect?.label=="GREAT" ? ThemeStyle.accent(GamePreferences.theme):.mint)
+                    switch kind{
+                    case 0:
+                        // Four-point sparkle.
+                        for j in 0..<8{
+                            let a=Double(j)*Double.pi/4
+                            let d=j%2==0 ? r*1.6:r*0.35
+                            let point=CGPoint(x:x+CGFloat(cos(a))*d,y:y+CGFloat(sin(a))*d)
+                            if j==0{shard.move(to:point)}else{shard.addLine(to:point)}
+                        }
+                        shard.closeSubpath()
+                    case 1:
+                        shard.addEllipse(in:CGRect(x:x-r*0.65,y:y-r*0.65,width:r*1.3,height:r*1.3))
+                    case 2:
+                        shard.move(to:CGPoint(x:x,y:y-r*1.7));shard.addLine(to:CGPoint(x:x+r,y:y));shard.addLine(to:CGPoint(x:x,y:y+r*1.7));shard.addLine(to:CGPoint(x:x-r,y:y));shard.closeSubpath()
+                    case 3:
+                        shard.move(to:CGPoint(x:x-r,y:y+r));shard.addLine(to:CGPoint(x:x,y:y-r*1.5));shard.addLine(to:CGPoint(x:x+r,y:y+r));shard.closeSubpath()
+                    default:
+                        shard.addRoundedRect(in:CGRect(x:x-r*0.45,y:y-r,width:r*0.9,height:r*2),cornerSize:CGSize(width:r*0.25,height:r*0.25))
                     }
-                    if i%2==0 { ctx.stroke(shard,with:.color(.white.opacity(fade)),lineWidth:0.8) }
+                    if kind==1 || kind==3{ctx.stroke(shard,with:.color(shapeTint.opacity(fade*0.9)),lineWidth:1.1)}
+                    else{ctx.fill(shard,with:.color(shapeTint.opacity(fade*0.72)));if perfect{ctx.stroke(shard,with:.color(.white.opacity(fade*0.7)),lineWidth:0.7)}}
                 }
                 let streak = CGRect(x:center.x-108,y:center.y+12,width:216,height:4)
                 ctx.fill(Path(streak),with:.linearGradient(Gradient(colors:[.clear,tint.opacity(fade),.white.opacity(fade),tint.opacity(fade),.clear]),startPoint:CGPoint(x:streak.minX,y:streak.midY),endPoint:CGPoint(x:streak.maxX,y:streak.midY)))
             }.frame(height:150).allowsHitTesting(false)
             VStack(spacing:0) {
-                RollingNumber(value:score,size:55)
+                Group{if GamePreferences.rollingScore{RollingNumber(value:score,size:55)}else{Text(String(score)).font(.system(size:55,weight:.heavy,design:.rounded)).monospacedDigit()}}
                     .foregroundStyle(.white)
                     .shadow(color:.black.opacity(0.25),radius:3,x:0,y:3)
                     .shadow(color:tint.opacity(pulse*0.85),radius:12)
                 ZStack {
                     if live, let effect = effect {
                         JudgmentBanner(label:effect.label,perfect:effect.perfect,age:age)
-                        if effect.points > 0 {
+                        if effect.points > 0 && GamePreferences.floatingPoints {
                             Text("+\(effect.points)").font(.custom("AvenirNext-HeavyItalic",size:19))
                                 .foregroundStyle(.white)
                                 .shadow(color:tint,radius:5)

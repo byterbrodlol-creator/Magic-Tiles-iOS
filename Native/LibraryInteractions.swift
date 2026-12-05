@@ -118,8 +118,14 @@ struct SongRowGestures:UIViewRepresentable {
             let x=recognizer.translation(in:recognizer.view).x
             switch recognizer.state{
             case .began:moved=true;cancel()
-            case .changed:parent.drag(min(105,max(-105,x*0.62)))
-            case .ended:parent.drag(0);if abs(x)>100 {parent.swiped(x<0)}
+            case .changed:
+                let width=max(1,(recognizer.view?.bounds.width ?? 280)+64)
+                parent.drag(x<0 ? max(-width*0.88,x*0.91):min(105,x*0.62))
+            case .ended:
+                let width=max(1,(recognizer.view?.bounds.width ?? 280)+64)
+                parent.drag(0)
+                if x < -width*0.78 {parent.swiped(true)}
+                else if x > 100 {parent.swiped(false)}
             case .cancelled,.failed:parent.drag(0)
             default:break
             }
@@ -152,14 +158,13 @@ struct LibrarySongRow:View {
                 HStack(spacing:12){
                     SongArtwork(track:track,size:56)
                     VStack(alignment:.leading,spacing:4){
-                        Text(track.displayTitle).font(.subheadline.bold()).lineLimit(2).foregroundStyle(.white)
+                        WavySongTitle(title:track.displayTitle,selected:selected).foregroundStyle(.white)
                         Text(track.artist).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                         HStack(spacing:5){Text(track.timeLabel);if let bpm=track.bpm{Text("· \(Int(bpm.rounded())) BPM")};if track.completions>0{Image(systemName:"checkmark.seal.fill").foregroundStyle(.mint)}}
                             .font(.caption2).foregroundStyle(.secondary)
                         Text("Best \(track.best)").font(.caption2.bold()).foregroundStyle(.yellow)
                     }
                     Spacer(minLength:0)
-                    Image(systemName:"play.circle").font(.system(size:28)).foregroundStyle(ThemeStyle.accent(theme))
                 }.frame(maxWidth:.infinity,alignment:.leading).contentShape(Rectangle())
                 .overlay {
                     SongRowGestures(tap:{if !busy{select()}},pressing:{ active,point in
@@ -172,14 +177,14 @@ struct LibrarySongRow:View {
             .background {
                 GeometryReader{geo in
                     ZStack(alignment:.leading){
-                        RoundedRectangle(cornerRadius:17).fill(Color(red:0.15,green:0.15,blue:0.23))
+                        RoundedRectangle(cornerRadius:17).fill(selected ? ThemeStyle.selectedCard(theme):ThemeStyle.card(theme))
                         Rectangle().fill(ThemeStyle.accent(theme).opacity(0.32)).frame(width:geo.size.width*fill)
                     }.clipShape(RoundedRectangle(cornerRadius:17))
                 }
             }.overlay{RippleLayer(waves:waves,color:ThemeStyle.accent(theme),reduced:reduced).clipShape(RoundedRectangle(cornerRadius:17)).allowsHitTesting(false).accessibilityHidden(true)}
             .overlay{Group{if selected && offset==0{SelectedSongOutline(theme:theme)}}.allowsHitTesting(false).accessibilityHidden(true)}
             .offset(x:offset).animation(.easeOut(duration:0.38),value:offset==0)
-        }.accessibilityElement(children:.combine)
+        }.clipShape(RoundedRectangle(cornerRadius:17).inset(by:-6)).accessibilityElement(children:.combine)
         .accessibilityAddTraits(.isButton)
         .accessibilityAction{if !busy{select()}}
         .accessibilityAction(named:Text("Song statistics")){stats()}
@@ -210,36 +215,57 @@ struct TrackResultsScreen:View {
                             VStack(alignment:.leading,spacing:6){Text(track.displayTitle).font(.title2.bold());Text(track.artist).foregroundStyle(.secondary);Text(track.timeLabel).font(.caption)}
                             Spacer(minLength:0)
                         }
-                        Button{ name=track.displayTitle;artist=track.userArtist ?? track.metadata?.artist ?? "";pendingCover=nil;removeCover=false;artwork=nil;error="";editing=true }label:{Label("Edit song information",systemImage:"pencil").frame(maxWidth:.infinity)}.buttonStyle(.bordered)
+                        Button{ name=track.displayTitle;artist=track.userArtist ?? track.metadata?.artist ?? "";pendingCover=nil;removeCover=false;artwork=nil;error="";editing=true }label:{Label("Edit song information",systemImage:"pencil").font(.subheadline.weight(.semibold)).frame(maxWidth:.infinity).padding(.vertical,13).foregroundStyle(ThemeStyle.accent(GamePreferences.theme)).referenceCard()}.buttonStyle(.plain)
                         Text("Records by difficulty").font(.headline)
-                        ForEach(Difficulty.allCases){ mode in
-                            HStack{Text(mode.rawValue);Spacer();Text("\(track.record(for:mode)) pts").foregroundStyle(.yellow);Text("\(track.clears(for:mode)) clears").foregroundStyle(.secondary)}.font(.subheadline)
+                        VStack(spacing:0){
+                            ForEach(Difficulty.allCases){mode in
+                                HStack{
+                                    Text(mode.rawValue)
+                                    Spacer()
+                                    Text("\(track.record(for:mode).formatted()) pts").foregroundStyle(.yellow).monospacedDigit()
+                                    Text("\(track.clears(for:mode)) clears").foregroundStyle(.secondary).frame(width:76,alignment:.trailing)
+                                }.font(.subheadline).padding(.vertical,10)
+                                Divider()
+                            }
                         }
                         let records=game.history.filter{$0.fingerprint==track.fingerprint}
                         Text("\(records.count) sessions · \(records.reduce(0){$0+$1.misses}) misses").font(.headline)
-                        if let latest=records.first{ResultsDetail(record:latest).background(.white.opacity(0.06),in:RoundedRectangle(cornerRadius:16))}
+                        if let latest=records.first{ResultsDetail(record:latest).referenceCard(16)}
                         if records.count>1{
-                            Chart(Array(records.prefix(30)).reversed()){rec in LineMark(x:.value("Date",rec.date),y:.value("Accuracy",rec.accuracy)).foregroundStyle(.cyan);PointMark(x:.value("Date",rec.date),y:.value("Accuracy",rec.accuracy)).foregroundStyle(.cyan)}.chartYScale(domain:0...100).frame(height:170)
+                            Chart(Array(records.prefix(30)).reversed()){rec in LineMark(x:.value("Date",rec.date),y:.value("Accuracy",rec.accuracy)).foregroundStyle(.cyan);PointMark(x:.value("Date",rec.date),y:.value("Accuracy",rec.accuracy)).foregroundStyle(.cyan)}.chartYScale(domain:0...100).frame(height:170).padding(12).referenceCard()
                         }
                         ForEach(records.prefix(50)){rec in NavigationLink{ScrollView{ResultsDetail(record:rec)}.navigationTitle("Session results")}label:{HStack{Text(rec.date.formatted(date:.abbreviated,time:.shortened));Spacer();Text(rec.mode);Text(String(format:"%.1f%%",rec.accuracy)).foregroundStyle(.mint)}}.font(.caption)}
                         if records.isEmpty{Text("Detailed results will appear after playing this song. Existing best scores are preserved.").font(.caption).foregroundStyle(.secondary)}
                     }.padding(20)
                 }else{Text("Song removed").padding()}
-            }.navigationTitle("Song statistics").navigationBarTitleDisplayMode(.inline).toolbar{ToolbarItem(placement:.confirmationAction){Button("Done"){dismiss()}}}
+            }.background(Color(red:0.055,green:0.055,blue:0.07).ignoresSafeArea()).navigationTitle("Song statistics").navigationBarTitleDisplayMode(.inline).toolbar{ToolbarItem(placement:.confirmationAction){Button("Done"){dismiss()}}}
         }.sheet(isPresented:$editing){
             NavigationStack{
-                Form{
-                    Section("Local song information"){
-                        TextField("Title",text:$name)
-                        TextField("Artist",text:$artist)
-                        if let pendingCover=pendingCover,let image=UIImage(data:pendingCover){Image(uiImage:image).resizable().scaledToFit().frame(maxHeight:160)}
-                        PhotosPicker(selection:$artwork,matching:.images){Label("Choose cover from Photos",systemImage:"photo")}
-                        Button("Restore embedded cover"){pendingCover=nil;removeCover=true;artwork=nil}
-                        if readingCover{ProgressView()}
-                        if !error.isEmpty{Text(error).foregroundStyle(.orange)}
-                        Text("Only this app's local library is changed. The original audio file and iCloud progress are unchanged.").font(.caption).foregroundStyle(.secondary)
-                    }
-                }.navigationTitle("Edit song").toolbar{
+                ScrollView {
+                    VStack(alignment:.leading,spacing:16){
+                        Text("Local song information").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary).padding(.horizontal,10)
+                        VStack(alignment:.leading,spacing:0){
+                            TextField("Title",text:$name).font(.body).padding(.vertical,16)
+                            Divider()
+                            TextField("Artist",text:$artist).font(.body).padding(.vertical,16)
+                            Divider()
+                            if let pendingCover=pendingCover,let image=UIImage(data:pendingCover){
+                                Image(uiImage:image).resizable().scaledToFit().frame(maxHeight:160).frame(maxWidth:.infinity).padding(.vertical,12)
+                                Divider()
+                            }
+                            PhotosPicker(selection:$artwork,matching:.images){
+                                Label("Choose cover from Photos",systemImage:"photo").frame(maxWidth:.infinity,alignment:.leading).padding(.vertical,16)
+                            }.buttonStyle(.plain).foregroundStyle(ThemeStyle.accent(GamePreferences.theme))
+                            Divider()
+                            Button("Restore embedded cover"){pendingCover=nil;removeCover=true;artwork=nil}
+                                .buttonStyle(.plain).foregroundStyle(ThemeStyle.accent(GamePreferences.theme)).padding(.vertical,16)
+                            Divider()
+                            if readingCover{ProgressView().padding(.top,10)}
+                            if !error.isEmpty{Text(error).foregroundStyle(.orange).font(.caption).padding(.top,10)}
+                            Text("Only this app's local library is changed. The original audio file and iCloud progress are unchanged.").font(.footnote).foregroundStyle(.secondary).padding(.vertical,15)
+                        }.padding(.horizontal,17).referenceCard(16)
+                    }.padding(17)
+                }.background(Color(red:0.055,green:0.055,blue:0.07).ignoresSafeArea()).navigationTitle("Edit song").navigationBarTitleDisplayMode(.large).toolbar{
                     ToolbarItem(placement:.cancellationAction){Button("Cancel"){editing=false}}
                     ToolbarItem(placement:.confirmationAction){Button("Save"){
                         error=game.updateSongInfo(trackID,title:name,artist:artist,cover:pendingCover,restoreCover:removeCover)

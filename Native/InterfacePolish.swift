@@ -169,6 +169,8 @@ struct FailurePanel:View {
     let continueGame:()->Void
     let retry:()->Void
     let quit:()->Void
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @State private var appeared=false
     private var accent:Color{ThemeStyle.accent(GamePreferences.theme)}
     private var muted:Color{Color.white.opacity(0.68)}
     var body:some View{
@@ -177,7 +179,7 @@ struct FailurePanel:View {
                 if let track=track{SongArtwork(track:track,size:94)}
                 else{RoundedRectangle(cornerRadius:9).fill(accent.opacity(0.16)).frame(width:94,height:94).overlay{Image(systemName:"music.note").font(.largeTitle)}}
                 VStack(alignment:.leading,spacing:10){
-                    Text(title).font(.system(size:20,weight:.bold)).lineLimit(2)
+                    HeadlineWipe(title:title)
                     Text(mode.uppercased()).font(.system(size:12,weight:.heavy)).tracking(1).padding(.horizontal,11).padding(.vertical,6).background(accent.opacity(0.27),in:RoundedRectangle(cornerRadius:6))
                 }.frame(maxWidth:.infinity,alignment:.leading)
             }
@@ -211,22 +213,204 @@ struct FailurePanel:View {
                 .overlay(RoundedRectangle(cornerRadius:9).strokeBorder(.white.opacity(0.17),lineWidth:1))
             }
             VStack(spacing:11){
-                Button(action:continueGame){
+                FailureRippleButton("Continue",color:.black,action:continueGame){
                     VStack(spacing:4){
                         Label("CONTINUE",systemImage:"play.fill").font(.system(size:21,weight:.heavy))
                         Text("2s shield · Score resets to 0").font(.caption.bold()).foregroundStyle(.black.opacity(0.66))
                     }.frame(maxWidth:.infinity).padding(.vertical,15).foregroundStyle(.black).background(Color(red:0.93,green:0.94,blue:0.97),in:RoundedRectangle(cornerRadius:8))
-                }.buttonStyle(RippleButtonStyle(radius:8))
-                Button(action:retry){
+                }
+                FailureRippleButton("Retry",color:.white,action:retry){
                     Label("RETRY",systemImage:"arrow.clockwise").font(.system(size:18,weight:.heavy)).frame(maxWidth:.infinity).padding(.vertical,13).overlay(RoundedRectangle(cornerRadius:8).strokeBorder(.white.opacity(0.38),lineWidth:1))
-                }.buttonStyle(RippleButtonStyle(radius:8))
-                Button(action:quit){Text("QUIT").font(.system(size:15,weight:.heavy)).tracking(1).foregroundStyle(muted).frame(maxWidth:.infinity).padding(.vertical,5)}.buttonStyle(RippleButtonStyle(radius:8))
+                }
+                FailureRippleButton("Quit",color:.white,action:quit){Text("QUIT").font(.system(size:15,weight:.heavy)).tracking(1).foregroundStyle(muted).frame(maxWidth:.infinity).padding(.vertical,5)}
             }
         }.padding(17).foregroundStyle(.white).background(Color(red:0.065,green:0.065,blue:0.09).opacity(0.94),in:RoundedRectangle(cornerRadius:13))
-        .overlay(RoundedRectangle(cornerRadius:13).strokeBorder(.white.opacity(0.38),lineWidth:1))
+        .overlay{RoundedRectangle(cornerRadius:13).strokeBorder(.white.opacity(0.38),lineWidth:1).allowsHitTesting(false)}
+        .offset(y:appeared || reduced ? 0:-38)
+        .opacity(appeared || reduced ? 1:0)
+        .onAppear{if reduced{appeared=true}else{withAnimation(.easeOut(duration:0.28)){appeared=true}}}
     }
     var line:some View{Rectangle().fill(.white.opacity(0.12)).frame(width:1,height:40)}
     func metric(_ name:String,_ value:Int,_ color:Color)->some View{
         VStack(spacing:4){RollingNumber(value:value,size:22,animateEntry:true);Text(name).font(.system(size:9,weight:.heavy)).foregroundStyle(color).lineLimit(1).minimumScaleFactor(0.75)}.frame(maxWidth:.infinity)
+    }
+}
+
+extension ThemeStyle {
+    // Tinted surfaces complement, rather than duplicate, the selected outline.
+    static func card(_ theme:String)->Color {
+        switch theme {
+        case "Glass":return Color(red:0.18,green:0.19,blue:0.30)
+        case "Neon":return Color(red:0.16,green:0.13,blue:0.26)
+        case "Minimal":return Color(red:0.20,green:0.21,blue:0.23)
+        default:return Color(red:0.17,green:0.15,blue:0.25)
+        }
+    }
+    static func selectedCard(_ theme:String)->Color{
+        switch theme{
+        case "Glass":return Color(red:0.23,green:0.20,blue:0.31)
+        case "Neon":return Color(red:0.22,green:0.14,blue:0.30)
+        case "Minimal":return Color(red:0.25,green:0.24,blue:0.27)
+        default:return Color(red:0.23,green:0.17,blue:0.31)
+        }
+    }
+}
+struct ReferenceCard:ViewModifier {
+    @AppStorage("MT.theme") private var theme="Classic"
+    var radius:CGFloat=13
+    func body(content:Content)->some View {
+        content.background(ThemeStyle.card(theme),in:RoundedRectangle(cornerRadius:radius))
+            .overlay{RoundedRectangle(cornerRadius:radius).strokeBorder(.white.opacity(0.10),lineWidth:1).allowsHitTesting(false)}
+    }
+}
+extension View {
+    func referenceCard(_ radius:CGFloat=13)->some View {modifier(ReferenceCard(radius:radius))}
+}
+
+// A short wave on selection; individual characters retain their baseline widths.
+struct WavySongTitle:View {
+    let title:String
+    let selected:Bool
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @State private var began:Date?
+    private let font=UIFont.systemFont(ofSize:14,weight:.semibold)
+    private func display(_ width:CGFloat)->[String]{
+        let parts=title.map{String($0)}
+        let measure:(String)->CGFloat={($0 as NSString).size(withAttributes:[.font:font]).width}
+        if parts.reduce(CGFloat(0),{ $0+measure($1) })<=width{return parts}
+        var result:[String]=[];var used:CGFloat=measure("…")
+        for part in parts{let w=measure(part);if used+w>width{break};result.append(part);used+=w}
+        return result+["…"]
+    }
+    var body:some View {
+        GeometryReader{geo in
+            if !reduced,let start=began{
+                TimelineView(.animation(minimumInterval:1.0/60)){timeline in
+                    let age=timeline.date.timeIntervalSince(start)
+                    HStack(spacing:0){
+                        ForEach(Array(display(geo.size.width).enumerated()),id:\.offset){entry in
+                            let phase=age-Double(entry.offset)*0.035
+                            let bob=phase>0 && phase<0.65 ? -5*sin(phase/0.65*Double.pi)*sin(phase/0.65*Double.pi) : 0
+                            Text(entry.element).font(.system(size:14,weight:.semibold)).fixedSize().offset(y:CGFloat(bob))
+                        }
+                    }.frame(maxWidth:.infinity,alignment:.leading)
+                }
+            }else{
+                Text(title).font(.system(size:14,weight:.semibold)).lineLimit(1).frame(maxWidth:.infinity,alignment:.leading)
+            }
+        }.frame(height:20).accessibilityElement(children:.ignore).accessibilityLabel(Text(title))
+        .onChange(of:selected){v in
+            if v && !reduced{
+                let start=Date();began=start
+                DispatchQueue.main.asyncAfter(deadline:.now()+1.8){if began==start{began=nil}}
+            }else{began=nil}
+        }
+    }
+}
+struct HeadlineWipe:View {
+    let title:String
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    private let font=UIFont.systemFont(ofSize:20,weight:.bold)
+    private func lines(_ width:CGFloat)->[String] {
+        let fit:(String)->Bool={($0 as NSString).size(withAttributes:[.font:font]).width<=max(1,width)}
+        let words=title.split(separator:" ").map(String.init)
+        var lines:[String]=[];var current=""
+        for word in words{
+            let next=current.isEmpty ? word:current+" "+word
+            if fit(next){current=next}
+            else if current.isEmpty{current=word}
+            else{lines.append(current);current=word}
+        }
+        if !current.isEmpty{lines.append(current)}
+        if lines.isEmpty{return [""]}
+        if lines.count>2{lines=Array(lines.prefix(2));lines[1]+="…"}
+        return lines.map{line in
+            if fit(line){return line}
+            var result=line
+            while !result.isEmpty && !fit(result+"…"){result.removeLast()}
+            return result+"…"
+        }
+    }
+    var body:some View{
+        GeometryReader{geo in
+            VStack(alignment:.leading,spacing:2){
+                ForEach(Array(lines(geo.size.width).enumerated()),id:\.offset){item in
+                    WipeLine(text:item.element,delay:Double(item.offset)*0.12,reduced:reduced)
+                }
+            }.frame(maxWidth:.infinity,alignment:.leading)
+        }.frame(height:50)
+        .accessibilityElement(children:.ignore).accessibilityLabel(Text(title))
+    }
+}
+private struct WipeLine:View {
+    let text:String
+    let delay:Double
+    let reduced:Bool
+    @State private var reveal:CGFloat=0
+    var body:some View{
+        Text(text).font(.system(size:20,weight:.bold)).lineLimit(1).fixedSize(horizontal:true,vertical:false)
+            .mask(alignment:.leading){GeometryReader{geo in Rectangle().frame(width:geo.size.width*(reduced ? 1:reveal))}}
+            .onAppear{if reduced{reveal=1}else{withAnimation(.easeOut(duration:0.38).delay(delay)){reveal=1}}}
+    }
+}
+
+// These native controls own their activation. No simultaneous SwiftUI
+// drag recognizer competes with the button, and the ripple never hit-tests.
+private final class NativeRippleControl:UIButton {
+    var pressed:((CGPoint)->Void)?
+    override func beginTracking(_ touch:UITouch,with event:UIEvent?)->Bool {
+        pressed?(touch.location(in:self))
+        return super.beginTracking(touch,with:event)
+    }
+}
+private struct NativeRippleTarget:UIViewRepresentable {
+    let label:String
+    let press:(CGPoint)->Void
+    let action:()->Void
+    func makeCoordinator()->Coordinator{Coordinator(action)}
+    func makeUIView(context:Context)->NativeRippleControl {
+        let v=NativeRippleControl(frame:.zero)
+        v.backgroundColor = .clear
+        v.isAccessibilityElement=true
+        v.accessibilityLabel=label
+        v.accessibilityTraits = .button
+        v.addTarget(context.coordinator,action:#selector(Coordinator.activate),for:.primaryActionTriggered)
+        v.pressed=press
+        return v
+    }
+    func updateUIView(_ uiView:NativeRippleControl,context:Context){
+        uiView.accessibilityLabel=label;uiView.pressed=press;context.coordinator.action=action
+    }
+    final class Coordinator:NSObject {
+        var action:()->Void
+        init(_ action:@escaping()->Void){self.action=action}
+        @objc func activate(){action()}
+    }
+}
+struct FailureRippleButton<Label:View>:View {
+    let label:String
+    let radius:CGFloat
+    let color:Color
+    let action:()->Void
+    let content:()->Label
+    @State private var waves:[PressWave]=[]
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    init(_ label:String,radius:CGFloat=8,color:Color,action:@escaping()->Void,@ViewBuilder content:@escaping()->Label){
+        self.label=label;self.radius=radius;self.color=color;self.action=action;self.content=content
+    }
+    var body:some View{
+        content().accessibilityHidden(true).allowsHitTesting(false)
+            .overlay{
+                RippleLayer(waves:waves,color:color,reduced:reduced)
+                    .clipShape(RoundedRectangle(cornerRadius:radius))
+                    .allowsHitTesting(false).accessibilityHidden(true)
+            }
+            .overlay{
+                NativeRippleTarget(label:label,press:{point in
+                    let wave=PressWave(point:point,time:Date());waves.append(wave)
+                    if waves.count>6{waves.removeFirst()}
+                    DispatchQueue.main.asyncAfter(deadline:.now()+0.5){waves.removeAll{$0.id==wave.id}}
+                },action:action)
+            }
     }
 }

@@ -7,6 +7,8 @@ import Charts
 enum GamePreferences {
     static var theme:String { UserDefaults.standard.string(forKey:"MT.theme") ?? "Classic" }
     static var particles:Double { UserDefaults.standard.object(forKey:"MT.particles") as? Double ?? 1 }
+    static var rollingScore:Bool { UserDefaults.standard.object(forKey:"MT.rollingScore") as? Bool ?? true }
+    static var floatingPoints:Bool { UserDefaults.standard.object(forKey:"MT.floatingPoints") as? Bool ?? true }
     static var flashes:Bool { UserDefaults.standard.object(forKey:"MT.flashes") as? Bool ?? true }
     static var volume:Double { UserDefaults.standard.object(forKey:"MT.volume") as? Double ?? 1 }
     static var vibration:Double { UserDefaults.standard.object(forKey:"MT.vibration") as? Double ?? 1 }
@@ -18,6 +20,8 @@ struct GameSettings:View {
     @AppStorage("MT.theme") var theme="Classic"
     @AppStorage("MT.particles") var particles=1.0
     @AppStorage("MT.flashes") var flashes=true
+    @AppStorage("MT.rollingScore") var rollingScore=true
+    @AppStorage("MT.floatingPoints") var floatingPoints=true
     @AppStorage("MT.volume") var volume=1.0
     @AppStorage("MT.vibration") var vibration=1.0
     @AppStorage("MT.fps") var fps=0
@@ -48,6 +52,9 @@ struct GameSettings:View {
                     Text("Particle density \(Int(particles*100))%")
                     Slider(value:$particles,in:0...1,step:0.1)
                     Toggle("Impact flashes",isOn:$flashes)
+                    Toggle("Rolling score in gameplay",isOn:$rollingScore)
+                    Toggle("Floating hit points",isOn:$floatingPoints)
+                    Text("Results keep their number animations.").font(.caption).foregroundStyle(.secondary)
                 }
                 Section("Audio and haptics") {
                     Text("Music volume \(Int(volume*100))%")
@@ -99,17 +106,20 @@ struct ResultsDetail:View {
     let record:PlayRecord
     var body:some View {
         VStack(spacing:8) {
-            Text(record.title).font(.headline).lineLimit(1)
-            Text(record.mode.uppercased()+(record.custom ? " · CUSTOM":"")).font(.caption.bold()).foregroundStyle(ThemeStyle.accent(GamePreferences.theme))
+            Text(record.title).font(.headline).lineLimit(2).multilineTextAlignment(.center)
+            Text(record.mode.uppercased()+(record.custom ? " · CUSTOM":"")).font(.caption.bold()).foregroundStyle(ThemeStyle.accent(GamePreferences.theme)).padding(.horizontal,12).padding(.vertical,5).background(ThemeStyle.accent(GamePreferences.theme).opacity(0.15),in:RoundedRectangle(cornerRadius:6))
             RollingNumber(value:record.score,size:36,grouped:true,animateEntry:true).foregroundStyle(.yellow)
             Text(String(format:"%.1f%% ACCURACY",record.accuracy)).font(.headline).foregroundStyle(.mint)
             HStack { ForEach(0..<6){i in MedalMark(crown:i>=3,earned:i<3 ? i<record.stars:i-3<record.crowns)} }
-            HStack { metric("PERFECT",record.perfect,.yellow);metric("GREAT",record.great,.cyan);metric("COOL",record.cool,.mint) }
-            HStack { metric("MISS",record.misses,.red);metric("SKIPPED",record.skipped,.orange);metric("MAX COMBO",record.maxCombo,.white) }
+            HStack { metric("PERFECT",record.perfect,.yellow);metricDivider;metric("GREAT",record.great,.cyan);metricDivider;metric("COOL",record.cool,.mint) }
+            Divider()
+            HStack { metric("MISS",record.misses,.red);metricDivider;metric("SKIPPED",record.skipped,.orange);metricDivider;metric("MAX COMBO",record.maxCombo,.white) }
+            Divider()
             Text(String(format:"%.2f× max speed · %.0f s",record.maxRate,record.seconds)).font(.caption)
             if record.timingCount>0 { Text(String(format:"Mean timing %+.0f ms",record.timingSum/Double(record.timingCount))).font(.caption).foregroundStyle(.secondary) }
-        }.padding(12)
+        }.padding(16)
     }
+    var metricDivider:some View{Rectangle().fill(.white.opacity(0.13)).frame(width:1,height:35)}
     func metric(_ label:String,_ value:Int,_ color:Color)->some View {
         VStack{Text("\(value)").font(.headline.monospacedDigit());Text(label).font(.system(size:9,weight:.bold)).foregroundStyle(color)}.frame(maxWidth:.infinity)
     }
@@ -120,29 +130,64 @@ struct StatsScreen:View {
     var body:some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment:.leading,spacing:18) {
+                VStack(alignment:.leading,spacing:16) {
                     let records=game.history
-                    Text("\(records.count) sessions · \(game.library.filter{$0.completions>0}.count) songs cleared").font(.title2.bold())
-                    Text(String(format:"%.1f hours played",records.reduce(0){$0+$1.seconds}/3600)).foregroundStyle(.secondary)
+                    HStack(spacing:8){
+                        summary(String(records.count),"sessions")
+                        divider
+                        summary(String(game.library.filter{$0.completions>0}.count),"songs cleared")
+                        divider
+                        summary(String(format:"%.1f h",records.reduce(0){$0+$1.seconds}/3600),"hours played")
+                    }.padding(.vertical,16).padding(.horizontal,6).referenceCard()
                     if records.isEmpty { Text("Play a song to collect statistics.").foregroundStyle(.secondary) }
                     else {
-                        Text("Recent accuracy").font(.headline)
+                        Text("Recent accuracy").font(.title3.bold())
                         Chart(Array(records.prefix(30)).reversed()) { rec in
-                            LineMark(x:.value("Date",rec.date),y:.value("Accuracy",rec.accuracy)).foregroundStyle(ThemeStyle.accent(GamePreferences.theme))
-                            PointMark(x:.value("Date",rec.date),y:.value("Accuracy",rec.accuracy)).foregroundStyle(ThemeStyle.accent(GamePreferences.theme))
-                        }.chartYScale(domain:0...100).frame(height:180)
-                        Text("Judgments").font(.headline)
+                            LineMark(x:.value("Date",rec.date),y:.value("Accuracy",rec.accuracy)).foregroundStyle(.white)
+                            PointMark(x:.value("Date",rec.date),y:.value("Accuracy",rec.accuracy)).foregroundStyle(.white)
+                        }.chartYScale(domain:0...100).frame(height:150).padding(14).referenceCard()
+                        Text("Judgments").font(.title3.bold())
                         let totals=[("Perfect",records.reduce(0){$0+$1.perfect}),("Great",records.reduce(0){$0+$1.great}),("Cool",records.reduce(0){$0+$1.cool}),("Miss",records.reduce(0){$0+$1.misses})]
-                        Chart { ForEach(totals.indices,id:\.self){i in BarMark(x:.value("Rating",totals[i].0),y:.value("Count",totals[i].1)).foregroundStyle(by:.value("Rating",totals[i].0))} }.frame(height:170)
-                        ForEach(records.prefix(50)){rec in
-                            NavigationLink{ScrollView{VStack{ResultsDetail(record:rec);if let track=game.library.first(where:{$0.fingerprint==rec.fingerprint}){NavigationLink("Song information and statistics"){TrackResultsScreen(game:game,trackID:track.id)}}}.padding()}.navigationTitle("Results")}label:{
-                                HStack{VStack(alignment:.leading){Text(rec.title).lineLimit(1);Text(rec.date.formatted(date:.abbreviated,time:.shortened)).font(.caption).foregroundStyle(.secondary)};Spacer();Text(String(format:"%.1f%%",rec.accuracy));Text("\(rec.score)").foregroundStyle(.yellow)}
-                            }.padding(10).background(.white.opacity(0.07),in:RoundedRectangle(cornerRadius:12))
-                        }
+                        Chart {
+                            ForEach(totals.indices,id:\.self){i in
+                                BarMark(x:.value("Rating",totals[i].0),y:.value("Count",totals[i].1)).foregroundStyle(by:.value("Rating",totals[i].0))
+                            }
+                        }.chartForegroundStyleScale(["Perfect":Color.blue,"Great":Color.green,"Cool":Color.orange,"Miss":Color.purple])
+                            .chartLegend(position:.bottom,alignment:.leading)
+                            .frame(height:170).padding(14).referenceCard()
+                        VStack(spacing:8){
+                            ForEach(records.prefix(50)){rec in
+                                let track=game.library.first(where:{$0.fingerprint==rec.fingerprint})
+                                NavigationLink{
+                                    ScrollView{
+                                        VStack{ResultsDetail(record:rec).referenceCard();if let track=track{NavigationLink("Song information and statistics"){TrackResultsScreen(game:game,trackID:track.id)}}}.padding()
+                                    }.navigationTitle("Results")
+                                }label:{
+                                    HStack(spacing:12){
+                                        if let track=track{SongArtwork(track:track,size:50)}
+                                        else{RoundedRectangle(cornerRadius:9).fill(.white.opacity(0.08)).frame(width:50,height:50).overlay{Image(systemName:"music.note").foregroundStyle(.secondary)}}
+                                        VStack(alignment:.leading,spacing:4){
+                                            Text(track?.displayTitle ?? rec.title).font(.subheadline.bold()).lineLimit(2).foregroundStyle(.white)
+                                            Text(rec.date.formatted(date:.abbreviated,time:.shortened)).font(.caption2).foregroundStyle(.secondary)
+                                        }
+                                        Spacer(minLength:3)
+                                        Text(String(format:"%.1f%%",rec.accuracy)).font(.subheadline.bold()).monospacedDigit().foregroundStyle(ThemeStyle.accent(GamePreferences.theme))
+                                        Rectangle().fill(.white.opacity(0.15)).frame(width:1,height:25)
+                                        Text(rec.score.formatted()).font(.subheadline.bold()).monospacedDigit().foregroundStyle(.yellow)
+                                    }.padding(10).referenceCard()
+                                }.buttonStyle(.plain)
+                            }
+                        }.padding(.top,3)
                     }
-                }.padding(20)
-            }.navigationTitle("Statistics").toolbar{ToolbarItem(placement:.confirmationAction){Button("Done"){dismiss()}}}
-        }
+                }.padding(16)
+            }.background(Color(red:0.045,green:0.045,blue:0.055).ignoresSafeArea())
+            .navigationTitle("Statistics").navigationBarTitleDisplayMode(.large)
+            .toolbar{ToolbarItem(placement:.confirmationAction){Button("Done"){dismiss()}.font(.subheadline.bold())}}
+        }.tint(ThemeStyle.accent(GamePreferences.theme))
+    }
+    var divider:some View{Rectangle().fill(.white.opacity(0.16)).frame(width:1,height:35)}
+    func summary(_ value:String,_ label:String)->some View{
+        VStack(spacing:5){Text(value).font(.title2.bold()).monospacedDigit().lineLimit(1).minimumScaleFactor(0.75);Text(label).font(.caption).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.75)}.frame(maxWidth:.infinity)
     }
 }
 struct MapFile:FileDocument {
