@@ -115,20 +115,19 @@ private struct RippleButtonBody:View {
     let radius:CGFloat
     @Environment(\.accessibilityReduceMotion) var reduced
     @State private var waves:[PressWave]=[]
-    @State private var touch:CGPoint?
     var body:some View {
         configuration.label.overlay{
             GeometryReader{geo in
                 RippleLayer(waves:waves,color:ThemeStyle.accent(GamePreferences.theme),reduced:reduced)
                     .onChange(of:configuration.isPressed){pressed in
                         if pressed{
-                            let wave=PressWave(point:touch ?? CGPoint(x:geo.size.width/2,y:geo.size.height/2),time:Date())
+                            let wave=PressWave(point:CGPoint(x:geo.size.width/2,y:geo.size.height/2),time:Date())
                             waves.append(wave);if waves.count>6{waves.removeFirst()}
                             DispatchQueue.main.asyncAfter(deadline:.now()+0.5){waves.removeAll{$0.id==wave.id}}
-                        }else{touch=nil}
+                        }
                     }
             }.clipShape(RoundedRectangle(cornerRadius:radius)).allowsHitTesting(false)
-        }.simultaneousGesture(DragGesture(minimumDistance:0).onChanged{v in if touch==nil{touch=v.startLocation}}.onEnded{_ in touch=nil})
+        }
     }
 }
 struct SelectedSongOutline:View {

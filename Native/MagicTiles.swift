@@ -932,12 +932,12 @@ struct ContentView: View {
 
     var body: some View {
         ZStack {
-            LinearGradient(colors:ThemeStyle.menu(theme),startPoint:.topLeading,endPoint:.bottomTrailing).ignoresSafeArea()
+            LinearGradient(colors:ThemeStyle.menu(theme),startPoint:.topLeading,endPoint:.bottomTrailing).ignoresSafeArea().allowsHitTesting(false)
             if game.playing { playScreen.frame(maxWidth:UIDevice.current.userInterfaceIdiom == .pad ? 650:.infinity) } else { menu.frame(maxWidth:UIDevice.current.userInterfaceIdiom == .pad ? 850:.infinity) }
         }
         .preferredColorScheme(.dark)
         .tint(ThemeStyle.accent(theme))
-        .background(FrameClock(running: game.playing && !game.paused && !game.failed && !game.waitingForStart, tick: { game.tick() }).frame(width: 0, height: 0))
+        .background(FrameClock(running: game.playing && !game.paused && !game.failed && !game.waitingForStart, tick: { game.tick() }).frame(width: 0, height: 0).allowsHitTesting(false))
         .onChange(of: phase) { value in if value == .background && game.playing && !game.paused { game.togglePause() } }
         .sheet(isPresented: $importing) {
             SongDocumentPicker(onPick: { urls in
@@ -1036,7 +1036,7 @@ struct ContentView: View {
                         Button { reportSheet=true } label:{Label("Analysis",systemImage:"waveform.path")}
                         Button { editorSheet=true } label:{Label(game.customActive ? "Custom map":"Editor",systemImage:"pencil.and.outline")}
                         Button { statsTrack=game.library.first(where:{$0.id==game.selectedTrackID}) } label:{Label("Results",systemImage:"chart.bar")}
-                    }.font(.caption.bold()).foregroundStyle(ThemeStyle.accent(theme)).buttonStyle(RippleButtonStyle()).disabled(game.loading || game.selectedTrackID==nil).opacity(game.selectedTrackID==nil ? 0.4:1).frame(height:23)
+                    }.font(.caption.bold()).foregroundStyle(ThemeStyle.accent(theme)).buttonStyle(.plain).disabled(game.loading || game.selectedTrackID==nil).opacity(game.selectedTrackID==nil ? 0.4:1).frame(height:23)
                     Text(!game.chartPlayable && !game.notes.isEmpty ? "Chart has structural issues. See analysis." : " ").font(.caption2).foregroundStyle(.orange).lineLimit(1).frame(height:13)
                     Text("DIFFICULTY").font(.caption.bold()).tracking(1.5).foregroundStyle(ThemeStyle.accent(theme))
                     HStack(spacing:6) {
@@ -1362,7 +1362,7 @@ struct FrameClock: UIViewRepresentable {
     let running: Bool
     let tick: () -> Void
     func makeCoordinator() -> Driver { Driver() }
-    func makeUIView(context: Context) -> UIView { UIView(frame: .zero) }
+    func makeUIView(context: Context) -> UIView { let view=UIView(frame:.zero);view.isUserInteractionEnabled=false;return view }
     func updateUIView(_ uiView: UIView, context: Context) {
         context.coordinator.tick = tick
         context.coordinator.setRunning(running)

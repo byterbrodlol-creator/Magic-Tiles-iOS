@@ -36,8 +36,8 @@ jobs:
           <key>CFBundleDisplayName</key><string>Magic Tiles</string>
           <key>CFBundleIcons</key><dict><key>CFBundlePrimaryIcon</key><dict><key>CFBundleIconFiles</key><array><string>AppIcon60x60</string></array><key>UIPrerenderedIcon</key><true/></dict></dict>
           <key>CFBundlePackageType</key><string>APPL</string>
-          <key>CFBundleVersion</key><string>33</string>
-          <key>CFBundleShortVersionString</key><string>0.19.0</string>
+          <key>CFBundleVersion</key><string>34</string>
+          <key>CFBundleShortVersionString</key><string>0.19.1</string>
           <key>MinimumOSVersion</key><string>16.0</string>
           <key>LSRequiresIPhoneOS</key><true/>
           <key>CADisableMinimumFrameDurationOnPhone</key><true/>
@@ -59,8 +59,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if gh release view native-v0.19.0 >/dev/null 2>&1; then
-            gh release upload native-v0.19.0 Magic-Tiles.ipa --clobber
+          if gh release view native-v0.19.1 >/dev/null 2>&1; then
+            gh release upload native-v0.19.1 Magic-Tiles.ipa --clobber
           else
-            gh release create native-v0.19.0 Magic-Tiles.ipa --target "$GITHUB_SHA" --title "Magic Tiles iOS 0.19.0" --notes "Three-second song statistics gesture, slower bilateral swipes, playlist chooser, separated animated theme outline, ripples, rolling numbers, sharp crown vector, reference-inspired fail panel and theme refinements. Unsigned IPA."
+            gh release create native-v0.19.1 Magic-Tiles.ipa --target "$GITHUB_SHA" --title "Magic Tiles iOS 0.19.1" --notes "Three-second song statistics gesture, slower bilateral swipes, playlist chooser, separated animated theme outline, ripples, rolling numbers, sharp crown vector, reference-inspired fail panel and theme refinements. Unsigned IPA."
           fi

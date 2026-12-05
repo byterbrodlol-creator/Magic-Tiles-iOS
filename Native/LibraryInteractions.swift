@@ -80,12 +80,10 @@ struct SongRowGestures:UIViewRepresentable {
     func makeUIView(context:Context)->UIView {
         let v=UIView();v.backgroundColor = .clear
         let c=context.coordinator
-        let tap=UITapGestureRecognizer(target:c,action:#selector(Coordinator.didTap(_:)))
         let touch=UILongPressGestureRecognizer(target:c,action:#selector(Coordinator.didPress(_:)))
         touch.minimumPressDuration=0;touch.allowableMovement=12;touch.delegate=c;touch.cancelsTouchesInView=false
         let pan=UIPanGestureRecognizer(target:c,action:#selector(Coordinator.didPan(_:)));pan.delegate=c
-        tap.delegate=c;tap.require(toFail:pan)
-        v.addGestureRecognizer(tap);v.addGestureRecognizer(touch);v.addGestureRecognizer(pan)
+        v.addGestureRecognizer(touch);v.addGestureRecognizer(pan)
         return v
     }
     func updateUIView(_ uiView:UIView,context:Context){context.coordinator.parent=self}
@@ -98,7 +96,6 @@ struct SongRowGestures:UIViewRepresentable {
         var moved=false
         init(_ parent:SongRowGestures){self.parent=parent}
         func cancel(){timer?.cancel();timer=nil;parent.pressing(false,origin)}
-        @objc func didTap(_ recognizer:UITapGestureRecognizer){if !didHold && !moved{parent.tap()}}
         @objc func didPress(_ recognizer:UILongPressGestureRecognizer) {
             switch recognizer.state {
             case .began:
@@ -108,7 +105,12 @@ struct SongRowGestures:UIViewRepresentable {
             case .changed:
                 let p=recognizer.location(in:recognizer.view)
                 if hypot(p.x-origin.x,p.y-origin.y)>12{moved=true;cancel()}
-            case .ended,.cancelled,.failed:cancel()
+            case .ended:
+                let point=recognizer.location(in:recognizer.view)
+                let isTap = !didHold && !moved && hypot(point.x-origin.x,point.y-origin.y)<=12
+                cancel()
+                if isTap{parent.tap()}
+            case .cancelled,.failed:moved=true;cancel()
             default:break
             }
         }
@@ -174,8 +176,8 @@ struct LibrarySongRow:View {
                         Rectangle().fill(ThemeStyle.accent(theme).opacity(0.32)).frame(width:geo.size.width*fill)
                     }.clipShape(RoundedRectangle(cornerRadius:17))
                 }
-            }.overlay{RippleLayer(waves:waves,color:ThemeStyle.accent(theme),reduced:reduced).clipShape(RoundedRectangle(cornerRadius:17))}
-            .overlay{if selected && offset==0{SelectedSongOutline(theme:theme)}}
+            }.overlay{RippleLayer(waves:waves,color:ThemeStyle.accent(theme),reduced:reduced).clipShape(RoundedRectangle(cornerRadius:17)).allowsHitTesting(false).accessibilityHidden(true)}
+            .overlay{Group{if selected && offset==0{SelectedSongOutline(theme:theme)}}.allowsHitTesting(false).accessibilityHidden(true)}
             .offset(x:offset).animation(.easeOut(duration:0.38),value:offset==0)
         }.accessibilityElement(children:.combine)
         .accessibilityAddTraits(.isButton)
