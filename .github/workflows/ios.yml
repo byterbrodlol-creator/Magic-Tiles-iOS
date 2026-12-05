@@ -36,8 +36,8 @@ jobs:
           <key>CFBundleDisplayName</key><string>Magic Tiles</string>
           <key>CFBundleIcons</key><dict><key>CFBundlePrimaryIcon</key><dict><key>CFBundleIconFiles</key><array><string>AppIcon60x60</string></array><key>UIPrerenderedIcon</key><true/></dict></dict>
           <key>CFBundlePackageType</key><string>APPL</string>
-          <key>CFBundleVersion</key><string>29</string>
-          <key>CFBundleShortVersionString</key><string>0.17.0</string>
+          <key>CFBundleVersion</key><string>30</string>
+          <key>CFBundleShortVersionString</key><string>0.17.1</string>
           <key>MinimumOSVersion</key><string>16.0</string>
           <key>LSRequiresIPhoneOS</key><true/>
           <key>CADisableMinimumFrameDurationOnPhone</key><true/>
@@ -59,8 +59,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if gh release view native-v0.17.0 >/dev/null 2>&1; then
-            gh release upload native-v0.17.0 Magic-Tiles.ipa --clobber
+          if gh release view native-v0.17.1 >/dev/null 2>&1; then
+            gh release upload native-v0.17.1 Magic-Tiles.ipa --clobber
           else
-            gh release create native-v0.17.0 Magic-Tiles.ipa --target "$GITHUB_SHA" --title "Magic Tiles iOS 0.17.0" --notes "Settings, tile themes, playlists, session stats and results, custom map editor and JSON import/export, iPad layout, optional iCloud progress sync (requires entitlement). Existing gameplay retained. Unsigned IPA."
+            gh release create native-v0.17.1 Magic-Tiles.ipa --target "$GITHUB_SHA" --title "Magic Tiles iOS 0.17.1" --notes "Settings, tile themes, playlists, session stats and results, custom map editor and JSON import/export, iPad layout, optional iCloud progress sync (requires entitlement). Existing gameplay retained. Unsigned IPA."
           fi

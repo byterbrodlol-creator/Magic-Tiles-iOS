@@ -340,8 +340,8 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         return hash.finalize().map { String(format: "%02x", Int($0)) }.joined()
     }
     private func recordResult(completed: Bool) {
-        best = max(best, score)
         guard !customActive else{return}
+        best = max(best, score)
         guard let id = selectedTrackID, let i = library.firstIndex(where: { $0.id == id }) else { return }
         var records = library[i].modeBests ?? ["Normal":library[i].best]
         var clears = library[i].modeCompletions ?? ["Normal":library[i].completions]
@@ -616,7 +616,8 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         let frameHost = CACurrentMediaTime()
         if let previous=sessionHost, !preRoll {session?.seconds += min(0.2,max(0,frameHost-previous))}
         sessionHost=frameHost
-        session?.maxRate=max(session?.maxRate ?? 1,playbackRate)
+        let currentMaxRate=max(session?.maxRate ?? 1,playbackRate)
+        session?.maxRate=currentMaxRate
         let wasPreRoll = preRoll
         if preRoll {
             let raw = (frameHost-startAt)*playbackRate
@@ -760,7 +761,8 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         score += points
         let quality = rating ?? points
         if quality>=3{session?.perfect += 1}else if quality==2{session?.great += 1}else{session?.cool += 1}
-        session?.maxCombo=max(session?.maxCombo ?? 0,combo)
+        let currentMaxCombo=max(session?.maxCombo ?? 0,combo)
+        session?.maxCombo=currentMaxCombo
         if let ms=timingMS{session?.timingSum += ms;session?.timingCount += 1}
         perfectChain = quality >= 3 ? perfectChain + 1 : 0
         feedback = quality >= 3 ? "PERFECT" : quality == 2 ? "GREAT" : "COOL"
