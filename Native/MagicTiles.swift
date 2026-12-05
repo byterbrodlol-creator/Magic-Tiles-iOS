@@ -32,6 +32,11 @@ struct SavedTrack: Codable, Identifiable {
     var best: Int = 0
     var completions: Int = 0
     var lastPlayed: Date? = nil
+    var modeBests: [String:Int]? = nil
+    var modeCompletions: [String:Int]? = nil
+    var lastDifficulty: String? = nil
+    func record(for mode: Difficulty) -> Int { modeBests?[mode.rawValue] ?? (mode == .normal ? best : 0) }
+    func clears(for mode: Difficulty) -> Int { modeCompletions?[mode.rawValue] ?? (mode == .normal ? completions : 0) }
     var timeLabel: String {
         let seconds = Int(duration)
         return "\(seconds/60):\(String(format: "%02d",seconds%60))"
@@ -72,6 +77,21 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
     private var file: URL?
     private var reachedEnd = false
     private var nextMissIndex = 0
+    @Published private(set) var difficulty: Difficulty = .normal
+    private var rawChart: [Note] = []
+    func changeDifficulty(_ mode: Difficulty) {
+        guard !playing, !loading else { return }
+        difficulty = mode
+        if let id = selectedTrackID, let i = library.firstIndex(where: { $0.id == id }) {
+            library[i].lastDifficulty = mode.rawValue
+            best = library[i].record(for:mode)
+            persistLibrary()
+        }
+        if player != nil {
+            notes = TileRules.chart(rawChart,duration:duration,difficulty:mode)
+            status = "\(Int(duration)/60):\(String(format:"%02d",Int(duration)%60)) · \(notes.count) tiles"
+        }
+    }
 
     @Published private(set) var library: [SavedTrack] = Game.readLibrary()
     @Published private(set) var selectedTrackID: UUID?
@@ -103,20 +123,27 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
     private func recordResult(completed: Bool) {
         best = max(best, score)
         guard let id = selectedTrackID, let i = library.firstIndex(where: { $0.id == id }) else { return }
-        library[i].best = max(library[i].best, score)
+        var records = library[i].modeBests ?? ["Normal":library[i].best]
+        var clears = library[i].modeCompletions ?? ["Normal":library[i].completions]
+        records[difficulty.rawValue] = max(records[difficulty.rawValue] ?? 0,score)
+        if completed { clears[difficulty.rawValue,default:0] += 1 }
+        library[i].modeBests = records
+        library[i].modeCompletions = clears
+        library[i].best = max(library[i].best,score)
         if completed { library[i].completions += 1 }
+        library[i].lastDifficulty = difficulty.rawValue
         library[i].lastPlayed = Date()
         persistLibrary()
     }
     func select(_ track: SavedTrack) {
         guard !loading else { return }
-        if selectedTrackID == track.id, player != nil, !notes.isEmpty { start(); return }
+        if selectedTrackID == track.id, player != nil, !notes.isEmpty { return }
         do {
             let url = try Self.trackFolder().appendingPathComponent(track.filename)
             guard FileManager.default.fileExists(atPath:url.path) else {
                 status = "Audio missing. Import the original file again."; return
             }
-            prepare(url, existing: track, autoplay: true)
+            prepare(url, existing: track, autoplay: false)
         } catch { status = error.localizedDescription }
     }
     func load(_ url: URL) {
@@ -166,7 +193,8 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
                         try AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
                         try AVAudioSession.sharedInstance().setActive(true)
                         let p = try AVAudioPlayer(contentsOf:dst)
-                        let notes = TileRules.chart(chart,duration:p.duration)
+                        let mode = Difficulty(rawValue: existing?.lastDifficulty ?? duplicate?.lastDifficulty ?? self.difficulty.rawValue) ?? .normal
+                        let notes = TileRules.chart(chart,duration:p.duration,difficulty:mode)
                         guard !notes.isEmpty else { throw CocoaError(.fileReadCorruptFile) }
                         p.delegate = self
                         p.numberOfLoops = 0
@@ -181,9 +209,11 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
                         self.file = dst; self.player = p
                         self.selectedTrackID = id
                         self.duration = p.duration
+                        self.rawChart = chart
+                        self.difficulty = mode
                         self.notes = notes
                         self.title = track.title
-                        self.best = track.best
+                        self.best = track.record(for:mode)
                         self.status = "\(track.timeLabel) · \(notes.count) tiles"
                         self.loading = false
                         if autoplay { self.start() }
@@ -390,7 +420,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         let distance = abs(clock-note.time)
         let points = distance < 0.11 ? 3 : distance < 0.26 ? 2 : 1
         if note.hold > 0 {
-            let tailTime = clock + max(0.10,(touchY-TileRules.top(note,at:clock))/TileRules.speed)
+            let tailTime = clock + max(0.10,(touchY-TileRules.top(note,at:clock))/note.scrollSpeed)
             holds[note.id] = ActiveHold(start:clock,end:min(duration,tailTime),points:points,y:touchY,x:touchX)
             fingers[finger] = note.id
             feedback = note.slide == 0 ? "HOLD" : "SLIDE"
@@ -487,6 +517,19 @@ struct ContentView: View {
                     Label(game.title,systemImage:"music.note").font(.title3.bold()).lineLimit(2)
                     if game.loading { ProgressView().tint(.cyan) }
                     Text(game.status).font(.caption).foregroundStyle(.secondary)
+                    Text("DIFFICULTY").font(.caption.bold()).tracking(1.5).foregroundStyle(.cyan)
+                    HStack(spacing:6) {
+                        ForEach(Difficulty.allCases) { mode in
+                            Button { game.changeDifficulty(mode) } label: {
+                                Text(mode.rawValue).font(.system(size:12,weight:.bold))
+                                    .frame(maxWidth:.infinity).padding(.vertical,11)
+                                    .foregroundStyle(game.difficulty == mode ? Color.black : Color.white)
+                                    .background(game.difficulty == mode ? Color.cyan : Color.white.opacity(0.09),in:RoundedRectangle(cornerRadius:10))
+                            }.buttonStyle(.plain).disabled(game.loading)
+                        }
+                    }
+                    Text("\(Int((game.difficulty.scrollSpeed/TileRules.speed*100).rounded()))% scroll speed · Best \(game.best)")
+                        .font(.caption).foregroundStyle(.secondary)
                     Button { game.start() } label: {
                         Label("PLAY",systemImage:"play.fill").font(.headline).frame(maxWidth:.infinity).padding(14)
                             .foregroundStyle(.black).background(LinearGradient(colors:[.white,.cyan],startPoint:.topLeading,endPoint:.bottomTrailing),in:RoundedRectangle(cornerRadius:15))
@@ -543,7 +586,7 @@ struct ContentView: View {
                     }.font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
-                Image(systemName:"play.circle.fill").font(.system(size:32)).foregroundStyle(.cyan)
+                Image(systemName:game.selectedTrackID == track.id ? "checkmark.circle.fill":"chevron.right.circle").font(.system(size:32)).foregroundStyle(.cyan)
             }.padding(12).background(.white.opacity(0.07),in:RoundedRectangle(cornerRadius:17))
                 .overlay(RoundedRectangle(cornerRadius:17).strokeBorder(.white.opacity(0.09),lineWidth:1))
         }.buttonStyle(.plain).disabled(game.loading)
@@ -828,78 +871,119 @@ struct TileBackdrop: View {
     let progress: Double
     let combo: Int
     let effect: HitEffect?
-    // Color themes are deliberately soft, with a bright center and deeper edges.
+
     private static let palettes: [[SIMD3<Double>]] = [
-        [SIMD3(0.29,0.63,0.98), SIMD3(0.39,0.82,1.0), SIMD3(0.64,0.27,0.99)],
-        [SIMD3(0.16,0.65,0.98), SIMD3(0.38,0.95,0.98), SIMD3(0.28,0.35,0.98)],
-        [SIMD3(0.12,0.70,0.60), SIMD3(0.66,1.0,0.60), SIMD3(0.14,0.65,0.33)],
-        [SIMD3(0.96,0.46,0.16), SIMD3(1.0,0.92,0.52), SIMD3(0.96,0.54,0.13)],
-        [SIMD3(0.83,0.35,0.70), SIMD3(1.0,0.74,0.90), SIMD3(0.59,0.26,0.96)]
+        [SIMD3(0.35,0.78,0.98), SIMD3(0.46,0.91,1.0), SIMD3(0.25,0.40,0.86)],
+        [SIMD3(0.30,0.80,0.30), SIMD3(0.40,0.97,0.58), SIMD3(0.12,0.68,0.51)],
+        [SIMD3(0.57,0.43,0.73), SIMD3(0.99,0.44,0.86), SIMD3(0.60,0.40,0.80)],
+        [SIMD3(0.98,0.48,0.35), SIMD3(1.0,0.78,0.45), SIMD3(0.77,0.34,0.70)],
+        [SIMD3(0.32,0.38,0.85), SIMD3(0.63,0.62,1.0), SIMD3(0.36,0.27,0.70)]
     ]
     private func color(_ v: SIMD3<Double>) -> Color { Color(red:v.x,green:v.y,blue:v.z) }
+    private func unit(_ x: Double) -> Double { x-floor(x) }
+    private func seed(_ i: Int, _ salt: Int) -> Double {
+        unit(sin(Double(i*137+salt*271+19)*12.9898)*43758.5453)
+    }
+    private func polygon(_ center: CGPoint, _ radius: CGFloat, _ sides: Int, _ angle: Double) -> Path {
+        var p = Path()
+        for k in 0..<sides {
+            let a = angle+Double(k)*2*Double.pi/Double(sides)
+            let q = CGPoint(x:center.x+radius*CGFloat(cos(a)),y:center.y+radius*CGFloat(sin(a)))
+            if k == 0 { p.move(to:q) } else { p.addLine(to:q) }
+        }
+        p.closeSubpath(); return p
+    }
+    private func sparkle(_ center: CGPoint, _ radius: CGFloat) -> Path {
+        var p = Path()
+        for k in 0..<8 {
+            let a = Double(k)*Double.pi/4
+            let r = k%2 == 0 ? radius : radius*0.18
+            let q = CGPoint(x:center.x+r*CGFloat(cos(a)),y:center.y+r*CGFloat(sin(a)))
+            if k == 0 { p.move(to:q) } else { p.addLine(to:q) }
+        }
+        p.closeSubpath(); return p
+    }
     var body: some View {
         Canvas(opaque:true,colorMode:.nonLinear) { ctx,size in
             let w = size.width, h = size.height
-            let time = max(0,clock)
-            let phase = time / 12.0
-            let index = Int(phase) % Self.palettes.count
-            let next = (index+1) % Self.palettes.count
-            let f = min(1,max(0,(phase-floor(phase)-0.67)/0.33))
+            let t = max(0,clock)
+            let phase = t/12
+            let index = Int(phase)%Self.palettes.count
+            let next = (index+1)%Self.palettes.count
+            let f = min(1,max(0,(unit(phase)-0.66)/0.34))
             let blend = f*f*(3-2*f)
             let palette = zip(Self.palettes[index],Self.palettes[next]).map { color($0.0*(1-blend)+$0.1*blend) }
             let full = Path(CGRect(origin:.zero,size:size))
-            ctx.fill(full,with:.linearGradient(Gradient(colors:palette),startPoint:CGPoint(x:0,y:0),endPoint:CGPoint(x:w,y:h)))
-            // Soft luminous center, drifting gently rather than flashing.
-            let glow = CGPoint(x:w*(0.43+0.12*CGFloat(sin(time*0.16))),y:h*0.47)
-            ctx.fill(full,with:.radialGradient(Gradient(colors:[.white.opacity(0.48),.white.opacity(0.12),.clear]),center:glow,startRadius:0,endRadius:h*0.55))
-            // Broad diagonal translucent facets.
-            for i in 0..<4 {
-                let offset = CGFloat(i)*w*0.54 - w*0.85 + CGFloat(sin(time*0.12))*w*0.2
+            ctx.fill(full,with:.linearGradient(Gradient(colors:palette),startPoint:.zero,endPoint:CGPoint(x:w,y:h)))
+            ctx.fill(full,with:.radialGradient(Gradient(colors:[.white.opacity(0.32),.white.opacity(0.06),.clear]),center:CGPoint(x:w*0.52,y:h*0.43),startRadius:0,endRadius:h*0.54))
+            // Oversized glass-like facets, with very slow parallax.
+            for i in 0..<5 {
+                let offset = CGFloat(i)*w*0.54-w*1.1+CGFloat(sin(t*0.085))*w*0.15
                 var p = Path()
                 p.move(to:CGPoint(x:offset,y:0))
-                p.addLine(to:CGPoint(x:offset+w*0.24,y:0))
-                p.addLine(to:CGPoint(x:offset+w*1.12,y:h))
-                p.addLine(to:CGPoint(x:offset+w*0.88,y:h))
+                p.addLine(to:CGPoint(x:offset+w*0.28,y:0))
+                p.addLine(to:CGPoint(x:offset+w*1.48,y:h))
+                p.addLine(to:CGPoint(x:offset+w*1.20,y:h))
                 p.closeSubpath()
-                ctx.fill(p,with:.color(.white.opacity(i%2==0 ? 0.05:0.025)))
+                ctx.fill(p,with:.color(i%2==0 ? .white.opacity(0.11) : .black.opacity(0.07)))
             }
-            // Floating diamond outlines move upward at different speeds.
             for i in 0..<5 {
-                let x = w * CGFloat([0.21,0.73,0.44,0.93,0.12][i])
-                let driftSpeed: Double = 0.018 + Double(i % 3) * 0.006
-                let driftPosition: Double = Double(i) * 0.27 + time * driftSpeed
-                let travel = driftPosition.truncatingRemainder(dividingBy: 1.35)
-                let y = h*CGFloat(1.16-travel)
-                let radius = w*CGFloat([0.17,0.31,0.23,0.18,0.32][i])
-                var p = Path()
-                p.move(to:CGPoint(x:x,y:y-radius))
-                p.addLine(to:CGPoint(x:x+radius,y:y))
-                p.addLine(to:CGPoint(x:x,y:y+radius))
-                p.addLine(to:CGPoint(x:x-radius,y:y))
-                p.closeSubpath()
-                ctx.stroke(p,with:.color(.white.opacity(0.07+Double(i%2)*0.035)),lineWidth:3)
+                let x = w*CGFloat(seed(i,2))
+                let y = h*CGFloat(1.24-unit(seed(i,3)+t*(0.012+seed(i,4)*0.012))*1.48)
+                let radius = w*CGFloat(0.13+seed(i,5)*0.22)
+                let p = polygon(CGPoint(x:x,y:y),radius,i%2==0 ? 6:4,Double.pi/4+t*0.035+Double(i))
+                ctx.fill(p,with:.color(.white.opacity(0.027)))
+                ctx.stroke(p,with:.color(.white.opacity(0.09)),lineWidth:3)
             }
-            // A small number of deterministic particles, no allocation of views.
+            // Faint musical silhouettes, separate from the gameplay tiles.
+            for i in 0..<3 {
+                let x = w*CGFloat(0.15+seed(i,24)*0.70)
+                let y = h*CGFloat(unit(seed(i,25)+t*0.012))
+                let symbol = Text("♪").font(.system(size:w*0.13,weight:.light)).foregroundColor(.white.opacity(0.085))
+                ctx.draw(symbol,at:CGPoint(x:x,y:y))
+            }
+            // Confetti has distinct downward speeds, lifetimes and rotation.
+            for i in 0..<18 {
+                let speed = 0.075+seed(i,7)*0.12
+                let life = unit(seed(i,8)+t*speed)
+                let x = w*CGFloat(seed(i,9))+CGFloat(sin(t*(0.6+seed(i,10))+Double(i)*2.1))*w*0.042
+                let y = h*CGFloat(life*1.18-0.09)
+                let radius = w*CGFloat(0.007+seed(i,11)*0.019)
+                let spin = seed(i,12)*6.28+t*(0.55+seed(i,13)*1.1)*(i%2==0 ? 1 : -1)
+                let fade = min(1,life*12,(1-life)*12)
+                let shimmer = 0.6+0.4*sin(t*3.1+Double(i)*1.7)
+                let alpha = (0.12+seed(i,14)*0.24)*fade*shimmer
+                let p = polygon(CGPoint(x:x,y:y),radius,i%5==0 ? 3:4,spin)
+                let tint = i%4==0 ? Color(red:0.72,green:1,blue:0.98) : .white
+                ctx.fill(p,with:.color(tint.opacity(alpha)))
+            }
+            // A second independent layer of tiny moving glints and soft halos.
             for i in 0..<26 {
-                let x = w*CGFloat((Double(i)*0.61803398875).truncatingRemainder(dividingBy:1))
-                let particleIndex = Double(i)
-                let particleSpeed: Double = 0.035 + Double(i % 4) * 0.008
-                let particlePosition: Double = particleIndex * 0.137 + time * particleSpeed
-                let wrappedPosition = particlePosition.truncatingRemainder(dividingBy: 1.0)
-                let y: CGFloat = h * CGFloat(1.0 - wrappedPosition)
-                let twinkle = 0.5+0.5*sin(time*1.8+Double(i)*2.1)
-                let radius = CGFloat(0.8+Double(i%4)*0.65)
-                let dot = CGRect(x:x-radius,y:y-radius,width:radius*2,height:radius*2)
-                ctx.fill(Path(ellipseIn:dot),with:.color(.white.opacity(0.13+0.27*twinkle)))
+                let rate = 0.28+seed(i,15)*0.62
+                let cycle = unit(t*rate+seed(i,16))
+                let pulse = pow(max(0,sin(cycle*Double.pi)),7)
+                let x = w*CGFloat(unit(seed(i,17)+t*0.005))
+                let y = h*CGFloat(unit(seed(i,18)+t*(0.012+seed(i,19)*0.023)))
+                let r = CGFloat(1+seed(i,20)*2.5)
+                let center = CGPoint(x:x,y:y)
+                let opacity = pulse*(0.28+seed(i,21)*0.64)
+                if i%4==0 && pulse>0.18 {
+                    let halo = r*4
+                    ctx.fill(Path(ellipseIn:CGRect(x:x-halo,y:y-halo,width:2*halo,height:2*halo)),with:.radialGradient(Gradient(colors:[.white.opacity(opacity*0.7),.white.opacity(opacity*0.16),.clear]),center:center,startRadius:0,endRadius:halo))
+                    ctx.fill(sparkle(center,r*2),with:.color(.white.opacity(opacity)))
+                } else {
+                    ctx.fill(Path(ellipseIn:CGRect(x:x-r,y:y-r,width:r*2,height:r*2)),with:.color(.white.opacity(opacity)))
+                }
             }
-            // Light ripples react to successful taps, behind the black tiles.
+            // Short, local colored bloom following a successful touch.
             if let fx = effect {
                 let age = clock-fx.time
-                if age >= 0 && age < 0.8 {
+                if age >= 0 && age < 0.55 {
+                    let fade = pow(1-age/0.55,2)
                     let center = CGPoint(x:w*(CGFloat(fx.lane)+0.5)/4,y:h*CGFloat(fx.y))
-                    let radius = w*CGFloat(0.18+age*0.8)
-                    let oval = CGRect(x:center.x-radius,y:center.y-radius,width:radius*2,height:radius*2)
-                    ctx.fill(Path(ellipseIn:oval),with:.radialGradient(Gradient(colors:[.white.opacity((1-age/0.8)*0.20),.clear]),center:center,startRadius:0,endRadius:radius))
+                    let r = w*CGFloat(0.12+age*0.56)
+                    let tint = fx.perfect ? Color(red:1,green:0.87,blue:0.77) : Color(red:0.65,green:0.97,blue:1)
+                    ctx.fill(Path(ellipseIn:CGRect(x:center.x-r,y:center.y-r,width:r*2,height:r*2)),with:.radialGradient(Gradient(colors:[.white.opacity(fade*0.35),tint.opacity(fade*0.17),.clear]),center:center,startRadius:0,endRadius:r))
                 }
             }
         }.allowsHitTesting(false)

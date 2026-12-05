@@ -49,6 +49,21 @@ import Foundation
                 }
             }
         }
+        let raw = stride(from:0.0,to:120.0,by:0.5).enumerated().map { Note(id:$0.offset,time:$0.element,lane:0) }
+        var previousCount = 0
+        for mode in Difficulty.allCases {
+            let notes = TileRules.chart(raw,duration:120,difficulty:mode)
+            precondition(notes.count > previousCount)
+            previousCount = notes.count
+            for n in notes {
+                precondition(n.scrollSpeed == mode.scrollSpeed)
+                precondition(abs(TileRules.center(n,at:1)-TileRules.center(n,at:0)-mode.scrollSpeed)<1e-8)
+                precondition(TileRules.contains(n,at:n.time,y:TileRules.hitY))
+            }
+            for (prev,next) in zip(notes,notes.dropFirst()) where next.time > prev.time {
+                precondition(TileRules.bottom(next,at:0) < TileRules.top(prev,at:0))
+            }
+        }
         var clock = SmoothSongClock()
         clock.reset(audio:0,host:0)
         var previous = 0.0

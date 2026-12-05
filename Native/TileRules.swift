@@ -1,5 +1,35 @@
 import Foundation
 
+enum Difficulty: String, CaseIterable, Identifiable {
+    case easy = "Easy", normal = "Normal", hard = "Hard", expert = "Expert"
+    var id: String { rawValue }
+    var scrollSpeed: Double {
+        switch self {
+        case .easy: return 0.43
+        case .normal: return 0.55
+        case .hard: return 0.73
+        case .expert: return 1.0
+        }
+    }
+    var beatFactor: Double {
+        switch self {
+        case .easy: return 1.36
+        case .normal: return 1
+        case .hard: return 0.75
+        case .expert: return 0.54
+        }
+    }
+    var minimumGap: Double { max(0.24, 0.242 / scrollSpeed) }
+    var pairInterval: Int {
+        switch self {
+        case .easy: return 29
+        case .normal: return 17
+        case .hard: return 13
+        case .expert: return 9
+        }
+    }
+}
+
 struct Note: Identifiable {
     let id: Int
     let time: Double
@@ -7,6 +37,7 @@ struct Note: Identifiable {
     var hold: Double = 0
     var chord: Bool = false
     var slide: Int = 0
+    var scrollSpeed: Double = 0.55
 }
 
 enum TileRules {
@@ -16,10 +47,10 @@ enum TileRules {
     static let hitY = 0.72
 
     static func center(_ note: Note, at time: Double) -> Double {
-        hitY + (time-note.time)*speed
+        hitY + (time-note.time)*note.scrollSpeed
     }
     static func top(_ note: Note, at time: Double) -> Double {
-        center(note, at:time)-tileHeight/2-note.hold*speed
+        center(note, at:time)-tileHeight/2-note.hold*note.scrollSpeed
     }
     static func bottom(_ note: Note, at time: Double) -> Double {
         center(note, at:time)+tileHeight/2
@@ -40,8 +71,8 @@ enum TileRules {
     }
     static func visible(_ notes: [Note], at time: Double) -> ArraySlice<Note> {
         // Chart holds span at most two beats (1.3 s); allow a conservative 3s margin.
-        let lower = time - 3.0
-        let upper = time + 3.0
+        let lower = time - 4.0
+        let upper = time + 4.0
         func bound(_ value: Double) -> Int {
             var lo = 0, hi = notes.count
             while lo < hi {
@@ -52,7 +83,7 @@ enum TileRules {
         }
         return notes[bound(lower)..<bound(upper)]
     }
-    static func chart(_ raw: [Note], duration: Double) -> [Note] {
+    static func chart(_ raw: [Note], duration: Double, difficulty: Difficulty = .normal) -> [Note] {
         guard duration.isFinite, duration > 0 else { return [] }
         // Constant scroll velocity. Quantize to a single beat grid for the
         // entire song, so the distance between rows never fluctuates.
@@ -62,6 +93,7 @@ enum TileRules {
         var beat = median.isEmpty ? 0.50 : median[median.count/2]
         while beat < minimumGap { beat *= 2 }
         beat = min(0.65,max(minimumGap,beat))
+        beat = max(difficulty.minimumGap,beat*difficulty.beatFactor)
         let end = max(0.01,duration-0.18)
         let first = min(0.35,end*0.5)
         var result: [Note] = []
@@ -72,11 +104,12 @@ enum TileRules {
         var lastPairSlot = -20
         var holdCount = 0
         while time <= end {
-            let wantsPair = slot >= 4 && slot-lastPairSlot >= 14 && slot % 17 == 6
+            let wantsPair = slot >= 4 && slot-lastPairSlot >= difficulty.pairInterval-3 && slot % difficulty.pairInterval == 6
             let pairs = [[0,2],[1,3]].filter { previousLanes.isDisjoint(with:$0) }
-            if wantsPair, let pair = pairs.randomElement() {
+            if wantsPair, !pairs.isEmpty {
+                let pair = pairs[(slot / difficulty.pairInterval) % pairs.count]
                 for lane in pair {
-                    result.append(Note(id:result.count,time:time,lane:lane,hold:0,chord:true))
+                    result.append(Note(id:result.count,time:time,lane:lane,hold:0,chord:true,scrollSpeed:difficulty.scrollSpeed))
                 }
                 previousLanes = Set(pair)
                 lastSingle = nil
@@ -87,7 +120,7 @@ enum TileRules {
             }
             var choices = (0..<4).filter { !previousLanes.contains($0) && $0 != lastSingle }
             if choices.isEmpty { choices = (0..<4).filter { !previousLanes.contains($0) } }
-            let lane = choices.randomElement() ?? 0
+            let lane = choices.isEmpty ? 0 : choices[(slot * 7 + slot / 3) % choices.count]
             let wantsHold = slot >= 4 && (slot % 9 == 4 || slot % 13 == 8)
             let slots = wantsHold && time+beat*2+0.9 < duration ? (slot%2 == 0 ? 2 : 3) : 1
             let hold = Double(slots-1)*beat
@@ -95,11 +128,11 @@ enum TileRules {
             var slide = 0
             if hold > 0 {
                 holdCount += 1
-                if holdCount % 3 == 2 {
-                    slide = lane == 0 ? 1 : lane == 3 ? -1 : (Bool.random() ? 1 : -1)
+                if difficulty != .easy && holdCount % (difficulty == .expert ? 2 : 3) == 1 {
+                    slide = lane == 0 ? 1 : lane == 3 ? -1 : (slot % 2 == 0 ? 1 : -1)
                 }
             }
-            result.append(Note(id:result.count,time:time,lane:lane,hold:hold,slide:slide))
+            result.append(Note(id:result.count,time:time,lane:lane,hold:hold,slide:slide,scrollSpeed:difficulty.scrollSpeed))
             lastSingle = previousLanes.count == 1 ? previousLanes.first : nil
             previousLanes = [lane]
             time += Double(slots)*beat
