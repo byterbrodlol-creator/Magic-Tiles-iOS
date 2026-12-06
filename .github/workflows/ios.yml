@@ -24,7 +24,7 @@ jobs:
           set -euo pipefail
           mkdir -p Payload/MagicTiles.app
           SDK=$(xcrun --sdk iphoneos --show-sdk-path)
-          xcrun --sdk iphoneos swiftc -swift-version 5 -parse-as-library -O -module-name MagicTiles -target arm64-apple-ios16.0 -sdk "$SDK" Native/MagicTiles.swift Native/TileRules.swift Native/RhythmPolish.swift Native/MusicAnalysis.swift Native/ChartDiagnostics.swift Native/LibraryTools.swift Native/ProgressModels.swift Native/ExtraScreens.swift Native/LibraryInteractions.swift Native/InterfacePolish.swift -o Payload/MagicTiles.app/MagicTiles
+          xcrun --sdk iphoneos swiftc -swift-version 5 -parse-as-library -O -module-name MagicTiles -target arm64-apple-ios16.0 -sdk "$SDK" Native/MagicTiles.swift Native/TileRules.swift Native/RhythmPolish.swift Native/MusicAnalysis.swift Native/ChartDiagnostics.swift Native/LibraryTools.swift Native/ProgressModels.swift Native/ExtraScreens.swift Native/LibraryInteractions.swift Native/InterfacePolish.swift Native/TrackLookup.swift -o Payload/MagicTiles.app/MagicTiles
           cp Native/AppIcon180.png Payload/MagicTiles.app/AppIcon60x60@3x.png
           sips -z 120 120 Native/AppIcon180.png --out Payload/MagicTiles.app/AppIcon60x60@2x.png
           cat > Payload/MagicTiles.app/Info.plist <<'PLIST'
@@ -37,8 +37,9 @@ jobs:
           <key>CFBundleDisplayName</key><string>Magic Tiles</string>
           <key>CFBundleIcons</key><dict><key>CFBundlePrimaryIcon</key><dict><key>CFBundleIconFiles</key><array><string>AppIcon60x60</string></array><key>UIPrerenderedIcon</key><true/></dict></dict>
           <key>CFBundlePackageType</key><string>APPL</string>
-          <key>CFBundleVersion</key><string>44</string>
-          <key>CFBundleShortVersionString</key><string>0.24.1</string>
+          <key>CFBundleVersion</key><string>45</string>
+          <key>CFBundleShortVersionString</key><string>0.25.0</string>
+          <key>NSSpeechRecognitionUsageDescription</key><string>Recognize lyrics from your imported audio locally when you request it.</string>
           <key>MinimumOSVersion</key><string>16.0</string>
           <key>LSRequiresIPhoneOS</key><true/>
           <key>CADisableMinimumFrameDurationOnPhone</key><true/>
@@ -60,8 +61,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if gh release view native-v0.24.1 >/dev/null 2>&1; then
-            gh release upload native-v0.24.1 Magic-Tiles.ipa --clobber
+          if gh release view native-v0.25.0 >/dev/null 2>&1; then
+            gh release upload native-v0.25.0 Magic-Tiles.ipa --clobber
           else
-            gh release create native-v0.24.1 Magic-Tiles.ipa --target "$GITHUB_SHA" --title "Magic Tiles iOS 0.24.1" --notes "Adaptive pastel/dark cover extraction, safe-area HUD, once-per-tile cumulative misses displayed in failure and gameplay, optional low-contrast curved background lyrics from embedded metadata or local text. Unsigned IPA."
+            gh release create native-v0.25.0 Magic-Tiles.ipa --target "$GITHUB_SHA" --title "Magic Tiles iOS 0.25.0" --notes "Timed lyric wave, editor cover/lyrics lookup, experimental on-device transcription, clean long-tile fill, floating MISS, three-second stage transition. Unsigned IPA."
           fi

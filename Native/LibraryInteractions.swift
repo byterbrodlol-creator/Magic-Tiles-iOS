@@ -351,6 +351,63 @@ struct TrackResultsScreen:View {
     @State private var removeCover=false
     @State private var error=""
     @State private var readingCover=false
+    @State private var metadataTask:Task<Void,Never>?
+    @State private var lookupBusy=false
+    @State private var lookupStatus=""
+    @State private var speechLanguage="Device"
+    private var editorBusy:Bool{readingCover || lookupBusy}
+    private func query()->TrackLookup.Query?{
+        guard let track=game.library.first(where:{$0.id==trackID}) else{return nil}
+        return TrackLookup.Query(title:name,artist:artist,album:track.metadata?.album ?? "",duration:track.duration)
+    }
+    private func cancelLookup(){
+        metadataTask?.cancel();metadataTask=nil;lookupBusy=false
+    }
+    private func findCover(){
+        guard !editorBusy,let query=query() else{return}
+        lookupBusy=true;error="";lookupStatus="Searching cover…"
+        metadataTask=Task{@MainActor in
+            defer{lookupBusy=false;metadataTask=nil}
+            do{
+                let match=try await TrackLookup.cover(query)
+                try Task.checkCancellation()
+                pendingCover=match.data;removeCover=false;artwork=nil
+                lookupStatus="Cover found · "+match.description+" (MusicBrainz / Cover Art Archive)"
+            }catch is CancellationError{}
+            catch{self.error=error.localizedDescription;lookupStatus=""}
+        }
+    }
+    private func findLyrics(){
+        guard !editorBusy,let query=query() else{return}
+        lookupBusy=true;error="";lookupStatus="Searching lyrics…"
+        metadataTask=Task{@MainActor in
+            defer{lookupBusy=false;metadataTask=nil}
+            do{
+                let match=try await TrackLookup.lyrics(query)
+                try Task.checkCancellation()
+                lyrics=match.text
+                lookupStatus=(match.synced ? "Synced lyrics found · ":"Plain lyrics only · ")+match.description+" (LRCLIB)"
+            }catch is CancellationError{}
+            catch{self.error=error.localizedDescription;lookupStatus=""}
+        }
+    }
+    private func transcribe(){
+        guard !editorBusy,let url=game.audioURL(for:trackID) else{return}
+        lookupBusy=true;error="";lookupStatus="Preparing local recognition…"
+        let language=speechLanguage
+        metadataTask=Task{@MainActor in
+            defer{lookupBusy=false;metadataTask=nil}
+            do{
+                let result=try await LocalLyricSpeech.transcribe(url,language:language){part,total in
+                    lookupStatus="Recognizing segment \(part)/\(total)…"
+                }
+                try Task.checkCancellation()
+                lyrics=result.lrc
+                lookupStatus="Local recognition: \(result.recognized)/\(result.total) segments. Review words and timestamps."
+            }catch is CancellationError{}
+            catch{self.error=error.localizedDescription;lookupStatus=""}
+        }
+    }
     var body:some View {
         NavigationStack {
             ScrollView {
@@ -361,7 +418,7 @@ struct TrackResultsScreen:View {
                             VStack(alignment:.leading,spacing:6){Text(track.displayTitle).font(.title2.bold());Text(track.artist).foregroundStyle(.secondary);Text(track.timeLabel).font(.caption)}
                             Spacer(minLength:0)
                         }
-                        Button{ name=track.displayTitle;artist=track.userArtist ?? track.metadata?.artist ?? "";lyrics=track.displayLyrics;pendingCover=nil;removeCover=false;artwork=nil;error="";editing=true }label:{Label("Edit song information",systemImage:"pencil").font(.subheadline.weight(.semibold)).frame(maxWidth:.infinity).padding(.vertical,13).foregroundStyle(ThemeStyle.accent(GamePreferences.theme)).referenceCard()}.buttonStyle(RippleButtonStyle())
+                        Button{ name=track.displayTitle;artist=track.userArtist ?? track.metadata?.artist ?? "";lyrics=track.displayLyrics;pendingCover=nil;removeCover=false;artwork=nil;error="";lookupStatus="";editing=true }label:{Label("Edit song information",systemImage:"pencil").font(.subheadline.weight(.semibold)).frame(maxWidth:.infinity).padding(.vertical,13).foregroundStyle(ThemeStyle.accent(GamePreferences.theme)).referenceCard()}.buttonStyle(RippleButtonStyle())
                         Text("Records · "+game.chartEngine.title).font(.headline)
                         if track.legacyBest>0 {Text("Legacy best: "+track.legacyBest.formatted()+" pts · before separate engine records").font(.caption).foregroundStyle(.secondary)}
                         VStack(spacing:0){
@@ -398,32 +455,53 @@ struct TrackResultsScreen:View {
                             Divider()
                             Text("Background lyrics").font(.subheadline.bold()).padding(.top,12)
                             TextEditor(text:$lyrics).font(.subheadline).scrollContentBackground(.hidden).frame(minHeight:100,maxHeight:180)
-                            Text("Paste lyrics if the audio has no embedded text. Leave empty to use embedded lyrics.").font(.caption).foregroundStyle(.secondary).padding(.bottom,12)
+                            Text(TimedLyrics.parse(lyrics).isEmpty ? "Plain lyrics · no exact synchronization. LRC timestamps are supported." : "Timed lyrics · line changes follow the original audio clock.").font(.caption).foregroundStyle(.secondary).padding(.bottom,8)
+                            Button{findLyrics()}label:{Label("Find lyrics online",systemImage:"magnifyingglass").frame(maxWidth:.infinity,alignment:.leading).padding(.vertical,10)}
+                                .buttonStyle(RippleButtonStyle()).foregroundStyle(ThemeStyle.current.accent).disabled(editorBusy)
+                            Divider()
+                            Picker("Recognition language",selection:$speechLanguage){
+                                Text("Device language").tag("Device")
+                                Text("English").tag("en-US")
+                                Text("Russian").tag("ru-RU")
+                                Text("Spanish").tag("es-ES")
+                                Text("French").tag("fr-FR")
+                                Text("German").tag("de-DE")
+                                Text("Japanese").tag("ja-JP")
+                                Text("Korean").tag("ko-KR")
+                            }.disabled(editorBusy)
+                            Button{transcribe()}label:{Label("Recognize audio locally · Beta",systemImage:"waveform").frame(maxWidth:.infinity,alignment:.leading).padding(.vertical,10)}
+                                .buttonStyle(RippleButtonStyle()).foregroundStyle(ThemeStyle.current.accent).disabled(editorBusy)
+                            Text("On-device speech recognition, not a dedicated singing model. Results may be incomplete. Audio is not uploaded.").font(.caption).foregroundStyle(.secondary).padding(.bottom,12)
                             Divider()
                             if let pendingCover=pendingCover,let image=UIImage(data:pendingCover){
                                 Image(uiImage:image).resizable().scaledToFit().frame(maxHeight:160).frame(maxWidth:.infinity).padding(.vertical,12)
                                 Divider()
                             }
+                            Button{findCover()}label:{Label("Find cover online",systemImage:"magnifyingglass").frame(maxWidth:.infinity,alignment:.leading).padding(.vertical,12)}
+                                .buttonStyle(RippleButtonStyle()).foregroundStyle(ThemeStyle.current.accent).disabled(editorBusy)
+                            Divider()
                             PhotosPicker(selection:$artwork,matching:.images){
                                 Label("Choose cover from Photos",systemImage:"photo").frame(maxWidth:.infinity,alignment:.leading).padding(.vertical,16)
-                            }.buttonStyle(RippleButtonStyle()).foregroundStyle(ThemeStyle.accent(GamePreferences.theme))
+                            }.buttonStyle(RippleButtonStyle()).foregroundStyle(ThemeStyle.accent(GamePreferences.theme)).disabled(editorBusy)
                             Divider()
                             Button("Restore embedded cover"){pendingCover=nil;removeCover=true;artwork=nil}
-                                .buttonStyle(RippleButtonStyle()).foregroundStyle(ThemeStyle.accent(GamePreferences.theme)).padding(.vertical,16)
+                                .buttonStyle(RippleButtonStyle()).foregroundStyle(ThemeStyle.accent(GamePreferences.theme)).padding(.vertical,16).disabled(editorBusy)
                             Divider()
+                            if lookupBusy{HStack{ProgressView();Text(lookupStatus).font(.caption);Spacer();Button("Cancel"){metadataTask?.cancel()}}.padding(.vertical,10)}
+                            else if !lookupStatus.isEmpty{Text(lookupStatus).font(.caption).foregroundStyle(.secondary).padding(.top,10)}
                             if readingCover{ProgressView().padding(.top,10)}
                             if !error.isEmpty{Text(error).foregroundStyle(.orange).font(.caption).padding(.top,10)}
-                            Text("Only this app's local library is changed. The original audio file and iCloud progress are unchanged.").font(.footnote).foregroundStyle(.secondary).padding(.vertical,15)
+                            Text("Online lookups send only song title, artist, album and duration to metadata services. Review the match before saving. Local edits do not change the original audio file.").font(.footnote).foregroundStyle(.secondary).padding(.vertical,15)
                         }.padding(.horizontal,17).referenceCard(16)
                     }.padding(17)
                 }.background(ThemeStyle.current.screen.ignoresSafeArea()).navigationTitle("Edit song").navigationBarTitleDisplayMode(.large).toolbar{
-                    ToolbarItem(placement:.cancellationAction){Button("Cancel"){editing=false}}
+                    ToolbarItem(placement:.cancellationAction){Button("Cancel"){cancelLookup();editing=false}}
                     ToolbarItem(placement:.confirmationAction){Button("Save"){
                         error=game.updateSongInfo(trackID,title:name,artist:artist,cover:pendingCover,restoreCover:removeCover,lyrics:lyrics)
                         if error.isEmpty{editing=false}
-                    }.disabled(name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || readingCover)}
+                    }.disabled(name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || editorBusy)}
                 }
-            }.onChange(of:artwork){item in
+            }.interactiveDismissDisabled(editorBusy).onDisappear{cancelLookup()}.onChange(of:artwork){item in
                 guard let item=item else{return}
                 readingCover=true;error=""
                 Task{

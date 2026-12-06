@@ -424,6 +424,11 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
     }
+    func audioURL(for trackID:UUID)->URL? {
+        guard let track=library.first(where:{$0.id==trackID}),let folder=try? Self.trackFolder() else{return nil}
+        let url=folder.appendingPathComponent(track.filename)
+        return FileManager.default.fileExists(atPath:url.path) ? url:nil
+    }
     static func coverURL(_ track: SavedTrack) -> URL? {
         (try? trackFolder())?.appendingPathComponent(track.id.uuidString+".jpg")
     }
