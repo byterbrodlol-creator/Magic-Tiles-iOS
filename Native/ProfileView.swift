@@ -159,19 +159,19 @@ struct ProfileView: View {
                         .accessibilityAddTraits(.isHeader)
                     Spacer()
                     Color.clear.frame(width:44,height:44).accessibilityHidden(true)
-                }
+                }.modifier(ProfileArrival())
                 if let profile=accounts.profile {
                     if editing { editor.transition(.offset(x:18,y:0).combined(with:.opacity)) }else{
                     VStack(alignment:.leading,spacing:16){
                     overview(profile)
                     if let s=accounts.stats{stats(s)}
-                    if !accounts.recoveryCodes.isEmpty{codes}
-                    if !accounts.records.isEmpty{DisclosureGroup("Records"){records}.modifier(ProfileCard(theme:theme))}
-                    if !accounts.matches.isEmpty{DisclosureGroup("Match history"){matches}.modifier(ProfileCard(theme:theme))}
-                    DisclosureGroup("Account settings",isExpanded:$securityExpanded){securityCard}.modifier(ProfileCard(theme:theme))
+                    if !accounts.recoveryCodes.isEmpty{codes.modifier(ProfileArrival(delay:0.10))}
+                    if !accounts.records.isEmpty{DisclosureGroup("Records"){records}.modifier(ProfileCard(theme:theme)).modifier(ProfileArrival(delay:0.12))}
+                    if !accounts.matches.isEmpty{DisclosureGroup("Match history"){matches}.modifier(ProfileCard(theme:theme)).modifier(ProfileArrival(delay:0.14))}
+                    DisclosureGroup("Account settings",isExpanded:$securityExpanded){securityCard}.modifier(ProfileCard(theme:theme)).modifier(ProfileArrival(delay:0.16))
                     }.transition(.offset(x:-18,y:0).combined(with:.opacity))
                     }
-                }else{entry}
+                }else{entry.modifier(ProfileArrival(delay:0.04))}
                 if accounts.offline{
                     Label("Offline",systemImage:"wifi.slash").font(.subheadline.bold()).foregroundStyle(accent)
                 }
@@ -181,7 +181,7 @@ struct ProfileView: View {
         }
         .background {
             if accounts.profile != nil {
-                ProfileBackdrop(palette:palette,appearance:activeAppearance,seed:BackdropVariation.seed(accounts.profile?.id ?? "profile"))
+                ProfileBackdrop(palette:palette,appearance:activeAppearance,seed:BackdropVariation.seed(accounts.profile?.id ?? "profile"),motionPaused:heroInFlight)
             }else{
                 LinearGradient(colors:ThemeStyle.menu(theme),startPoint:.topLeading,endPoint:.bottomTrailing).ignoresSafeArea()
             }
@@ -202,7 +202,12 @@ struct ProfileView: View {
             withAnimation(reduced ? nil:.easeInOut(duration:0.25)){palette=next}
         }
         .preferredColorScheme(.dark)
-        .onAppear{accounts.retry()}
+        .task {
+            // Let the first transition render before starting cloud synchronization.
+            try? await Task.sleep(nanoseconds:350_000_000)
+            guard !Task.isCancelled else{return}
+            accounts.retry()
+        }
         .onChange(of:accounts.profile?.revision){new in
             if editing,new == editingRevision+1,let current=accounts.profile,
                current.nickname==editNickname.trimmingCharacters(in:.whitespacesAndNewlines),
@@ -267,20 +272,22 @@ struct ProfileView: View {
                     .background(GeometryReader{geo in Color.clear.preference(key:ProfileDestinationKey.self,value:geo.frame(in:.global))})
                     .padding(5).overlay{Circle().strokeBorder(activeAppearance.accent(palette).opacity(0.85),lineWidth:1.5)}
                     .avatarAnchor().opacity(heroInFlight ? 0:1)
+                    .transaction{if heroInFlight{$0.animation=nil}}
             }.buttonStyle(RippleButtonStyle(radius:61,color:accent)).accessibilityLabel("View avatar")
             Text(p.nickname).font(.custom("AvenirNext-Heavy",size:32)).lineLimit(1).minimumScaleFactor(0.6)
-                .modifier(ProfileNameArrival(progress:heroProgress,delay:0.08))
+                .modifier(ProfileArrival(delay:0.02))
             Text("@"+p.username).font(.subheadline).foregroundStyle(activeAppearance.accent(palette))
-                .modifier(ProfileNameArrival(progress:heroProgress,delay:0.14))
+                .modifier(ProfileArrival(delay:0.04))
             Text("Joined "+Date(timeIntervalSince1970:p.createdMs/1000).formatted(date:.abbreviated,time:.omitted))
                 .font(.caption).foregroundStyle(.secondary)
-                .modifier(ProfileNameArrival(progress:heroProgress,delay:0.18))
+                .modifier(ProfileArrival(delay:0.06))
             if !editing {
                 Button {
                     editNickname=p.nickname;chosenAvatar=p.avatar;chosenPhoto=p.avatarJpeg;editingRevision=p.revision
                     appearance=savedAppearance;avatarError="";photo=nil;setEditing(true)
                 }label:{Label("Edit profile",systemImage:"pencil").padding(.horizontal,12)}
                     .buttonStyle(ProfileButton(theme:theme,primary:false))
+                    .modifier(ProfileArrival(delay:0.08))
             }
         }.frame(maxWidth:.infinity).padding(.vertical,15)
     }
@@ -331,7 +338,7 @@ struct ProfileView: View {
                     metric("Average accuracy",s.accuracy.formatted(.percent.precision(.fractionLength(1))))
                     metric("Best combo",s.bestCombo.formatted())
                 }.padding(.top,8)
-            }.modifier(ProfileCard(theme:theme))
+            }.modifier(ProfileCard(theme:theme)).modifier(ProfileArrival(delay:0.12))
         }
     }
     private func elapsed(_ seconds:Int)->String{
@@ -420,14 +427,16 @@ struct ProfileView: View {
     }
 }
 
-private struct ProfileNameArrival:ViewModifier {
-    let progress:CGFloat
-    let delay:Double
+// Local, one-shot arrival: network updates and changing profile values do not restart it.
+struct ProfileArrival:ViewModifier {
+    var delay:Double=0
     @Environment(\.accessibilityReduceMotion) private var reduced
+    @State private var entered=false
     func body(content:Content)->some View{
-        content.opacity(reduced ? 1:Double(progress))
-            .offset(y:reduced ? 0:18*(1-progress))
-            .animation(reduced ? nil:(progress>0 ? .easeOut(duration:0.32).delay(delay):.easeIn(duration:0.19)),value:progress)
+        content.opacity(reduced || entered ? 1:0)
+            .offset(y:reduced || entered ? 0:8)
+            .animation(reduced ? nil:.easeOut(duration:0.24).delay(delay),value:entered)
+            .onAppear{if !entered{entered=true}}
     }
 }
 private struct ProfileCard: ViewModifier {
@@ -512,6 +521,7 @@ private struct ProfileBackdrop:View {
     let palette:ThemeStyle.Palette
     let appearance:ProfileAppearance
     let seed:Int
+    var motionPaused=false
     @Environment(\.accessibilityReduceMotion) private var reduced
     @Environment(\.scenePhase) private var phase
     @State private var started=Date()
@@ -522,7 +532,7 @@ private struct ProfileBackdrop:View {
             LinearGradient(colors:[ProfileAppearance.color(appearance.primary) ?? palette.accent,second,palette.screen],startPoint:.topLeading,endPoint:.bottomTrailing)
             Color.black.opacity(0.68)
             if appearance.preset != "Off" && appearance.density>0 && appearance.opacity>0 {
-                TimelineView(.animation(minimumInterval:1.0/30,paused:reduced || phase != .active || appearance.speed==0)){timeline in
+                TimelineView(.animation(minimumInterval:1.0/30,paused:motionPaused || reduced || phase != .active || appearance.speed==0)){timeline in
                     let time=reduced ? 0:max(0,timeline.date.timeIntervalSince(started))*appearance.speed*2
                     Canvas{ctx,size in
                         var layer=ctx
@@ -651,15 +661,15 @@ struct VisitorProfileView:View {
                     Text("PLAYER PROFILE").font(.caption.bold()).tracking(2)
                     Spacer()
                     Color.clear.frame(width:44,height:44)
-                }
+                }.modifier(ProfileArrival())
                 Button{showAvatar(true)}label:{
                     ProfileAvatar(symbol:profile?.avatar ?? member.avatar,jpeg:profile == nil ? member.avatarJpeg:profile?.avatarJpeg,size:112,nickname:profile?.nickname ?? member.name,accountID:member.id)
                         .padding(5).overlay{Circle().strokeBorder(appearance.accent(palette),lineWidth:1.5)}.avatarAnchor()
-                }.buttonStyle(RippleButtonStyle(radius:61,color:appearance.accent(palette))).accessibilityLabel("View avatar")
-                Text(profile?.nickname ?? member.name).font(.custom("AvenirNext-Heavy",size:32))
+                }.buttonStyle(RippleButtonStyle(radius:61,color:appearance.accent(palette))).accessibilityLabel("View avatar").modifier(ProfileArrival())
+                Text(profile?.nickname ?? member.name).font(.custom("AvenirNext-Heavy",size:32)).modifier(ProfileArrival(delay:0.03))
                 if let profile {
-                    Text("@"+profile.username).foregroundStyle(appearance.accent(palette))
-                    Text("Joined "+Date(timeIntervalSince1970:profile.createdMs/1000).formatted(date:.abbreviated,time:.omitted)).font(.caption).foregroundStyle(.secondary)
+                    Text("@"+profile.username).foregroundStyle(appearance.accent(palette)).modifier(ProfileArrival(delay:0.04))
+                    Text("Joined "+Date(timeIntervalSince1970:profile.createdMs/1000).formatted(date:.abbreviated,time:.omitted)).font(.caption).foregroundStyle(.secondary).modifier(ProfileArrival(delay:0.06))
                     if let stats{ProfileSummary(stats:stats,accent:appearance.accent(palette)).padding(.top,15)}
                 }else if error.isEmpty{ProgressView()}else{Text(error).font(.caption).foregroundStyle(.secondary)}
             }.padding(20).frame(maxWidth:580).frame(maxWidth:.infinity)
@@ -694,18 +704,40 @@ private struct ProfileSummary:View {
     }
     var body:some View {
         HStack(spacing:8){
-            cell("clock",time,"Play time")
-            cell("music.note",stats.played.formatted(),"Played")
-            cell("trophy",stats.wins.formatted(),"Online wins")
+            cell("clock",time,"Play time",delay:0.04){
+                HStack(spacing:1){
+                    if stats.seconds>=3600{
+                        let tenths=Int((Double(stats.seconds)/360).rounded())
+                        RollingNumber(value:tenths/10,size:17,animateEntry:true)
+                        Text(".").font(.system(size:17,weight:.heavy,design:.rounded))
+                        RollingNumber(value:tenths%10,size:17,animateEntry:true)
+                        Text(" h").font(.system(size:14,weight:.bold))
+                    }else{
+                        RollingNumber(value:max(0,stats.seconds/60),size:17,animateEntry:true)
+                        Text(" min").font(.system(size:14,weight:.bold))
+                    }
+                }
+            }
+            cell("music.note",stats.played.formatted(),"Played",delay:0.07){
+                RollingNumber(value:stats.played,size:17,grouped:true,animateEntry:true)
+            }
+            cell("trophy",stats.wins.formatted(),"Online wins",delay:0.10){
+                RollingNumber(value:stats.wins,size:17,grouped:true,animateEntry:true)
+            }
         }
     }
-    private func cell(_ icon:String,_ value:String,_ title:String)->some View {
+    private func cell<Value:View>(_ icon:String,_ value:String,_ title:String,delay:Double,@ViewBuilder number:()->Value)->some View {
         VStack(spacing:7){
             Image(systemName:icon).font(.headline).foregroundStyle(accent)
-            Text(value).font(.title3.bold().monospacedDigit()).lineLimit(1).minimumScaleFactor(0.6)
+            ViewThatFits(in:.horizontal){
+                number()
+                Text(value).font(.title3.bold().monospacedDigit()).lineLimit(1).minimumScaleFactor(0.6)
+            }
             Text(title).font(.caption2).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.75)
         }.padding(.vertical,14).frame(maxWidth:.infinity)
          .background(Color.black.opacity(0.32),in:RoundedRectangle(cornerRadius:13))
          .overlay{RoundedRectangle(cornerRadius:13).strokeBorder(.white.opacity(0.10))}
+         .accessibilityElement(children:.ignore).accessibilityLabel(title+": "+value)
+         .modifier(ProfileArrival(delay:delay))
     }
 }

@@ -1330,7 +1330,7 @@ struct ContentView: View {
         profileSheet=true
         guard !reduced else{return}
         profileMotionTask=Task { @MainActor in
-            try? await Task.sleep(nanoseconds:140_000_000)
+            try? await Task.sleep(nanoseconds:35_000_000)
             guard !Task.isCancelled,profileOpening else{return}
             if profileDestination.isEmpty{profileFlying=false}
             beginProfileReveal()
@@ -1340,9 +1340,9 @@ struct ContentView: View {
         guard profileOpening else{return}
         profileOpening=false
         profileMotionTask?.cancel()
-        withAnimation(.timingCurve(0.20,0.78,0.23,1,duration:0.44)){profileProgress=1}
+        withAnimation(.timingCurve(0.20,0.78,0.23,1,duration:0.26)){profileProgress=1}
         profileMotionTask=Task { @MainActor in
-            try? await Task.sleep(nanoseconds:460_000_000)
+            try? await Task.sleep(nanoseconds:280_000_000)
             guard !Task.isCancelled else{return}
             profileFlying=false
         }
@@ -1356,8 +1356,8 @@ struct ContentView: View {
         profileMotionTask=Task { @MainActor in
             try? await Task.sleep(nanoseconds:16_000_000)
             guard !Task.isCancelled else{return}
-            withAnimation(.easeInOut(duration:0.36)){profileProgress=0}
-            try? await Task.sleep(nanoseconds:380_000_000)
+            withAnimation(.easeInOut(duration:0.22)){profileProgress=0}
+            try? await Task.sleep(nanoseconds:240_000_000)
             guard !Task.isCancelled else{return}
             profileSheet=false;profileFlying=false;profileClosing=false;profileDestination = .zero
         }
@@ -1404,15 +1404,17 @@ struct ContentView: View {
                 MultiplayerLobby(client:multiplayer,game:soloGame,accounts:accounts,openProfile:{showProfile(from:profileAnchor)},close:{withAnimation(reduced ? nil:.easeInOut(duration:0.25)){multiplayerOpen=false}},profileFlying:profileFlying).transition(.opacity.combined(with:.offset(x:16)))
             } else if game.playing { playScreen.frame(maxWidth:UIDevice.current.userInterfaceIdiom == .pad ? 650:.infinity) } else { menu.frame(maxWidth:UIDevice.current.userInterfaceIdiom == .pad ? 850:.infinity) }
         }
-        .onPreferenceChange(AvatarAnchorKey.self){if !$0.isEmpty{profileAnchor=$0}}
+        .onPreferenceChange(AvatarAnchorKey.self){if !profileSheet && !$0.isEmpty && profileAnchor != $0{profileAnchor=$0}}
         .accessibilityHidden(profileSheet)
         .allowsHitTesting(!profileSheet)
         .overlay{
             if profileSheet{
                 ProfileView(accounts:accounts,game:soloGame,closeProfile:hideProfile,heroInFlight:profileFlying,heroProgress:profileProgress)
                     .onPreferenceChange(ProfileDestinationKey.self){rect in
-                        profileDestination=rect
-                        if profileOpening && !rect.isEmpty{beginProfileReveal()}
+                        // Freeze the destination throughout the flight; layout/remote changes must not retarget it.
+                        guard !rect.isEmpty,!profileClosing,(!profileFlying || profileOpening) else{return}
+                        if profileDestination != rect{profileDestination=rect}
+                        if profileOpening{beginProfileReveal()}
                     }
                     .opacity(Double(profileProgress))
                     .allowsHitTesting(!profileFlying && !profileOpening && !profileClosing)

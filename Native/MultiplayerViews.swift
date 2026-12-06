@@ -32,7 +32,11 @@ struct MultiplayerLobby: View {
     @AppStorage("MT.theme") private var theme="Classic"
     private var server:String{MultiplayerClient.defaultServer}
     @Environment(\.accessibilityReduceMotion) private var reduced
-    private var motion:Animation?{reduced ? nil:.easeInOut(duration:0.22)}
+    private var motion:Animation?{reduced ? nil:.easeOut(duration:0.20)}
+    private var lobbyStage:Int{
+        if client.room != nil{return 2}
+        return client.active || client.busy || (entryPending && !createPending) ? 1:0
+    }
     @State private var code=""
     @State private var chosen: UUID?
     @State private var difficulty=Difficulty.normal
@@ -83,7 +87,7 @@ struct MultiplayerLobby: View {
                     if let room=client.room { lobby(room).transition(.opacity.combined(with:.offset(y:10))) }
                     else if client.active || client.busy || (entryPending && !createPending) { connectingCard.transition(.opacity.combined(with:.offset(y:12))) }
                     else { entry.transition(.opacity.combined(with:.offset(y:-8))) }
-                }.animation(motion,value:client.room?.code).animation(motion,value:client.active).animation(motion,value:client.busy).animation(motion,value:entryPending)
+                }.animation(motion,value:lobbyStage)
                 if !client.status.isEmpty && (client.room != nil || (!client.active && !client.busy && !entryPending)) {
                     Text(client.status).font(.subheadline).foregroundStyle(.secondary)
                 }
@@ -221,7 +225,7 @@ struct MultiplayerLobby: View {
                             Spacer()
                             Image(systemName:"chevron.right").foregroundStyle(accent)
                         }
-                    }.buttonStyle(RippleButtonStyle(color:accent))
+                    }.buttonStyle(RippleButtonStyle(color:accent)).modifier(ProfileArrival())
                     Button {beginEntry(code:nil)} label:{
                         VStack(alignment:.leading,spacing:10){
                             Image(systemName:"person.badge.plus").font(.title)
@@ -231,6 +235,7 @@ struct MultiplayerLobby: View {
                          .foregroundStyle(.black).background(LinearGradient(colors:[.white,accent],startPoint:.topLeading,endPoint:.bottomTrailing),in:RoundedRectangle(cornerRadius:14))
                     }.buttonStyle(RippleButtonStyle(radius:14,color:accent))
                      .overlay{SelectedSongOutline(theme:theme,colors:[accent.opacity(0.5),accent,.white,accent],radius:17,activated:createPending)}
+                     .modifier(ProfileArrival(delay:0.03))
                     VStack(alignment:.leading,spacing:10){
                         Text("Join room").font(.title3.bold())
                         Text("Enter a friend's invitation code").font(.caption).foregroundStyle(.secondary)
@@ -242,7 +247,7 @@ struct MultiplayerLobby: View {
                             Label("Join match",systemImage:"arrow.right").font(.headline).frame(maxWidth:.infinity).padding(12)
                                 .foregroundStyle(accent).background(accent.opacity(0.15),in:RoundedRectangle(cornerRadius:10))
                         }.buttonStyle(RippleButtonStyle(color:accent)).disabled(code.count != 6).opacity(code.count==6 ? 1:0.45)
-                    }
+                    }.modifier(ProfileArrival(delay:0.06))
                 }else{
                     Text("Sign in to play multiplayer.").font(.headline)
                     Button("Open Profile",action:openProfile).buttonStyle(.borderedProminent)
@@ -271,7 +276,7 @@ struct MultiplayerLobby: View {
                      .background(accent.opacity(copied ? 0.21:0.13),in:RoundedRectangle(cornerRadius:9))
                      .scaleEffect(copyPulse && !reduced ? 1.06:1)
                 }.buttonStyle(RippleButtonStyle(color:accent)).accessibilityLabel("Copy room code")
-            }.padding(14).background(panel,in:RoundedRectangle(cornerRadius:13))
+            }.padding(14).background(panel,in:RoundedRectangle(cornerRadius:13)).modifier(ProfileArrival())
             if room.phase=="results", let song=room.song {
                 Text("Results").font(.title2.bold())
                 ForEach(room.members) { member in
@@ -289,7 +294,10 @@ struct MultiplayerLobby: View {
             } else {
                 HStack{Text("Players").font(.headline);Spacer();Text("\(room.members.count) / 4").font(.caption).foregroundStyle(.secondary)}
                 LazyVGrid(columns:[GridItem(.flexible()),GridItem(.flexible())],spacing:9){
-                    ForEach(room.members) { member in memberRow(member,room:room) }
+                    ForEach(room.members) { member in
+                        memberRow(member,room:room)
+                            .modifier(ProfileArrival(delay:0.01))
+                    }
                     ForEach(0..<max(0,4-room.members.count),id:\.self){_ in
                         VStack(spacing:9){
                             Image(systemName:"person.badge.plus").font(.title2)
@@ -299,7 +307,7 @@ struct MultiplayerLobby: View {
                          .overlay{RoundedRectangle(cornerRadius:12).strokeBorder(accent.opacity(0.18),lineWidth:1)}
                     }
                 }
-                if room.phase=="lobby" { controls(room) }
+                if room.phase=="lobby" { controls(room).modifier(ProfileArrival(delay:0.06)) }
                 else {
                     Text("Match in progress").font(.title3.bold())
                     if let me=room.members.first(where:{$0.id==client.id}) {

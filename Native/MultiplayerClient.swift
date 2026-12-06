@@ -256,18 +256,18 @@ private struct MPServerError: LocalizedError {
         case "pingState":
             guard let id=x["id"] as? String,let ping=x["ping"] as? Int,
                   let i=room?.members.firstIndex(where:{$0.id==id}) else{return}
-            room?.members[i].ping=ping
+            if room?.members[i].ping != ping{room?.members[i].ping=ping}
         case "stats":
             struct Update: Codable { let id: String; let round: Int; let stats: MPStats }
             guard let update=try? JSONDecoder().decode(Update.self,from:data), room?.round==update.round,
                   let index=room?.members.firstIndex(where:{$0.id==update.id}) else { return }
-            room?.members[index].stats=update.stats
+            if room?.members[index].stats != update.stats{room?.members[index].stats=update.stats}
             if update.id==id { flushStats() }
         case "pong":
             guard let sent=x["sent"] as? Double, let time=x["server"] as? Double else { return }
             let now=CACurrentMediaTime()*1000, elapsed=now-sent
             guard (0...60_000).contains(elapsed) else { return }
-            lastPong=CACurrentMediaTime();rtt=Int(elapsed)
+            lastPong=CACurrentMediaTime();if rtt != Int(elapsed){rtt=Int(elapsed)}
             clockSamples.append((time-(now+sent)/2,elapsed))
             if clockSamples.count>12 { clockSamples.removeFirst() }
             startIfPossible()
