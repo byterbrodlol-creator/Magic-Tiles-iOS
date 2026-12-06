@@ -37,8 +37,8 @@ jobs:
           <key>CFBundleDisplayName</key><string>Magic Tiles</string>
           <key>CFBundleIcons</key><dict><key>CFBundlePrimaryIcon</key><dict><key>CFBundleIconFiles</key><array><string>AppIcon60x60</string></array><key>UIPrerenderedIcon</key><true/></dict></dict>
           <key>CFBundlePackageType</key><string>APPL</string>
-          <key>CFBundleVersion</key><string>56</string>
-          <key>CFBundleShortVersionString</key><string>0.33.2</string>
+          <key>CFBundleVersion</key><string>57</string>
+          <key>CFBundleShortVersionString</key><string>0.34.0</string>
           <key>NSSpeechRecognitionUsageDescription</key><string>Recognize lyrics from your imported audio locally when you request it.</string>
           <key>MinimumOSVersion</key><string>16.0</string>
           <key>LSRequiresIPhoneOS</key><true/>
@@ -61,8 +61,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if gh release view native-v0.33.2 >/dev/null 2>&1; then
-            gh release upload native-v0.33.2 Magic-Tiles.ipa --clobber
+          if gh release view native-v0.34.0 >/dev/null 2>&1; then
+            gh release upload native-v0.34.0 Magic-Tiles.ipa --clobber
           else
-            gh release create native-v0.33.2 Magic-Tiles.ipa --target "$GITHUB_SHA" --title "Magic Tiles iOS 0.33.2" --notes "Restore original SwiftUI kinetic font; selective letter animation, shuffled transition bags, remove Slice Reveal. Unsigned IPA."
+            gh release create native-v0.34.0 Magic-Tiles.ipa --target "$GITHUB_SHA" --title "Magic Tiles iOS 0.34.0" --notes "Independent Cinematic lyric mode with chromatic burst, morph focus and 3D camera; common-origin letter motion; grouped settings and accent-word controls. Unsigned IPA."
           fi

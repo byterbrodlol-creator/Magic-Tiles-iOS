@@ -909,6 +909,11 @@ struct BackgroundLyrics:View {
                             KineticWordView(frame:phrase,ink:ink,opacity:opacity)
                                 .frame(width:geo.size.width*0.96,height:min(geo.size.height*0.34,270))
                         }
+                    }else if style=="Cinematic"{
+                        if let phrase=timeline.wordFrame(at:clock,rate:rate,reduced:reduced,incremental:GamePreferences.lyricWords){
+                            CinematicLyricView(frame:phrase,ink:ink,opacity:opacity,accent:ThemeStyle.accent(theme),selection:GamePreferences.cinematicEffect)
+                                .frame(width:geo.size.width*0.94,height:min(geo.size.height*0.34,270))
+                        }
                     }else if style=="Slide Up"{
                         LyricsSlideUp(display:display,ink:ink,opacity:opacity)
                             .frame(width:geo.size.width*0.92,height:138)
@@ -1014,6 +1019,13 @@ struct LyricStyleIllustration:View{
                         .frame(width:geo.size.width*0.9,height:geo.size.height*0.85)
                         .position(x:geo.size.width/2,y:geo.size.height/2)
                 }
+            }else if style=="Cinematic"{
+                ZStack{
+                    Text("FEEL THE").font(.system(size:12,weight:.heavy)).fontWidth(.condensed).foregroundStyle(.cyan.opacity(0.65)).offset(x:-1.5,y:-9)
+                    Text("FEEL THE").font(.system(size:12,weight:.heavy)).fontWidth(.condensed).foregroundStyle(.white).offset(y:-9)
+                    Text("MOMENT").font(.system(size:17,weight:.heavy)).fontWidth(.condensed).foregroundStyle(.pink.opacity(0.65)).offset(x:2,y:7)
+                    Text("MOMENT").font(.system(size:17,weight:.heavy)).fontWidth(.condensed).foregroundStyle(.white).offset(y:7)
+                }.rotationEffect(.degrees(-7))
             }else if style=="Slide Up"{
                 VStack(spacing:4){
                     Text("IN THE QUIET").opacity(0.28)
@@ -1108,7 +1120,7 @@ private struct KineticWordView:View {
             context.resolve(Text($0.text.uppercased()).font(.system(size:base,weight:.heavy)).fontWidth(.condensed).tracking(-0.45).foregroundColor(ink))
         }
         let measures=resolved.map{$0.measure(in:CGSize(width:4000,height:200))}
-        let accented=KineticMotion.accentIndices(words.map{$0.text})
+        let accented=KineticMotion.accentIndices(words.map{$0.text},limit:GamePreferences.kineticAccentLimit)
         let totals=rows.map{row in row.indices.reduce(CGFloat(0)){$0+measures[$1].width}+CGFloat(max(0,row.indices.count-1))*base*0.17}
         let rawScales=rows.enumerated().map{idx,row in
             min(maxWidth/max(1,totals[idx]),CGFloat(row.emphasis ? 2.45:1.55))
@@ -1177,27 +1189,23 @@ private struct KineticWordView:View {
                 let progress=KineticMotion.stagger(phase,index:i,count:count,spread:0.18)
                 if progress<=0{continue}
                 let t=CGFloat(1-progress)
-                let direction:CGFloat=(i+index)%2==0 ? 1:-1
                 let left=measured.width*(edges[i]-0.5)
                 let right=measured.width*(edges[i+1]-0.5)
                 let center=(left+right)/2
-                let lift=base*0.26
+                // All letters originate at one shared point, slightly below
+                // the left edge. Stagger changes when they depart, not where.
+                let originX = -measured.width*0.46
+                let originY = base*0.36
+                let point=KineticMotion.originPosition(targetX:Double(center),targetY:0,originX:Double(originX),originY:Double(originY),progress:progress)
                 var item=ctx
-                item.opacity*=KineticMotion.curve(min(1,progress*1.6))*(1-settle)
-                item.translateBy(x:center,y:0)
-                switch style{
-                case .rise:
-                    item.translateBy(x:0,y:t*lift)
-                case .scatter:
-                    item.translateBy(x:direction*t*base*0.16,y:t*lift*CGFloat((i%3)-1))
-                    item.rotate(by:.degrees(Double(direction*t)*9))
-                    let scale=1-t*0.08
-                    item.scaleBy(x:scale,y:scale)
-                default:
-                    item.translateBy(x:direction*t*base*0.08,y:t*lift*direction)
-                    item.rotate(by:.degrees(Double(direction*t)*14))
-                    item.scaleBy(x:1-t*0.12,y:1-t*0.06)
-                }
+                item.opacity*=KineticMotion.curve(min(1,progress*2.2))*(1-settle)
+                item.translateBy(x:CGFloat(point.x),y:CGFloat(point.y))
+                let arc=CGFloat(sin(progress*Double.pi))*base*0.08
+                item.translateBy(x:0,y:-arc)
+                let turn:Double=style == .scramble ? 14:style == .scatter ? 8:4
+                item.rotate(by:.degrees(Double(t)*turn))
+                let scale=1-t*0.18
+                item.scaleBy(x:scale,y:scale)
                 item.translateBy(x:-center,y:0)
                 let extraLeft:CGFloat=i==0 ? 3:0
                 let extraRight:CGFloat=i==count-1 ? 3:0
@@ -1262,6 +1270,101 @@ private struct KineticWordView:View {
                 }
             }
         }.clipped().accessibilityHidden(true)
+    }
+}
+
+// Independent cinematic lyric style. It never changes the game background,
+// flashes the full screen, or draws anything outside the lyric region.
+private struct CinematicLyricView:View {
+    let frame:LyricTimeline.WordFrame
+    let ink:Color
+    let opacity:Double
+    let accent:Color
+    let selection:String
+
+    private var effect:CinematicEffect{
+        CinematicEffect(rawValue:selection) ?? CinematicEffect.auto(line:frame.line)
+    }
+
+    private func composition(_ words:[TimedLyricWord],old:Bool)->some View {
+        Canvas{context,size in
+            guard !words.isEmpty,size.width>0,size.height>0 else{return}
+            let rows=KineticLayout.rows(words.map{$0.text})
+            guard !rows.isEmpty else{return}
+            let base:CGFloat=48
+            let gap:CGFloat=4
+            let resolved=words.map{
+                context.resolve(Text($0.text.uppercased()).font(.system(size:base,weight:.heavy)).fontWidth(.condensed).tracking(-0.45).foregroundColor(ink))
+            }
+            let measures=resolved.map{$0.measure(in:CGSize(width:4000,height:200))}
+            let totals=rows.map{row in row.indices.reduce(CGFloat(0)){$0+measures[$1].width}+CGFloat(max(0,row.indices.count-1))*base*0.17}
+            let scales=rows.enumerated().map{i,row in
+                min(size.width*0.90/max(1,totals[i]),CGFloat(row.emphasis ? 2.45:1.55))
+            }
+            let heights=rows.enumerated().map{i,row in
+                (row.indices.map{measures[$0].height}.max() ?? base)*scales[i]
+            }
+            let fit=min(1,size.height*0.78/max(1,heights.reduce(0,+)+gap*CGFloat(max(0,rows.count-1))))
+            let h=heights.reduce(0,+)*fit+gap*fit*CGFloat(max(0,rows.count-1))
+            var y=(size.height-h)/2
+            for (rowIndex,row) in rows.enumerated(){
+                let scale=scales[rowIndex]*fit
+                let height=heights[rowIndex]*fit
+                var x=(size.width-totals[rowIndex]*scale)/2
+                for index in row.indices{
+                    let begin=frame.incremental ? words[index].time:frame.start+Double(index)*0.06*frame.rate
+                    let window=max(0.001,frame.end-begin)
+                    let duration=KineticMotion.duration(window:window,rate:frame.rate,preferred:0.48)
+                    let p=old || frame.reduced ? 1:KineticMotion.curve((frame.time-begin)/duration)
+                    if p>0{
+                        var item=context
+                        item.translateBy(x:x+measures[index].width*scale/2,y:y+height/2)
+                        item.scaleBy(x:scale,y:scale)
+                        item.opacity*=p
+                        if !frame.reduced && !old && effect == .burst{
+                            let energy=CGFloat(1-p)
+                            let offset=energy*3.2
+                            let font=Text(words[index].text.uppercased()).font(.system(size:base,weight:.heavy)).fontWidth(.condensed).tracking(-0.45)
+                            var glow=item
+                            glow.opacity*=0.30*Double(energy)
+                            glow.addFilter(.blur(radius:2.5))
+                            glow.draw(glow.resolve(font.foregroundColor(accent)),at:.zero)
+                            var warm=item
+                            warm.opacity*=0.55*Double(energy)
+                            warm.draw(warm.resolve(font.foregroundColor(accent)),at:CGPoint(x:offset,y:0))
+                            var cool=item
+                            cool.opacity*=0.45*Double(energy)
+                            cool.draw(cool.resolve(font.foregroundColor(.cyan)),at:CGPoint(x:-offset,y:0))
+                        }
+                        item.draw(resolved[index],at:.zero)
+                    }
+                    x+=(measures[index].width+base*0.17)*scale
+                }
+                y+=height+gap*fit
+            }
+        }
+    }
+
+    var body:some View {
+        let p=frame.reduced ? 1:frame.transition
+        let r=1-p
+        let exit=KineticMotion.curve(p)
+        ZStack{
+            if !frame.previous.isEmpty && p<1 && !frame.reduced{
+                composition(frame.previous,old:true)
+                    .scaleEffect(effect == .burst ? 1+0.12*p:1-0.045*p)
+                    .rotation3DEffect(.degrees(effect == .perspective ? -35*p:0),axis:(x:0.25,y:1,z:0),perspective:0.35)
+                    .offset(x:effect == .perspective ? -18*p:0,y:-8*p)
+                    .blur(radius:effect == .morph ? 5*p:0)
+                    .opacity(1-exit)
+            }
+            composition(frame.words,old:false)
+                .scaleEffect(effect == .burst ? 0.78+0.22*p:effect == .morph ? 1+0.09*r:0.92+0.08*p)
+                .rotation3DEffect(.degrees(effect == .perspective ? 48*r:0),axis:(x:0.25,y:1,z:0),perspective:0.35)
+                .rotationEffect(.degrees(effect == .burst ? -5*r:effect == .perspective ? 4*r:0))
+                .offset(x:effect == .perspective ? 20*r:0,y:effect == .morph ? 8*r:0)
+                .blur(radius:effect == .morph ? 5*r:0)
+        }.opacity(opacity*frame.visibility).clipped().accessibilityHidden(true)
     }
 }
 

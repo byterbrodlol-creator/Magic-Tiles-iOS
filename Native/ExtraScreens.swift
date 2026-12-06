@@ -13,6 +13,8 @@ enum GamePreferences {
     static var lyricWave:Bool {UserDefaults.standard.object(forKey:"MT.lyricWave") as? Bool ?? false}
     static var lyricWords:Bool{UserDefaults.standard.object(forKey:"MT.lyricWords") as? Bool ?? true}
     static var kineticTransition:String {UserDefaults.standard.string(forKey:"MT.kineticTransition") ?? "Auto"}
+    static var cinematicEffect:String {UserDefaults.standard.string(forKey:"MT.cinematicEffect") ?? "Auto"}
+    static var kineticAccentLimit:Int {min(2,max(0,UserDefaults.standard.object(forKey:"MT.kineticAccentLimit") as? Int ?? 2))}
     static var lyricStyle:String {UserDefaults.standard.string(forKey:"MT.lyricStyle") ?? "Wave"}
     static var lyricOpacity:Double {min(0.22,max(0.05,UserDefaults.standard.object(forKey:"MT.lyricOpacity") as? Double ?? 0.12))}
     static var beatPulse:Bool {UserDefaults.standard.object(forKey:"MT.beatPulse") as? Bool ?? true}
@@ -35,6 +37,8 @@ struct GameSettings:View {
     @AppStorage("MT.lyricStyle") var lyricStyle="Wave"
     @AppStorage("MT.lyricWords") var lyricWords=true
     @AppStorage("MT.kineticTransition") var kineticTransition="Auto"
+    @AppStorage("MT.cinematicEffect") var cinematicEffect="Auto"
+    @AppStorage("MT.kineticAccentLimit") var kineticAccentLimit=2
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("MT.hitColor") var hitColor="White"
     @AppStorage("MT.rollingScore") var rollingScore=true
@@ -79,7 +83,7 @@ struct GameSettings:View {
                     }.padding(.vertical,8)
                     Text(game.customActive ? "Custom map is active. The selected engine applies to automatic maps." : "Changing engine regenerates automatic maps without deleting songs, records or custom maps.").font(.caption).foregroundStyle(.secondary)
                 }
-                Section("Appearance") {
+                Section("Visual theme") {
                     Picker("Tile theme",selection:$theme) { ForEach(["Classic","Neon","Glass","Minimal","Adaptive"],id:\.self){Text($0).tag($0)} }
                     LazyVGrid(columns:[GridItem(.adaptive(minimum:91),spacing:10)],spacing:12){
                         ForEach(["Classic","Neon","Glass","Minimal","Adaptive"],id:\.self){name in
@@ -104,8 +108,9 @@ struct GameSettings:View {
                             .accessibilityAddTraits(theme==name ? .isSelected:[])
                         }
                     }.padding(.vertical,4)
-                    Picker("Frame rate",selection:$fps) { Text("Auto").tag(0); Text("60 FPS").tag(60); Text("120 FPS").tag(120) }
-                    Text("Actual refresh rate depends on display and iOS.").font(.caption).foregroundStyle(.secondary)
+                    Text("Adaptive uses neighboring hues from the cover for smooth gradients, with only necessary contrast correction.").font(.caption).foregroundStyle(.secondary)
+                }
+                Section("Background & particles") {
                     Text("Particle density \(Int(particles*100))%")
                     Slider(value:$particles,in:0...1,step:0.1)
                     Text("Background particles").font(.subheadline.bold())
@@ -132,12 +137,19 @@ struct GameSettings:View {
                         }
                     }.padding(.vertical,4)
                     Text("Classic restores the original particles. Auto chooses a stable style for each song.").font(.caption).foregroundStyle(.secondary)
+                    Toggle("Beat-reactive background",isOn:$beatPulse)
+                }
+                Section("Gameplay feedback") {
                     Toggle("Impact flashes",isOn:$flashes)
                     Picker("Tile hit color",selection:$hitColor){
                         ForEach(["White","Theme","Blue","Green","Violet","Gold","Judgment"],id:\.self){name in Text(name).tag(name)}
                     }
                     Text("Tile flashes and particles are independent of score judgments.").font(.caption).foregroundStyle(.secondary)
-                    Toggle("Beat-reactive background",isOn:$beatPulse)
+                    Toggle("Rolling score in gameplay",isOn:$rollingScore)
+                    Toggle("Floating hold points",isOn:$floatingPoints)
+                    Text("Results keep their number animations.").font(.caption).foregroundStyle(.secondary)
+                }
+                Section("Lyrics") {
                     VStack(alignment:.leading,spacing:12){
                         Toggle("Background lyrics",isOn:Binding(get:{lyricWave},set:{value in
                             withAnimation(reduceMotion ? nil:.easeInOut(duration:0.26)){lyricWave=value}
@@ -146,7 +158,7 @@ struct GameSettings:View {
                             VStack(alignment:.leading,spacing:12){
                         Text("Lyrics animation").font(.subheadline.bold())
                         LazyVGrid(columns:[GridItem(.adaptive(minimum:102),spacing:10)],spacing:12){
-                            ForEach(["Wave","Slide Up","Kinetic"],id:\.self){style in
+                            ForEach(["Wave","Slide Up","Kinetic","Cinematic"],id:\.self){style in
                                 Button{withAnimation(reduceMotion ? nil:.easeOut(duration:0.18)){lyricStyle=style}}label:{
                                     VStack(spacing:6){
                                         LyricStyleIllustration(style:style)
@@ -164,15 +176,10 @@ struct GameSettings:View {
                                     .accessibilityAddTraits(lyricStyle==style ? .isSelected:[])
                             }
                         }
-                        if lyricStyle=="Kinetic"{
-                            Toggle("Sync split-text reveal to words",isOn:$lyricWords)
-                            Picker("Kinetic transition",selection:Binding(get:{KineticTransition.choices.contains(kineticTransition) ? kineticTransition:"Auto"},set:{kineticTransition=$0})){
-                                ForEach(KineticTransition.choices,id:\.self){name in Text(name).tag(name)}
-                            }
-                            Text("Auto shuffles transitions. Only one or two emphasized words animate letter by letter; other words retain the original typography and audio timing.").font(.caption).foregroundStyle(.secondary)
-                                .transition(.opacity.combined(with:.move(edge:.top)))
+                        if lyricStyle=="Kinetic" || lyricStyle=="Cinematic"{
+                            Toggle("Sync to word timestamps",isOn:$lyricWords)
                         }
-                        Text("Current line is emphasized; surrounding lines stay dim.").font(.caption).foregroundStyle(.secondary)
+                        Text("Lyrics stay behind the tiles and disappear during instrumental passages.").font(.caption).foregroundStyle(.secondary)
                         Text("Lyrics visibility").font(.caption)
                         Slider(value:$lyricOpacity,in:0.05...0.22,step:0.01)
                         Text(game.lyricTicker == nil ? "No lyrics. Find or recognize them in Edit song." : (game.lyricTicker?.isTimed == true ? "Synced to the audio clock." : "Plain lyrics are hidden during play until timestamps are added.")).font(.caption).foregroundStyle(.secondary)
@@ -180,10 +187,31 @@ struct GameSettings:View {
                         }
                     }.animation(reduceMotion ? nil:.easeInOut(duration:0.26),value:lyricWave)
                     .animation(reduceMotion ? nil:.easeInOut(duration:0.22),value:lyricStyle)
-                    Text("Adaptive uses neighboring hues from the cover for smooth gradients, with only necessary contrast correction.").font(.caption).foregroundStyle(.secondary)
-                    Toggle("Rolling score in gameplay",isOn:$rollingScore)
-                    Toggle("Floating hold points",isOn:$floatingPoints)
-                    Text("Results keep their number animations.").font(.caption).foregroundStyle(.secondary)
+                }
+                if lyricWave && lyricStyle=="Kinetic"{
+                    Section("Kinetic typography"){
+                        Picker("Transition",selection:Binding(get:{KineticTransition.choices.contains(kineticTransition) ? kineticTransition:"Auto"},set:{kineticTransition=$0})){
+                            ForEach(KineticTransition.choices,id:\.self){name in Text(name).tag(name)}
+                        }
+                        Picker("Letter animation",selection:$kineticAccentLimit){
+                            Text("Off").tag(0)
+                            Text("1 accent word").tag(1)
+                            Text("Up to 2 accent words").tag(2)
+                        }
+                        Text("Letters flow from a shared origin into their final positions. Auto shuffles transitions.").font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                if lyricWave && lyricStyle=="Cinematic"{
+                    Section("Cinematic typography"){
+                        Picker("Text effect",selection:$cinematicEffect){
+                            ForEach(CinematicEffect.choices,id:\.self){name in Text(name).tag(name)}
+                        }
+                        Text("Chromatic Burst uses brief color separation; Morph Focus brings text into focus; 3D Camera moves through perspective. Effects remain inside the lyric area.").font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                Section("Performance"){
+                    Picker("Frame rate",selection:$fps) { Text("Auto").tag(0); Text("60 FPS").tag(60); Text("120 FPS").tag(120) }
+                    Text("Actual refresh rate depends on display and iOS. Reduce Motion follows the system setting.").font(.caption).foregroundStyle(.secondary)
                 }
                 Section("Audio and haptics") {
                     Text("Music volume \(Int(volume*100))%")

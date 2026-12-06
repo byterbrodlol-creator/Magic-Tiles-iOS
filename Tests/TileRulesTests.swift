@@ -119,6 +119,16 @@ import Foundation
         }
         check(KineticMotion.duration(window:0.18,rate:1,preferred:0.64)==0.18,"Reveal overruns short audio cue")
         check(KineticMotion.duration(window:2,rate:2,preferred:0.64)==1.28,"Reveal ignores playback rate")
+        check(KineticMotion.accentIndices(["We","are","running","through","the","night"],limit:0).isEmpty,"Disabled letter motion still active")
+        check(KineticMotion.accentIndices(["We","are","running","through","the","night"],limit:1).count==1,"Single accent preference ignored")
+        for target in [-120.0,0.0,120.0]{
+            let start=KineticMotion.originPosition(targetX:target,targetY:0,originX:-80,originY:18,progress:0)
+            let end=KineticMotion.originPosition(targetX:target,targetY:0,originX:-80,originY:18,progress:1)
+            check(start.x == -80 && start.y == 18,"Letters do not share an origin")
+            check(end.x == target && end.y == 0,"Letter does not settle at destination")
+        }
+        check(CinematicEffect.choices.count==4,"Cinematic effects missing")
+        check(CinematicEffect.auto(line:-1) == .perspective,"Invalid cinematic effect index")
         let design=KineticLayout.rows(["Design","beyond","the","obvious"])
         check(design.flatMap{$0.indices}==[0,1,2,3],"Kinetic layout changed word order")
         check(design.filter{$0.emphasis}.count==1,"Missing typographic hierarchy")

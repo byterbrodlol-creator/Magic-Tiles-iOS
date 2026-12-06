@@ -640,7 +640,7 @@ enum KineticTransition:String,CaseIterable {
 // with a bounded stagger that reaches the exact same resting state.
 enum KineticMotion {
     // Limit letter animation to at most two meaningful words in a phrase.
-    static func accentIndices(_ words:[String])->Set<Int>{
+    static func accentIndices(_ words:[String],limit:Int = 2)->Set<Int>{
         let candidates=words.indices.filter{index in
             let word=words[index]
             return word.count>=3 && word.count<=14 &&
@@ -649,7 +649,11 @@ enum KineticMotion {
             let ac=words[a].count,bc=words[b].count
             return ac==bc ? a<b:ac>bc
         }
-        return Set(candidates.prefix(words.count>=5 ? 2:1))
+        return Set(candidates.prefix(min(max(0,limit),words.count>=5 ? 2:1)))
+    }
+    static func originPosition(targetX:Double,targetY:Double,originX:Double,originY:Double,progress:Double)->(x:Double,y:Double){
+        let t=min(1,max(0,progress))
+        return (originX+(targetX-originX)*t,originY+(targetY-originY)*t)
     }
     static func curve(_ progress:Double)->Double{
         let t=min(1,max(0,progress))
@@ -661,5 +665,18 @@ enum KineticMotion {
     }
     static func duration(window:Double,rate:Double,preferred:Double)->Double{
         max(0.001,min(max(0.001,window),preferred*max(0.01,rate)))
+    }
+}
+
+
+enum CinematicEffect:String,CaseIterable {
+    case burst="Chromatic Burst"
+    case morph="Morph Focus"
+    case perspective="3D Camera"
+    static var choices:[String]{["Auto"]+allCases.map{$0.rawValue}}
+    static func auto(line:Int)->Self{
+        // Stable effect for a line, not a random choice every frame.
+        let i=((line%allCases.count)+allCases.count)%allCases.count
+        return allCases[i]
     }
 }
