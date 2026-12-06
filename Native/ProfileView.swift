@@ -51,7 +51,7 @@ struct ProfileView: View {
     private enum Flow:String,CaseIterable {case login="Sign In",register="Create Account",recover="Recover"}
     private enum SecurityAction:String {case password="Change password",codes="Replace recovery codes",delete="Delete account"}
     private var accent:Color {accounts.profile == nil ? ThemeStyle.accent(theme):activeAppearance.accent(palette)}
-    private var savedAppearance:ProfileAppearance {ProfileAppearance.decode(accounts.profile?.appearance)}
+    private var savedAppearance:ProfileAppearance {ProfileAppearance.decode(accounts.profile?.appearance).simplified}
     private var activeAppearance:ProfileAppearance {editing ? appearance:savedAppearance}
     private var activeAvatar:String {editing ? chosenAvatar:accounts.profile?.avatar ?? "music.note"}
     private var activePhoto:String? {editing ? chosenPhoto:accounts.profile?.avatarJpeg}
@@ -60,20 +60,21 @@ struct ProfileView: View {
         ScrollView{
             VStack(alignment:.leading,spacing:16){
                 HStack{
-                    Text("Profile").font(.system(.largeTitle,design:.rounded).weight(.heavy))
+                    Text(editing ? "Edit profile":"Profile").font(.title2.bold())
                         .accessibilityAddTraits(.isHeader)
                     Spacer()
-                    Button {dismiss()} label:{Image(systemName:"chevron.left").font(.headline).frame(width:44,height:44)}
+                    Button {if editing{editing=false}else{dismiss()}} label:{Image(systemName:"chevron.left").font(.headline).frame(width:44,height:44)}
                         .buttonStyle(ProfileButton(theme:theme,primary:false)).accessibilityLabel("Close profile")
                 }
                 if let profile=accounts.profile {
+                    if editing { editor }else{
                     overview(profile)
-                    if editing { editor }
                     if let s=accounts.stats{stats(s)}
                     if !accounts.recoveryCodes.isEmpty{codes}
                     if !accounts.records.isEmpty{DisclosureGroup("Records"){records}.modifier(ProfileCard(theme:theme))}
                     if !accounts.matches.isEmpty{DisclosureGroup("Match history"){matches}.modifier(ProfileCard(theme:theme))}
                     DisclosureGroup("Account settings",isExpanded:$securityExpanded){securityCard}.modifier(ProfileCard(theme:theme))
+                    }
                 }else{entry}
                 if accounts.offline{
                     Label("Offline",systemImage:"wifi.slash").font(.subheadline.bold()).foregroundStyle(accent)
@@ -171,40 +172,47 @@ struct ProfileView: View {
         }.frame(maxWidth:.infinity).padding(.vertical,15)
     }
     private var editor:some View{
-        VStack(alignment:.leading,spacing:12){
-            Text("Edit profile").font(.headline)
-            TextField("Display nickname",text:$editNickname).textContentType(.nickname).modifier(ProfileField(theme:theme))
-            LazyVGrid(columns:[GridItem(.adaptive(minimum:48))],spacing:9){
+        VStack(alignment:.leading,spacing:22){
+            VStack(spacing:10){
+                PhotosPicker(selection:$photo,matching:.images){
+                    ZStack(alignment:.bottomTrailing){
+                        ProfileAvatar(symbol:chosenAvatar,jpeg:chosenPhoto,size:112)
+                            .padding(4).overlay{Circle().strokeBorder(accent,lineWidth:1.5)}
+                        Image(systemName:"camera.fill").font(.system(size:15,weight:.semibold))
+                            .foregroundStyle(.black).frame(width:34,height:34).background(accent,in:Circle())
+                    }
+                }.buttonStyle(.plain).accessibilityLabel("Change avatar")
+                Text(editNickname.isEmpty ? "Your nickname":editNickname).font(.custom("AvenirNext-Heavy",size:28)).lineLimit(1)
+                Text("Change avatar").font(.caption.bold()).foregroundStyle(accent)
+                if loadingImage{ProgressView()}
+                if !avatarError.isEmpty{Text(avatarError).font(.caption).foregroundStyle(.secondary)}
+            }.frame(maxWidth:.infinity).padding(.vertical,8)
+            LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:5),count:6),spacing:8){
                 ForEach(MultiplayerClient.avatars,id:\.self){symbol in
-                    Button{chosenAvatar=symbol;chosenPhoto=nil}label:{
-                        ProfileAvatar(symbol:symbol).overlay {
+                    Button{photo=nil;chosenAvatar=symbol;chosenPhoto=nil}label:{
+                        ProfileAvatar(symbol:symbol,size:42).padding(2).overlay{
                             Circle().strokeBorder(symbol==chosenAvatar && chosenPhoto==nil ? accent:.clear,lineWidth:2)
                         }
                     }.buttonStyle(.plain).accessibilityLabel(symbol)
                 }
             }
-            HStack{
-                if isCustomAvatar{ProfileAvatar(symbol:chosenAvatar,jpeg:chosenPhoto)}
-                PhotosPicker(selection:$photo,matching:.images){
-                    Label("Choose photo",systemImage:"photo")
-                }.buttonStyle(ProfileButton(theme:theme,primary:false))
-                if loadingImage{ProgressView()}
+            VStack(alignment:.leading,spacing:8){
+                Text("DISPLAY NAME").font(.caption.bold()).tracking(1).foregroundStyle(accent)
+                TextField("Nickname",text:$editNickname).textContentType(.nickname).modifier(ProfileField(theme:theme))
             }
-            if !avatarError.isEmpty{Text(avatarError).font(.caption).foregroundStyle(.secondary)}
             ProfileAppearanceEditor(appearance:$appearance,palette:palette)
-            HStack{
-                Button("Save profile"){
-                    accounts.saveProfile(nickname:editNickname,avatar:chosenAvatar,photo:chosenPhoto,revision:editingRevision,appearance:appearance)
-                }.buttonStyle(ProfileButton(theme:theme,primary:true)).disabled(accounts.busy || loadingImage || editNickname.isEmpty)
-                Button("Cancel"){editing=false}.buttonStyle(ProfileButton(theme:theme,primary:false))
-                if let current=accounts.profile,current.revision != editingRevision{
-                    Button("Use latest"){editNickname=current.nickname;chosenAvatar=current.avatar;chosenPhoto=current.avatarJpeg;editingRevision=current.revision;appearance=ProfileAppearance.decode(current.appearance)}
-                        .buttonStyle(ProfileButton(theme:theme,primary:false))
-                }
+            if let current=accounts.profile,current.revision != editingRevision{
+                Button("Use latest profile"){editNickname=current.nickname;chosenAvatar=current.avatar;chosenPhoto=current.avatarJpeg;editingRevision=current.revision;appearance=ProfileAppearance.decode(current.appearance).simplified}
+                    .buttonStyle(ProfileButton(theme:theme,primary:false))
             }
-        }.modifier(ProfileCard(theme:theme))
+            Button{
+                accounts.saveProfile(nickname:editNickname,avatar:chosenAvatar,photo:chosenPhoto,revision:editingRevision,appearance:appearance)
+            }label:{
+                Text("Save changes").font(.headline).frame(maxWidth:.infinity).padding(15)
+                    .foregroundStyle(.black).background(accent,in:RoundedRectangle(cornerRadius:12))
+            }.buttonStyle(.plain).disabled(accounts.busy || loadingImage || editNickname.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
+        }.disabled(accounts.busy)
     }
-    private var isCustomAvatar:Bool {chosenPhoto != nil}
     private func stats(_ s:AccountStats)->some View{
         VStack(spacing:10){
             ProfileSummary(stats:s,accent:accent)
@@ -355,6 +363,9 @@ struct ProfileAppearance:Codable,Equatable {
               [decoded.density,decoded.speed,decoded.opacity,decoded.size].allSatisfy({$0.isFinite && (0...1).contains($0)}) else{return Self()}
         return decoded
     }
+    var simplified:Self{
+        var result=Self();result.primary=primary;result.secondary=secondary;result.preset=preset == "Off" ? "Off":"Classic";return result
+    }
     var encoded:String{(try? JSONEncoder().encode(self)).flatMap{String(data:$0,encoding:.utf8)} ?? "{}"}
     static func color(_ hex:String?)->Color?{
         guard let hex,hex.count==7,hex.first=="#",let v=UInt32(hex.dropFirst(),radix:16)else{return nil}
@@ -408,38 +419,52 @@ private struct ProfileBackdrop:View {
 private struct ProfileAppearanceEditor:View {
     @Binding var appearance:ProfileAppearance
     let palette:ThemeStyle.Palette
-    private func picker(_ title:String,_ value:Binding<String?>,fallback:Color)->some View{
-        HStack {
-            ColorPicker(title,selection:Binding(get:{ProfileAppearance.color(value.wrappedValue) ?? fallback},
-                set:{value.wrappedValue=ProfileAppearance.hex($0)}),supportsOpacity:false)
-            Button("Auto"){value.wrappedValue=nil}.font(.caption)
-        }
-    }
-    private func slider(_ label:String,_ value:Binding<Double>)->some View{
-        VStack(alignment:.leading,spacing:3){
-            HStack{Text(label).font(.subheadline);Spacer();Text(value.wrappedValue.formatted(.percent.precision(.fractionLength(0)))).font(.caption.monospacedDigit())}
-            Slider(value:value,in:0...1)
-        }
-    }
+    @Environment(\.profileAccent) private var profileAccent
+    private var accent:Color{profileAccent ?? palette.accent}
+    private var automatic:Bool{appearance.primary==nil && appearance.secondary==nil}
+    private let swatches=["#8BCBE7","#A98CF2","#ECA1C6","#9AD9AF","#EBC58B","#B6C5DA"]
     var body:some View{
-        VStack(alignment:.leading,spacing:12){
-            Divider()
-            Text("Appearance").font(.headline)
-            Text("Colors follow your avatar automatically.").font(.caption).foregroundStyle(.secondary)
-            picker("Primary color",$appearance.primary,fallback:palette.accent)
-            picker("Secondary color",$appearance.secondary,fallback:palette.accentDeep)
-            Picker("Particles",selection:$appearance.preset){
-                ForEach(BackdropVariation.presets+["Off"],id:\.self){Text($0).tag($0)}
+        VStack(alignment:.leading,spacing:10){
+            Text("Appearance").font(.title3.bold())
+            option("Adaptive","Colors from your avatar","wand.and.stars",automatic){
+                appearance.primary=nil;appearance.secondary=nil
             }
-            if appearance.preset != "Off"{
-                picker("Particle color",$appearance.particleColor,fallback:appearance.accent(palette))
-                slider("Density",$appearance.density)
-                slider("Speed",$appearance.speed)
-                slider("Opacity",$appearance.opacity)
-                slider("Size",$appearance.size)
+            option("Custom colors","Choose your own palette","paintpalette",!automatic){
+                appearance.primary=appearance.primary ?? ProfileAppearance.hex(palette.accent)
+                appearance.secondary=appearance.secondary ?? ProfileAppearance.hex(palette.accentDeep)
             }
-            Button("Reset appearance"){appearance=ProfileAppearance()}.font(.subheadline)
+            if !automatic{
+                HStack(spacing:8){
+                    ForEach(swatches,id:\.self){hex in
+                        Button{appearance.primary=hex;appearance.secondary=nil}label:{
+                            Circle().fill(ProfileAppearance.color(hex) ?? .white).frame(width:33,height:33).padding(2)
+                                .overlay{Circle().strokeBorder(appearance.primary==hex ? Color.white:.clear,lineWidth:2)}
+                        }.buttonStyle(.plain).accessibilityLabel(hex)
+                    }
+                }.frame(maxWidth:.infinity)
+                ColorPicker("Primary color",selection:Binding(get:{ProfileAppearance.color(appearance.primary) ?? palette.accent},set:{appearance.primary=ProfileAppearance.hex($0)}),supportsOpacity:false)
+                    .padding(12).background(Color.black.opacity(0.22),in:RoundedRectangle(cornerRadius:10))
+                ColorPicker("Secondary color",selection:Binding(get:{ProfileAppearance.color(appearance.secondary) ?? palette.accentDeep},set:{appearance.secondary=ProfileAppearance.hex($0)}),supportsOpacity:false)
+                    .padding(12).background(Color.black.opacity(0.22),in:RoundedRectangle(cornerRadius:10))
+            }
+            Toggle(isOn:Binding(get:{appearance.preset != "Off"},set:{appearance.preset=$0 ? "Classic":"Off"})){
+                Label("Background effects",systemImage:"sparkles").font(.subheadline.weight(.semibold))
+            }.tint(accent).padding(13).background(Color.black.opacity(0.24),in:RoundedRectangle(cornerRadius:12))
         }
+    }
+    private func option(_ title:String,_ subtitle:String,_ icon:String,_ selected:Bool,action:@escaping ()->Void)->some View{
+        Button(action:action){
+            HStack(spacing:12){
+                Image(systemName:icon).font(.title2).foregroundStyle(accent).frame(width:30)
+                VStack(alignment:.leading,spacing:4){
+                    Text(title).font(.headline).foregroundStyle(.white)
+                    Text(subtitle).font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Image(systemName:selected ? "checkmark.circle.fill":"circle").foregroundStyle(selected ? accent:Color.white.opacity(0.25))
+            }.padding(14).background(Color.black.opacity(0.24),in:RoundedRectangle(cornerRadius:12))
+                .overlay{RoundedRectangle(cornerRadius:12).strokeBorder(selected ? accent.opacity(0.85):Color.white.opacity(0.10))}
+        }.buttonStyle(.plain)
     }
 }
 struct VisitorProfileView:View {
@@ -451,7 +476,7 @@ struct VisitorProfileView:View {
     @State private var palette=ThemeStyle.fallbackAdaptive
     @State private var error=""
     var body:some View {
-        let appearance=ProfileAppearance.decode(profile?.appearance)
+        let appearance=ProfileAppearance.decode(profile?.appearance).simplified
         ScrollView{
             VStack(spacing:15){
                 HStack{
