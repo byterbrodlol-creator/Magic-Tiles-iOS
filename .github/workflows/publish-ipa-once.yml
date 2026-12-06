@@ -28,7 +28,7 @@ jobs:
             cmp Magic-Tiles.ipa "$RUNNER_TEMP/Magic-Tiles.ipa"
           else
             gh release create native-v0.39.1 Magic-Tiles.ipa \
-              --target 8ad0d8bdcdc12586464fc0acbeafb94cf4ba6a64 \
+              --target "$GITHUB_SHA" \
               --title "Magic Tiles iOS 0.39.1" \
               --notes "Мультиплеер с обновлённым адресом сервера. IPA требует подписи перед установкой."
           fi
