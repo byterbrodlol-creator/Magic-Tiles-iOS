@@ -1397,7 +1397,7 @@ struct ContentView: View {
                 TileBackdrop(clock: game.clock, progress: max(0, min(1, game.clock / max(0.01,game.duration))), combo: game.combo, effect: game.hitEffect,beatPulse:game.beatPulse,particleSeed:game.backgroundSeed)
                     .frame(width: width, height: h)
                 if GamePreferences.lyricWave,let timeline=game.lyricTicker{
-                    BackgroundLyrics(timeline:timeline,clock:game.lyricTime,rate:game.playbackRate,opacity:GamePreferences.lyricOpacity,theme:theme,style:GamePreferences.lyricStyle)
+                    BackgroundLyrics(timeline:timeline,clock:game.lyricTime,backgroundClock:game.clock,rate:game.playbackRate,opacity:GamePreferences.lyricOpacity,theme:theme,style:GamePreferences.lyricStyle)
                         .frame(width:width,height:h).allowsHitTesting(false)
                 }
                 TileBoard(notes: game.waitingForStart || game.stageRemaining>0 ? [] : game.notes, removed: game.removed,
@@ -1901,6 +1901,20 @@ struct TileBackdrop: View {
         [SIMD3(0.98,0.48,0.35), SIMD3(1.0,0.78,0.45), SIMD3(0.77,0.34,0.70)],
         [SIMD3(0.32,0.38,0.85), SIMD3(0.63,0.62,1.0), SIMD3(0.36,0.27,0.70)]
     ]
+    // The lyrics and backdrop share exactly the same Classic palette
+    // interpolation and the same game clock. Scale changes value only.
+    static func backgroundPalette(clock:Double,theme:String,scale:Double=1)->[Color]{
+        guard theme=="Classic" else{return ThemeStyle.background(theme)}
+        let phase=max(0,clock.isFinite ? clock:0)/12
+        let index=Int(phase)%Self.palettes.count
+        let next=(index+1)%Self.palettes.count
+        let f=min(1,max(0,((phase-floor(phase))-0.66)/0.34))
+        let blend=f*f*(3-2*f)
+        return zip(Self.palettes[index],Self.palettes[next]).map{pair in
+            let v=(pair.0*(1-blend)+pair.1*blend)*scale
+            return Color(red:v.x,green:v.y,blue:v.z)
+        }
+    }
     private func color(_ v: SIMD3<Double>) -> Color { Color(red:v.x,green:v.y,blue:v.z) }
     private func unit(_ x: Double) -> Double { x-floor(x) }
     private func seed(_ i: Int, _ salt: Int) -> Double {
@@ -2022,13 +2036,8 @@ struct TileBackdrop: View {
         Canvas(opaque:true,colorMode:.nonLinear) { ctx,size in
             let w = size.width, h = size.height
             let t = max(0,clock)
-            let phase = t/12
-            let index = Int(phase)%Self.palettes.count
-            let next = (index+1)%Self.palettes.count
-            let f = min(1,max(0,(unit(phase)-0.66)/0.34))
-            let blend = f*f*(3-2*f)
             let theme=previewTheme ?? GamePreferences.theme
-            let palette = theme=="Classic" ? zip(Self.palettes[index],Self.palettes[next]).map { color($0.0*(1-blend)+$0.1*blend) } : ThemeStyle.background(theme)
+            let palette=Self.backgroundPalette(clock:t,theme:theme)
             let full = Path(CGRect(origin:.zero,size:size))
             ctx.fill(full,with:.linearGradient(Gradient(colors:palette),startPoint:.zero,endPoint:CGPoint(x:w,y:h)))
             ctx.fill(full,with:.radialGradient(Gradient(colors:[.white.opacity(theme=="Minimal" ? 0.06:0.32),.white.opacity(theme=="Minimal" ? 0.02:0.06),.clear]),center:CGPoint(x:w*0.52,y:h*0.43),startRadius:0,endRadius:h*0.54))

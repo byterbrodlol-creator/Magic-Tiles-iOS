@@ -279,3 +279,78 @@ enum SemanticHighlighting {
         }
     }
 }
+
+
+// Direct color meanings have priority over ordinary semantic accents.
+// Explicit token matching avoids coloring "red" inside "tired", etc.
+enum LyricColorWord:String,CaseIterable,Hashable {
+    case red,orange,yellow,green,lime,cyan,blue,navy,violet,pink,magenta
+    case black,white,gray,silver,gold,brown,beige,crimson,lavender,teal,rainbow
+
+    private static let index:[String:LyricColorWord]={
+        var result:[String:LyricColorWord]=[:]
+        func add(_ kind:LyricColorWord,_ words:String){
+            for word in words.split(separator:" "){
+                result[SemanticHighlighting.normalize(String(word))]=kind
+            }
+        }
+        // Regular Russian adjective paradigms, including short forms
+        // explicitly supplied below. No general suffix stripping.
+        func adj(_ kind:LyricColorWord,_ stem:String,soft:Bool=false){
+            let endings=soft
+                ? ["ий","яя","ее","ие","его","ей","ему","им","юю","их","ими","ем"]
+                : ["ый","ая","ое","ые","ого","ой","ому","ым","ую","ых","ыми","ом"]
+            for ending in endings{result[stem+ending]=kind}
+        }
+        add(.red,"red reds reddish scarlet красен красна красно красны краснее алый алая алое алые алую алого алой")
+        adj(.red,"красн");adj(.red,"ал")
+        add(.orange,"orange oranges orangish оранжев оранжева оранжево оранжевы рыжий рыжая рыжее рыжие")
+        adj(.orange,"оранжев");adj(.orange,"рыж",soft:true)
+        add(.yellow,"yellow yellows yellowish жёлт желта желто желты желтее");adj(.yellow,"желт")
+        add(.green,"green greens greenish зелен зелена зелено зелены зеленее");adj(.green,"зелен")
+        add(.lime,"lime chartreuse салатовый салатовая салатовое салатовые лаймовый");adj(.lime,"салатов");adj(.lime,"лаймов")
+        add(.cyan,"cyan aqua turquoise aquamarine бирюза бирюзы бирюзой голубой голубая голубое голубые голубого голубому голубую голубых голубым голубыми голубом голуб");adj(.cyan,"бирюзов")
+        add(.blue,"blue blues bluish синь сине синее синя сини синеватый");adj(.blue,"син",soft:true)
+        add(.navy,"navy dark-blue midnight-blue темно-синий темно-синяя темно-синее темно-синие");adj(.navy,"темно-син",soft:true)
+        add(.violet,"purple purples purplish violet violets indigo фиолетово фиолетов фиолетова индиго");adj(.violet,"фиолетов");adj(.violet,"пурпурн")
+        add(.pink,"pink pinks pinkish розов розова розово розовы");adj(.pink,"розов")
+        add(.magenta,"magenta fuchsia фуксия малиновый малиновая");adj(.magenta,"малинов")
+        add(.black,"black blacks blackish чёрный черен черна черно черны чернее");adj(.black,"черн")
+        add(.white,"white whites whitish бел бела бело белы белее");adj(.white,"бел")
+        add(.gray,"grey gray greys grays greyish grayish сер сера серо серы серее");adj(.gray,"сер")
+        add(.silver,"silver silvery серебро серебра серебром серебрист");adj(.silver,"серебрян");adj(.silver,"серебрист")
+        add(.gold,"gold golden goldish золото золота золотом золотой золотая золотое золотые золотого золотую золотых золотым золотыми золотом");adj(.gold,"золотист")
+        add(.brown,"brown browns brownish chestnut коричнев коричнева коричнево коричневы");adj(.brown,"коричнев");adj(.brown,"каштанов")
+        add(.beige,"beige cream ivory беж бежевый бежевое кремовый");adj(.beige,"бежев");adj(.beige,"кремов")
+        add(.crimson,"crimson burgundy maroon бордо бордовый багрянец");adj(.crimson,"бордов");adj(.crimson,"багрян")
+        add(.lavender,"lavender lilac mauve сирень лавандовый сиреневый");adj(.lavender,"лавандов");adj(.lavender,"сиренев")
+        add(.teal,"teal blue-green сине-зеленый сине-зеленая");adj(.teal,"сине-зелен")
+        add(.rainbow,"rainbow rainbows rainbow-colored rainbow-coloured multicolor multicolour multicolored multicoloured iridescent prismatic kaleidoscopic разноцветно многоцветно радуга радуги радуге радугу радугой радугою радуг радугам радугами радугах радужен радужна радужно радужны переливчатый")
+        adj(.rainbow,"радужн");adj(.rainbow,"разноцветн");adj(.rainbow,"многоцветн");adj(.rainbow,"переливчат")
+        return result
+    }()
+    static func match(_ token:String)->LyricColorWord?{index[SemanticHighlighting.normalize(token)]}
+    static func plan(_ line:String)->[Int:LyricColorWord]{
+        var result:[Int:LyricColorWord]=[:]
+        for (i,word) in SemanticHighlighting.tokens(line).enumerated(){
+            if let kind=match(word){result[i]=kind}
+        }
+        return result
+    }
+    static func cuePlan(_ source:[Int:LyricColorWord],words:[String])->[[Int:LyricColorWord]]{
+        var offset=0
+        return words.map{word in
+            let n=SemanticHighlighting.tokens(word).count
+            var local:[Int:LyricColorWord]=[:]
+            for i in 0..<n{if let kind=source[offset+i]{local[i]=kind}}
+            offset+=n
+            return local
+        }
+    }
+    // One slow eight-second cycle; tied to audio/game clock, not a timer.
+    // The hue remains fixed when Reduce Motion is on.
+    static func rainbowHue(clock:Double,offset:Double=0,reduced:Bool=false)->Double{
+        let value=(reduced || !clock.isFinite ? 0:max(0,clock)/8)+offset
+        return value-floor(value)
+    }
+}

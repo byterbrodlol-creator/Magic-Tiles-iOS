@@ -756,8 +756,15 @@ struct ResumeCountdown:View{
 
 // Semantic color is a paint attribute, independent of the animation clock.
 private enum SemanticLyricPaint {
-    static func colors(theme:String)->[Color]{
+    static func colors(theme:String,clock:Double=0)->[Color]{
         guard GamePreferences.semanticHighlighting else{return []}
+        if theme=="Classic"{
+            return TileBackdrop.backgroundPalette(clock:clock,theme:theme,scale:0.36)
+        }
+        if theme=="Neon"{
+            return [Color(red:0.74,green:0.46,blue:0.99),
+                    Color(red:0.36,green:0.17,blue:0.69)]
+        }
         let palette=ThemeStyle.palette(theme)
         // Do not discard the entire semantic palette because its two
         // endpoints are close to one of the moving background colors.
@@ -776,6 +783,48 @@ private enum SemanticLyricPaint {
         // shadow, mask animation, or new view around the word.
         return [adjusted(palette.accent,amount:lightInk ? 0.06:0.22),
                 adjusted(palette.accentDeep,amount:lightInk ? 0.02:0.38)]
+    }
+    // A named color is painted from the first visible frame. It never
+    // waits for a second timestamp, starts a new reveal, or flashes the screen.
+    static func literal(_ kind:LyricColorWord,clock:Double,reduced:Bool)->[Color]{
+        func rgb(_ hex:UInt32)->Color{
+            Color(red:Double((hex>>16)&255)/255,green:Double((hex>>8)&255)/255,blue:Double(hex&255)/255)
+        }
+        if kind == .rainbow{
+            return (0...6).map{i in
+                Color(hue:LyricColorWord.rainbowHue(clock:clock,offset:Double(i)/6,reduced:reduced),saturation:0.83,brightness:0.91)
+            }
+        }
+        let hex:UInt32
+        switch kind{
+        case .red:hex=0xE7243E
+        case .orange:hex=0xFF8128
+        case .yellow:hex=0xE6CA19
+        case .green:hex=0x19B65B
+        case .lime:hex=0x9CCB28
+        case .cyan:hex=0x12CADF
+        case .blue:hex=0x2875F0
+        case .navy:hex=0x172D72
+        case .violet:hex=0x974CEB
+        case .pink:hex=0xF45DAB
+        case .magenta:hex=0xE326BC
+        case .black:hex=0x08090D
+        case .white:hex=0xFFFFFF
+        case .gray:hex=0x82858D
+        case .silver:hex=0xB9C1D0
+        case .gold:hex=0xD9AA24
+        case .brown:hex=0x80502D
+        case .beige:hex=0xE3D0AC
+        case .crimson:hex=0xA71942
+        case .lavender:hex=0xB39AF0
+        case .teal:hex=0x149C9B
+        case .rainbow:hex=0xFFFFFF
+        }
+        return [rgb(hex)]
+    }
+    static func palette(semantic:[Color],selected:Bool,literal kind:LyricColorWord?,clock:Double,reduced:Bool)->[Color]{
+        if GamePreferences.colorWords,let kind=kind{return literal(kind,clock:clock,reduced:reduced)}
+        return selected ? semantic:[]
     }
     static func shade(_ colors:[Color],from:CGPoint,to:CGPoint)->GraphicsContext.Shading{
         if colors.count==1{return .color(colors[0])}
@@ -807,21 +856,32 @@ private enum SemanticLyricPaint {
 // theme colors can be checked in Settings without playing a song.
 struct SemanticHighlightPreview:View{
     let theme:String
+    @Environment(\.accessibilityReduceMotion) private var reduced
     var body:some View{
-        Canvas{context,size in
-            let colors=SemanticLyricPaint.colors(theme:theme)
-            let ink:Color = .white
-            let normal=SemanticPaintedWord("I CAN",context:context,base:24,ink:ink,selected:[],colors:colors)
-            let marked=SemanticPaintedWord("LOVE",context:context,base:24,ink:ink,selected:[0],colors:colors)
-            let gap:CGFloat=7
-            let total=normal.measured.width+marked.measured.width+gap
-            var a=context,b=context
-            a.translateBy(x:(size.width-total)/2+normal.measured.width/2,y:size.height/2)
-            b.translateBy(x:(size.width+total)/2-marked.measured.width/2,y:size.height/2)
-            normal.draw(in:a);marked.draw(in:b)
+        TimelineView(.animation(minimumInterval:1.0/20,paused:reduced)){timeline in
+            let t=timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy:120)
+            Canvas{context,size in
+                let colors=SemanticLyricPaint.colors(theme:theme,clock:t)
+                let ink:Color=theme=="Classic" || theme=="Minimal" || theme=="Adaptive" || theme=="Glass" ? .black:.white
+                let words=GamePreferences.colorWords ? ["LOVE","RED","RAINBOW"]:["I CAN","LOVE"]
+                let resolved=words.map{word in
+                    SemanticPaintedWord(word,context:context,base:19,ink:ink,selected:word=="LOVE" ? [0]:[],colors:colors,literal:LyricColorWord.plan(word),clock:t,reduced:reduced)
+                }
+                let gap:CGFloat=8
+                let total=resolved.reduce(CGFloat(0)){$0+$1.measured.width}+gap*CGFloat(max(0,resolved.count-1))
+                let scale=min(1,max(0.01,(size.width-12)/max(1,total)))
+                var x=(size.width-total*scale)/2
+                for word in resolved{
+                    var item=context
+                    item.translateBy(x:x+word.measured.width*scale/2,y:size.height/2)
+                    item.scaleBy(x:scale,y:scale)
+                    word.draw(in:item)
+                    x+=(word.measured.width+gap)*scale
+                }
+            }
+            .background(LinearGradient(colors:TileBackdrop.backgroundPalette(clock:t,theme:theme),startPoint:.topLeading,endPoint:.bottomTrailing),in:RoundedRectangle(cornerRadius:8))
         }
-        .background(ThemeStyle.palette(theme).panel,in:RoundedRectangle(cornerRadius:8))
-        .accessibilityLabel("Semantic highlight preview: I CAN LOVE")
+        .accessibilityLabel("Lyric color preview")
     }
 }
 
@@ -833,7 +893,7 @@ private struct SemanticPaintedWord {
     private let normal:GraphicsContext.ResolvedText
     private let segments:[Segment]
     let measured:CGSize
-    init(_ text:String,context:GraphicsContext,base:CGFloat,ink:Color,selected:Set<Int>,colors:[Color]){
+    init(_ text:String,context:GraphicsContext,base:CGFloat,ink:Color,selected:Set<Int>,colors:[Color],literal:[Int:LyricColorWord]=[:],clock:Double=0,reduced:Bool=false){
         func font(_ value:String)->Text{
             Text(value).font(.system(size:base,weight:.heavy)).fontWidth(.condensed).tracking(-0.45)
         }
@@ -844,16 +904,22 @@ private struct SemanticPaintedWord {
         let resolved=context.resolve(font(text).foregroundColor(ink))
         let size=resolved.measure(in:CGSize(width:4000,height:200))
         measured=size
-        guard !selected.isEmpty,!colors.isEmpty else{
+        let named=GamePreferences.colorWords ? literal:[:]
+        guard (!selected.isEmpty && !colors.isEmpty) || !named.isEmpty else{
             normal=resolved;segments=[];return
         }
         let words=SemanticHighlighting.tokens(text)
         guard !words.isEmpty else{normal=resolved;segments=[];return}
         let left = -size.width/2
         let top = -size.height/2
-        if words.count==1 || selected.count==words.count{
+        func palette(_ i:Int)->[Color]{
+            SemanticLyricPaint.palette(semantic:colors,selected:selected.contains(i),literal:named[i],clock:clock,reduced:reduced)
+        }
+        if words.count==1 || (named.isEmpty && selected.count==words.count){
+            let paintColors=palette(0)
+            guard !paintColors.isEmpty else{normal=resolved;segments=[];return}
             var painted=context.resolve(font(text))
-            painted.shading=SemanticLyricPaint.shade(colors,from:CGPoint(x:left,y:top),to:CGPoint(x:-left,y:-top))
+            painted.shading=SemanticLyricPaint.shade(paintColors,from:CGPoint(x:left,y:top),to:CGPoint(x:-left,y:-top))
             normal=painted;segments=[];return
         }
         // A speech segment may contain several original words. Keep its
@@ -871,9 +937,10 @@ private struct SemanticPaintedWord {
         for i in ranges.indices{
             let end=i+1<ranges.count ? (x(ranges[i].upperBound)+x(ranges[i+1].lowerBound))/2:-left+3
             var paint=resolved
-            if selected.contains(i){
+            let paintColors=palette(i)
+            if !paintColors.isEmpty{
                 paint=context.resolve(font(text))
-                paint.shading=SemanticLyricPaint.shade(colors,from:CGPoint(x:x(ranges[i].lowerBound),y:top),to:CGPoint(x:x(ranges[i].upperBound),y:-top))
+                paint.shading=SemanticLyricPaint.shade(paintColors,from:CGPoint(x:x(ranges[i].lowerBound),y:top),to:CGPoint(x:x(ranges[i].upperBound),y:-top))
             }
             pieces.append(Segment(rect:CGRect(x:start,y:top-4,width:max(0,end-start),height:size.height+8),text:paint))
             start=end
@@ -963,7 +1030,9 @@ struct LyricTimeline {
     private let wordSchedules:[[TimedLyricWord]]
     private let exactWordTiming:[Bool]
     private let wordHighlights:[[Set<Int>]]
-    private let highlightCues:[[Int:Double]]
+    private let lineHighlights:[Set<Int>]
+    private let lineLiteralColors:[[Int:LyricColorWord]]
+    private let wordLiteralColors:[[[Int:LyricColorWord]]]
     private let kineticSchedule:[KineticTransition]
     let isTimed:Bool
     let linkedWordCount:Int
@@ -992,14 +1061,13 @@ struct LyricTimeline {
         wordHighlights=parsed.indices.map{i in
             SemanticHighlighting.cueHighlights(plan.highlights[i],words:schedules[i].map{$0.text})
         }
-        highlightCues=parsed.indices.map{i in
-            var result:[Int:Double]=[:],offset=0
-            for cue in schedules[i]{
-                let count=SemanticHighlighting.tokens(cue.text).count
-                for j in 0..<count where plan.highlights[i].contains(offset+j){result[offset+j]=cue.time}
-                offset+=count
-            }
-            return result
+        // Wave/Slide Up show entire rows, including previews. Their
+        // color plan must already be present when the row first appears.
+        lineHighlights=plan.highlights
+        let literalPlan=parsed.map{LyricColorWord.plan($0.text)}
+        lineLiteralColors=literalPlan
+        wordLiteralColors=parsed.indices.map{i in
+            LyricColorWord.cuePlan(literalPlan[i],words:schedules[i].map{$0.text})
         }
     }
     struct WordFrame {
@@ -1018,6 +1086,8 @@ struct LyricTimeline {
         var autoEffect:KineticTransition = .split
         var currentHighlights:[Set<Int>] = []
         var previousHighlights:[Set<Int>] = []
+        var currentLiteralColors:[[Int:LyricColorWord]] = []
+        var previousLiteralColors:[[Int:LyricColorWord]] = []
     }
     func wordFrame(at time:Double,rate:Double,reduced:Bool,incremental:Bool)->WordFrame?{
         guard isTimed,let line=TimedLyrics.visibleIndex(at:time,in:lines) else{return nil}
@@ -1028,7 +1098,7 @@ struct LyricTimeline {
         let elapsed=max(0,time-start)
         let gap=max(0.001,end-start)
         let transition=reduced ? 1:KineticMotion.curve(elapsed/KineticMotion.duration(window:gap,rate:rate,preferred:0.68))
-        return WordFrame(line:line,words:words,previous:old,time:time,rate:rate,transition:transition,visibility:TimedLyrics.visibility(at:time,index:line,in:lines,rate:rate,reduced:reduced),reduced:reduced,incremental:incremental,exactWords:exactWordTiming[line],start:start,end:end,autoEffect:kineticSchedule[line],currentHighlights:wordHighlights[line],previousHighlights:old.isEmpty ? []:wordHighlights[line-1])
+        return WordFrame(line:line,words:words,previous:old,time:time,rate:rate,transition:transition,visibility:TimedLyrics.visibility(at:time,index:line,in:lines,rate:rate,reduced:reduced),reduced:reduced,incremental:incremental,exactWords:exactWordTiming[line],start:start,end:end,autoEffect:kineticSchedule[line],currentHighlights:wordHighlights[line],previousHighlights:old.isEmpty ? []:wordHighlights[line-1],currentLiteralColors:wordLiteralColors[line],previousLiteralColors:old.isEmpty ? []:wordLiteralColors[line-1])
     }
     struct Slot:Identifiable {
         let id:Int
@@ -1038,6 +1108,7 @@ struct LyricTimeline {
         let emphasis:Double
         let active:Bool
         let highlighted:Set<Int>
+        let literalColors:[Int:LyricColorWord]
     }
     struct Display {
         let slots:[Slot]
@@ -1065,8 +1136,7 @@ struct LyricTimeline {
             let new=LyricMotion.emphasis(relative)
             let emphasis=(old+(new-old)*progress)*visibility
             if emphasis<=0.001{continue}
-            let highlighted=Set(highlightCues[i].compactMap{entry in entry.value<=time ? entry.key:nil})
-            slots.append(Slot(id:i,text:lines[i].text,ticker:ticker,position:Double(relative)+1-progress,emphasis:emphasis,active:relative==0,highlighted:highlighted))
+            slots.append(Slot(id:i,text:lines[i].text,ticker:ticker,position:Double(relative)+1-progress,emphasis:emphasis,active:relative==0,highlighted:lineHighlights[i],literalColors:lineLiteralColors[i]))
         }
         return Display(slots:slots,activeText:lines[current].text,progress:reduced ? 1:frame.progress)
     }
@@ -1074,6 +1144,7 @@ struct LyricTimeline {
 struct BackgroundLyrics:View {
     let timeline:LyricTimeline
     let clock:Double
+    let backgroundClock:Double
     let rate:Double
     let opacity:Double
     let theme:String
@@ -1085,7 +1156,7 @@ struct BackgroundLyrics:View {
     var body:some View {
         GeometryReader{geo in
             if let display=timeline.display(at:clock,rate:rate,reduced:reduced){
-                let semanticColors=SemanticLyricPaint.colors(theme:theme)
+                let semanticColors=SemanticLyricPaint.colors(theme:theme,clock:backgroundClock)
                 Group{
                     if style=="Kinetic"{
                         if let phrase=timeline.wordFrame(at:clock,rate:rate,reduced:reduced,incremental:GamePreferences.lyricWords){
@@ -1098,7 +1169,7 @@ struct BackgroundLyrics:View {
                                 .frame(width:geo.size.width*0.94,height:min(geo.size.height*0.34,270))
                         }
                     }else if style=="Slide Up"{
-                        LyricsSlideUp(display:display,ink:ink,opacity:opacity,semanticColors:semanticColors)
+                        LyricsSlideUp(display:display,ink:ink,opacity:opacity,semanticColors:semanticColors,clock:clock,reduced:reduced)
                             .frame(width:geo.size.width*0.92,height:138)
                     }else{
                         LyricsWave(display:display,clock:clock,ink:ink,opacity:opacity,reduced:reduced,semanticColors:semanticColors)
@@ -1117,6 +1188,8 @@ private struct LyricsSlideUp:View {
     let ink:Color
     let opacity:Double
     let semanticColors:[Color]
+    let clock:Double
+    let reduced:Bool
     private let rowHeight:CGFloat=46
     private func styled(_ text:Text)->some View{
         text.font(.system(size:19,weight:.semibold,design:.rounded))
@@ -1126,11 +1199,23 @@ private struct LyricsSlideUp:View {
     var body:some View{
         ZStack{
             ForEach(display.slots){slot in
+                let named=GamePreferences.colorWords ? slot.literalColors:[:]
+                let semantic=slot.highlighted.subtracting(Set(named.keys))
                 styled(Text(slot.text)).foregroundStyle(ink)
                     .overlay{
-                        if !semanticColors.isEmpty && !slot.highlighted.isEmpty{
-                            LinearGradient(colors:semanticColors.count==1 ? [semanticColors[0],semanticColors[0]]:semanticColors,startPoint:.topLeading,endPoint:.bottomTrailing)
-                                .mask(styled(SemanticLyricPaint.mask(slot.text,selected:slot.highlighted)))
+                        ZStack{
+                            if !semanticColors.isEmpty && !semantic.isEmpty{
+                                LinearGradient(colors:semanticColors.count==1 ? [semanticColors[0],semanticColors[0]]:semanticColors,startPoint:.topLeading,endPoint:.bottomTrailing)
+                                    .mask(styled(SemanticLyricPaint.mask(slot.text,selected:semantic)))
+                            }
+                            // Every literal word uses its own named color
+                            // from the first visible row frame.
+                            ForEach(LyricColorWord.allCases.filter{named.values.contains($0)},id:\.self){kind in
+                                let tokens=Set(named.compactMap{$0.value==kind ? $0.key:nil})
+                                let colors=SemanticLyricPaint.literal(kind,clock:clock,reduced:reduced)
+                                LinearGradient(colors:colors.count==1 ? [colors[0],colors[0]]:colors,startPoint:.topLeading,endPoint:.bottomTrailing)
+                                    .mask(styled(SemanticLyricPaint.mask(slot.text,selected:tokens)))
+                            }
                         }
                     }
                     .compositingGroup()
@@ -1172,6 +1257,14 @@ private struct LyricsWave:View{
                 for x in stride(from:0.0,through:width+4,by:4){path.addLine(to:CGPoint(x:x,y:y(x)))}
                 ctx.stroke(path,with:.color(ink.opacity(alpha*0.38)),lineWidth:0.8)
                 let ticker=slot.ticker
+                let named=GamePreferences.colorWords ? slot.literalColors:[:]
+                // One palette per token, not per glyph. The selection is
+                // stable as the ticker scrolls and loops.
+                var paints:[Int:[Color]]=[:]
+                for token in slot.highlighted.union(Set(named.keys)){
+                    let colors=SemanticLyricPaint.palette(semantic:semanticColors,selected:slot.highlighted.contains(token),literal:named[token],clock:clock,reduced:reduced)
+                    if !colors.isEmpty{paints[token]=colors}
+                }
                 let position=reduced ? 0:(max(0,clock)*32).truncatingRemainder(dividingBy:ticker.length)
                 var index=ticker.index(at:position)
                 var x=ticker.starts[index]-position
@@ -1185,10 +1278,10 @@ private struct LyricsWave:View{
                         glyph.translateBy(x:CGFloat(center),y:CGFloat(y(center)-10))
                         glyph.rotate(by:.radians(atan(slope)))
                         let token=ticker.tokenIndices[index]
-                        if !semanticColors.isEmpty,slot.highlighted.contains(token),let span=ticker.tokenSpans[token]{
+                        if let paint=paints[token],let span=ticker.tokenSpans[token]{
                             let local=ticker.starts[index]+advance/2
                             var painted=glyph.resolve(Text(char).font(.system(size:LyricTicker.fontSize,weight:.semibold)))
-                            painted.shading=SemanticLyricPaint.shade(semanticColors,from:CGPoint(x:span.lowerBound-local,y:-Double(LyricTicker.fontSize)/2),to:CGPoint(x:span.upperBound-local,y:Double(LyricTicker.fontSize)/2))
+                            painted.shading=SemanticLyricPaint.shade(paint,from:CGPoint(x:span.lowerBound-local,y:-Double(LyricTicker.fontSize)/2),to:CGPoint(x:span.upperBound-local,y:Double(LyricTicker.fontSize)/2))
                             glyph.opacity*=alpha
                             glyph.draw(painted,at:.zero)
                         }else{
@@ -1318,9 +1411,11 @@ private struct KineticWordView:View {
         let base:CGFloat=48
         let gap:CGFloat=3
         let highlights=old ? frame.previousHighlights:frame.currentHighlights
+        let named=old ? frame.previousLiteralColors:frame.currentLiteralColors
         let resolved=words.enumerated().map{i,word in
             SemanticPaintedWord(word.text.uppercased(),context:context,base:base,ink:ink,
-                selected:highlights.indices.contains(i) ? highlights[i]:[],colors:semanticColors)
+                selected:highlights.indices.contains(i) ? highlights[i]:[],colors:semanticColors,
+                literal:named.indices.contains(i) ? named[i]:[:],clock:frame.time,reduced:frame.reduced)
         }
         let measures=resolved.map{$0.measured}
         let accented=KineticMotion.accentIndices(words.map{$0.text},limit:GamePreferences.kineticAccentLimit)
@@ -1518,9 +1613,11 @@ private struct CinematicLyricView:View {
             let base:CGFloat=48
             let gap:CGFloat=4
             let highlights=old ? frame.previousHighlights:frame.currentHighlights
+            let named=old ? frame.previousLiteralColors:frame.currentLiteralColors
             let resolved=words.enumerated().map{i,word in
                 SemanticPaintedWord(word.text.uppercased(),context:context,base:base,ink:ink,
-                    selected:highlights.indices.contains(i) ? highlights[i]:[],colors:semanticColors)
+                    selected:highlights.indices.contains(i) ? highlights[i]:[],colors:semanticColors,
+                    literal:named.indices.contains(i) ? named[i]:[:],clock:frame.time,reduced:frame.reduced)
             }
             let measures=resolved.map{$0.measured}
             let totals=rows.map{row in row.indices.reduce(CGFloat(0)){$0+measures[$1].width}+CGFloat(max(0,row.indices.count-1))*base*0.17}

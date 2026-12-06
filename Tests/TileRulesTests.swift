@@ -258,6 +258,18 @@ import Foundation
         }
         check(SemanticHighlighting.cueHighlights(Set([1,3]),words:["I can't","let","you"])==[Set([1]),Set<Int>(),Set([0])],"Cue mapping changed segment IDs")
         check(SemanticHighlighting.plan(["", "。", "unknownword"]).count==0,"Empty semantic selection failed")
+        for (word,kind) in [("RED!",LyricColorWord.red),("красными",.red),("синяя",.blue),("зелёных",.green),("фиолетовое",.violet),("золотую",.gold),("black",.black),("white",.white),("РАДУГОЙ",.rainbow),("радужное",.rainbow),("rainbow-colored",.rainbow),("multicolored",.rainbow)]{
+            check(LyricColorWord.match(word)==kind,"Named color not recognized: "+word)
+        }
+        for word in ["tired","redemption","blueberry","greenhouse","красота","синтаксис"]{
+            check(LyricColorWord.match(word)==nil,"False color substring: "+word)
+        }
+        let literal=LyricColorWord.plan("I see red and радужное небо")
+        check(literal==[2:.red,4:.rainbow],"Color token indexes changed")
+        check(LyricColorWord.cuePlan(literal,words:["I see","red","and радужное","небо"])==[[:],[0:.red],[1:.rainbow],[:]],"Color cue mapping changed")
+        check(abs(LyricColorWord.rainbowHue(clock:0.5)-0.0625)<1e-8,"Rainbow cycles too quickly")
+        check(LyricColorWord.rainbowHue(clock:0)==LyricColorWord.rainbowHue(clock:8),"Rainbow cycle not seamless")
+        check(LyricColorWord.rainbowHue(clock:5,reduced:true)==0,"Reduced motion rainbow not frozen")
         let design=KineticLayout.rows(["Design","beyond","the","obvious"])
         check(design.flatMap{$0.indices}==[0,1,2,3],"Kinetic layout changed word order")
         check(design.filter{$0.emphasis}.count==1,"Missing typographic hierarchy")

@@ -13,6 +13,7 @@ enum GamePreferences {
     static var lyricWave:Bool {UserDefaults.standard.object(forKey:"MT.lyricWave") as? Bool ?? false}
     static var lyricWords:Bool{UserDefaults.standard.object(forKey:"MT.lyricWords") as? Bool ?? true}
     static var semanticHighlighting:Bool{UserDefaults.standard.object(forKey:"MT.semanticHighlighting") as? Bool ?? true}
+    static var colorWords:Bool{UserDefaults.standard.object(forKey:"MT.colorWords") as? Bool ?? true}
     static var kineticTransition:String {UserDefaults.standard.string(forKey:"MT.kineticTransition") ?? "Auto"}
     static var cinematicEffect:String {UserDefaults.standard.string(forKey:"MT.cinematicEffect") ?? "Auto"}
     static var kineticAccentLimit:Int {min(2,max(0,UserDefaults.standard.object(forKey:"MT.kineticAccentLimit") as? Int ?? 2))}
@@ -38,6 +39,7 @@ struct GameSettings:View {
     @AppStorage("MT.lyricStyle") var lyricStyle="Wave"
     @AppStorage("MT.lyricWords") var lyricWords=true
     @AppStorage("MT.semanticHighlighting") var semanticHighlighting=true
+    @AppStorage("MT.colorWords") var colorWords=true
     @AppStorage("MT.kineticTransition") var kineticTransition="Auto"
     @AppStorage("MT.cinematicEffect") var cinematicEffect="Auto"
     @AppStorage("MT.kineticAccentLimit") var kineticAccentLimit=2
@@ -183,11 +185,15 @@ struct GameSettings:View {
                         }
                         Toggle("Semantic Highlighting",isOn:$semanticHighlighting)
                         Text("Meaningful words use the current theme's accent colors. English and Russian; offline.").font(.caption).foregroundStyle(.secondary)
-                        if semanticHighlighting{
+                        Toggle("Color words",isOn:$colorWords)
+                        Text("Color names use their own color; rainbow words slowly shift through the spectrum.").font(.caption).foregroundStyle(.secondary)
+                        if semanticHighlighting || colorWords{
                             SemanticHighlightPreview(theme:theme)
                                 .frame(height:44)
-                            Text(game.lyricTicker.map{"\($0.semanticWordCount) highlighted words in this song."} ?? "Import a song with lyrics to see its highlights.")
-                                .font(.caption).foregroundStyle(.secondary)
+                            if semanticHighlighting{
+                                Text(game.lyricTicker.map{"\($0.semanticWordCount) highlighted words in this song."} ?? "Import a song with lyrics to see its highlights.")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
                         }
                         Text("Lyrics stay behind the tiles and disappear during instrumental passages.").font(.caption).foregroundStyle(.secondary)
                         Text("Lyrics visibility").font(.caption)
