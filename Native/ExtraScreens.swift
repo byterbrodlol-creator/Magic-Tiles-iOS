@@ -186,7 +186,7 @@ struct GameSettings:View {
                         Text("Lyrics stay behind the tiles and disappear during instrumental passages.").font(.caption).foregroundStyle(.secondary)
                         Text("Lyrics visibility").font(.caption)
                         Slider(value:$lyricOpacity,in:0.05...0.22,step:0.01)
-                        Text(game.lyricTicker == nil ? "No lyrics. Find or recognize them in Edit song." : (game.lyricTicker?.isTimed == true ? "Synced to the audio clock." : "Plain lyrics are hidden during play until timestamps are added.")).font(.caption).foregroundStyle(.secondary)
+                        Text(game.lyricTicker?.wordTimingSummary ?? "No lyrics. Find or recognize them in Edit song.").font(.caption).foregroundStyle(.secondary)
                             }.transition(.opacity.combined(with:.offset(y:-8)))
                         }
                     }.animation(reduceMotion ? nil:.easeInOut(duration:0.26),value:lyricWave)

@@ -939,6 +939,13 @@ struct LyricTimeline {
     private let highlightCues:[[Int:Double]]
     private let kineticSchedule:[KineticTransition]
     let isTimed:Bool
+    let linkedWordCount:Int
+    let totalWordCount:Int
+    var wordTimingSummary:String{
+        if !isTimed{return "Plain lyrics need timestamps before playback."}
+        if linkedWordCount==0{return "Line timestamps only · use Improve lyric timing locally for word entry."}
+        return "Word timestamps: \(linkedWordCount)/\(totalWordCount) · shared cues for unmatched words."
+    }
     init?(_ text:String){
         guard !text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else{return nil}
         let parsed=TimedLyrics.parse(text)
@@ -948,6 +955,8 @@ struct LyricTimeline {
         kineticSchedule=KineticTransition.shuffledSchedule(count:parsed.count)
         let schedules=parsed.indices.map{LyricWords.displaySchedule(parsed[$0],end:TimedLyrics.displayEnd($0,in:parsed))}
         wordSchedules=schedules
+        linkedWordCount=schedules.reduce(0){$0+$1.filter{$0.linked}.count}
+        totalWordCount=schedules.reduce(0){$0+$1.count}
         exactWordTiming=parsed.indices.map{LyricWords.exactSchedule(parsed[$0],end:TimedLyrics.displayEnd($0,in:parsed)) != nil}
         let plan=SemanticHighlighting.plan(parsed.map{$0.text})
         wordHighlights=parsed.indices.map{i in
@@ -1316,7 +1325,6 @@ private struct KineticWordView:View {
                 let nextCue=frame.incremental
                     ? KineticMotion.nextDistinctCue(words,index:index,end:frame.end)
                     : (index+1<words.count ? min(frame.end,frame.start+Double(index+1)*stagger):frame.end)
-                let available=frame.incremental ? max(0,nextCue-begin):max(0,frame.end-begin)
                 var wordStyle=accented.contains(index) ? style:.split
                 let count=word.text.uppercased().count
                 let duration:Double
@@ -1327,12 +1335,9 @@ private struct KineticWordView:View {
                     }
                     duration=wordStyle == .spring
                         ? KineticMotion.springDuration(count:count,window:budget,rate:frame.rate)
-                        : min(budget,0.18*max(0.01,frame.rate))
+                        : KineticMotion.wholeWordDuration(start:begin,next:nextCue,end:frame.end,rate:frame.rate)
                 }else{
-                    // Restore the original non-spring motion duration. It
-                    // cannot alter the next word's actual start timestamp.
-                    let window=max(0,min(frame.end-begin,max(available*1.35,0.25*frame.rate)))
-                    duration=window<=0 ? 0:KineticMotion.duration(window:window,rate:frame.rate,preferred:0.64)
+                    duration=KineticMotion.wholeWordDuration(start:begin,next:nextCue,end:frame.end,rate:frame.rate)
                 }
                 let reveal=old ? 1:KineticMotion.entryProgress(time:frame.time,start:begin,duration:duration,reduced:frame.reduced)
                 if reveal>0{

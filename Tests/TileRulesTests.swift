@@ -100,7 +100,19 @@ import Foundation
         let partialSpeech="[00:05.10]<00:05.10>Hello <00:05.60>wrong <00:06.20>world\n[00:12.10]<00:12.10>We <00:12.60>keep <00:13.10>moving"
         let partial=LyricAlignment.align(reference:partialReference,recognized:partialSpeech)
         let partialLines=TimedLyrics.parse(partial?.lrc ?? "")
-        check(partial?.linked==3 && partialLines.first?.text=="Hello bright world" && partialLines.first?.words.isEmpty==true,"Unmatched lyrics overwritten or synthetic cue created")
+        check(partial?.linked==5 && partialLines.first?.text=="Hello bright world","Partial match discarded valid speech cues or changed lyrics")
+        let repaired=LyricWords.displaySchedule(partialLines.first!,end:8)
+        check(repaired.map{$0.time}==[5.10,5.10,6.20],"Partial line lost independent real word cues")
+        check(repaired.map{$0.linked}==[true,false,true],"Unmatched word incorrectly marked as independently timed")
+        check(TimedLyrics.needsWordTiming(partial?.lrc ?? ""),"Partial cue metadata lost on LRC round trip")
+        let prefixed=TimedLyrics.parse("[00:05.00]I <00:05.30>can <00:05.60>feel <00:06.00>it")
+        let prefixSchedule=LyricWords.displaySchedule(prefixed[0],end:7)
+        check(prefixSchedule.map{$0.text}==["I","can","feel","it"] && prefixSchedule.map{$0.time}==[5,5.3,5.6,6],"Untagged prefix destroyed subsequent exact cues")
+        check(!prefixSchedule[0].linked && prefixSchedule[1].linked,"Prefix cue mislabeled")
+        let groupedSpeech=TimedLyrics.parse("[00:05.00]<00:05.10>I can <00:05.60>feel")
+        let groupedSchedule=LyricWords.displaySchedule(groupedSpeech[0],end:7)
+        check(groupedSchedule.map{$0.text}==["I","can","feel"] && groupedSchedule.map{$0.time}==[5.1,5.1,5.6],"Speech group didn't retain shared cue")
+        check(groupedSchedule.map{$0.linked}==[true,false,true],"Group falsely claims per-word timing")
         check(partialLines.first(where:{$0.text=="We keep moving"})?.words.first?.time==12.10,"Confirmed audio cue moved")
         check(TimedLyrics.parse(aligned?.lrc ?? "").first?.text=="Hello bright world","Alignment changed reference text")
         check(LyricAlignment.align(reference:"Completely unrelated words",recognized:recognized)==nil,"Bad alignment accepted")
@@ -183,6 +195,11 @@ import Foundation
         check(KineticMotion.entryProgress(time:0.99,start:1,duration:0.3,reduced:true)==0,"Reduced motion leaked before audio cue")
         check(KineticMotion.entryProgress(time:1.4,start:1.3,duration:0.4,reduced:false)>0,"Next word waited for previous animation")
         check(KineticMotion.entryProgress(time:1.5,start:1,duration:0.4,reduced:false)==1,"Animation failed to settle")
+        let whole=KineticMotion.wholeWordDuration(start:1,next:1.08,end:2,rate:1)
+        check(whole>=0.15 && whole<=0.34,"Short cue removed whole-word animation")
+        check(KineticMotion.entryProgress(time:1.1,start:1,duration:whole,reduced:false)<1,"Whole word snapped to its final state")
+        check(KineticMotion.entryProgress(time:1.1,start:1.08,duration:whole,reduced:false)>0,"Next word delayed by previous animation")
+        check(KineticMotion.wholeWordDuration(start:1.95,next:2,end:2,rate:1)<=0.051,"Whole word animation exceeds line")
         for rate in [0.5,1.0,1.5,2.0]{
             for gap in [0.05,0.12,0.25,0.5,1.0,2.0]{
                 for count in 3...14{

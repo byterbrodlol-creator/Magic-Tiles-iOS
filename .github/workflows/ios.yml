@@ -45,8 +45,8 @@ jobs:
           <key>CFBundleDisplayName</key><string>Magic Tiles</string>
           <key>CFBundleIcons</key><dict><key>CFBundlePrimaryIcon</key><dict><key>CFBundleIconFiles</key><array><string>AppIcon60x60</string></array><key>UIPrerenderedIcon</key><true/></dict></dict>
           <key>CFBundlePackageType</key><string>APPL</string>
-          <key>CFBundleVersion</key><string>63</string>
-          <key>CFBundleShortVersionString</key><string>0.36.1</string>
+          <key>CFBundleVersion</key><string>64</string>
+          <key>CFBundleShortVersionString</key><string>0.36.2</string>
           <key>NSSpeechRecognitionUsageDescription</key><string>Recognize lyrics from your imported audio locally when you request it.</string>
           <key>MinimumOSVersion</key><string>16.0</string>
           <key>LSRequiresIPhoneOS</key><true/>
@@ -69,8 +69,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if gh release view native-v0.36.1 >/dev/null 2>&1; then
-            gh release upload native-v0.36.1 Magic-Tiles.ipa --clobber
+          if gh release view native-v0.36.2 >/dev/null 2>&1; then
+            gh release upload native-v0.36.2 Magic-Tiles.ipa --clobber
           else
-            gh release create native-v0.36.1 Magic-Tiles.ipa --target "$GITHUB_SHA" --title "Magic Tiles iOS 0.36.1" --notes "Restore lyric animations for line-only and simultaneous cues, restore non-spring reveal timing, reduce overly restrictive spring duration floor, keep exact audio starts and semantic colors independent. Avoid unnecessary tokenization on unaccented glyphs. Regression tests. Unsigned IPA."
+            gh release create native-v0.36.2 Magic-Tiles.ipa --target "$GITHUB_SHA" --title "Magic Tiles iOS 0.36.2" --notes "Restore independent whole-word entry and preserve partial audio alignment. Keep real matched timestamps even when another word is missed, mark shared cues explicitly, report actual word timing coverage, and keep semantic colors independent. Regression tests. Unsigned IPA."
           fi

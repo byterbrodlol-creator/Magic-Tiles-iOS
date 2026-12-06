@@ -216,6 +216,9 @@ enum CoverHueSelection {
 struct TimedLyricWord:Equatable {
     let time:Double
     let text:String
+    // False means this token shares a known line/segment cue, rather
+    // than having its own timestamp. Never infer a new onset.
+    var linked:Bool = true
 }
 struct TimedLyricLine:Equatable {
     let time:Double
@@ -245,7 +248,7 @@ enum TimedLyrics {
                 var fraction=0.0
                 if let f=Range(match.range(at:3),in:line){fraction=Double("0."+line[f]) ?? 0}
                 let start=max(0,minute*60+second+fraction+offset)
-                let enhanced=LyricWords.parse(text,offset:offset)
+                let enhanced=LyricWords.parse(text,offset:offset,lineStart:start)
                 result.append(TimedLyricLine(time:start,text:enhanced.text,words:enhanced.words))
             }
         }
@@ -302,7 +305,8 @@ extension TimedLyrics {
         let line=lines[index]
         guard !line.text.isEmpty else{return line.time}
         let count=line.text.split(whereSeparator:{$0.isWhitespace}).count
-        let estimate=min(8.0,max(3.0,1.8+Double(count)*0.46))
+        let lastCue=line.words.filter{$0.linked && $0.time.isFinite}.map{$0.time}.max() ?? line.time
+        let estimate=max(min(8.0,max(3.0,1.8+Double(count)*0.46)),lastCue-line.time+0.35)
         guard index+1<lines.count else{return line.time+estimate}
         let next=lines[index+1].time
         // Honor nearby cues exactly; suppress stale lyrics during long gaps.
@@ -416,23 +420,31 @@ enum BackdropVariation {
 
 
 enum LyricWords {
-    static func parse(_ raw:String,offset:Double=0)->(text:String,words:[TimedLyricWord]){
-        let pattern=#"<(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?>"#
+    static func parse(_ raw:String,offset:Double=0,lineStart:Double?=nil)->(text:String,words:[TimedLyricWord]){
+        // <~mm:ss.xx> explicitly means a shared, non-independent cue.
+        // Ordinary enhanced LRC tags remain backwards compatible.
+        let pattern=#"<(~?)(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?>"#
         guard let re=try? NSRegularExpression(pattern:pattern) else{return(raw,[])}
         let source=raw as NSString
         let matches=re.matches(in:raw,range:NSRange(location:0,length:source.length))
         var words:[TimedLyricWord]=[]
+        if let first=matches.first,let lineStart=lineStart{
+            let prefix=source.substring(to:first.range.location).trimmingCharacters(in:.whitespacesAndNewlines)
+            if !prefix.isEmpty{words.append(TimedLyricWord(time:lineStart,text:prefix,linked:false))}
+        }
         for (i,match) in matches.enumerated(){
             let end=i+1<matches.count ? matches[i+1].range.location:source.length
             let begin=NSMaxRange(match.range)
-            guard end>=begin,let minute=Double(source.substring(with:match.range(at:1))),
-                  let second=Double(source.substring(with:match.range(at:2))),second<60 else{continue}
-            let fraction=match.range(at:3).location != NSNotFound ? (Double("0."+source.substring(with:match.range(at:3))) ?? 0):0
+            guard end>=begin,let minute=Double(source.substring(with:match.range(at:2))),
+                  let second=Double(source.substring(with:match.range(at:3))),second<60 else{continue}
+            let fraction=match.range(at:4).location != NSNotFound ? (Double("0."+source.substring(with:match.range(at:4))) ?? 0):0
             let text=source.substring(with:NSRange(location:begin,length:end-begin)).trimmingCharacters(in:.whitespacesAndNewlines)
-            if !text.isEmpty{words.append(TimedLyricWord(time:max(0,minute*60+second+fraction+offset),text:text))}
+            let linked=source.substring(with:match.range(at:1)).isEmpty
+            if !text.isEmpty{words.append(TimedLyricWord(time:max(0,minute*60+second+fraction+offset),text:text,linked:linked))}
         }
         let text=re.stringByReplacingMatches(in:raw,range:NSRange(location:0,length:source.length),withTemplate:"").trimmingCharacters(in:.whitespacesAndNewlines)
-        return (text,words.sorted{$0.time<$1.time})
+        // Preserve the lyric's token order, including equal timestamps.
+        return (text,words)
     }
     static func schedule(_ line:TimedLyricLine,end:Double)->[TimedLyricWord]{
         guard end>line.time else{return []}
@@ -449,20 +461,47 @@ enum LyricWords {
             return TimedLyricWord(time:start,text:word)
         }
     }
-    // A real word timestamp is authoritative. A line without complete
-    // word cues has a line-level timestamp only: never invent a word rhythm.
+    // Keep confirmed cues independently, even when the rest of the
+    // phrase is not aligned. Missing tokens share an existing cue.
     static func exactSchedule(_ line:TimedLyricLine,end:Double)->[TimedLyricWord]?{
         let text=line.text.split(whereSeparator:{$0.isWhitespace}).map(String.init)
         let words=line.words
         let actual=words.flatMap{$0.text.split(whereSeparator:{$0.isWhitespace}).map(String.init)}
         guard !text.isEmpty,!words.isEmpty,text==actual,
-              words.allSatisfy({$0.time.isFinite && $0.time>=line.time && $0.time<end}),
+              words.allSatisfy({$0.linked && $0.time.isFinite && $0.time>=line.time && $0.time<end}),
               zip(words,words.dropFirst()).allSatisfy({$0.0.time<=$0.1.time}) else{return nil}
         return words
     }
     static func displaySchedule(_ line:TimedLyricLine,end:Double)->[TimedLyricWord]{
-        if let exact=exactSchedule(line,end:end){return exact}
-        return line.text.split(whereSeparator:{$0.isWhitespace}).map{TimedLyricWord(time:line.time,text:String($0))}
+        let original=line.text.split(whereSeparator:{$0.isWhitespace}).map(String.init)
+        guard !original.isEmpty else{return []}
+        let expanded=line.words.flatMap{cue in
+            cue.text.split(whereSeparator:{$0.isWhitespace}).enumerated().map{i,word in
+                TimedLyricWord(time:cue.time,text:String(word),linked:cue.linked && i==0)
+            }
+        }
+        // A malformed tag must not remove lyric text. Match in original
+        // order so valid later cues still survive a missing prefix.
+        var cursor=0,last=line.time
+        var result:[TimedLyricWord]=[]
+        let sameText=expanded.map{$0.text}==original
+        for (i,text) in original.enumerated(){
+            var candidate:TimedLyricWord?
+            if sameText{
+                candidate=expanded[i]
+            }else if expanded.indices.contains(cursor),expanded[cursor].text==text{
+                candidate=expanded[cursor];cursor+=1
+            }
+            if let cue=candidate,cue.linked,cue.time.isFinite,cue.time>=last,cue.time<end{
+                last=cue.time
+                result.append(TimedLyricWord(time:last,text:text))
+            }else{
+                // A missing word has no independently known onset.
+                // Keep it with the most recent real cue, not an estimate.
+                result.append(TimedLyricWord(time:last,text:text,linked:false))
+            }
+        }
+        return result
     }
     static func index(at time:Double,in words:[TimedLyricWord])->Int?{
         var lo=0,hi=words.count
@@ -472,7 +511,7 @@ enum LyricWords {
     static func enhancedText(_ line:TimedLyricLine)->String{
         guard !line.words.isEmpty else{return line.text}
         return line.words.map{word in
-            TimedLyrics.stamp(word.time).replacingOccurrences(of:"[",with:"<").replacingOccurrences(of:"]",with:">")+word.text
+            TimedLyrics.stamp(word.time).replacingOccurrences(of:"[",with:word.linked ? "<":"<~").replacingOccurrences(of:"]",with:">")+word.text
         }.joined(separator:" ")
     }
 }
@@ -489,6 +528,7 @@ enum LyricAlignment {
         let text:String
         let key:String
         let line:Int
+        let position:Int
     }
     private static func key(_ value:String)->String{
         value.folding(options:[.caseInsensitive,.diacriticInsensitive],locale:Locale(identifier:"en_US_POSIX"))
@@ -499,11 +539,13 @@ enum LyricAlignment {
         let original=TimedLyrics.parse(reference)
         let timed=TimedLyrics.hasWords(original)
         let source=timed ? original:reference.components(separatedBy:.newlines).map{TimedLyricLine(time:0,text:$0.trimmingCharacters(in:.whitespacesAndNewlines))}
-        let observed=TimedLyrics.parse(recognized).flatMap{line in line.words}.flatMap{word in
+        let observed=TimedLyrics.parse(recognized).flatMap{line in line.words}.filter{$0.linked}.flatMap{word in
             word.text.split(whereSeparator:{$0.isWhitespace}).map{TimedLyricWord(time:word.time,text:String($0))}
         }.filter{!key($0.text).isEmpty}
         let tokens=source.enumerated().flatMap{index,line in
-            line.text.split(whereSeparator:{$0.isWhitespace}).map{word in Token(text:String(word),key:key(String(word)),line:index)}
+            line.text.split(whereSeparator:{$0.isWhitespace}).enumerated().map{position,word in
+                Token(text:String(word),key:key(String(word)),line:index,position:position)
+            }
         }.filter{!$0.key.isEmpty}
         let n=tokens.count,m=observed.count
         guard n>0,m>0,n<=2200,m<=2200 else{return nil}
@@ -526,7 +568,7 @@ enum LyricAlignment {
             }
         }
         let count=Int(dp[n*columns+m])
-        guard count>=min(4,n),Double(count)/Double(n)>=0.72 else{return nil}
+        guard count>=min(4,n),Double(count)/Double(n)>=(timed ? 0.45:0.72) else{return nil}
         var anchors=[Int:Double](),i=n,j=m
         while i>0 && j>0{
             if matches(i-1,j-1),dp[i*columns+j]==dp[(i-1)*columns+j-1]+1{
@@ -546,10 +588,7 @@ enum LyricAlignment {
             }
             let indices=Array(start..<cursor)
             let known=indices.filter{anchors[$0] != nil}
-            // Keep the original text and existing timestamps when speech
-            // cannot place every word; don't fabricate missing word cues.
-            guard let first=known.first,let last=known.last,
-                  Double(known.count)/Double(indices.count)>=0.6 else{
+            guard let first=known.first,let last=known.last else{
                 if timed{result.append(line);continue}
                 return nil
             }
@@ -557,24 +596,46 @@ enum LyricAlignment {
             if lastTime-firstTime>max(5,Double(indices.count)*1.3){
                 if timed{result.append(line);continue};return nil
             }
-            // Plain lyrics need a real first-word anchor to display a line.
-            // If absent, keep the user's original reference unchanged.
-            if !timed && first != start{return nil}
-            let begin=timed ? line.time:firstTime
-            let end=timed ? TimedLyrics.displayEnd(lineIndex,in:source):lastTime+Double(cursor-last)*0.24+0.15
-            guard end>begin else{return nil}
+            if !timed && (first != start || Double(known.count)/Double(indices.count)<0.6){return nil}
+            // Honor a slightly early recognized first word without
+            // allowing it to cross the previous phrase's last real cue.
+            let previousFloor=result.last.map{previous in
+                max(previous.time,previous.words.filter{$0.linked}.map{$0.time}.max() ?? previous.time)
+            } ?? -1
+            let early=timed && first==start && firstTime<line.time && firstTime>=previousFloor && line.time-firstTime<=1.5
+            let begin=timed ? (early ? firstTime:line.time):firstTime
+            let nextLine=timed && lineIndex+1<source.count ? source[lineIndex+1].time:Double.infinity
+            let end=timed ? min(nextLine,max(TimedLyrics.displayEnd(lineIndex,in:source),lastTime+0.35)):lastTime+Double(cursor-last)*0.24+0.15
+            guard end>begin else{if timed{result.append(line);continue};return nil}
             let original=line.text.split(whereSeparator:{$0.isWhitespace}).map(String.init)
-            let complete=known.count==indices.count && original==indices.map{tokens[$0].text} &&
-                indices.allSatisfy{let t=anchors[$0]!;return t>=begin && t<end}
-            if complete{
-                let cues=indices.map{TimedLyricWord(time:anchors[$0]!,text:tokens[$0].text)}
-                result.append(TimedLyricLine(time:begin,text:line.text,words:cues))
-                linked+=cues.count
-            }else if timed{
-                result.append(line)
-            }else{
-                result.append(TimedLyricLine(time:begin,text:line.text))
+            let previous=timed ? LyricWords.displaySchedule(line,end:end):[]
+            var fresh:[Int:Double]=[:]
+            for k in known{
+                let time=anchors[k]!
+                if time.isFinite,time>=begin,time<end{fresh[tokens[k].position]=time}
             }
+            if fresh.isEmpty{
+                if timed{result.append(line);continue}
+                return nil
+            }
+            // Merge only actual recognized timestamps and compatible
+            // existing explicit cues. Unmatched text is retained verbatim
+            // and marked as sharing a real cue (not a guessed word time).
+            var cues:[TimedLyricWord]=[],lastCue=begin
+            for position in original.indices{
+                if let time=fresh[position],time>=lastCue{
+                    lastCue=time;linked+=1
+                    cues.append(TimedLyricWord(time:time,text:original[position]))
+                }else if previous.indices.contains(position),previous[position].linked,
+                         previous[position].time>=lastCue,previous[position].time<end,
+                         previous[position].time<=(original.indices.dropFirst(position+1).compactMap{fresh[$0]}.first ?? end){
+                    lastCue=previous[position].time
+                    cues.append(TimedLyricWord(time:lastCue,text:original[position]))
+                }else{
+                    cues.append(TimedLyricWord(time:lastCue,text:original[position],linked:false))
+                }
+            }
+            result.append(TimedLyricLine(time:begin,text:line.text,words:cues))
             if !timed{result.append(TimedLyricLine(time:end,text:""))}
         }
         // Plain references have no authoritative pauses. Remove blank cues
@@ -622,10 +683,10 @@ extension TimedLyrics {
         let lines=parse(raw).filter{!$0.text.isEmpty}
         guard !lines.isEmpty else{return true}
         let total=lines.reduce(0){$0+$1.text.split(whereSeparator:{$0.isWhitespace}).count}
-        let exact=lines.reduce(0){$0+$1.words.reduce(0){$0+$1.text.split(whereSeparator:{$0.isWhitespace}).count}}
-        return total==0 || exact<total || lines.contains{line in
-            LyricWords.exactSchedule(line,end:Double.infinity)==nil
+        let exact=lines.reduce(0){sum,line in
+            sum+LyricWords.displaySchedule(line,end:Double.infinity).filter{$0.linked}.count
         }
+        return total==0 || exact<total
     }
 }
 
@@ -698,6 +759,13 @@ enum KineticMotion {
             return min(end,word.time)
         }
         return end
+    }
+    // Ordinary whole-word entry is independent of the spring's letter
+    // count. A short overlapping visual tail never delays the next cue.
+    static func wholeWordDuration(start:Double,next:Double,end:Double,rate:Double)->Double{
+        let r=max(0.01,rate)
+        let remaining=max(0,end-start)
+        return min(remaining,min(0.34*r,max(0.15*r,max(0,next-start)*0.90)))
     }
     static func entryProgress(time:Double,start:Double,duration:Double,reduced:Bool)->Double{
         guard time>=start else{return 0}

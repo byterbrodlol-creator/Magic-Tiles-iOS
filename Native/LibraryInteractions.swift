@@ -460,7 +460,7 @@ struct TrackResultsScreen:View {
             return
         }
         lyrics=aligned.lrc;alternateLyrics=nil
-        lookupStatus="Original lyrics kept · \(aligned.linked)/\(aligned.total) words linked to audio. Unmatched lines retain existing timing or line-level display."
+        lookupStatus="Original lyrics kept · \(aligned.linked)/\(aligned.total) words linked to audio. Unmatched words share an existing cue; no invented timestamps."
     }
     private func findLyrics(){
         guard !editorBusy,let query=query() else{return}
