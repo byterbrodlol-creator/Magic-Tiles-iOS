@@ -794,6 +794,20 @@ private enum SemanticLyricPaint {
         let f=CGFloat(min(1,max(0,amount)))
         return Color(red:Double(ar+(br-ar)*f),green:Double(ag+(bg-ag)*f),blue:Double(ab+(bb-ab)*f))
     }
+    private static func nearby(_ color:Color,offset:Double)->Color{
+        var h:CGFloat=0,s:CGFloat=0,b:CGFloat=0,a:CGFloat=0
+        guard UIColor(color).getHue(&h,saturation:&s,brightness:&b,alpha:&a) else{return color}
+        let hue=Double(h)+offset
+        return Color(hue:hue-floor(hue),saturation:max(0.35,Double(s)),brightness:Double(b))
+    }
+    private static func fitNeon(_ color:Color)->Color{
+        guard GamePreferences.theme=="Neon" else{return color}
+        var r:CGFloat=0,g:CGFloat=0,b:CGFloat=0,a:CGFloat=0
+        guard UIColor(color).getRed(&r,green:&g,blue:&b,alpha:&a) else{return color}
+        let rgb=CoverHarmony.RGB(r:Double(r),g:Double(g),b:Double(b))
+        let dark=CoverHarmony.bounded(rgb,maximum:0.012)
+        return Color(red:dark.r,green:dark.g,blue:dark.b)
+    }
     static func literal(_ kind:LyricColorWord,semantic:[Color],clock:Double,reduced:Bool)->[Color]{
         let first=semantic.first ?? ThemeStyle.current.accent
         let last=semantic.last ?? first
@@ -802,14 +816,14 @@ private enum SemanticLyricPaint {
             // Three harmonious stops derived from the theme, with a
             // slow phase-dependent exchange, not a seven-hue rainbow.
             let middle=mix(first,last,0.5)
-            let neighbor=mix(middle,Color(red:0.67,green:0.36,blue:0.81),0.23)
-            return [mix(first,neighbor,p*0.75),mix(neighbor,last,p*0.60),mix(last,first,p*0.65)]
+            let neighbor=nearby(middle,offset:0.08)
+            return [mix(first,neighbor,p*0.75),mix(neighbor,last,p*0.60),mix(last,first,p*0.65)].map{fitNeon($0)}
         }
         let hex=kind.hex
         let named=Color(red:Double((hex>>16)&255)/255,green:Double((hex>>8)&255)/255,blue:Double(hex&255)/255)
         // The named shade is recognizable, but its gradient still belongs
         // to the current theme. No opacity or reveal changes.
-        return [mix(first,named,0.48),mix(last,named,0.72)]
+        return [mix(first,named,0.48),mix(last,named,0.72)].map{fitNeon($0)}
     }
     static func palette(semantic:[Color],selected:Bool,literal kind:LyricColorWord?,clock:Double,reduced:Bool)->[Color]{
         if GamePreferences.colorWords,let kind=kind{return literal(kind,semantic:semantic,clock:clock,reduced:reduced)}

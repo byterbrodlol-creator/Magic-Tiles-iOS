@@ -386,6 +386,25 @@ struct LyricColorWord:Hashable {
         if let item=named.singles[key]{return Self(hex:item.hex)}
         return index[key]
     }
+    private static let modifiers:[String:Double]={
+        var m:[String:Double]=[:]
+        for x in ["light","pale","soft","pastel","icy","frosty","powder","baby","светло","бледно","нежно","ледяно","пастельно","пудрово","светлый","светлая","светлое","светлые","бледный","бледная","нежный","нежная"]{m[x]=0.28}
+        for x in ["dark","deep","rich","темно","глубоко","густо","темный","темная","темное","темные","глубокий","глубокая","глубокое","насыщенный","насыщенная"]{m[x] = -0.27}
+        for x in ["dusty","muted","smoky","faded","washed-out","пыльно","дымчато","приглушенно","приглушенный","приглушенная","выцветший","выцветшая"]{m[x]=0}
+        for x in ["bright","vivid","neon","electric","fluorescent","ярко","неоново","кислотно","яркий","яркая","неоновый","неоновая"]{m[x]=0.12}
+        return m
+    }()
+    private static func modified(_ color:LyricColorWord,by amount:Double)->LyricColorWord{
+        if color == .rainbow{return color}
+        var value:UInt32=0
+        for shift in [16,8,0]{
+            let original=Double((color.hex>>shift)&255)
+            let target:Double=amount==0 ? 145:amount>0 ? 255:0
+            let f=amount==0 ? 0.27:abs(amount)
+            value |= UInt32((original+(target-original)*f).rounded())<<shift
+        }
+        return Self(hex:value)
+    }
     static func plan(_ line:String)->[Int:LyricColorWord]{
         let words=SemanticHighlighting.tokens(line).map(SemanticHighlighting.normalize)
         var result:[Int:LyricColorWord]=[:]
@@ -401,6 +420,20 @@ struct LyricColorWord:Hashable {
                 let count=SemanticHighlighting.tokens(phrase.term).count
                 for j in i..<i+count{result[j]=Self(hex:phrase.hex)}
                 i+=count;continue
+            }
+            // Explicit recognized modifier + known color; a modifier alone
+            // never manufactures a literal color.
+            if let amount=modifiers[key],i+1<words.count,
+               let next=named.singles[words[i+1]],next.weight>=4{
+                let color=modified(Self(hex:next.hex),by:amount)
+                result[i]=color;result[i+1]=color
+                i+=2;continue
+            }
+            if named.singles[key]==nil,let dash=key.firstIndex(of:"-"),
+               let amount=modifiers[String(key[..<dash])],
+               let next=named.singles[String(key[key.index(after:dash)...])],next.weight>=4{
+                result[i]=modified(Self(hex:next.hex),by:amount)
+                i+=1;continue
             }
             if let item=named.singles[key]{
                 let neighbors=words[max(0,i-2)..<min(words.count,i+3)]
