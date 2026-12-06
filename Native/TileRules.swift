@@ -1,5 +1,20 @@
 import Foundation
 
+enum ChartEngine: String, CaseIterable, Identifiable {
+    case classic = "Classic", adaptive = "Adaptive"
+    var id:String { rawValue }
+    static let storageKey = "MT.chartEngine"
+    static var saved:ChartEngine {
+        ChartEngine(rawValue:UserDefaults.standard.string(forKey:storageKey) ?? "") ?? .classic
+    }
+    var title:String { self == .classic ? "Engine I" : "Engine II" }
+    var description:String {
+        self == .classic
+            ? "Original spectral generator. Pitch-led lanes and expressive slides. Preserves the previous charts."
+            : "Balanced four-lane patterns, more straight holds, fewer zigzags. Uses the same detected musical attacks."
+    }
+}
+
 enum Difficulty: String, CaseIterable, Identifiable {
     case easy = "Easy", normal = "Normal", hard = "Hard", expert = "Expert"
     var id: String { rawValue }
@@ -142,7 +157,11 @@ enum TileRules {
         }
         return notes[bound(lower)..<bound(upper)]
     }
-    static func chart(_ analysis: MusicAnalysis, duration: Double, difficulty: Difficulty = .normal) -> [Note] {
+    static func chart(_ analysis: MusicAnalysis, duration: Double, difficulty: Difficulty = .normal, engine: ChartEngine = .classic) -> [Note] {
+        let original = classicChart(analysis,duration:duration,difficulty:difficulty)
+        return engine == .classic ? original : balancedChart(original)
+    }
+    private static func classicChart(_ analysis: MusicAnalysis, duration: Double, difficulty: Difficulty) -> [Note] {
         guard duration.isFinite, duration > 0 else { return [] }
         let end = max(0.01,duration-0.06)
         let gap = difficulty.minimumGap
@@ -323,6 +342,93 @@ enum TileRules {
             row=next
         }
         return notes
+    }
+    // Engine II retains the timing, speed and height of every generated row.
+    // Moving holds are drawn only from the measured pitch contour of Engine I.
+    // Budget limits are upper bounds, not probabilities or synthetic patterns.
+    static func balancedChart(_ original:[Note]) -> [Note] {
+        let rows=Dictionary(grouping:original,by:{$0.time}).sorted{$0.key<$1.key}
+        let holdRows=rows.filter{$0.value.first?.hold ?? 0 > 0}.count
+        let diagonalBudget=Int(Double(holdRows)*0.08)
+        let zigBudget=Int(Double(holdRows)*0.20)
+        let pairedHoldBudget=Int(Double(holdRows)*0.05)
+        let pairedZigBudget=Int(Double(holdRows)*0.02)
+        var diagonalCount=0,zigCount=0,pairedHoldCount=0,pairedZigCount=0
+        // Prefer the longest real sustained phrases for the limited slides.
+        let longRows=rows.filter{($0.value.first?.hold ?? 0)>0}.sorted{
+            let a=$0.value[0].hold,b=$1.value[0].hold
+            return a == b ? $0.key<$1.key:a>b
+        }
+        let allowedPairZigs=Set(longRows.filter{$0.value.count==2 && $0.value[0].bends.count>2}.prefix(pairedZigBudget).map{$0.key})
+        let allowedPairs=Set(longRows.filter{$0.value.count==2 && !allowedPairZigs.contains($0.key)}.prefix(pairedHoldBudget).map{$0.key})
+        let allowedZigs=Set(longRows.filter{$0.value[0].bends.count>2 && !allowedPairZigs.contains($0.key) && !allowedPairs.contains($0.key)}.prefix(zigBudget).map{$0.key})
+        let allowedDiagonals=Set(longRows.filter{$0.value[0].isSlide && $0.value[0].pathOffsets.count==2 && !allowedPairs.contains($0.key)}.prefix(diagonalBudget).map{$0.key})
+        var counts=[0,0,0,0]
+        var recent:[(Double,Int)]=[]
+        var recentCounts=[0,0,0,0]
+        var previous=Set<Int>()
+        var output:[Note]=[]
+        for row in rows {
+            let time=row.key
+            guard let first=row.value.first else{continue}
+            while let head=recent.first,time-head.0>8 {
+                recentCounts[head.1]-=1
+                recent.removeFirst()
+            }
+            var paired=row.value.count==2
+            var motion=first.isSlide ? first.pathOffsets:[]
+            if first.hold>0 {
+                if allowedPairZigs.contains(time) && pairedZigCount<pairedZigBudget{
+                    pairedZigCount+=1
+                }else if allowedPairs.contains(time) && pairedHoldCount<pairedHoldBudget{
+                    pairedHoldCount+=1;motion=[]
+                }else{
+                    paired=false
+                    if allowedZigs.contains(time) && zigCount<zigBudget{zigCount+=1}
+                    else if allowedDiagonals.contains(time) && diagonalCount<diagonalBudget{diagonalCount+=1}
+                    else{motion=[]}
+                }
+            }
+            // Never repeat a preceding lane or use adjacent simultaneous keys.
+            let candidates=paired ? [[0,2],[1,3]] : (0..<4).map{[$0]}
+            var choices=candidates.filter{previous.isDisjoint(with:$0)}
+            // A rebalanced single may occupy one lane from each legal pair.
+            // If no pair fits, retain the attack as a single instead.
+            if choices.isEmpty{
+                paired=false
+                choices=(0..<4).filter{!previous.contains($0)}.map{[$0]}
+            }
+            func cost(_ lanes:[Int])->Double{
+                var projected=counts
+                var window=recentCounts
+                for lane in lanes{projected[lane]+=1;window[lane]+=1}
+                let hand=abs((projected[0]+projected[1])-(projected[2]+projected[3]))
+                let localHand=abs((window[0]+window[1])-(window[2]+window[3]))
+                let spread=(projected.max() ?? 0)-(projected.min() ?? 0)
+                let localSpread=(window.max() ?? 0)-(window.min() ?? 0)
+                let register=lanes.map{abs($0-first.lane)}.min() ?? 0
+                return Double(hand)*5+Double(spread)*3+Double(localHand)*3+Double(localSpread)*2+Double(register)*0.15
+            }
+            let lanes=choices.min{a,b in
+                let l=cost(a),r=cost(b)
+                return l == r ? a.lexicographicallyPrecedes(b):l<r
+            } ?? [0]
+            var bends:[Double]=[]
+            if !motion.isEmpty{
+                for sign in [1.0,-1.0] {
+                    let path=motion.map{$0*sign}
+                    if lanes.allSatisfy({lane in path.allSatisfy{Double(lane)+$0>=0 && Double(lane)+$0<=3}}){
+                        bends=path;break
+                    }
+                }
+            }
+            for lane in lanes {
+                output.append(Note(id:output.count,time:time,lane:lane,hold:first.hold,chord:lanes.count==2,slide:0,scrollSpeed:first.scrollSpeed,bends:bends,height:first.height))
+                counts[lane]+=1;recentCounts[lane]+=1;recent.append((time,lane))
+            }
+            previous=Set(lanes)
+        }
+        return output
     }
     static func partner(of note: Note, in notes: [Note]) -> Note? {
         guard note.chord else { return nil }

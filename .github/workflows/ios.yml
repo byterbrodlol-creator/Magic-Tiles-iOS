@@ -36,8 +36,8 @@ jobs:
           <key>CFBundleDisplayName</key><string>Magic Tiles</string>
           <key>CFBundleIcons</key><dict><key>CFBundlePrimaryIcon</key><dict><key>CFBundleIconFiles</key><array><string>AppIcon60x60</string></array><key>UIPrerenderedIcon</key><true/></dict></dict>
           <key>CFBundlePackageType</key><string>APPL</string>
-          <key>CFBundleVersion</key><string>38</string>
-          <key>CFBundleShortVersionString</key><string>0.20.3</string>
+          <key>CFBundleVersion</key><string>39</string>
+          <key>CFBundleShortVersionString</key><string>0.21.0</string>
           <key>MinimumOSVersion</key><string>16.0</string>
           <key>LSRequiresIPhoneOS</key><true/>
           <key>CADisableMinimumFrameDurationOnPhone</key><true/>
@@ -59,8 +59,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if gh release view native-v0.20.3 >/dev/null 2>&1; then
-            gh release upload native-v0.20.3 Magic-Tiles.ipa --clobber
+          if gh release view native-v0.21.0 >/dev/null 2>&1; then
+            gh release upload native-v0.21.0 Magic-Tiles.ipa --clobber
           else
-            gh release create native-v0.20.3 Magic-Tiles.ipa --target "$GITHUB_SHA" --title "Magic Tiles iOS 0.20.3" --notes "Neutral song cards, delayed hold progress, native Core Animation touch ripples and visible press feedback before dismissal; fix confetti compile expression. Unsigned IPA."
+            gh release create native-v0.21.0 Magic-Tiles.ipa --target "$GITHUB_SHA" --title "Magic Tiles iOS 0.21.0" --notes "Selectable Engine I (original) and Engine II (balanced), supplied engine artwork, deterministic hold budgets, four-lane diagnostics, preserved audio analysis and custom maps. Unsigned IPA."
           fi

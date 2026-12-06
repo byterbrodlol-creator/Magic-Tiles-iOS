@@ -175,7 +175,17 @@ struct ChartReportView: View {
                             HStack { Text("Taps \(report.taps)"); Spacer(); Text("Holds \(report.holds)") }
                             HStack { Text("Diagonals \(report.diagonals)"); Spacer(); Text("Zigzags \(report.zigzags)") }
                             HStack { Text("Pairs \(report.pairs)"); Spacer(); Text("Double holds \(report.doubleHolds)") }
-                            Text("Double zigzags \(report.doubleZigzags)")
+                            Text("Double zigzags \(report.doubleZigzags) · Straight holds \(report.straightHolds)")
+                            HStack(spacing:8){
+                                ForEach(report.laneCounts.indices,id:\.self){i in
+                                    VStack(alignment:.leading,spacing:3){
+                                        Text("Lane \(i+1)").font(.caption2)
+                                        ProgressView(value:Double(report.laneCounts[i]),total:Double(max(1,report.laneCounts.max() ?? 1))).tint(ThemeStyle.accent(GamePreferences.theme))
+                                        Text("\(report.laneCounts[i])").monospacedDigit()
+                                    }.frame(maxWidth:.infinity)
+                                }
+                            }
+                            Text("Left \(report.laneCounts.prefix(2).reduce(0,+)) · Right \(report.laneCounts.suffix(2).reduce(0,+))").foregroundStyle(.secondary)
                             ForEach(report.issues,id:\.self) { Text($0).foregroundStyle(.red) }
                             ForEach(report.warnings,id:\.self) { Text($0).foregroundStyle(.orange) }
                         }.font(.caption).padding(16).background(.white.opacity(0.07),in:RoundedRectangle(cornerRadius:18))

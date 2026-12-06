@@ -176,6 +176,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
     }
     @Published private(set) var difficulty: Difficulty = .normal
     private var rawChart = MusicAnalysis(events:[],bpm:nil)
+    @Published private(set) var chartEngine=ChartEngine.saved
     private var preparedCharts: [String:[Note]] = [:]
     @Published private(set) var chartReports: [ChartReport] = []
     @Published private(set) var detectedAttacks = 0
@@ -228,7 +229,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
             else if let saved=preparedCache[currentFingerprint]?.reports.first(where:{$0.mode==difficulty.rawValue}){chartReports[i]=saved}
             else {chartReports[i]=inspectMap(notes)}
         }
-        status="\(notes.count) tiles"+(customActive ? " · Custom map":" · Automatic map")
+        status="\(notes.count) tiles"+(customActive ? " · Custom map":" · "+chartEngine.title)
     }
     func editorPlayer()->AVAudioPlayer?{guard let file=file else{return nil};return try? AVAudioPlayer(contentsOf:file)}
     func createPlaylist(_ name:String)->UUID {let item=SongPlaylist(name:name);playlists.append(item);persist(playlists,"MT.playlists");return item.id}
@@ -420,6 +421,28 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         persistLibrary()
         syncProgress()
     }
+    func setChartEngine(_ engine:ChartEngine) {
+        guard !loading,!playing,engine != chartEngine else{return}
+        chartEngine=engine
+        UserDefaults.standard.set(engine.rawValue,forKey:ChartEngine.storageKey)
+        preparedCache.removeAll()
+        preparedOrder.removeAll()
+        guard selectedTrackID != nil,duration>0,!rawChart.events.isEmpty else{return}
+        // Rebuild all difficulties from the already decoded analysis.
+        // Custom maps remain user-owned and take precedence as before.
+        var maps:[String:[Note]]=[:]
+        var reports:[ChartReport]=[]
+        for mode in Difficulty.allCases {
+            let map=TileRules.chart(rawChart,duration:duration,difficulty:mode,engine:engine)
+            maps[mode.rawValue]=map
+            reports.append(ChartReport.inspect(map,duration:duration,mode:mode,analysis:rawChart))
+        }
+        preparedCharts=maps;chartReports=reports
+        let fingerprint=currentFingerprint
+        preparedCache[fingerprint]=PreparedSong(analysis:rawChart,maps:maps,reports:reports)
+        preparedOrder=[fingerprint]
+        applyCustomMap()
+    }
     func select(_ track: SavedTrack) {
         guard !loading else { return }
         if selectedTrackID == track.id, player != nil, !notes.isEmpty { return }
@@ -469,6 +492,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         status = "Analyzing rhythm and frequencies…"
         analysisProgress = 0
         let previousDifficulty=difficulty
+        let engine=chartEngine
         let cached=existing.flatMap{preparedCache[$0.fingerprint]}
         DispatchQueue.global(qos: .userInitiated).async {
             do {
@@ -486,7 +510,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
                 var reports=cached?.reports ?? []
                 if cached==nil {
                     for (index,mode) in Difficulty.allCases.enumerated() {
-                        let map=TileRules.chart(chart,duration:measuredDuration,difficulty:mode)
+                        let map=TileRules.chart(chart,duration:measuredDuration,difficulty:mode,engine:engine)
                         maps[mode.rawValue]=map
                         reports.append(ChartReport.inspect(map,duration:measuredDuration,mode:mode,analysis:chart))
                         if existing==nil{DispatchQueue.main.async { self.analysisProgress=0.86+Double(index+1)*0.025; self.status="Checking \(mode.rawValue) chart…" }}

@@ -97,6 +97,26 @@ import Foundation
                 check(TileRules.bottom(next.value[0],at:0)<TileRules.top(prev.value[0],at:0))
             }
         }
+        // Low-register attacks must not overload the left hand in Engine II.
+        let low=MusicAnalysis(events:(0..<320).map{i in
+            MusicEvent(time:Double(i)*0.55,strength:0.93,bass:0.85,high:0.1,layered:0.1,sustain:i%12==0 ? 1.1:0,pitch:135,motion:[0,1,0,1])
+        },bpm:109)
+        for mode in Difficulty.allCases{
+            let a=TileRules.chart(low,duration:177,difficulty:mode,engine:.classic)
+            let b=TileRules.chart(low,duration:177,difficulty:mode,engine:.adaptive)
+            let report=ChartReport.inspect(b,duration:177,mode:mode,analysis:low)
+            check(report.valid,report.issues.joined(separator:", "))
+            check(Set(a.map(\.time))==Set(b.map(\.time)),"Engine II altered detected attack times")
+            let left=report.laneCounts.prefix(2).reduce(0,+)
+            let right=report.laneCounts.suffix(2).reduce(0,+)
+            check(abs(left-right)<=max(4,b.count/10),"Unbalanced hands")
+            check(report.straightHolds>=report.diagonals+report.zigzags,"Too many moving holds")
+            check(report.laneCounts.allSatisfy{$0>0},"Unused lane")
+        }
+        for mode in Difficulty.allCases{
+            let map=TileRules.chart(MusicAnalysis(events:mixed,bpm:130),duration:58,difficulty:mode,engine:.adaptive)
+            check(ChartReport.inspect(map,duration:58,mode:mode,analysis:MusicAnalysis(events:mixed,bpm:130)).valid,"Adaptive paired rows invalid")
+        }
         let malformed=[Note(id:0,time:1,lane:0,chord:true),Note(id:1,time:1,lane:1,chord:true)]
         check(!ChartReport.inspect(malformed,duration:5,mode:.normal,analysis:analysis).valid,"Adjacent pair accepted")
         let overlap=[Note(id:0,time:1,lane:0,hold:1),Note(id:1,time:1.2,lane:2)]

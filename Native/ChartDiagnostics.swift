@@ -10,6 +10,8 @@ struct ChartReport: Identifiable {
     let pairs: Int
     let doubleHolds: Int
     let doubleZigzags: Int
+    let laneCounts:[Int]
+    let straightHolds:Int
     let averageNPS: Double
     let peakNPS: Int
     let issues: [String]
@@ -60,9 +62,11 @@ struct ChartReport: Identifiable {
         let zig=chart.filter{$0.isSlide && $0.pathOffsets.count>2}.count
         if analysis.bpm==nil { warnings.insert("Tempo uncertain — using detected attacks") }
         if holds==0 && analysis.events.contains(where:{$0.sustain>=0.48}) { warnings.insert("Sustained sounds detected but no playable holds fit") }
+        let laneCounts=(0..<4).map{lane in chart.filter{$0.lane==lane}.count}
         return ChartReport(mode:mode.rawValue,notes:chart.count,taps:chart.count-holds,holds:holds,diagonals:diagonal,zigzags:zig,
             pairs:rows.filter{$0.value.count==2}.count,doubleHolds:rows.filter{$0.value.count==2 && $0.value[0].hold>0}.count,
             doubleZigzags:rows.filter{$0.value.count==2 && $0.value[0].pathOffsets.count>2}.count,
+            laneCounts:laneCounts,straightHolds:holds-diagonal-zig,
             averageNPS:Double(chart.count)/max(0.01,duration),peakNPS:peak,issues:issues.sorted(),warnings:warnings.sorted())
     }
 }

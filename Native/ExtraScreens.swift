@@ -35,6 +35,33 @@ struct GameSettings:View {
                     Button{timing=true}label:{Label("Audio Timing",systemImage:"headphones")}
                     Button{playlists=true}label:{Label("Manage playlists",systemImage:"music.note.list")}
                 }
+                Section("Chart engine") {
+                    HStack(alignment:.top,spacing:18) {
+                        ForEach(ChartEngine.allCases){engine in
+                            VStack(alignment:.leading,spacing:8){
+                                Button{game.setChartEngine(engine)}label:{
+                                    EngineArtwork(engine:engine)
+                                        .frame(maxWidth:112)
+                                        .aspectRatio(1,contentMode:.fit)
+                                        .clipShape(RoundedRectangle(cornerRadius:13))
+                                        .padding(5)
+                                        .overlay{
+                                            RoundedRectangle(cornerRadius:17)
+                                                .strokeBorder(game.chartEngine==engine ? ThemeStyle.accent(theme):Color.clear,lineWidth:2)
+                                                .allowsHitTesting(false)
+                                        }
+                                        .frame(maxWidth:.infinity)
+                                }.buttonStyle(.plain)
+                                    .disabled(game.loading || game.playing)
+                                    .accessibilityLabel(engine.title)
+                                    .accessibilityAddTraits(game.chartEngine==engine ? .isSelected:[])
+                                Text(engine.title+" · "+engine.rawValue).font(.subheadline.bold()).lineLimit(2)
+                                Text(engine.description).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+                            }.frame(maxWidth:.infinity,alignment:.leading)
+                        }
+                    }.padding(.vertical,8)
+                    Text(game.customActive ? "Custom map is active. The selected engine applies to automatic maps." : "Changing engine regenerates automatic maps without deleting songs, records or custom maps.").font(.caption).foregroundStyle(.secondary)
+                }
                 Section("Appearance") {
                     Picker("Tile theme",selection:$theme) { ForEach(["Classic","Neon","Glass","Minimal"],id:\.self){Text($0).tag($0)} }
                     HStack { ForEach(["Classic","Neon","Glass","Minimal"],id:\.self) { name in
@@ -284,5 +311,21 @@ struct MapEditor:View {
         let direction:Double=lanes.last==3 ? -1:1
         let bends:[Double]=kind.contains("zigzag") || kind=="Zigzag" ? [0,direction,0,direction] : kind=="Diagonal" ? [0,direction]:[]
         for l in lanes{draft.append(Note(id:draft.count,time:time,lane:l,hold:long ? length:0,chord:paired,scrollSpeed:game.difficulty.scrollSpeed,bends:bends,height:TileRules.tileHeight))}
+    }
+}
+
+struct EngineArtwork:View {
+    let engine:ChartEngine
+    private static let blue=UIImage(data:Data(base64Encoded:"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") ?? Data())
+    private static let red=UIImage(data:Data(base64Encoded:"iVBORw0KGgoAAAANSUhEUgAAAKAAAACgBAMAAAB54XoeAAAAJFBMVEX////+///+/f3t4+OgTU3ABAT4AQHsAQHoAQFqAQFbAAAAAAA9mpB0AAADk0lEQVR42u2az2rbQBDGP610LTitDz0pW9Gz68R+gBK75xbyMH2CQqG0T5L0Hur4EOgtNsaHBAoVi0qhFBSrOaWtterBViTb+rfyFBSiPa3w+sc3O6vVzM5qr5HR/A8Sio1l/qqboAWiwamB1ApBDdwXxECNVd1kcqCGe2cyOVBX3hyMnFfPuvLiz1bYkaIc0LNXn+2yCrVwV+i4cSlsL+wFYyVg0GyHwDeIiIy9Dbs3L6WSUyb3dx3WwBpYA2tgDayBdwNo8cQwpyyQcVu0o8dnNrNKBEsxQbboNCME6zx0J0yWB1q23m9rv2J/7Pr6iJmiJJDb3d5GMNpvuFMuSgG52OQB6PrYIBrF7E3kAXof0xJeZmk8QO+3mLJCJlN5gN6HJxQVmk97WXlCT3A1IPt2mB2l9xwlk5ns5ozoute2gkLZfJ43pG/zPGAsCdUPcydFjxudYnKUPukF1lXXjTydrPBBBHxVZOXHJCYDj1QzxhbPBM6nqvt0JDEJ6J8qn1BFEpOAY2WBMYkJwPlQ/QgtkrgJ9I+5KPG1O0hbh/7AkSV4YE6KwsG0FA/60uZ14KepiXJt6ZZVoH8yNkVJoJGg0B9MeFkeYPJ1p5x/dbbgoXO2Cjx3J8zcgrfc85bA0cyfwLK34UFveQIw3u0BwZUALGlju3bwEYAhR4vYbGscoDkADDAOG9vTABimAAwKaWFrcEEbEh8I4hhbY9RA6ixAb5GnFZwY2KBW2HGqnppp1EDdpDa5waue3jYqn4DvC2KgRm4yq09FqueUGlg9YFDPYQWdIomB48p/9bzKO8Uj/ur51OFcUPmFPaIO57z/YLJB6uSppFUYUDslkMTAIScGesTp7dwhnsNAEgOHnBh4LWiBc0G8OYxMYqBDrHBhMSFwYTHdbuOfSVqF0iT+BAyJN9h5eFpNpfC2HmEQC6RSGBVMDGKBRApjFZ1c4HEhgSKWjyY2ayfsuc1DLxrduO3OYi/JEXKB8eDnRTtnyEm8YpLiFMZvXykMcoDnKxWYAjdnuZFZzZy/X6lIFKhUXru/rYxd5vTnDGrAgH2f81TeesmpSC014Jd/eSrP9JSB8HYvb6xk3mRXQB0Ib/ciaR6TSk7FgPD4xY8/j9fXy+cv6/oULlxbNtt/FF+RKSWn4je4mSnY3o6+YI6C2RhWUuFE5Uq4JQXYkwYAVyyetgQCVnjL2Uq97qx8aZ3xjLvTd6L9A/bHEq7ME3n6AAAAAElFTkSuQmCC") ?? Data())
+    var body:some View {
+        Group {
+            if let image=(engine == .classic ? Self.blue:Self.red) {
+                Image(uiImage:image).resizable().scaledToFit()
+            }else{
+                RoundedRectangle(cornerRadius:12).fill(engine == .classic ? Color.blue:Color.red)
+                    .overlay{Text(engine == .classic ? "I":"II").font(.largeTitle.bold()).foregroundStyle(.white)}
+            }
+        }.accessibilityHidden(true)
     }
 }
