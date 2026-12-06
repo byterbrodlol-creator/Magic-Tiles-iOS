@@ -94,6 +94,12 @@ import Foundation
         check(aligned?.matched==6,"Local alignment lost matching words")
         check(TimedLyrics.parse(aligned?.lrc ?? "").first?.text=="Hello bright world","Alignment changed reference text")
         check(LyricAlignment.align(reference:"Completely unrelated words",recognized:recognized)==nil,"Bad alignment accepted")
+        let design=KineticLayout.rows(["Design","beyond","the","obvious"])
+        check(design.flatMap{$0.indices}==[0,1,2,3],"Kinetic layout changed word order")
+        check(design.filter{$0.emphasis}.count==1,"Missing typographic hierarchy")
+        check(KineticLayout.rows([]).isEmpty,"Empty layout")
+        check(TimedLyrics.needsWordTiming("[00:05.00] Hello bright world"),"Missing word timestamps not detected")
+        check(!TimedLyrics.needsWordTiming(recognized),"Complete word timing unnecessarily transcribed")
         var legacy=PlayRecord(title:"Legacy",fingerprint:"song",mode:"Normal")
         legacy.perfect=3;legacy.misses=1;legacy.skipped=1
         check(abs(legacy.accuracy-60)<0.001,"Legacy accuracy changed")

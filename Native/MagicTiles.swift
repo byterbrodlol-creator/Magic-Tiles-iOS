@@ -1440,19 +1440,7 @@ struct ContentView: View {
                     StageTransitionPanel(lap:game.lap,rate:game.playbackRate,remaining:game.stageRemaining)
                         .frame(maxWidth:.infinity,maxHeight:.infinity).allowsHitTesting(false)
                 }
-                if game.failed {
-                    Color.black.opacity(0.53).allowsHitTesting(false)
-                    if let touch=game.missedTouch{MissTapMarker(touch:touch,boardSize:geo.size).blur(radius:7).opacity(0.5).allowsHitTesting(false)}
-                    VStack(spacing:0){
-                        starTrack.padding(.top,hudTop)
-                        Spacer(minLength:12)
-                        ScrollView(showsIndicators:false){
-                            FailurePanel(track:game.library.first(where:{$0.id==game.selectedTrackID}),title:game.title,mode:game.difficulty.rawValue,score:game.score,best:game.best,record:game.lastResult,newRecord:game.newRecordOnFailure,continueGame:{game.revive()},retry:{game.start()},quit:{game.stop()})
-                                .frame(maxWidth:350).padding(.horizontal,2).padding(.vertical,4)
-                        }.frame(maxWidth:354,maxHeight:min(h*0.71,550))
-                        Spacer(minLength:20)
-                    }.padding(.horizontal,24).foregroundStyle(.white).frame(width:width,height:h)
-                } else if game.paused {
+                if game.paused && !game.failed {
                     Color.black.opacity(0.55)
                     if game.resumeRemaining>0 {
                         ResumeCountdown(remaining:game.resumeRemaining)
@@ -1463,6 +1451,14 @@ struct ContentView: View {
                     }
                 }
             }.frame(width: width, height: h, alignment: .topLeading).clipped()
+            .overlay {
+                if game.failed {
+                    FailureForeground(topInset:max(safeTop,geo.safeAreaInsets.top),bottomInset:max(geo.safeAreaInsets.bottom,12)){
+                        FailurePanel(track:game.library.first(where:{$0.id==game.selectedTrackID}),title:game.title,mode:game.difficulty.rawValue,score:game.score,best:game.best,record:game.lastResult,newRecord:game.newRecordOnFailure,continueGame:{game.revive()},retry:{game.start()},quit:{game.stop()})
+                    }
+                    .zIndex(100)
+                }
+            }
         }.ignoresSafeArea().statusBarHidden(true)
     }
 

@@ -366,9 +366,10 @@ struct FailurePanel:View {
                 }
                 FailureRippleButton("Quit",color:accent,action:{if !leaving{leaving=true;quit()}}){Text("QUIT").font(.system(size:15,weight:.heavy)).tracking(1).foregroundStyle(muted).frame(maxWidth:.infinity).padding(.vertical,5)}
             }
-        }.padding(13).foregroundStyle(.white).background(ThemeStyle.current.screen.opacity(0.96),in:RoundedRectangle(cornerRadius:13))
+        }.padding(13).foregroundStyle(.white).background(ThemeStyle.current.screen,in:RoundedRectangle(cornerRadius:13))
         .overlay{RoundedRectangle(cornerRadius:13).strokeBorder(.white.opacity(0.38),lineWidth:1).allowsHitTesting(false)}
-        .offset(y:appeared || reduced ? 0:-38)
+        .scaleEffect(appeared || reduced ? 1:0.97)
+        .offset(y:appeared || reduced ? 0:8)
         .opacity(appeared || reduced ? 1:0)
         .onAppear{if reduced{appeared=true}else{withAnimation(.easeOut(duration:0.28)){appeared=true}}}
     }
@@ -812,7 +813,6 @@ struct StageTransitionPanel:View{
 struct LyricTimeline {
     let lines:[TimedLyricLine]
     private let tickers:[LyricTicker?]
-    private let kineticRows:[[KineticPhrase.Row]]
     private let wordSchedules:[[TimedLyricWord]]
     let isTimed:Bool
     init?(_ text:String){
@@ -820,7 +820,6 @@ struct LyricTimeline {
         lines=TimedLyrics.parse(text)
         isTimed=TimedLyrics.hasWords(lines)
         tickers=lines.map{LyricTicker($0.text)}
-        kineticRows=lines.map{KineticPhrase.rows($0.text)}
         let parsed=lines
         wordSchedules=parsed.indices.map{LyricWords.schedule(parsed[$0],end:TimedLyrics.displayEnd($0,in:parsed))}
     }
@@ -828,22 +827,25 @@ struct LyricTimeline {
         let line:Int
         let words:[TimedLyricWord]
         let previous:[TimedLyricWord]
-        let current:Int
         let time:Double
         let rate:Double
         let transition:Double
         let visibility:Double
         let reduced:Bool
+        let incremental:Bool
+        let start:Double
+        let end:Double
     }
-    func wordFrame(at time:Double,rate:Double,reduced:Bool)->WordFrame?{
+    func wordFrame(at time:Double,rate:Double,reduced:Bool,incremental:Bool)->WordFrame?{
         guard isTimed,let line=TimedLyrics.visibleIndex(at:time,in:lines) else{return nil}
         let words=wordSchedules[line]
-        guard let index=LyricWords.index(at:time,in:words) else{return nil}
+        guard !words.isEmpty else{return nil}
         let old=TimedLyrics.connected(line-1,line,in:lines) ? wordSchedules[line-1]:[]
-        let elapsed=max(0,time-lines[line].time)
-        let gap=max(0.001,TimedLyrics.displayEnd(line,in:lines)-lines[line].time)
-        let transition=reduced ? 1:LyricMotion.eased(elapsed/min(gap,0.34*max(0.01,rate)))
-        return WordFrame(line:line,words:words,previous:old,current:index,time:time,rate:rate,transition:transition,visibility:TimedLyrics.visibility(at:time,index:line,in:lines,rate:rate,reduced:reduced),reduced:reduced)
+        let start=lines[line].time,end=TimedLyrics.displayEnd(line,in:lines)
+        let elapsed=max(0,time-start)
+        let gap=max(0.001,end-start)
+        let transition=reduced ? 1:LyricMotion.eased(elapsed/min(gap,0.42*max(0.01,rate)))
+        return WordFrame(line:line,words:words,previous:old,time:time,rate:rate,transition:transition,visibility:TimedLyrics.visibility(at:time,index:line,in:lines,rate:rate,reduced:reduced),reduced:reduced,incremental:incremental,start:start,end:end)
     }
     struct Slot:Identifiable {
         let id:Int
@@ -852,7 +854,6 @@ struct LyricTimeline {
         let position:Double
         let emphasis:Double
         let active:Bool
-        let kinetic:[KineticPhrase.Row]
     }
     struct Display {
         let slots:[Slot]
@@ -880,7 +881,7 @@ struct LyricTimeline {
             let new=LyricMotion.emphasis(relative)
             let emphasis=(old+(new-old)*progress)*visibility
             if emphasis<=0.001{continue}
-            slots.append(Slot(id:i,text:lines[i].text,ticker:ticker,position:Double(relative)+1-progress,emphasis:emphasis,active:relative==0,kinetic:kineticRows[i]))
+            slots.append(Slot(id:i,text:lines[i].text,ticker:ticker,position:Double(relative)+1-progress,emphasis:emphasis,active:relative==0))
         }
         return Display(slots:slots,activeText:lines[current].text,progress:reduced ? 1:frame.progress)
     }
@@ -900,14 +901,11 @@ struct BackgroundLyrics:View {
         GeometryReader{geo in
             if let display=timeline.display(at:clock,rate:rate,reduced:reduced){
                 Group{
-                    if style=="Kinetic" && GamePreferences.lyricWords {
-                        if let word=timeline.wordFrame(at:clock,rate:rate,reduced:reduced){
-                            KineticWordView(frame:word,ink:ink,opacity:opacity)
-                                .frame(width:geo.size.width*0.92,height:min(geo.size.height*0.24,180))
+                    if style=="Kinetic"{
+                        if let phrase=timeline.wordFrame(at:clock,rate:rate,reduced:reduced,incremental:GamePreferences.lyricWords){
+                            KineticWordView(frame:phrase,ink:ink,opacity:opacity)
+                                .frame(width:geo.size.width*0.91,height:min(geo.size.height*0.29,228))
                         }
-                    }else if style=="Kinetic"{
-                        LyricsKinetic(display:display,ink:ink,opacity:opacity,reduced:reduced)
-                            .frame(width:geo.size.width*0.92,height:min(geo.size.height*0.28,218))
                     }else if style=="Slide Up"{
                         LyricsSlideUp(display:display,ink:ink,opacity:opacity)
                             .frame(width:geo.size.width*0.92,height:138)
@@ -1002,82 +1000,6 @@ private struct LyricsWave:View{
 // Condensed, uppercase lyric compositions inspired by the supplied motion
 // typography reference. The effect never changes the actual background or
 // interferes with touch input; no full-screen flashes or VHS glitches.
-struct KineticPhrase {
-    struct Row:Identifiable {
-        let id:Int
-        let text:String
-        let weight:Double
-    }
-    static func rows(_ text:String)->[Row]{
-        let words=text.uppercased().split(whereSeparator:{$0.isWhitespace}).map(String.init)
-        guard !words.isEmpty else{return []}
-        var groups:[String]=[],current=""
-        for word in words{
-            // Preserve all words. Long phrases are wrapped into the last
-            // block rather than creating an unbounded stack of text.
-            if !current.isEmpty && current.count+word.count+1>19 && groups.count<2{
-                groups.append(current);current=""
-            }
-            current += (current.isEmpty ? "":" ")+word
-        }
-        if !current.isEmpty{groups.append(current)}
-        let emphasis=groups.indices.min(by:{groups[$0].count<groups[$1].count}) ?? 0
-        return groups.enumerated().map{index,phrase in
-            Row(id:index,text:phrase,weight:index==emphasis ? 1:0.72)
-        }
-    }
-}
-private struct KineticStack:View {
-    let rows:[KineticPhrase.Row]
-    let width:CGFloat
-    let height:CGFloat
-    let ink:Color
-    let opacity:Double
-    let progress:Double
-    let reduced:Bool
-    var body:some View {
-        VStack(spacing:2){
-            ForEach(rows){row in
-                let phase=reduced ? 1:LyricMotion.eased(progress,delay:Double(row.id)*0.14)
-                let maxSize=min(64.0,Double(height)/Double(max(1,rows.count))*0.88)
-                let desired=min(maxSize,Double(width)*1.62/Double(max(4,row.text.count)))
-                Text(row.text)
-                    .font(.system(size:CGFloat(max(16,desired*row.weight)),weight:.heavy))
-                    .fontWidth(.condensed)
-                    .tracking(-0.45)
-                    .lineLimit(2)
-                    .minimumScaleFactor(0.48)
-                    .multilineTextAlignment(.center)
-                    .foregroundStyle(ink)
-                    .opacity(opacity*phase)
-                    .scaleEffect(reduced ? 1:0.94+0.06*phase)
-                    .offset(x:reduced ? 0:CGFloat(1-phase)*width*0.095*(row.id%2==0 ? 1:-1),y:reduced ? 0:CGFloat(1-phase)*10)
-                    .blur(radius:reduced ? 0:CGFloat(1-phase)*1.4)
-                    .frame(maxWidth:.infinity)
-                    .accessibilityHidden(true)
-            }
-        }.frame(width:width,height:height)
-    }
-}
-private struct LyricsKinetic:View {
-    let display:LyricTimeline.Display
-    let ink:Color
-    let opacity:Double
-    let reduced:Bool
-    var body:some View {
-        GeometryReader{geo in
-            ZStack{
-                ForEach(display.slots.filter{$0.active || ($0.position<=0 && $0.position > -1 && display.progress<1 && !reduced)}){slot in
-                    let current=slot.active
-                    let entrance=current ? display.progress:1
-                    let fade=current ? slot.emphasis:slot.emphasis*(1-LyricMotion.eased(display.progress))
-                    KineticStack(rows:slot.kinetic,width:geo.size.width,height:geo.size.height,ink:ink,opacity:opacity*fade,progress:entrance,reduced:reduced)
-                        .offset(y:current ? 0:-CGFloat(LyricMotion.eased(display.progress))*18)
-                }
-            }.frame(maxWidth:.infinity,maxHeight:.infinity).clipped()
-        }
-    }
-}
 struct LyricStyleIllustration:View{
     let style:String
     var body:some View{
@@ -1085,7 +1007,8 @@ struct LyricStyleIllustration:View{
             LinearGradient(colors:[Color(red:0.28,green:0.33,blue:0.47),Color(red:0.13,green:0.17,blue:0.25)],startPoint:.topLeading,endPoint:.bottomTrailing)
             if style=="Kinetic"{
                 GeometryReader{geo in
-                    KineticStack(rows:KineticPhrase.rows("FOLLOW THE LIGHT"),width:geo.size.width*0.9,height:geo.size.height,ink:.white,opacity:0.86,progress:1,reduced:true)
+                    KineticWordView(frame:.init(line:1,words:["DESIGN","BEYOND","THE","OBVIOUS"].enumerated().map{TimedLyricWord(time:Double($0.offset),text:$0.element)},previous:[],time:5,rate:1,transition:1,visibility:1,reduced:true,incremental:false,start:0,end:6),ink:.white,opacity:0.86)
+                        .frame(width:geo.size.width*0.9,height:geo.size.height*0.85)
                         .position(x:geo.size.width/2,y:geo.size.height/2)
                 }
             }else if style=="Slide Up"{
@@ -1116,85 +1039,145 @@ struct LyricStyleIllustration:View{
 
 
 
-// Preallocated word positions keep the composition from reflowing as words
-// arrive. Canvas text is resolution independent, including Cyrillic.
+
+// Measured natural word spacing, varied row scale, stable positions.
+// The same composition is rendered whether the split reveal is enabled
+// or not. Every word has a uniform fade-up entrance; decorative motion
+// belongs to the composition, not individual glyphs.
 private struct KineticWordView:View {
     let frame:LyricTimeline.WordFrame
     let ink:Color
     let opacity:Double
-    private func render(_ original:GraphicsContext,size:CGSize,words:[TimedLyricWord],line:Int,active:Int,exit:Double,old:Bool){
-        guard !words.isEmpty else{return}
-        let width=Double(size.width),height=Double(size.height)
-        let variant=((line%5)+5)%5
-        // Chunk very long lines into bounded compositions rather than
-        // squeezing a whole verse into a single tiny line.
-        let page=max(0,active)/8
-        let start=page*8,end=min(words.count,start+8)
-        guard start<end else{return}
-        let visible=Array(words[start..<end])
-        let columns=visible.count<=2 ? 1:2
-        let rows=(visible.count+columns-1)/columns
-        let cellW=width/Double(columns),cellH=height/Double(max(1,rows))
-        var ctx=original
-        let fade=old ? 1-exit:1
-        ctx.opacity=opacity*frame.visibility*fade
-        ctx.translateBy(x:size.width/2,y:size.height/2)
-        if old && !frame.reduced{
-            ctx.rotate(by:.degrees(Double(variant%2==0 ? -1:1)*exit*13))
-            ctx.scaleBy(x:1+CGFloat(exit)*0.12,y:1+CGFloat(exit)*0.12)
-            ctx.translateBy(x:0,y:-CGFloat(exit)*22)
-        }
-        ctx.translateBy(x:-size.width/2,y:-size.height/2)
-        // Fine rules and a corner marker are original vector accents,
-        // never bright fullscreen flashes or bitmap video textures.
-        let accent=ThemeStyle.current.accent
-        var rule=Path()
-        rule.move(to:CGPoint(x:width*0.12,y:height*0.96))
-        rule.addLine(to:CGPoint(x:width*(0.12+0.76*Double(min(visible.count,max(0,active-start+1)))/Double(visible.count)),y:height*0.96))
-        ctx.stroke(rule,with:.color(accent.opacity(0.65)),style:StrokeStyle(lineWidth:1.5,lineCap:.round))
-        for (i,word) in visible.enumerated(){
-            let index=start+i
-            guard old || index<=active else{continue}
-            let next=index+1<words.count ? words[index+1].time:word.time+0.35
-            let duration=max(0.025,min(0.21*max(0.01,frame.rate),(next-word.time)*0.75))
-            let phase=old || frame.reduced ? 1:LyricMotion.eased((frame.time-word.time)/duration)
-            let row=i/columns,col=i%columns
-            let centered=columns==2 && i==visible.count-1 && visible.count%2==1
-            let x=centered ? width/2:(Double(col)+0.5)*cellW
-            let y=(Double(row)+0.5)*cellH
-            let text=word.text.uppercased()
-            let available=centered ? width:cellW
-            let fontSize=min(68,cellH*0.80,available*1.55/Double(max(3,text.count)))
-            let resolved=ctx.resolve(Text(text).font(.system(size:CGFloat(max(11,fontSize)),weight:.heavy)).fontWidth(.condensed).tracking(-0.4).foregroundColor(index==active && !old ? ink:ink.opacity(0.70)))
-            let measured=resolved.measure(in:CGSize(width:available,height:cellH))
-            var wordCtx=ctx
-            wordCtx.translateBy(x:CGFloat(x),y:CGFloat(y))
-            wordCtx.opacity*=phase
-            let remaining=1-phase
-            if !frame.reduced && !old{
-                switch (variant+i)%5{
-                case 0:
-                    wordCtx.translateBy(x:CGFloat(remaining*available*0.27*(i%2==0 ? -1:1)),y:0)
-                case 1:
-                    wordCtx.rotate(by:.degrees(remaining*24*(i%2==0 ? -1:1)))
-                    wordCtx.scaleBy(x:CGFloat(0.72+0.28*phase),y:CGFloat(0.72+0.28*phase))
-                case 2:
-                    wordCtx.translateBy(x:0,y:CGFloat(remaining*cellH*0.44))
-                case 3:
-                    wordCtx.scaleBy(x:CGFloat(1+remaining*0.42),y:CGFloat(1+remaining*0.42))
-                default:
-                    wordCtx.clip(to:Path(CGRect(x:-measured.width/2,y:-measured.height/2-2,width:measured.width*CGFloat(phase),height:measured.height+4)))
-                }
+    private func render(_ original:GraphicsContext,size:CGSize,words:[TimedLyricWord],line:Int,old:Bool){
+        guard !words.isEmpty,size.width>0,size.height>0 else{return}
+        let width=size.width,height=size.height
+        let rows=KineticLayout.rows(words.map{$0.text})
+        guard !rows.isEmpty else{return}
+        let variant=((line%4)+4)%4
+        let phase=frame.transition
+        let exit=old ? phase:0
+        let entry=old ? 1:phase
+        var context=original
+        context.opacity=opacity*frame.visibility*(old ? 1-exit:1)
+        context.translateBy(x:width/2,y:height/2)
+        if !frame.reduced{
+            let amount=old ? exit:1-entry
+            let sign:CGFloat=old ? -1:1
+            switch variant{
+            case 0:context.translateBy(x:0,y:sign*amount*height*0.11)
+            case 1:
+                context.rotate(by:.degrees(Double(sign*amount)*8))
+                context.scaleBy(x:1-amount*0.075,y:1-amount*0.075)
+            case 2:context.translateBy(x:sign*amount*width*0.10,y:0)
+            default:context.scaleBy(x:1+amount*0.10,y:1+amount*0.10)
             }
-            wordCtx.draw(resolved,at:.zero)
+        }
+        let maxWidth=width*0.91
+        let maxHeight=height*0.80
+        let base:CGFloat=48
+        let gap:CGFloat=2.5
+        // Text measures use a common condensed font; fit each natural
+        // row to its available width without stretching its glyphs.
+        let resolved=words.map{
+            context.resolve(Text($0.text.uppercased()).font(.system(size:base,weight:.heavy)).fontWidth(.condensed).tracking(-0.45).foregroundColor(ink))
+        }
+        let measures=resolved.map{$0.measure(in:CGSize(width:4000,height:200))}
+        let totals=rows.map{row in row.indices.reduce(CGFloat(0)){$0+measures[$1].width}+CGFloat(max(0,row.indices.count-1))*base*0.17}
+        let rawScales=rows.enumerated().map{idx,row in
+            min(maxWidth/max(1,totals[idx]),CGFloat(row.emphasis ? 1.65:1.04))
+        }
+        let rawHeights=rows.enumerated().map{idx,row in
+            (row.indices.map{measures[$0].height}.max() ?? base)*rawScales[idx]
+        }
+        let scale=min(1,maxHeight/max(1,rawHeights.reduce(0,+)+gap*CGFloat(max(0,rows.count-1))))
+        let heights=rawHeights.map{$0*scale}
+        let blockHeight=heights.reduce(0,+)+gap*CGFloat(max(0,rows.count-1))*scale
+        var y = -blockHeight/2
+        let accent=ThemeStyle.current.accent
+        // Clean, original vector graphics: editorial brackets, fine
+        // rules, outlined ring or diagonal accent, selected per phrase.
+        let graphicAlpha=(old ? 1-exit:entry)*0.46
+        var decoration=context
+        decoration.opacity*=Double(graphicAlpha)
+        let left = -maxWidth/2,right=maxWidth/2,top = -blockHeight/2-7,bottom=blockHeight/2+7
+        var path=Path()
+        switch variant{
+        case 0:
+            path.move(to:CGPoint(x:left+12,y:top));path.addLine(to:CGPoint(x:left,y:top));path.addLine(to:CGPoint(x:left,y:top+12))
+            path.move(to:CGPoint(x:right-12,y:bottom));path.addLine(to:CGPoint(x:right,y:bottom));path.addLine(to:CGPoint(x:right,y:bottom-12))
+        case 1:
+            let r=min(width,height)*0.40
+            path.addEllipse(in:CGRect(x:-r,y:-r,width:r*2,height:r*2))
+        case 2:
+            path.move(to:CGPoint(x:left,y:top));path.addLine(to:CGPoint(x:right*0.22,y:top))
+            path.move(to:CGPoint(x:left*0.22,y:bottom));path.addLine(to:CGPoint(x:right,y:bottom))
+        default:
+            path.move(to:CGPoint(x:left,y:bottom));path.addLine(to:CGPoint(x:left+18,y:bottom-10))
+            path.move(to:CGPoint(x:right-18,y:top+10));path.addLine(to:CGPoint(x:right,y:top))
+        }
+        decoration.stroke(path,with:.color(accent),style:StrokeStyle(lineWidth:1.35,lineCap:.round,lineJoin:.round))
+        for (rowIndex,row) in rows.enumerated(){
+            let rowScale=rawScales[rowIndex]*scale
+            let rowWidth=totals[rowIndex]*rowScale
+            let align:CGFloat=variant==2 ? -1:variant==3 ? 1:0
+            let center=align*(maxWidth-rowWidth)/2
+            var x=center-rowWidth/2
+            for index in row.indices{
+                let word=words[index]
+                let measured=measures[index]
+                let next=index+1<words.count ? words[index+1].time:frame.end
+                // Full phrase mode uses a short stagger; synchronized
+                // mode starts each word at its supplied audio timestamp.
+                let stagger=min(0.09*frame.rate,max(0.001,(frame.end-frame.start)*0.42/Double(max(1,words.count))))
+                let begin=frame.incremental ? word.time:frame.start+Double(index)*stagger
+                let available=frame.incremental ? max(0.001,next-begin):max(0.001,frame.end-begin)
+                let duration=min(0.26*max(0.01,frame.rate),available*0.85)
+                let reveal=old || frame.reduced ? 1:LyricMotion.eased((frame.time-begin)/max(0.001,duration))
+                if reveal>0{
+                    var item=context
+                    item.opacity*=reveal
+                    let wordWidth=measured.width*rowScale
+                    item.translateBy(x:x+wordWidth/2,y:y+heights[rowIndex]/2+CGFloat(1-reveal)*min(12,heights[rowIndex]*0.22))
+                    item.scaleBy(x:rowScale,y:rowScale)
+                    item.draw(resolved[index],at:.zero)
+                }
+                x+=(measured.width+base*0.17)*rowScale
+            }
+            y+=heights[rowIndex]+gap*scale
         }
     }
-    var body:some View {
+    var body:some View{
         Canvas{ctx,size in
-            if !frame.previous.isEmpty && frame.transition<1{
-                render(ctx,size:size,words:frame.previous,line:frame.line-1,active:frame.previous.count-1,exit:frame.transition,old:true)
+            if !frame.previous.isEmpty && frame.transition<1 && !frame.reduced{
+                render(ctx,size:size,words:frame.previous,line:frame.line-1,old:true)
             }
-            render(ctx,size:size,words:frame.words,line:frame.line,active:frame.current,exit:0,old:false)
+            render(ctx,size:size,words:frame.words,line:frame.line,old:false)
         }.clipped().accessibilityHidden(true)
+    }
+}
+
+// Modal fits its actual content, using scrolling only on a short screen.
+// The background and panel are outside the clipped playfield.
+struct FailureForeground<Content:View>:View {
+    let topInset:CGFloat
+    let bottomInset:CGFloat
+    @ViewBuilder let content:()->Content
+    var body:some View {
+        GeometryReader{geo in
+            let width=min(360,max(1,geo.size.width-40))
+            ZStack{
+                Color.black.opacity(0.56).ignoresSafeArea()
+                ViewThatFits(in:.vertical){
+                    content().frame(width:width).fixedSize(horizontal:false,vertical:true)
+                    ScrollView(showsIndicators:true){
+                        content().frame(width:width).fixedSize(horizontal:false,vertical:true)
+                            .padding(.vertical,8)
+                    }.frame(width:width)
+                }
+                .frame(maxWidth:.infinity,maxHeight:.infinity)
+                .padding(.top,max(16,topInset+8))
+                .padding(.bottom,max(16,bottomInset+8))
+            }.frame(maxWidth:.infinity,maxHeight:.infinity)
+        }.accessibilityAddTraits(.isModal)
     }
 }

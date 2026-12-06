@@ -163,8 +163,8 @@ struct GameSettings:View {
                             }
                         }
                         if lyricStyle=="Kinetic"{
-                            Toggle("Build phrases word by word",isOn:$lyricWords)
-                            Text("Words accumulate into a composition. Exact word cues are preferred; otherwise timing is estimated inside each LRC line.").font(.caption).foregroundStyle(.secondary)
+                            Toggle("Sync split-text reveal to words",isOn:$lyricWords)
+                            Text("Same typography in both modes. Words fade up in sequence; precise cues are used when available, otherwise estimated within the line.").font(.caption).foregroundStyle(.secondary)
                                 .transition(.opacity.combined(with:.move(edge:.top)))
                         }
                         Text("Current line is emphasized; surrounding lines stay dim.").font(.caption).foregroundStyle(.secondary)

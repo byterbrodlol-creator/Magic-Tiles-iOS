@@ -569,3 +569,42 @@ enum LyricAlignment {
         return Result(lrc:lrc,matched:count,total:n)
     }
 }
+
+
+enum KineticLayout {
+    struct Row {
+        let indices:[Int]
+        let emphasis:Bool
+    }
+    static func rows(_ words:[String])->[Row]{
+        guard !words.isEmpty else{return []}
+        let lengths=words.map{max(1,$0.count)}
+        let total=lengths.reduce(0,+)+max(0,words.count-1)
+        // Balanced natural rows; no fixed grid, no changes during reveal.
+        let desired=min(words.count,min(5,max(1,Int(ceil(Double(total)/19)))))
+        var groups:[[Int]]=[],current:[Int]=[],length=0
+        for index in words.indices{
+            let remaining=desired-groups.count
+            let target=Double(lengths[index...].reduce(0,+)+length+max(0,words.count-index-1))/Double(max(1,remaining))
+            if !current.isEmpty,remaining>1,words.count-index>=remaining-1,
+               (Double(length+lengths[index]+1)>target*1.22 || words.count-index==remaining-1){
+                groups.append(current);current=[];length=0
+            }
+            current.append(index);length+=lengths[index]+1
+        }
+        if !current.isEmpty{groups.append(current)}
+        let emphasis=groups.indices.min(by:{a,b in
+            groups[a].reduce(0){$0+lengths[$1]} < groups[b].reduce(0){$0+lengths[$1]}
+        }) ?? 0
+        return groups.enumerated().map{Row(indices:$0.element,emphasis:$0.offset==emphasis)}
+    }
+}
+extension TimedLyrics {
+    static func needsWordTiming(_ raw:String)->Bool{
+        let lines=parse(raw).filter{!$0.text.isEmpty}
+        guard !lines.isEmpty else{return true}
+        let total=lines.reduce(0){$0+$1.text.split(whereSeparator:{$0.isWhitespace}).count}
+        let exact=lines.reduce(0){$0+$1.words.reduce(0){$0+$1.text.split(whereSeparator:{$0.isWhitespace}).count}}
+        return total==0 || Double(exact)/Double(total)<0.90
+    }
+}

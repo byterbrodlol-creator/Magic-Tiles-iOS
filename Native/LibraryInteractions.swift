@@ -448,10 +448,25 @@ struct TrackResultsScreen:View {
             catch{self.error=error.localizedDescription;lookupStatus=""}
         }
     }
+    @MainActor private func improveTiming(reference:String,url:URL,language:String)async throws{
+        let result=try await LocalLyricSpeech.transcribe(url,language:language){part,total in
+            lookupStatus="Synchronizing lyrics locally · \(part)/\(total)"
+        }
+        try Task.checkCancellation()
+        let aligned=await Task.detached(priority:.utility){LyricAlignment.align(reference:reference,recognized:result.lrc)}.value
+        try Task.checkCancellation()
+        guard let aligned=aligned else{
+            lookupStatus="Original lyrics kept. Local alignment was not reliable enough."
+            return
+        }
+        lyrics=aligned.lrc;alternateLyrics=nil
+        lookupStatus="Original lyrics synchronized · \(aligned.matched)/\(aligned.total) words matched. Other timings are estimated."
+    }
     private func findLyrics(){
         guard !editorBusy,let query=query() else{return}
         lookupBusy=true;error="";lookupStatus="Searching lyrics · "+lyricSource+"…";alternateLyrics=nil
-        let source=lyricSource
+        let source=lyricSource,language=speechLanguage
+        let audio=game.audioURL(for:trackID)
         metadataTask=Task{@MainActor in
             defer{lookupBusy=false;metadataTask=nil}
             do{
@@ -460,43 +475,36 @@ struct TrackResultsScreen:View {
                 if match.needsTimingReview{
                     alternateLyrics=match
                     lookupStatus="Timed lyrics found for another recording. Review before replacing. "+match.description
-                }else if !match.synced && TimedLyrics.hasWords(lyrics){
-                    lookupStatus="Only plain lyrics found. Existing synchronized lyrics kept."
+                    return
+                }
+                if !match.synced && TimedLyrics.hasWords(lyrics){
+                    lookupStatus="Existing synchronized lyrics kept."
+                }else if !TimedLyrics.needsWordTiming(lyrics) && TimedLyrics.needsWordTiming(match.text){
+                    lookupStatus="Existing word timestamps kept."
                 }else{
                     lyrics=match.text;alternateLyrics=nil
-                    lookupStatus=(match.synced ? "Synced lyrics found · ":"Plain lyrics saved for editing only · ")+match.description
+                    lookupStatus=(match.synced ? "Synced lyrics found · ":"Original lyrics found · ")+match.description
+                }
+                if TimedLyrics.needsWordTiming(lyrics),let audio=audio{
+                    let reference=lyrics
+                    do{try await improveTiming(reference:reference,url:audio,language:language)}
+                    catch is CancellationError{throw CancellationError()}
+                    catch{lookupStatus="Original lyrics kept. Local synchronization unavailable: "+error.localizedDescription}
                 }
             }catch is CancellationError{}
             catch{self.error=error.localizedDescription;lookupStatus=""}
         }
     }
-    private func transcribe(alignExisting:Bool=false){
-        guard !editorBusy,let url=game.audioURL(for:trackID) else{return}
-        lookupBusy=true;error="";lookupStatus="Preparing local recognition…"
-        let language=speechLanguage
-        let reference=lyrics
+    private func transcribe(){
+        guard !editorBusy,let url=game.audioURL(for:trackID),
+              !lyrics.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else{return}
+        lookupBusy=true;error="";lookupStatus="Preparing local synchronization…"
+        let language=speechLanguage,reference=lyrics
         metadataTask=Task{@MainActor in
             defer{lookupBusy=false;metadataTask=nil}
-            do{
-                let result=try await LocalLyricSpeech.transcribe(url,language:language){part,total in
-                    lookupStatus="Recognizing segment \(part)/\(total)…"
-                }
-                try Task.checkCancellation()
-                if alignExisting{
-                    let aligned=await Task.detached(priority:.utility){LyricAlignment.align(reference:reference,recognized:result.lrc)}.value
-                    try Task.checkCancellation()
-                    guard let aligned=aligned else{
-                        lookupStatus="Alignment not reliable enough. Original lyrics kept. Try the correct recognition language or another recording."
-                        return
-                    }
-                    lyrics=aligned.lrc;alternateLyrics=nil
-                    lookupStatus="Aligned \(aligned.matched)/\(aligned.total) words. Unmatched words use estimated timing. Review before saving."
-                }else{
-                    lyrics=result.lrc;alternateLyrics=nil
-                    lookupStatus="Local recognition: \(result.recognized)/\(result.total) segments. Review words and timestamps."
-                }
-            }catch is CancellationError{}
-            catch{self.error=error.localizedDescription;lookupStatus=""}
+            do{try await improveTiming(reference:reference,url:url,language:language)}
+            catch is CancellationError{}
+            catch{lookupStatus="Original lyrics kept. "+error.localizedDescription}
         }
     }
     var body:some View {
@@ -575,13 +583,10 @@ struct TrackResultsScreen:View {
                                 Text("Japanese").tag("ja-JP")
                                 Text("Korean").tag("ko-KR")
                             }.disabled(editorBusy)
-                            Button{transcribe()}label:{Label("Recognize audio locally · Beta",systemImage:"waveform").frame(maxWidth:.infinity,alignment:.leading).padding(.vertical,10)}
-                                .buttonStyle(RippleButtonStyle()).foregroundStyle(ThemeStyle.current.accent).disabled(editorBusy)
-                            if !lyrics.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty{
-                                Button{transcribe(alignExisting:true)}label:{Label("Align existing lyrics to audio · Beta",systemImage:"waveform.path").frame(maxWidth:.infinity,alignment:.leading).padding(.vertical,10)}
-                                    .buttonStyle(RippleButtonStyle()).foregroundStyle(ThemeStyle.current.accent).disabled(editorBusy)
-                            }
-                            Text("On-device speech recognition, not a dedicated singing model. Alignment preserves existing words and refuses weak matches. Audio is not uploaded.").font(.caption).foregroundStyle(.secondary).padding(.bottom,12)
+                            Button{transcribe()}label:{Label("Improve lyric timing locally · Beta",systemImage:"waveform.path").frame(maxWidth:.infinity,alignment:.leading).padding(.vertical,10)}
+                                .buttonStyle(RippleButtonStyle()).foregroundStyle(ThemeStyle.current.accent)
+                                .disabled(editorBusy || lyrics.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
+                            Text("Online search automatically improves missing word timestamps using on-device recognition when available. Only original lyrics are saved; the recognition transcript is never displayed. Weak matches are rejected. Audio is not uploaded.").font(.caption).foregroundStyle(.secondary).padding(.bottom,12)
                             Divider()
                             if let pendingCover=pendingCover,let image=UIImage(data:pendingCover){
                                 Image(uiImage:image).resizable().scaledToFit().frame(maxHeight:160).frame(maxWidth:.infinity).padding(.vertical,12)

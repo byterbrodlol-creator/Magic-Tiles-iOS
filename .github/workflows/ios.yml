@@ -37,8 +37,8 @@ jobs:
           <key>CFBundleDisplayName</key><string>Magic Tiles</string>
           <key>CFBundleIcons</key><dict><key>CFBundlePrimaryIcon</key><dict><key>CFBundleIconFiles</key><array><string>AppIcon60x60</string></array><key>UIPrerenderedIcon</key><true/></dict></dict>
           <key>CFBundlePackageType</key><string>APPL</string>
-          <key>CFBundleVersion</key><string>52</string>
-          <key>CFBundleShortVersionString</key><string>0.31.0</string>
+          <key>CFBundleVersion</key><string>53</string>
+          <key>CFBundleShortVersionString</key><string>0.32.0</string>
           <key>NSSpeechRecognitionUsageDescription</key><string>Recognize lyrics from your imported audio locally when you request it.</string>
           <key>MinimumOSVersion</key><string>16.0</string>
           <key>LSRequiresIPhoneOS</key><true/>
@@ -61,8 +61,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if gh release view native-v0.31.0 >/dev/null 2>&1; then
-            gh release upload native-v0.31.0 Magic-Tiles.ipa --clobber
+          if gh release view native-v0.32.0 >/dev/null 2>&1; then
+            gh release upload native-v0.32.0 Magic-Tiles.ipa --clobber
           else
-            gh release create native-v0.31.0 Magic-Tiles.ipa --target "$GITHUB_SHA" --title "Magic Tiles iOS 0.31.0" --notes "Accumulating kinetic word compositions, five vector transitions, local lyric alignment with conservative match validation. Unsigned IPA."
+            gh release create native-v0.32.0 Magic-Tiles.ipa --target "$GITHUB_SHA" --title "Magic Tiles iOS 0.32.0" --notes "Foreground results modal, unified measured kinetic typography and cascading fade-up split text, vector accents, automatic private lyric timing alignment without replacing original words. Unsigned IPA."
           fi
