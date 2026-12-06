@@ -651,6 +651,19 @@ enum KineticMotion {
         }
         return Set(candidates.prefix(min(max(0,limit),words.count>=5 ? 2:1)))
     }
+    // A word has at most one travelling letter at any instant.
+    // Completed letters stay in their final position and future letters
+    // are not rendered. Exact boundaries introduce no extra full-word layer.
+    static func letterStep(_ progress:Double,count:Int)->(completed:Int,local:Double){
+        let n=max(0,count)
+        guard n>0 else{return (0,0)}
+        let position=min(1,max(0,progress))*Double(n)
+        let completed=min(n,Int(position.rounded(.down)))
+        return (completed,completed==n ? 0:position-Double(completed))
+    }
+    static func letterDuration(count:Int,window:Double,rate:Double)->Double{
+        duration(window:window,rate:rate,preferred:max(0.55,min(1.7,Double(max(1,count))*0.115)))
+    }
     static func originPosition(targetX:Double,targetY:Double,originX:Double,originY:Double,progress:Double)->(x:Double,y:Double){
         let t=min(1,max(0,progress))
         return (originX+(targetX-originX)*t,originY+(targetY-originY)*t)

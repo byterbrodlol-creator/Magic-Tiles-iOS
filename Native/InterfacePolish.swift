@@ -1104,7 +1104,8 @@ private struct KineticWordView:View {
         let phase=frame.transition
         let leaving=old ? phase:0
         var context=original
-        context.opacity=opacity*frame.visibility
+        // Render opaque letters first; apply lyric opacity once to the complete layer.
+        context.opacity=1
         if old && !face {context.opacity*=1-KineticMotion.curve(leaving/0.75)}
         context.translateBy(x:width/2,y:height/2)
         if !frame.reduced && !face && old{
@@ -1146,17 +1147,20 @@ private struct KineticWordView:View {
                 let stagger=min(0.09*frame.rate,max(0.001,(frame.end-frame.start)*0.42/Double(max(1,words.count))))
                 let begin=frame.incremental ? word.time:frame.start+Double(index)*stagger
                 let available=frame.incremental ? max(0.001,next-begin):max(0.001,frame.end-begin)
-                // Let adjacent words overlap slightly in motion instead of
-                // restarting a very short animation on every syllable.
+                let wordStyle=accented.contains(index) ? style:.split
+                let sequential=(wordStyle == .rise || wordStyle == .scatter || wordStyle == .scramble)
                 let window=max(0.001,min(frame.end-begin,max(available*1.35,0.25*frame.rate)))
-                let duration=KineticMotion.duration(window:window,rate:frame.rate,preferred:0.64)
+                // A letter sequence gets its own length-dependent duration.
+                // Keep the remaining phrase's real timestamps unchanged.
+                let duration=sequential
+                    ? KineticMotion.letterDuration(count:word.text.uppercased().count,window:max(0.001,frame.end-begin),rate:frame.rate)
+                    : KineticMotion.duration(window:window,rate:frame.rate,preferred:0.64)
                 let reveal=old || frame.reduced ? 1:min(1,max(0,(frame.time-begin)/duration))
                 if reveal>0{
                     var item=context
                     let wordWidth=measured.width*rowScale
                     item.translateBy(x:x+wordWidth/2,y:y+heights[rowIndex]/2)
                     item.scaleBy(x:rowScale,y:rowScale)
-                    let wordStyle=accented.contains(index) ? style:.split
                     drawWord(item,word:word.text.uppercased(),resolved:resolved[index],measured:measured,base:base,phase:reveal,style:wordStyle,index:index)
                 }
                 x+=(measured.width+base*0.17)*rowScale
@@ -1182,29 +1186,30 @@ private struct KineticWordView:View {
                 return
             }
             let count=edges.count-1
-            // Each animated letter is a mask of the original shaped word.
-            // Resting typography is exactly the same SwiftUI Text as before.
-            let settle=KineticMotion.curve((phase-0.84)/0.16)
-            for i in 0..<count{
-                let progress=KineticMotion.stagger(phase,index:i,count:count,spread:0.18)
-                if progress<=0{continue}
-                let t=CGFloat(1-progress)
-                let left=measured.width*(edges[i]-0.5)
-                let right=measured.width*(edges[i+1]-0.5)
-                let center=(left+right)/2
-                // All letters originate at one shared point, slightly below
-                // the left edge. Stagger changes when they depart, not where.
-                let originX = -measured.width*0.46
-                let originY = base*0.36
+            // A serial timeline, not overlapping staggered animations.
+            // Every letter waits until the previous letter has landed.
+            let step=KineticMotion.letterStep(phase,count:count)
+            if step.completed>=count {
+                ctx.draw(resolved,at:.zero)
+                return
+            }
+            let i=step.completed
+            let left=measured.width*(edges[i]-0.5)
+            let right=measured.width*(edges[i+1]-0.5)
+            let center=(left+right)/2
+            let progress=KineticMotion.curve(step.local)
+            // Common launch point on the lower-right, as in the reference.
+            // Never fade in a full word over the individual letters.
+            if step.local>0 {
+                let originX=measured.width*0.52
+                let originY=base*0.40
                 let point=KineticMotion.originPosition(targetX:Double(center),targetY:0,originX:Double(originX),originY:Double(originY),progress:progress)
                 var item=ctx
-                item.opacity*=KineticMotion.curve(min(1,progress*2.2))*(1-settle)
                 item.translateBy(x:CGFloat(point.x),y:CGFloat(point.y))
-                let arc=CGFloat(sin(progress*Double.pi))*base*0.08
-                item.translateBy(x:0,y:-arc)
-                let turn:Double=style == .scramble ? 14:style == .scatter ? 8:4
-                item.rotate(by:.degrees(Double(t)*turn))
-                let scale=1-t*0.18
+                item.translateBy(x:0,y:-CGFloat(sin(progress*Double.pi))*base*0.09)
+                let turn:Double=style == .scramble ? 13:style == .scatter ? 8:5
+                item.rotate(by:.degrees((1-progress)*turn))
+                let scale=CGFloat(0.15+0.85*KineticMotion.curve(min(1,step.local*2.7)))
                 item.scaleBy(x:scale,y:scale)
                 item.translateBy(x:-center,y:0)
                 let extraLeft:CGFloat=i==0 ? 3:0
@@ -1212,10 +1217,14 @@ private struct KineticWordView:View {
                 item.clip(to:Path(CGRect(x:left-extraLeft,y:-measured.height/2-4,width:max(0.01,right-left+extraLeft+extraRight),height:measured.height+8)))
                 item.draw(resolved,at:.zero)
             }
-            if settle>0{
-                var final=ctx
-                final.opacity*=settle
-                final.draw(resolved,at:.zero)
+            // Paint the completed prefix only once, above the travelling
+            // glyph. It is the same shaped Text as the fully revealed word.
+            if step.completed>0 {
+                var settled=ctx
+                let prefixRight=measured.width*(edges[step.completed]-0.5)
+                let prefixLeft = -measured.width/2-3
+                settled.clip(to:Path(CGRect(x:prefixLeft,y:-measured.height/2-4,width:max(0,prefixRight-prefixLeft),height:measured.height+8)))
+                settled.draw(resolved,at:.zero)
             }
         default:
             var item=ctx
@@ -1269,7 +1278,7 @@ private struct KineticWordView:View {
                     render(ctx,size:size,words:frame.words,line:frame.line,old:false,style:style)
                 }
             }
-        }.clipped().accessibilityHidden(true)
+        }.compositingGroup().opacity(opacity*frame.visibility).clipped().accessibilityHidden(true)
     }
 }
 

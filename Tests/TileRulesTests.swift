@@ -129,6 +129,24 @@ import Foundation
         }
         check(CinematicEffect.choices.count==4,"Cinematic effects missing")
         check(CinematicEffect.auto(line:-1) == .perspective,"Invalid cinematic effect index")
+        // Serial letters: no future letters are visible and no two
+        // letters travel simultaneously, even at 120 Hz.
+        let firstLetter=KineticMotion.letterStep(0.10,count:5)
+        check(firstLetter.completed==0 && abs(firstLetter.local-0.5)<0.00001,"Letters start together")
+        let secondLetter=KineticMotion.letterStep(0.20,count:5)
+        check(secondLetter.completed==1 && secondLetter.local==0,"Letter boundaries overlap")
+        check(KineticMotion.letterStep(1,count:5).completed==5,"Letter sequence fails to finish")
+        for count in 1...14{
+            var previous=0
+            for tick in 0...1200{
+                let step=KineticMotion.letterStep(Double(tick)/1200,count:count)
+                check(step.completed>=previous && step.completed<=count && step.local>=0 && step.local<1,"Invalid serial letter phase")
+                previous=step.completed
+            }
+            check(previous==count,"Missing final glyph")
+        }
+        check(KineticMotion.letterDuration(count:10,window:2,rate:1)>1,"Long word enters too quickly")
+        check(KineticMotion.letterDuration(count:10,window:0.25,rate:1)==0.25,"Letter sequence crosses lyric cue")
         let design=KineticLayout.rows(["Design","beyond","the","obvious"])
         check(design.flatMap{$0.indices}==[0,1,2,3],"Kinetic layout changed word order")
         check(design.filter{$0.emphasis}.count==1,"Missing typographic hierarchy")
