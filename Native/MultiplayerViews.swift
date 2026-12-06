@@ -27,16 +27,34 @@ struct MultiplayerLobby: View {
     @State private var manualMap=false
     @State private var copied=false
     @State private var visiting:MPMember?
+    @State private var songPicker=false
+    @State private var pendingTrack:UUID?
+    @State private var palette=ThemeStyle.fallbackAdaptive
+    @State private var leaving=false
 
-    private var accent: Color { ThemeStyle.accent(theme) }
+    private var appearance:ProfileAppearance{ProfileAppearance.decode(accounts.profile?.appearance).simplified}
+    private var accent: Color {appearance.accent(palette)}
+    private var panel:Color{Color.black.opacity(0.27)}
+    private var selectedTrack:SavedTrack?{game.library.first{$0.id==chosen} ?? game.library.first{$0.fingerprint==client.room?.song?.audio.sha}}
+    private var locked:Bool{client.busy || !client.connected || sharing || songPicker}
+    private var canStart:Bool{
+        guard let room=client.room else{return false}
+        return !locked && client.currentSongVerified && room.members.count>=2 && room.members.allSatisfy{$0.ready && $0.loaded && $0.online}
+    }
     var body: some View {
         ScrollView {
             VStack(alignment:.leading,spacing:16) {
                 HStack {
-                    Button(action:close) { Image(systemName:"chevron.left").frame(width:44,height:44) }
-                        .buttonStyle(.plain).disabled(client.active || client.busy)
-                    Text("Multiplayer").font(.largeTitle.bold()).accessibilityAddTraits(.isHeader)
-                    Spacer()
+                    Button {if client.active{leaving=true}else{close()}} label:{Image(systemName:"chevron.left").frame(width:36,height:44)}
+                        .buttonStyle(.plain)
+                    Text("Multiplayer").font(.custom("AvenirNext-Heavy",size:28)).accessibilityAddTraits(.isHeader)
+                    Spacer(minLength:2)
+                    if client.active{
+                        HStack(spacing:4){
+                            Circle().fill(client.connected ? Color.mint:.orange).frame(width:6,height:6)
+                            Text(client.connected ? "Online":"Reconnecting").font(.caption2.bold()).lineLimit(1)
+                        }.foregroundStyle(client.connected ? Color.mint:.orange)
+                    }
                 }
                 if let room=client.room { lobby(room) }
                 else if client.active { ProgressView("Joining room…") }
@@ -45,21 +63,46 @@ struct MultiplayerLobby: View {
                     Text(client.status).font(.subheadline).foregroundStyle(.secondary)
                 }
                 if client.active {
-                    Button("Leave Room",role:.destructive) { client.leave() }
-                        .buttonStyle(.bordered)
+                    Button(role:.destructive){leaving=true}label:{
+                        Label("Leave room",systemImage:"rectangle.portrait.and.arrow.right").font(.subheadline.bold()).frame(maxWidth:.infinity).padding(12)
+                    }.buttonStyle(.plain).foregroundStyle(Color(red:1,green:0.66,blue:0.66))
                 }
             }.padding(18).frame(maxWidth:580)
             .frame(maxWidth:.infinity)
         }
-        .background(LinearGradient(colors:ThemeStyle.menu(theme),startPoint:.topLeading,endPoint:.bottomTrailing).ignoresSafeArea())
+        .background{
+            ZStack{
+                LinearGradient(colors:[ProfileAppearance.color(appearance.primary) ?? palette.accent,ProfileAppearance.color(appearance.secondary) ?? palette.accentDeep,palette.screen],startPoint:.topLeading,endPoint:.bottomTrailing)
+                Color.black.opacity(0.69)
+            }.ignoresSafeArea()
+        }
+        .tint(accent)
+        .task(id:(accounts.profile?.avatar ?? "music.note")+"|"+(accounts.profile?.avatarJpeg ?? "")){
+            palette=ThemeStyle.profilePalette(symbol:accounts.profile?.avatar ?? "music.note",jpeg:accounts.profile?.avatarJpeg)
+        }
+        .onChange(of:client.room?.code){_ in chosen=nil;pendingTrack=nil}
         .fullScreenCover(item:$visiting){member in VisitorProfileView(accounts:accounts,member:member)}
+        .sheet(isPresented:$songPicker,onDismiss:{
+            if pendingTrack != nil {sharing=true}
+        }){
+            MPTrackPicker(game:game,accent:accent,background:palette.screen,selected:chosen){track in
+                pendingTrack=track.id;songPicker=false
+            }
+        }
         .confirmationDialog("Share your track with this private room?",isPresented:$sharing,titleVisibility:.visible) {
-            Button("Use song in room") {
-                if let track=game.library.first(where:{$0.id==chosen}) {
+            Button("Share and prepare"){
+                if let track=game.library.first(where:{$0.id==pendingTrack}){
+                    chosen=track.id
                     client.publish(track,difficulty:difficulty,engine:engine,mode:mode)
                 }
+                pendingTrack=nil
             }
+            Button("Cancel",role:.cancel){pendingTrack=nil}
         } message: { Text("Participants can receive the original audio, cover, lyrics, and tile map. Use files you have permission to share.") }
+        .confirmationDialog("Leave this room?",isPresented:$leaving,titleVisibility:.visible){
+            Button("Leave room",role:.destructive){client.leave()}
+            Button("Cancel",role:.cancel){}
+        }
         .confirmationDialog("Save this song to your library?",isPresented:$confirmSave,titleVisibility:.visible) {
             Button("Save song") { client.saveSong() }
         } message: { Text("Save a copy if you have the right to use it.") }
@@ -110,7 +153,7 @@ struct MultiplayerLobby: View {
                     Text("Sign in to play multiplayer.").font(.headline)
                     Button("Open Profile",action:openProfile).buttonStyle(.borderedProminent)
                 }
-            }.padding(16).background(ThemeStyle.panel(theme),in:RoundedRectangle(cornerRadius:16))
+            }.padding(16).background(panel,in:RoundedRectangle(cornerRadius:16))
              .disabled(client.busy)
             DisclosureGroup("Server settings") {
                 TextField("https://…workers.dev",text:$server).keyboardType(.URL)
@@ -126,16 +169,17 @@ struct MultiplayerLobby: View {
         VStack(alignment:.leading,spacing:16) {
             HStack {
                 VStack(alignment:.leading,spacing:3) {
-                    Text("ROOM CODE").font(.caption.bold()).foregroundStyle(.secondary)
-                    Text(room.code).font(.system(.title,design:.monospaced).bold()).tracking(3)
+                    Text("ROOM CODE").font(.caption2.bold()).tracking(1.5).foregroundStyle(accent)
+                    Text(String(room.code.prefix(3))+" "+String(room.code.suffix(3))).font(.system(size:28,weight:.heavy,design:.monospaced))
                 }
                 Spacer()
                 Button {
                     UIPasteboard.general.string=room.code;copied=true
-                } label: { Label(copied ? "Copied":"Copy invite",systemImage:"doc.on.doc") }
-                .buttonStyle(.bordered)
-            }
-            if !client.connected { Label("Reconnecting…",systemImage:"wifi.slash").foregroundStyle(.yellow) }
+                } label: {
+                    Label(copied ? "Copied":"Copy",systemImage:copied ? "checkmark":"doc.on.doc").font(.subheadline.bold())
+                        .padding(11).foregroundStyle(accent).background(accent.opacity(0.13),in:RoundedRectangle(cornerRadius:9))
+                }.buttonStyle(.plain)
+            }.padding(14).background(panel,in:RoundedRectangle(cornerRadius:13))
             if room.phase=="results", let song=room.song {
                 Text("Results").font(.title2.bold())
                 ForEach(room.members) { member in
@@ -147,7 +191,7 @@ struct MultiplayerLobby: View {
                         Text(member.stats.score.formatted()).bold().monospacedDigit()
                         Text(member.stats.accuracy(song.count).formatted(.percent.precision(.fractionLength(1))))
                             .foregroundStyle(.secondary).monospacedDigit()
-                    }.padding(12).background(ThemeStyle.panel(theme),in:RoundedRectangle(cornerRadius:10))
+                    }.padding(12).background(panel,in:RoundedRectangle(cornerRadius:10))
                 }
                 if client.host { Button("Rematch",action:client.rematch).buttonStyle(.borderedProminent) }
             } else {
@@ -158,8 +202,9 @@ struct MultiplayerLobby: View {
                         VStack(spacing:9){
                             Image(systemName:"person.badge.plus").font(.title2)
                             Text("Empty slot").font(.caption)
-                        }.foregroundStyle(.secondary).frame(maxWidth:.infinity,minHeight:115)
-                         .overlay{RoundedRectangle(cornerRadius:12).strokeBorder(accent.opacity(0.25),style:StrokeStyle(lineWidth:1,dash:[5,5]))}
+                        }.foregroundStyle(.secondary).frame(maxWidth:.infinity).frame(height:132)
+                         .background(panel,in:RoundedRectangle(cornerRadius:12))
+                         .overlay{RoundedRectangle(cornerRadius:12).strokeBorder(accent.opacity(0.18),lineWidth:1)}
                     }
                 }
                 if room.phase=="lobby" { controls(room) }
@@ -175,56 +220,85 @@ struct MultiplayerLobby: View {
     }
 
     private func memberRow(_ member: MPMember,room: MPRoom) -> some View {
-        VStack(spacing:6){
+        VStack(spacing:5){
             Button {
                 if member.id==accounts.owner{openProfile()}else{visiting=member}
             }label:{
-                VStack(spacing:6){
-                    ProfileAvatar(symbol:member.avatar,jpeg:member.avatarJpeg,size:55)
-                        .padding(3).overlay{Circle().strokeBorder(member.ready ? Color.green:accent.opacity(0.4),lineWidth:1.5)}
-                    Text(member.name).font(.headline).foregroundStyle(.white).lineLimit(1)
+                VStack(spacing:5){
+                    ProfileAvatar(symbol:member.avatar,jpeg:member.avatarJpeg,size:49)
+                        .padding(2).overlay{Circle().strokeBorder(member.ready ? Color.mint:accent.opacity(0.5),lineWidth:1.5)}
+                    HStack(spacing:4){
+                        Text(member.name).font(.subheadline.bold()).foregroundStyle(.white).lineLimit(1)
+                        if member.id==room.host{Image(systemName:"crown.fill").font(.caption2).foregroundStyle(accent)}
+                    }
                 }
             }.buttonStyle(.plain)
             HStack(spacing:4){
-                if member.id==room.host{Text("Host").foregroundStyle(accent)}
-                if !member.online{Text("Reconnecting")}
-                else if member.ready{Text("Ready").foregroundStyle(.green)}
-                else if member.download>0 && !member.loaded{Text("Downloading")}
-                else{Text("Not ready")}
-            }.font(.caption2).foregroundStyle(.secondary).lineLimit(1)
-            if member.online{Text("\(member.ping) ms").font(.caption2.monospacedDigit()).foregroundStyle(.secondary)}
-            if client.host && member.id != client.id && room.phase=="lobby" {
-                Button(role:.destructive){client.kick(member.id)}label:{Image(systemName:"person.fill.xmark").font(.caption).padding(4)}
-                    .buttonStyle(.plain).accessibilityLabel("Remove \(member.name)")
-            }
-        }.padding(9).frame(maxWidth:.infinity,minHeight:115).background(ThemeStyle.panel(theme),in:RoundedRectangle(cornerRadius:12))
+                Circle().fill(member.ready ? Color.mint:Color.white.opacity(0.4)).frame(width:5,height:5)
+                Text(!member.online ? "Reconnecting":member.ready ? "Ready":member.download>0 && !member.loaded ? "Downloading":"Not ready")
+            }.font(.caption2).foregroundStyle(member.ready ? Color.mint:Color.white.opacity(0.65)).lineLimit(1)
+            Text(member.online ? "\(member.ping) ms":"Offline").font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
+        }.frame(maxWidth:.infinity).frame(height:132)
+         .background(panel,in:RoundedRectangle(cornerRadius:12))
+         .overlay{RoundedRectangle(cornerRadius:12).strokeBorder(member.ready ? Color.mint.opacity(0.5):accent.opacity(0.18),lineWidth:1)}
+         .overlay(alignment:.topTrailing){
+             if client.host && member.id != client.id && room.phase=="lobby" {
+                 Button(role:.destructive){client.kick(member.id)}label:{Image(systemName:"xmark").font(.caption.bold()).frame(width:32,height:32)}
+                     .buttonStyle(.plain).foregroundStyle(.secondary).accessibilityLabel("Remove \(member.name)")
+             }
+         }
     }
-
-    private func controls(_ room: MPRoom) -> some View {
-        VStack(alignment:.leading,spacing:12) {
-            if client.host {
-                Picker("Song",selection:$chosen) {
-                    Text("Choose a song").tag(UUID?.none)
-                    ForEach(game.library) { Text($0.displayTitle).tag(Optional($0.id)) }
+    private func controls(_ room:MPRoom)->some View{
+        VStack(alignment:.leading,spacing:14){
+            HStack{
+                Text("Selected track").font(.headline)
+                Spacer()
+                if client.host{
+                    Button{pendingTrack=nil;songPicker=true}label:{
+                        Label(selectedTrack==nil ? "Choose":"Change",systemImage:"chevron.right").font(.caption.bold())
+                    }.buttonStyle(.plain).foregroundStyle(accent).disabled(locked)
                 }
-                Picker("Difficulty",selection:$difficulty) {
-                    ForEach(Difficulty.allCases) { Text($0.rawValue).tag($0) }
-                }
-                Picker("Chart engine",selection:$engine) {
-                    ForEach(ChartEngine.allCases) { Text($0.title).tag($0) }
-                }
-                Picker("Game mode",selection:$mode) {
-                    ForEach(MPMode.allCases) { Text($0.rawValue).tag($0) }
-                }
-                Button("Use Song") { sharing=true }.buttonStyle(.bordered)
-                    .disabled(chosen==nil || client.busy || !client.connected)
-                if client.busy { ProgressView() }
             }
-            if let song=room.song {
-                VStack(alignment:.leading,spacing:10) {
-                    Text(song.title).font(.title3.bold())
-                    Text([song.artist,song.difficulty,song.mode.rawValue].filter{!$0.isEmpty}.joined(separator:" · "))
-                        .font(.subheadline).foregroundStyle(.secondary)
+            VStack(alignment:.leading,spacing:13){
+                trackHeader(room)
+                if client.host {
+                    Divider()
+                    caption("DIFFICULTY")
+                    HStack(spacing:5){
+                        ForEach(Difficulty.allCases){value in
+                            choice(value.rawValue,selected:difficulty==value){difficulty=value;republish()}
+                        }
+                    }
+                    caption("CHART ENGINE")
+                    HStack(spacing:6){
+                        ForEach(ChartEngine.allCases){value in
+                            choice(value.title,selected:engine==value){engine=value;republish()}
+                        }
+                    }
+                }else if let song=room.song{
+                    Text(song.mode.rawValue+" · "+song.difficulty+" · "+(ChartEngine(rawValue:song.engine)?.title ?? song.engine))
+                        .font(.caption.bold()).foregroundStyle(accent)
+                }
+            }.padding(14).background(panel,in:RoundedRectangle(cornerRadius:13))
+            if client.host{
+                caption("GAME MODE")
+                HStack(spacing:7){
+                    ForEach([MPMode.score,.survival,.accuracy]){value in
+                        Button{mode=value;republish()}label:{
+                            VStack(spacing:8){
+                                Image(systemName:value == .score ? "trophy":value == .survival ? "heart.fill":"scope").font(.title2)
+                                Text(value == .score ? "Score":value == .survival ? "Survival":"Accuracy").font(.caption.bold()).lineLimit(1)
+                            }.foregroundStyle(mode==value ? accent:.white).frame(maxWidth:.infinity).padding(.vertical,15)
+                             .background(mode==value ? accent.opacity(0.13):panel,in:RoundedRectangle(cornerRadius:12))
+                             .overlay{RoundedRectangle(cornerRadius:12).strokeBorder(mode==value ? accent:Color.white.opacity(0.08))}
+                        }.buttonStyle(.plain).disabled(locked)
+                    }
+                }
+            }
+            if client.busy{HStack{ProgressView();Text("Preparing song…").font(.caption).foregroundStyle(.secondary)}}
+            if room.song != nil{
+                if client.transfer != nil || (!client.host && !client.currentSongVerified) || client.canSave || client.host {
+                    VStack(alignment:.leading,spacing:10){
                     if let progress=client.transfer {
                         ProgressView(value:min(1,progress.fraction))
                         Text("\(Int(progress.fraction*100))% · \(bytes(progress.size))")
@@ -234,7 +308,7 @@ struct MultiplayerLobby: View {
                                 .font(.caption).foregroundStyle(.secondary)
                         }
                         Button("Cancel Transfer",action:client.stopTransfer).buttonStyle(.bordered)
-                    } else if !client.verified, !client.host {
+                    } else if !client.currentSongVerified, !client.host {
                         Button(client.reusedAudio ? "Receive Match Files":"Receive Song",action:client.download).buttonStyle(.borderedProminent)
                         DisclosureGroup("Import manually") {
                             Button("Import original audio") { manualAudio=true }
@@ -246,19 +320,80 @@ struct MultiplayerLobby: View {
                         if let url=client.exportURL { ShareLink(item:url) { Label("Share match files",systemImage:"square.and.arrow.up") } }
                         else { Button("Prepare manual match files",action:client.exportMetadata).font(.footnote) }
                     }
-                    if let me=room.members.first(where:{$0.id==client.id}),client.verified {
-                        Button(me.ready ? "Not Ready":"Ready") { client.ready(!me.ready) }
-                            .buttonStyle(.borderedProminent)
-                    }
-                }.padding(14).frame(maxWidth:.infinity,alignment:.leading)
-                 .background(ThemeStyle.panel(theme),in:RoundedRectangle(cornerRadius:14))
-                if client.host {
-                    Button("Start Match",action:client.start)
-                        .buttonStyle(.borderedProminent)
-                        .disabled(room.members.count<2 || !room.members.allSatisfy{$0.ready && $0.loaded && $0.online})
+                    }.padding(12).frame(maxWidth:.infinity,alignment:.leading).background(panel,in:RoundedRectangle(cornerRadius:12))
+                }
+                if let me=room.members.first(where:{$0.id==client.id}),client.currentSongVerified{
+                    Button{client.ready(!me.ready)}label:{
+                        Label(me.ready ? "Ready · tap to cancel":"Ready",systemImage:me.ready ? "checkmark.circle.fill":"checkmark.circle")
+                            .font(.headline).frame(maxWidth:.infinity).padding(13)
+                            .foregroundStyle(me.ready ? Color.mint:accent)
+                            .background((me.ready ? Color.mint:accent).opacity(0.12),in:RoundedRectangle(cornerRadius:12))
+                    }.buttonStyle(.plain).disabled(locked)
                 }
             }
+            if client.host{
+                if !client.currentSongVerified && !client.busy && chosen != nil{
+                    Button("Retry preparing song"){republish()}.font(.subheadline.bold()).foregroundStyle(accent)
+                }
+                Button(action:client.start){
+                    Label("START MATCH",systemImage:"play.fill").font(.headline.bold()).frame(maxWidth:.infinity).padding(15)
+                        .foregroundStyle(canStart ? Color.black:Color.white.opacity(0.4))
+                        .background(canStart ? accent:Color.white.opacity(0.09),in:RoundedRectangle(cornerRadius:12))
+                }.buttonStyle(.plain).disabled(!canStart)
+                Text(room.members.count<2 ? "At least 2 players required":room.song==nil ? "Choose a song to begin":canStart ? "All players are ready":"Waiting for all players to be ready")
+                    .font(.caption).foregroundStyle(.secondary).frame(maxWidth:.infinity)
+            }
         }.disabled(!client.connected)
+    }
+    @ViewBuilder private func trackHeader(_ room:MPRoom)->some View{
+        if let track=selectedTrack,client.host || room.song?.audio.sha==track.fingerprint{
+            HStack(spacing:12){
+                SongArtwork(track:track,size:60)
+                VStack(alignment:.leading,spacing:4){
+                    Text(track.displayTitle).font(.headline).lineLimit(2)
+                    Text(track.artist).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    Text(track.bpm.map{"\(Int($0.rounded())) BPM · "+track.timeLabel} ?? track.timeLabel).font(.caption2.bold()).foregroundStyle(accent)
+                }
+                Spacer(minLength:0)
+            }
+        }else if let song=room.song{
+            HStack(spacing:12){
+                MPRemoteArtwork(url:client.currentCoverURL,accent:accent)
+                VStack(alignment:.leading,spacing:4){
+                    Text(song.title).font(.headline).lineLimit(2)
+                    Text(song.artist).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    Text("\(song.count) tiles · "+song.difficulty).font(.caption2.bold()).foregroundStyle(accent)
+                }
+                Spacer(minLength:0)
+            }
+        }else{
+            Button{pendingTrack=nil;songPicker=true}label:{
+                HStack(spacing:12){
+                    Image(systemName:"music.note.list").font(.title2).foregroundStyle(accent).frame(width:58,height:58)
+                        .background(accent.opacity(0.12),in:RoundedRectangle(cornerRadius:10))
+                    VStack(alignment:.leading,spacing:4){
+                        Text(client.host ? "Choose from library":"Waiting for host").font(.headline).foregroundStyle(.white)
+                        Text(client.host ? "Your music, your match":"The host will select a song").font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    if client.host{Image(systemName:"chevron.right").foregroundStyle(accent)}
+                }
+            }.buttonStyle(.plain).disabled(!client.host || locked)
+        }
+    }
+    private func caption(_ title:String)->some View{
+        Text(title).font(.caption2.bold()).tracking(1.3).foregroundStyle(accent)
+    }
+    private func choice(_ title:String,selected:Bool,action:@escaping ()->Void)->some View{
+        Button(action:action){
+            Text(title).font(.caption.bold()).lineLimit(1).minimumScaleFactor(0.75)
+                .foregroundStyle(selected ? Color.black:.white).frame(maxWidth:.infinity).padding(.vertical,11)
+                .background(selected ? accent:Color.white.opacity(0.08),in:RoundedRectangle(cornerRadius:8))
+        }.buttonStyle(.plain).disabled(locked)
+    }
+    private func republish(){
+        guard let chosen,let track=game.library.first(where:{$0.id==chosen}) else{return}
+        client.publish(track,difficulty:difficulty,engine:engine,mode:mode)
     }
 
     private func bytes(_ count: Int) -> String {
@@ -266,6 +401,79 @@ struct MultiplayerLobby: View {
     }
 }
 
+private struct MPTrackPicker:View {
+    @ObservedObject var game:Game
+    let accent:Color
+    let background:Color
+    let selected:UUID?
+    let choose:(SavedTrack)->Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var query=""
+    @State private var sort="Recent"
+    private var tracks:[SavedTrack]{
+        let term=query.trimmingCharacters(in:.whitespacesAndNewlines)
+        let list=game.library.filter{term.isEmpty || $0.displayTitle.localizedCaseInsensitiveContains(term) || $0.artist.localizedCaseInsensitiveContains(term)}
+        return sort=="Title" ? list.sorted{$0.displayTitle.localizedStandardCompare($1.displayTitle) == .orderedAscending}:list.sorted{($0.lastPlayed ?? $0.addedAt ?? .distantPast)>($1.lastPlayed ?? $1.addedAt ?? .distantPast)}
+    }
+    var body:some View{
+        VStack(alignment:.leading,spacing:14){
+            HStack{
+                Text("Choose a song").font(.custom("AvenirNext-Heavy",size:26))
+                Spacer()
+                Button{dismiss()}label:{Image(systemName:"xmark").font(.headline).frame(width:44,height:44).background(Color.white.opacity(0.08),in:Circle())}.buttonStyle(.plain)
+            }
+            HStack{
+                Image(systemName:"magnifyingglass").foregroundStyle(accent)
+                TextField("Search songs or artists",text:$query).autocorrectionDisabled()
+                if !query.isEmpty{Button{query=""}label:{Image(systemName:"xmark.circle.fill")}.buttonStyle(.plain)}
+            }.padding(13).background(Color.white.opacity(0.08),in:RoundedRectangle(cornerRadius:11))
+            HStack{
+                Text("\(tracks.count) tracks").font(.caption.bold()).foregroundStyle(.secondary)
+                Spacer()
+                Menu{Button("Recent"){sort="Recent"};Button("Title"){sort="Title"}}label:{Label(sort,systemImage:"arrow.up.arrow.down").font(.caption.bold()).foregroundStyle(accent)}
+            }
+            ScrollView{
+                LazyVStack(spacing:7){
+                    if tracks.isEmpty{Text(game.library.isEmpty ? "Import music from the main menu first.":"No matching songs.").font(.subheadline).foregroundStyle(.secondary).padding(24)}
+                    ForEach(tracks){track in
+                        Button{choose(track)}label:{
+                            HStack(spacing:12){
+                                SongArtwork(track:track,size:57)
+                                VStack(alignment:.leading,spacing:4){
+                                    Text(track.displayTitle).font(.headline).foregroundStyle(.white).lineLimit(1)
+                                    Text(track.artist).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                    if let bpm=track.bpm{Text("\(Int(bpm.rounded())) BPM").font(.caption2).foregroundStyle(accent)}
+                                }
+                                Spacer(minLength:2)
+                                Text(track.timeLabel).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                                Image(systemName:selected==track.id ? "checkmark.circle.fill":"chevron.right").font(.caption.bold()).foregroundStyle(accent)
+                            }.padding(10).background(Color.white.opacity(0.06),in:RoundedRectangle(cornerRadius:12))
+                             .overlay{RoundedRectangle(cornerRadius:12).strokeBorder(selected==track.id ? accent:Color.clear)}
+                        }.buttonStyle(.plain)
+                    }
+                }
+            }.scrollDismissesKeyboard(.interactively)
+        }.padding(18).background(background.ignoresSafeArea()).preferredColorScheme(.dark).tint(accent)
+    }
+}
+private struct MPRemoteArtwork:View {
+    let url:URL?
+    let accent:Color
+    @State private var image:UIImage?
+    var body:some View{
+        ZStack{
+            RoundedRectangle(cornerRadius:10).fill(accent.opacity(0.15))
+            if let image{Image(uiImage:image).resizable().scaledToFill()}
+            else{Image(systemName:"music.note").font(.title2).foregroundStyle(accent)}
+        }.frame(width:60,height:60).clipShape(RoundedRectangle(cornerRadius:10))
+        .task(id:url){
+            image=nil
+            guard let url else{return}
+            let loaded=await Task.detached(priority:.utility){CoverCache.shared.image(url)}.value
+            if !Task.isCancelled{image=loaded}
+        }
+    }
+}
 struct MultiplayerHUD: View {
     @ObservedObject var client: MultiplayerClient
     let game: Game
