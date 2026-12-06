@@ -13,6 +13,8 @@ struct PlayRecord: Codable, Identifiable {
     var maxRate=1.0
     var stars=0, crowns=0
     var custom=false
+    var completed:Bool? = nil
+    var accountID:String? = nil
     var skippedIncludedInMisses:Bool? = nil
     var updatedAt:Date? = nil
     var engine:String? = nil

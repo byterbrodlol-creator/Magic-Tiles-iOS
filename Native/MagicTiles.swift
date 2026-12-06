@@ -250,6 +250,8 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
     @Published private(set) var lastResult:PlayRecord?
     @Published private(set) var cloudStatus="Local progress is always saved."
     @Published private(set) var customActive=false
+    var accountOwner:String?
+    var accountRecordSink:((PlayRecord,String?)->Void)?
     private var session:PlayRecord?
     private var missLedger=MissLedger()
     var currentMisses:Int {session?.totalMisses ?? lastResult?.totalMisses ?? 0}
@@ -331,6 +333,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
     private func beginSession(){
         var record=PlayRecord(title:title,fingerprint:currentFingerprint,mode:difficulty.rawValue,custom:customActive)
         record.skippedIncludedInMisses=true
+        record.accountID=accountOwner
         record.engine=chartEngine.rawValue;record.chartKey=activeRecordKey;runRecordKey=activeRecordKey
         session=record
         recordThreshold=best;newRecordOnFailure=false
@@ -347,6 +350,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
             history.removeAll{$0.id==record.id}
             history.insert(record,at:0)
             persist(history,"MT.history");syncProgress()
+            accountRecordSink?(record,record.accountID)
         }
     }
     func syncProgress(){
@@ -519,6 +523,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         return hash.finalize().map { String(format: "%02x", Int($0)) }.joined()
     }
     private func recordResult(completed: Bool) {
+        if completed {session?.completed=true}
         guard !customActive else{return}
         best = max(best, score)
         guard let id = selectedTrackID, let i = library.firstIndex(where: { $0.id == id }) else { return }
@@ -1306,6 +1311,8 @@ struct ContentView: View {
     @StateObject private var soloGame = Game()
     @StateObject private var onlineGame = Game()
     @StateObject private var multiplayer = MultiplayerClient()
+    @StateObject private var accounts = AccountStore()
+    @State private var profileSheet=false
     @State private var multiplayerOpen=false
     private var game: Game { onlineGame.playing ? onlineGame:soloGame }
     @State private var importing = false
@@ -1330,7 +1337,7 @@ struct ContentView: View {
         ZStack {
             LinearGradient(colors:ThemeStyle.menu(theme),startPoint:.topLeading,endPoint:.bottomTrailing).ignoresSafeArea().allowsHitTesting(false)
             if multiplayerOpen && !onlineGame.playing {
-                MultiplayerLobby(client:multiplayer,game:soloGame,close:{multiplayerOpen=false})
+                MultiplayerLobby(client:multiplayer,game:soloGame,accounts:accounts,openProfile:{profileSheet=true},close:{multiplayerOpen=false})
             } else if game.playing { playScreen.frame(maxWidth:UIDevice.current.userInterfaceIdiom == .pad ? 650:.infinity) } else { menu.frame(maxWidth:UIDevice.current.userInterfaceIdiom == .pad ? 850:.infinity) }
         }
         .background {
@@ -1339,7 +1346,7 @@ struct ContentView: View {
         .preferredColorScheme(.dark)
         .tint(ThemeStyle.accent(theme))
         .background(FrameClock(running: game.playing && !game.failed && ((!game.paused && !game.waitingForStart) || game.resumeRemaining>0), tick: { game.tick() }).frame(width: 0, height: 0).allowsHitTesting(false))
-        .onChange(of: phase) { value in if value != .active {game.pauseForInterruption()} }
+        .onChange(of: phase) { value in if value != .active {game.pauseForInterruption()}else{accounts.retry()} }
         .onReceive(NotificationCenter.default.publisher(for:AVAudioSession.interruptionNotification).receive(on:RunLoop.main)){notification in
             if (notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt)==AVAudioSession.InterruptionType.began.rawValue,game.playing,!game.failed {game.pauseForInterruption()}
         }
@@ -1354,6 +1361,7 @@ struct ContentView: View {
                 .ignoresSafeArea()
         }
         .sheet(isPresented:$reportSheet) { ChartReportView(reports:game.chartReports,bpm:game.detectedBPM,attacks:game.detectedAttacks) }
+        .sheet(isPresented:$profileSheet){ProfileView(accounts:accounts,game:soloGame)}
         .sheet(isPresented:$settingsSheet){GameSettings(game:game)}
         .sheet(isPresented:$statsSheet){StatsScreen(game:game)}
         .sheet(item:$statsTrack){track in TrackResultsScreen(game:game,trackID:track.id)}
@@ -1365,7 +1373,14 @@ struct ContentView: View {
         .alert("Could not delete",isPresented:Binding(get:{!deleteError.isEmpty},set:{if !$0{deleteError=""}})){Button("OK",role:.cancel){deleteError=""}}message:{Text(deleteError)}
         .onChange(of:game.playlists.map{$0.id}){ids in if let id=playlistFilter,!ids.contains(id){playlistFilter=nil;filter="All"}}
         .sheet(isPresented:$editorSheet){MapEditor(game:game)}
-        .onAppear { multiplayer.game=soloGame;multiplayer.matchGame=onlineGame;soloGame.refreshMetadata();soloGame.syncProgress() }
+        .onAppear { multiplayer.game=soloGame;multiplayer.matchGame=onlineGame;multiplayer.accounts=accounts;accounts.start(game:soloGame);soloGame.refreshMetadata();soloGame.syncProgress() }
+        .task {
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds:45_000_000_000)
+                if !Task.isCancelled && phase == .active && !game.playing { await accounts.sync() }
+            }
+        }
+        .onChange(of:accounts.owner){value in if value==nil && multiplayer.active {multiplayer.leave()} }
         .onReceive(NotificationCenter.default.publisher(for:NSUbiquitousKeyValueStore.didChangeExternallyNotification)){_ in if !game.playing{game.syncProgress()}}
     }
     var filteredTracks: [SavedTrack] {
@@ -1389,13 +1404,18 @@ struct ContentView: View {
     }
     var menu: some View {
         VStack(spacing:0) {
-            Button {
-                multiplayerOpen=true
-            } label: {
-                Label("Multiplayer",systemImage:"person.2.fill").font(.headline)
-                    .frame(maxWidth:.infinity).padding(.vertical,12)
-                    .background(ThemeStyle.panel(theme),in:RoundedRectangle(cornerRadius:12))
-            }.buttonStyle(.plain).padding(.horizontal,18).padding(.top,8)
+            HStack(spacing:10){
+                Button { multiplayerOpen=true } label: {
+                    Label("Multiplayer",systemImage:"person.2.fill").font(.headline)
+                        .frame(maxWidth:.infinity).padding(.vertical,12)
+                        .background(ThemeStyle.panel(theme),in:RoundedRectangle(cornerRadius:12))
+                }.buttonStyle(.plain)
+                Button { profileSheet=true } label: {
+                    Label("Profile",systemImage:"person.crop.circle").font(.headline)
+                        .padding(.horizontal,12).padding(.vertical,12)
+                        .background(ThemeStyle.panel(theme),in:RoundedRectangle(cornerRadius:12))
+                }.buttonStyle(.plain)
+            }.padding(.horizontal,18).padding(.top,8)
             libraryMenu
         }
     }

@@ -11,11 +11,11 @@ struct MPBridge: UIViewRepresentable {
 struct MultiplayerLobby: View {
     @ObservedObject var client: MultiplayerClient
     @ObservedObject var game: Game
+    @ObservedObject var accounts: AccountStore
+    let openProfile: ()->Void
     let close: ()->Void
     @AppStorage("MT.theme") private var theme="Classic"
     @AppStorage("MT.multiplayer.server") private var server=MultiplayerClient.defaultServer
-    @AppStorage("MT.multiplayer.name") private var name=""
-    @AppStorage("MT.multiplayer.avatar") private var avatar="music.note"
     @State private var code=""
     @State private var chosen: UUID?
     @State private var difficulty=Difficulty.normal
@@ -72,23 +72,25 @@ struct MultiplayerLobby: View {
     private var entry: some View {
         VStack(alignment:.leading,spacing:16) {
             VStack(alignment:.leading,spacing:12) {
-                TextField("Player name",text:$name).textContentType(.nickname).textFieldStyle(.roundedBorder)
-                HStack(spacing:8) {
-                    ForEach(MultiplayerClient.avatars,id:\.self) { symbol in
-                        Button { avatar=symbol } label: {
-                            Image(systemName:symbol).frame(width:36,height:36)
-                                .background(avatar==symbol ? accent.opacity(0.35):.clear,in:Circle())
-                        }.buttonStyle(.plain).accessibilityLabel(symbol)
-                         .accessibilityAddTraits(avatar==symbol ? .isSelected:[])
+                if let profile=accounts.profile{
+                    HStack{
+                        ProfileAvatar(symbol:profile.avatar,jpeg:profile.avatarJpeg)
+                        VStack(alignment:.leading){
+                            Text(profile.nickname).font(.headline)
+                            Text("@"+profile.username).font(.caption).foregroundStyle(.secondary)
+                        }
                     }
-                }
-                Button("Create Room") { client.enter(server:server,code:nil,name:name,avatar:avatar) }
-                    .buttonStyle(.borderedProminent)
-                HStack {
-                    TextField("6-digit code",text:$code).keyboardType(.numberPad).textFieldStyle(.roundedBorder)
-                        .onChange(of:code) { code=String($0.filter{$0.isASCII && $0.isNumber}.prefix(6)) }
-                    Button("Join Room") { client.enter(server:server,code:code,name:name,avatar:avatar) }
-                        .buttonStyle(.bordered).disabled(code.count != 6)
+                    Button("Create Room") { client.enter(server:server,code:nil) }
+                        .buttonStyle(.borderedProminent)
+                    HStack {
+                        TextField("6-digit code",text:$code).keyboardType(.numberPad).textFieldStyle(.roundedBorder)
+                            .onChange(of:code) { code=String($0.filter{$0.isASCII && $0.isNumber}.prefix(6)) }
+                        Button("Join Room") { client.enter(server:server,code:code) }
+                            .buttonStyle(.bordered).disabled(code.count != 6)
+                    }
+                }else{
+                    Text("Sign in to play multiplayer.").font(.headline)
+                    Button("Open Profile",action:openProfile).buttonStyle(.borderedProminent)
                 }
             }.padding(16).background(ThemeStyle.panel(theme),in:RoundedRectangle(cornerRadius:16))
              .disabled(client.busy)
@@ -146,8 +148,7 @@ struct MultiplayerLobby: View {
 
     private func memberRow(_ member: MPMember,room: MPRoom) -> some View {
         HStack(spacing:12) {
-            Image(systemName:member.avatar).frame(width:38,height:38)
-                .foregroundStyle(accent).background(accent.opacity(0.16),in:Circle())
+            ProfileAvatar(symbol:member.avatar,jpeg:member.avatarJpeg,size:38)
             VStack(alignment:.leading,spacing:3) {
                 Text(member.name).font(.headline).lineLimit(1)
                 HStack(spacing:6) {

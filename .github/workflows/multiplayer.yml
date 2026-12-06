@@ -42,9 +42,12 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           set -euo pipefail
+          npx wrangler d1 migrations apply DB --remote
           npx wrangler deploy | tee "$RUNNER_TEMP/worker-deploy.log"
           server=$(grep -m 1 -Eo 'https://magic-tiles-multiplayer\.[a-z0-9-]+\.workers\.dev' "$RUNNER_TEMP/worker-deploy.log")
           curl --retry 5 --retry-all-errors --fail --silent --show-error "$server/health" |
             jq -e '.v == 1 and .ok == true'
+          curl --retry 5 --retry-all-errors --fail --silent --show-error "$server/v1/accounts/health" |
+            jq -e '.version == 1 and .ok == true'
           echo "server=$server" >> "$GITHUB_OUTPUT"
           echo "Multiplayer server: $server" >> "$GITHUB_STEP_SUMMARY"
