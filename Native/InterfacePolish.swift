@@ -782,49 +782,6 @@ struct LyricTicker {
         return min(glyphs.count-1,lo)
     }
 }
-struct LyricsWave:View{
-    let ticker:LyricTicker
-    let clock:Double
-    let opacity:Double
-    let theme:String
-    @Environment(\.accessibilityReduceMotion) private var reduced
-    var body:some View {
-        Canvas { ctx,size in
-            guard size.width>0,size.height>0 else{return}
-            let width=Double(size.width)
-            let base=Double(size.height)*0.43
-            let amplitude=min(18,width*0.045)
-            let period=max(280,width*1.12)
-            let k=2*Double.pi/period
-            func y(_ x:Double)->Double{base+amplitude*sin(x*k-0.8)}
-            let ink:Color=(theme=="Minimal" || theme=="Adaptive" || theme=="Glass") ? .black:.white
-            var path=Path()
-            path.move(to:CGPoint(x:0,y:y(0)))
-            for x in stride(from:0.0,through:width+4,by:4){path.addLine(to:CGPoint(x:x,y:y(x)))}
-            ctx.stroke(path,with:.color(ink.opacity(opacity*0.48)),lineWidth:0.8)
-            let position=reduced ? 0:(max(0,clock)*32).truncatingRemainder(dividingBy:ticker.length)
-            var index=ticker.index(at:position)
-            var x=ticker.starts[index]-position
-            // Only on-screen glyphs are rendered, even with full-length lyrics.
-            while x<width+25 {
-                let advance=ticker.widths[index]
-                let center=x+advance/2
-                let char=ticker.glyphs[index]
-                if center > -25,char != " "{
-                    let slope=amplitude*k*cos(center*k-0.8)
-                    var glyph=ctx
-                    glyph.translateBy(x:CGFloat(center),y:CGFloat(y(center)-10))
-                    glyph.rotate(by:.radians(atan(slope)))
-                    glyph.draw(Text(char).font(.system(size:LyricTicker.fontSize,weight:.semibold)).foregroundColor(ink.opacity(opacity)),at:.zero)
-                }
-                x+=advance
-                index=(index+1)%ticker.glyphs.count
-            }
-        }.accessibilityHidden(true)
-    }
-}
-
-
 struct StageTransitionPanel:View{
     let lap:Int
     let rate:Double
@@ -851,23 +808,176 @@ struct StageTransitionPanel:View{
 }
 
 
-struct LyricTimeline{
+
+struct LyricTimeline {
     let lines:[TimedLyricLine]
     private let tickers:[LyricTicker?]
-    private let plain:LyricTicker?
+    let isTimed:Bool
+    private let loopDuration:Double
     init?(_ text:String){
         let parsed=TimedLyrics.parse(text)
         if parsed.isEmpty{
-            guard let ticker=LyricTicker(text) else{return nil}
-            lines=[];tickers=[];plain=ticker
+            // Unsynchronized text is split into readable phrases.
+            // These are display intervals only, never claimed vocal timestamps.
+            var phrases:[String]=[]
+            for line in text.components(separatedBy:.newlines) {
+                let words=line.split(whereSeparator:{$0.isWhitespace})
+                var part="",count=0
+                for word in words{
+                    if count>=8 || part.count+word.count>76 {
+                        if !part.isEmpty{phrases.append(part)}
+                        part="";count=0
+                    }
+                    part += (part.isEmpty ? "":" ")+word
+                    count+=1
+                }
+                if !part.isEmpty{phrases.append(part)}
+            }
+            guard !phrases.isEmpty else{return nil}
+            lines=phrases.enumerated().map{TimedLyricLine(time:Double($0.offset)*4.5,text:$0.element)}
+            isTimed=false
+            loopDuration=Double(phrases.count)*4.5
         }else{
-            lines=parsed;tickers=parsed.map{LyricTicker($0.text)};plain=nil
+            lines=parsed;isTimed=true;loopDuration=0
         }
+        tickers=lines.map{LyricTicker($0.text)}
     }
-    var isTimed:Bool{!lines.isEmpty}
-    func active(at time:Double)->(ticker:LyricTicker,elapsed:Double)?{
-        if let plain=plain{return (plain,max(0,time))}
-        guard let index=TimedLyrics.index(at:time,in:lines),let ticker=tickers[index] else{return nil}
-        return (ticker,max(0,time-lines[index].time))
+    struct Slot:Identifiable {
+        let id:Int
+        let text:String
+        let ticker:LyricTicker
+        let position:Double
+        let emphasis:Double
+        let active:Bool
+    }
+    struct Display {
+        let slots:[Slot]
+        let activeText:String
+    }
+    func display(at time:Double,rate:Double,reduced:Bool)->Display?{
+        guard time>=0,time.isFinite else{return nil}
+        let cycles=isTimed ? 0:Int(time/max(0.001,loopDuration))
+        let local=isTimed ? time:time.truncatingRemainder(dividingBy:max(0.001,loopDuration))
+        guard let frame=LyricMotion.frame(at:local,rate:rate,lines:lines) else{return nil}
+        let current=frame.index
+        let global=cycles*lines.count+current
+        var slots:[Slot]=[]
+        for relative in -2...1{
+            let logical=global+relative
+            if logical<0{continue}
+            let i=isTimed ? logical:logical%lines.count
+            guard lines.indices.contains(i),let ticker=tickers[i] else{continue}
+            let delay=Double(relative+2)*0.08
+            let progress=reduced ? 1:LyricMotion.eased(frame.progress,delay:delay)
+            let old=LyricMotion.emphasis(relative+1),new=LyricMotion.emphasis(relative)
+            let emphasis=old+(new-old)*progress
+            if emphasis<=0.001{continue}
+            slots.append(Slot(id:logical,text:lines[i].text,ticker:ticker,position:Double(relative)+1-progress,emphasis:emphasis,active:relative==0))
+        }
+        return Display(slots:slots,activeText:lines[current].text)
+    }
+}
+struct BackgroundLyrics:View {
+    let timeline:LyricTimeline
+    let clock:Double
+    let rate:Double
+    let opacity:Double
+    let theme:String
+    let style:String
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    private var ink:Color{
+        (theme=="Minimal" || theme=="Adaptive" || theme=="Glass") ? .black:.white
+    }
+    var body:some View {
+        GeometryReader{geo in
+            if let display=timeline.display(at:clock,rate:rate,reduced:reduced){
+                Group{
+                    if style=="Slide Up"{
+                        LyricsSlideUp(display:display,ink:ink,opacity:opacity)
+                            .frame(width:geo.size.width*0.92,height:138)
+                    }else{
+                        LyricsWave(display:display,clock:clock,ink:ink,opacity:opacity,reduced:reduced)
+                            .frame(width:geo.size.width,height:138)
+                    }
+                }
+                .position(x:geo.size.width/2,y:geo.size.height*0.43)
+                .accessibilityElement(children:.ignore)
+                .accessibilityLabel(Text(display.activeText))
+            }
+        }.allowsHitTesting(false)
+    }
+}
+private struct LyricsSlideUp:View {
+    let display:LyricTimeline.Display
+    let ink:Color
+    let opacity:Double
+    private let rowHeight:CGFloat=46
+    var body:some View{
+        ZStack{
+            ForEach(display.slots){slot in
+                Text(slot.text)
+                    .font(.system(size:19,weight:.semibold,design:.rounded))
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.68)
+                    .foregroundStyle(ink)
+                    .opacity(opacity*slot.emphasis)
+                    .frame(maxWidth:.infinity)
+                    .frame(height:rowHeight)
+                    .offset(y:CGFloat(slot.position)*rowHeight)
+                    .accessibilityHidden(true)
+            }
+        }
+        .frame(height:rowHeight*3)
+        .clipped()
+        // The text enters and exits behind soft, invisible edges.
+        .mask(LinearGradient(stops:[.init(color:.clear,location:0),.init(color:.black,location:0.18),.init(color:.black,location:0.82),.init(color:.clear,location:1)],startPoint:.top,endPoint:.bottom))
+    }
+}
+private struct LyricsWave:View{
+    let display:LyricTimeline.Display
+    let clock:Double
+    let ink:Color
+    let opacity:Double
+    let reduced:Bool
+    var body:some View {
+        Canvas { ctx,size in
+            guard size.width>0,size.height>0 else{return}
+            let width=Double(size.width)
+            let amplitude=min(14,width*0.04)
+            let period=max(280,width*1.12)
+            let k=2*Double.pi/period
+            let step=36.0
+            // One stable path per row. All text travels with the original
+            // audio clock; switching phrases never restarts the motion.
+            for slot in display.slots{
+                let base=Double(size.height)/2+slot.position*step
+                func y(_ x:Double)->Double{base+amplitude*sin(x*k-0.8)}
+                let alpha=opacity*slot.emphasis
+                if alpha<=0.001{continue}
+                var path=Path()
+                path.move(to:CGPoint(x:0,y:y(0)))
+                for x in stride(from:0.0,through:width+4,by:4){path.addLine(to:CGPoint(x:x,y:y(x)))}
+                ctx.stroke(path,with:.color(ink.opacity(alpha*0.38)),lineWidth:0.8)
+                let ticker=slot.ticker
+                let position=reduced ? 0:(max(0,clock)*32).truncatingRemainder(dividingBy:ticker.length)
+                var index=ticker.index(at:position)
+                var x=ticker.starts[index]-position
+                while x<width+25 {
+                    let advance=ticker.widths[index]
+                    let center=x+advance/2
+                    let char=ticker.glyphs[index]
+                    if center > -25,char != " "{
+                        let slope=amplitude*k*cos(center*k-0.8)
+                        var glyph=ctx
+                        glyph.translateBy(x:CGFloat(center),y:CGFloat(y(center)-10))
+                        glyph.rotate(by:.radians(atan(slope)))
+                        glyph.draw(Text(char).font(.system(size:LyricTicker.fontSize,weight:.semibold)).foregroundColor(ink.opacity(alpha)),at:.zero)
+                    }
+                    x+=advance
+                    index=(index+1)%ticker.glyphs.count
+                }
+            }
+        }.clipped().accessibilityHidden(true)
     }
 }

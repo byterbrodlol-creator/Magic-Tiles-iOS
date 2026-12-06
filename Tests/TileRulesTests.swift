@@ -50,6 +50,13 @@ import Foundation
         check(lines.count==4 && abs(lines[0].time-2.4)<0.001 && lines[1].text.isEmpty,"LRC parsing/offset")
         check(TimedLyrics.index(at:1,in:lines)==nil && TimedLyrics.index(at:9,in:lines)==2,"LRC active line")
         check(TimedLyrics.stamp(61.25)=="[01:01.25]","LRC timestamp serialization")
+        let quick=[TimedLyricLine(time:1,text:"One"),TimedLyricLine(time:1.2,text:"Two"),TimedLyricLine(time:3,text:"Three")]
+        check(LyricMotion.frame(at:0.9,rate:1,lines:quick)==nil,"Early lyric")
+        let transition=LyricMotion.frame(at:1.1,rate:1,lines:quick)!
+        check(transition.index==0 && abs(transition.progress-0.5)<0.001,"Short line transition must fit interval")
+        check(LyricMotion.frame(at:1.2,rate:2,lines:quick)?.index==1,"Accelerated lyric selection drift")
+        check(LyricMotion.eased(0,delay:0.24)==0 && LyricMotion.eased(1,delay:0.24)==1,"Stagger endpoints")
+        check(LyricMotion.emphasis(0)>LyricMotion.emphasis(1),"Active lyric not emphasized")
         var legacy=PlayRecord(title:"Legacy",fingerprint:"song",mode:"Normal")
         legacy.perfect=3;legacy.misses=1;legacy.skipped=1
         check(abs(legacy.accuracy-60)<0.001,"Legacy accuracy changed")

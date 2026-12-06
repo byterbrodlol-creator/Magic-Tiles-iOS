@@ -1360,8 +1360,8 @@ struct ContentView: View {
                 ZStack {
                 TileBackdrop(clock: game.clock, progress: max(0, min(1, game.clock / max(0.01,game.duration))), combo: game.combo, effect: game.hitEffect,beatPulse:game.beatPulse)
                     .frame(width: width, height: h)
-                if GamePreferences.lyricWave,let active=game.lyricTicker?.active(at:game.lyricTime){
-                    LyricsWave(ticker:active.ticker,clock:active.elapsed,opacity:GamePreferences.lyricOpacity,theme:theme)
+                if GamePreferences.lyricWave,let timeline=game.lyricTicker{
+                    BackgroundLyrics(timeline:timeline,clock:game.lyricTime,rate:game.playbackRate,opacity:GamePreferences.lyricOpacity,theme:theme,style:GamePreferences.lyricStyle)
                         .frame(width:width,height:h).allowsHitTesting(false)
                 }
                 TileBoard(notes: game.waitingForStart || game.stageRemaining>0 ? [] : game.notes, removed: game.removed,
@@ -1925,9 +1925,11 @@ struct TileBackdrop: View {
             }
             for i in 0..<5 {
                 let x = w*CGFloat(seed(i,2))
-                let y = h*CGFloat(1.24-unit(seed(i,3)+t*(0.012+seed(i,4)*0.012))*1.48)
                 let radius=w*CGFloat(0.13+seed(i,5)*0.22)*CGFloat(1+(reduced ? 0:beatPulse*0.055))
-                let sides = index == 1 ? 6 : index == 3 ? 5 : 4
+                let travelMargin=w*CGFloat(0.13+seed(i,5)*0.22)*1.06+4
+                let life=unit(seed(i,3)+t*(0.012+seed(i,4)*0.012))
+                let y=h+travelMargin-CGFloat(life)*(h+2*travelMargin)
+                let sides=[4,4,6,4,5][i]
                 let p = polygon(CGPoint(x:x,y:y),radius,sides,Double.pi/4+t*0.035+Double(i))
                 ctx.fill(p,with:.color(.white.opacity(0.027)))
                 ctx.stroke(p,with:.color(.white.opacity(0.09)),lineWidth:3)
@@ -1935,8 +1937,9 @@ struct TileBackdrop: View {
             // Faint musical silhouettes, separate from the gameplay tiles.
             for i in 0..<3 {
                 let x = w*CGFloat(0.15+seed(i,24)*0.70)
-                let y = h*CGFloat(unit(seed(i,25)+t*0.012))
-                let symbol = Text(["◇","⬡","♪","☆","◇"][index]).font(.system(size:w*0.13,weight:.light)).foregroundColor(.white.opacity(0.085))
+                let margin=w*0.15
+                let y = -margin+CGFloat(unit(seed(i,25)+t*0.012))*(h+2*margin)
+                let symbol = Text(["◇","♪","☆"][i]).font(.system(size:w*0.13,weight:.light)).foregroundColor(.white.opacity(0.085))
                 ctx.draw(symbol,at:CGPoint(x:x,y:y))
             }
             // Confetti has distinct downward speeds, lifetimes and rotation.
@@ -1964,7 +1967,7 @@ struct TileBackdrop: View {
                 let r = CGFloat(1+seed(i,20)*2.5)
                 let center = CGPoint(x:x,y:y)
                 let opacity = pulse*(0.28+seed(i,21)*0.64)
-                if i%4==0 && pulse>0.18 {
+                if i%4==0 {
                     let halo = r*4
                     ctx.fill(Path(ellipseIn:CGRect(x:x-halo,y:y-halo,width:2*halo,height:2*halo)),with:.radialGradient(Gradient(colors:[.white.opacity(opacity*0.7),.white.opacity(opacity*0.16),.clear]),center:center,startRadius:0,endRadius:halo))
                     ctx.fill(sparkle(center,r*2),with:.color(.white.opacity(opacity)))

@@ -10,6 +10,7 @@ enum GamePreferences {
     static var rollingScore:Bool { UserDefaults.standard.object(forKey:"MT.rollingScore") as? Bool ?? true }
     static var floatingPoints:Bool { UserDefaults.standard.object(forKey:"MT.floatingPoints") as? Bool ?? true }
     static var lyricWave:Bool {UserDefaults.standard.object(forKey:"MT.lyricWave") as? Bool ?? false}
+    static var lyricStyle:String {UserDefaults.standard.string(forKey:"MT.lyricStyle") ?? "Wave"}
     static var lyricOpacity:Double {min(0.22,max(0.05,UserDefaults.standard.object(forKey:"MT.lyricOpacity") as? Double ?? 0.12))}
     static var beatPulse:Bool {UserDefaults.standard.object(forKey:"MT.beatPulse") as? Bool ?? true}
     static var hitColor:String {UserDefaults.standard.string(forKey:"MT.hitColor") ?? "White"}
@@ -27,6 +28,7 @@ struct GameSettings:View {
     @AppStorage("MT.beatPulse") var beatPulse=true
     @AppStorage("MT.lyricWave") var lyricWave=false
     @AppStorage("MT.lyricOpacity") var lyricOpacity=0.12
+    @AppStorage("MT.lyricStyle") var lyricStyle="Wave"
     @AppStorage("MT.hitColor") var hitColor="White"
     @AppStorage("MT.rollingScore") var rollingScore=true
     @AppStorage("MT.floatingPoints") var floatingPoints=true
@@ -92,8 +94,13 @@ struct GameSettings:View {
                     }
                     Text("Tile flashes and particles are independent of score judgments.").font(.caption).foregroundStyle(.secondary)
                     Toggle("Beat-reactive background",isOn:$beatPulse)
-                    Toggle("Background lyrics · Wave",isOn:$lyricWave)
+                    Toggle("Background lyrics",isOn:$lyricWave)
                     if lyricWave{
+                        Picker("Lyrics animation",selection:$lyricStyle){
+                            Text("Wave").tag("Wave")
+                            Text("Slide Up").tag("Slide Up")
+                        }.pickerStyle(.segmented)
+                        Text("Current line is emphasized; surrounding lines stay dim.").font(.caption).foregroundStyle(.secondary)
                         Text("Lyrics visibility").font(.caption)
                         Slider(value:$lyricOpacity,in:0.05...0.22,step:0.01)
                         Text(game.lyricTicker == nil ? "No lyrics. Find or recognize them in Edit song." : (game.lyricTicker?.isTimed == true ? "Synced to the audio clock." : "Plain lyrics scroll without exact vocal timing.")).font(.caption).foregroundStyle(.secondary)

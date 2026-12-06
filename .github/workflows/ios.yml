@@ -37,8 +37,8 @@ jobs:
           <key>CFBundleDisplayName</key><string>Magic Tiles</string>
           <key>CFBundleIcons</key><dict><key>CFBundlePrimaryIcon</key><dict><key>CFBundleIconFiles</key><array><string>AppIcon60x60</string></array><key>UIPrerenderedIcon</key><true/></dict></dict>
           <key>CFBundlePackageType</key><string>APPL</string>
-          <key>CFBundleVersion</key><string>45</string>
-          <key>CFBundleShortVersionString</key><string>0.25.0</string>
+          <key>CFBundleVersion</key><string>46</string>
+          <key>CFBundleShortVersionString</key><string>0.26.0</string>
           <key>NSSpeechRecognitionUsageDescription</key><string>Recognize lyrics from your imported audio locally when you request it.</string>
           <key>MinimumOSVersion</key><string>16.0</string>
           <key>LSRequiresIPhoneOS</key><true/>
@@ -61,8 +61,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if gh release view native-v0.25.0 >/dev/null 2>&1; then
-            gh release upload native-v0.25.0 Magic-Tiles.ipa --clobber
+          if gh release view native-v0.26.0 >/dev/null 2>&1; then
+            gh release upload native-v0.26.0 Magic-Tiles.ipa --clobber
           else
-            gh release create native-v0.25.0 Magic-Tiles.ipa --target "$GITHUB_SHA" --title "Magic Tiles iOS 0.25.0" --notes "Timed lyric wave, editor cover/lyrics lookup, experimental on-device transcription, clean long-tile fill, floating MISS, three-second stage transition. Unsigned IPA."
+            gh release create native-v0.26.0 Magic-Tiles.ipa --target "$GITHUB_SHA" --title "Magic Tiles iOS 0.26.0" --notes "Smooth audio-clock lyric transitions, highlighted active line, optional masked Slide Up animation and stable geometric background shapes. Unsigned IPA."
           fi

@@ -254,3 +254,29 @@ enum TimedLyrics {
         return String(format:"[%02d:%02d.%02d]",cs/6000,(cs/100)%60,cs%100)
     }
 }
+
+
+enum LyricMotion {
+    struct Frame {
+        let index:Int
+        let progress:Double
+    }
+    static func frame(at time:Double,rate:Double,lines:[TimedLyricLine])->Frame?{
+        guard time.isFinite,let index=TimedLyrics.index(at:time,in:lines) else{return nil}
+        let start=lines[index].time
+        let gap=index+1<lines.count ? max(0.001,lines[index+1].time-start):Double.infinity
+        let duration=min(gap,0.54*max(0.01,rate))
+        return Frame(index:index,progress:min(1,max(0,(time-start)/duration)))
+    }
+    static func eased(_ progress:Double,delay:Double=0)->Double{
+        let t=min(1,max(0,(progress-delay)/max(0.001,1-delay)))
+        return t*t*(3-2*t)
+    }
+    // Previous/next lines are dim. At transition start, every slot
+    // has exactly the same position and opacity as the preceding frame.
+    static func emphasis(_ relative:Int)->Double{
+        if relative==0{return 1}
+        if abs(relative)==1{return 0.32}
+        return 0
+    }
+}
