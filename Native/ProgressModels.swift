@@ -280,3 +280,42 @@ enum LyricMotion {
         return 0
     }
 }
+
+
+extension TimedLyrics {
+    static func hasWords(_ lines:[TimedLyricLine])->Bool{
+        lines.contains{!$0.text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty}
+    }
+    static func hasWords(_ raw:String)->Bool{hasWords(parse(raw))}
+    static func displayEnd(_ index:Int,in lines:[TimedLyricLine])->Double{
+        guard lines.indices.contains(index) else{return 0}
+        let line=lines[index]
+        guard !line.text.isEmpty else{return line.time}
+        let count=line.text.split(whereSeparator:{$0.isWhitespace}).count
+        let estimate=min(8.0,max(3.0,1.8+Double(count)*0.46))
+        guard index+1<lines.count else{return line.time+estimate}
+        let next=lines[index+1].time
+        // Honor nearby cues exactly; suppress stale lyrics during long gaps.
+        if next-line.time>max(8,estimate+3){return line.time+estimate}
+        return next
+    }
+    static func visibleIndex(at time:Double,in lines:[TimedLyricLine])->Int?{
+        guard time.isFinite,let i=index(at:time,in:lines),!lines[i].text.isEmpty,
+              time<displayEnd(i,in:lines) else{return nil}
+        return i
+    }
+    static func connected(_ first:Int,_ second:Int,in lines:[TimedLyricLine])->Bool{
+        guard second==first+1,lines.indices.contains(first),lines.indices.contains(second),
+              !lines[first].text.isEmpty,!lines[second].text.isEmpty else{return false}
+        return displayEnd(first,in:lines)>=lines[second].time-0.001
+    }
+    static func visibility(at time:Double,index:Int,in lines:[TimedLyricLine],rate:Double,reduced:Bool)->Double{
+        guard visibleIndex(at:time,in:lines)==index else{return 0}
+        if reduced{return 1}
+        // No extra fade when the next connected phrase will slide in.
+        if connected(index,index+1,in:lines){return 1}
+        let end=displayEnd(index,in:lines)
+        let fade=min(0.35*max(0.01,rate),max(0.001,(end-lines[index].time)/2))
+        return LyricMotion.eased(min(1,max(0,(end-time)/fade)))
+    }
+}

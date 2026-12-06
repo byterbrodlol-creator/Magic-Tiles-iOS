@@ -813,33 +813,10 @@ struct LyricTimeline {
     let lines:[TimedLyricLine]
     private let tickers:[LyricTicker?]
     let isTimed:Bool
-    private let loopDuration:Double
     init?(_ text:String){
-        let parsed=TimedLyrics.parse(text)
-        if parsed.isEmpty{
-            // Unsynchronized text is split into readable phrases.
-            // These are display intervals only, never claimed vocal timestamps.
-            var phrases:[String]=[]
-            for line in text.components(separatedBy:.newlines) {
-                let words=line.split(whereSeparator:{$0.isWhitespace})
-                var part="",count=0
-                for word in words{
-                    if count>=8 || part.count+word.count>76 {
-                        if !part.isEmpty{phrases.append(part)}
-                        part="";count=0
-                    }
-                    part += (part.isEmpty ? "":" ")+word
-                    count+=1
-                }
-                if !part.isEmpty{phrases.append(part)}
-            }
-            guard !phrases.isEmpty else{return nil}
-            lines=phrases.enumerated().map{TimedLyricLine(time:Double($0.offset)*4.5,text:$0.element)}
-            isTimed=false
-            loopDuration=Double(phrases.count)*4.5
-        }else{
-            lines=parsed;isTimed=true;loopDuration=0
-        }
+        guard !text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else{return nil}
+        lines=TimedLyrics.parse(text)
+        isTimed=TimedLyrics.hasWords(lines)
         tickers=lines.map{LyricTicker($0.text)}
     }
     struct Slot:Identifiable {
@@ -855,24 +832,27 @@ struct LyricTimeline {
         let activeText:String
     }
     func display(at time:Double,rate:Double,reduced:Bool)->Display?{
-        guard time>=0,time.isFinite else{return nil}
-        let cycles=isTimed ? 0:Int(time/max(0.001,loopDuration))
-        let local=isTimed ? time:time.truncatingRemainder(dividingBy:max(0.001,loopDuration))
-        guard let frame=LyricMotion.frame(at:local,rate:rate,lines:lines) else{return nil}
-        let current=frame.index
-        let global=cycles*lines.count+current
+        guard isTimed,time>=0,time.isFinite,
+              let current=TimedLyrics.visibleIndex(at:time,in:lines),
+              let frame=LyricMotion.frame(at:time,rate:rate,lines:lines) else{return nil}
+        let visibility=TimedLyrics.visibility(at:time,index:current,in:lines,rate:rate,reduced:reduced)
+        let hasPrevious=TimedLyrics.connected(current-1,current,in:lines)
+        let hasNext=TimedLyrics.connected(current,current+1,in:lines)
         var slots:[Slot]=[]
         for relative in -2...1{
-            let logical=global+relative
-            if logical<0{continue}
-            let i=isTimed ? logical:logical%lines.count
+            let i=current+relative
             guard lines.indices.contains(i),let ticker=tickers[i] else{continue}
+            // Never leak nearby words across an instrumental gap.
+            if relative == -2 && (!hasPrevious || !TimedLyrics.connected(current-2,current-1,in:lines)){continue}
+            if relative == -1 && !hasPrevious{continue}
+            if relative == 1 && !hasNext{continue}
             let delay=Double(relative+2)*0.08
             let progress=reduced ? 1:LyricMotion.eased(frame.progress,delay:delay)
-            let old=LyricMotion.emphasis(relative+1),new=LyricMotion.emphasis(relative)
-            let emphasis=old+(new-old)*progress
+            let old=hasPrevious ? LyricMotion.emphasis(relative+1):0
+            let new=LyricMotion.emphasis(relative)
+            let emphasis=(old+(new-old)*progress)*visibility
             if emphasis<=0.001{continue}
-            slots.append(Slot(id:logical,text:lines[i].text,ticker:ticker,position:Double(relative)+1-progress,emphasis:emphasis,active:relative==0))
+            slots.append(Slot(id:i,text:lines[i].text,ticker:ticker,position:Double(relative)+1-progress,emphasis:emphasis,active:relative==0))
         }
         return Display(slots:slots,activeText:lines[current].text)
     }

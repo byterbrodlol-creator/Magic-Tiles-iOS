@@ -36,6 +36,7 @@ enum TrackLookup {
         let text:String
         let description:String
         let synced:Bool
+        var needsTimingReview:Bool=false
     }
     struct CoverMatch {
         let data:Data
@@ -87,7 +88,7 @@ enum TrackLookup {
     private struct PlainLyrics:Decodable{let lyrics:String?}
     static let coverSources=["Auto","iTunes","Deezer","MusicBrainz"]
     static let lyricSources=["Auto","LRCLIB","Lyrics.ovh"]
-    private static let agent="MagicTiles-iOS/0.27.0 (local music library)"
+    private static let agent="MagicTiles-iOS/0.27.1 (local music library)"
     private static func artistAlias(_ value:String)->String{
         // Stage-name prefix is often written with a mixture of Cyrillic and Latin.
         value.replacingOccurrences(of:#"(?i)^[mм][cс]\.?\s+"#,with:"MC ",options:.regularExpression)
@@ -110,7 +111,11 @@ enum TrackLookup {
     }
     private static func clean(_ s:String)->String{s.trimmingCharacters(in:.whitespacesAndNewlines)}
     private static func artistMatches(_ actual:String,_ query:Query)->Bool {
-        !query.knownArtist || namesMatch(actual,query.artist)
+        if !query.knownArtist || namesMatch(actual,query.artist){return true}
+        let separators=CharacterSet(charactersIn:",;/&")
+        let requested=query.artist.components(separatedBy:separators).map{clean($0)}.filter{canonical($0).count>=3}
+        let returned=actual.components(separatedBy:separators).map{clean($0)}.filter{canonical($0).count>=3}
+        return requested.contains{part in namesMatch(part,actual) || returned.contains{namesMatch(part,$0)}}
     }
     private static func sameTrack(_ title:String,_ artist:String,_ duration:Double?,_ query:Query,tolerance:Double)->Bool {
         guard namesMatch(title,query.title),artistMatches(artist,query) else{return false}
@@ -148,19 +153,21 @@ enum TrackLookup {
             func score(_ r:LyricsRecord)->Double{
                 let synced = !(r.syncedLyrics ?? "").isEmpty && distance(r)<=3
                 let album=(!query.album.isEmpty && namesMatch(r.albumName ?? "",query.album)) ? 2.0:0
-                return (synced ? 200.0:0)+album-distance(r)
+                let availableTiming = !(r.syncedLyrics ?? "").isEmpty
+                return (synced ? 200.0:availableTiming ? 100.0:0)+album-distance(r)
             }
             return score(a)>score(b)
         }
         for item in sorted where item.instrumental != true{
             let timed=clean(item.syncedLyrics ?? "")
             let lines=TimedLyrics.parse(timed)
-            let hasTiming = !lines.isEmpty && distance(item)<=3
+            let hasTiming=lines.contains{!$0.text.isEmpty}
+            let needsReview=hasTiming && distance(item)>3
             let plain=clean(item.plainLyrics ?? "")
-            let text=hasTiming ? timed:(plain.isEmpty ? lines.map{$0.text}.joined(separator:"\n"):plain)
+            let text=hasTiming ? timed:plain
             if !text.isEmpty{
-                let durationNote=hasTiming ? "":(lines.isEmpty ? "":" · different duration, timing removed")
-                return LyricsMatch(text:String(text.prefix(12000)),description:(item.artistName ?? "")+" · "+(item.trackName ?? "")+" (LRCLIB)"+durationNote,synced:hasTiming)
+                let durationNote=needsReview ? " · recording duration differs; check timing":""
+                return LyricsMatch(text:String(text.prefix(12000)),description:(item.artistName ?? "")+" · "+(item.trackName ?? "")+" (LRCLIB)"+durationNote,synced:hasTiming,needsTimingReview:needsReview)
             }
         }
         if sorted.allSatisfy({$0.instrumental==true}){throw MetadataLookupError.instrumental}
@@ -177,7 +184,7 @@ enum TrackLookup {
                 let bytes=try await data(url("https://lrclib.net/api/get",params))
                 let record=try JSONDecoder().decode(LyricsRecord.self,from:bytes)
                 let match=try lyricsMatch([record],query:query)
-                if match.synced{return match}
+                if match.synced && !match.needsTimingReview{return match}
                 fallback=match
             }catch{try Task.checkCancellation();last=error}
         }
@@ -185,13 +192,17 @@ enum TrackLookup {
         // Every returned record still passes local matching.
         let broad=[URLQueryItem(name:"q",value:clean(query.title+" "+artistAlias(query.artist)))]
         let title=[URLQueryItem(name:"q",value:clean(query.title))]
-        for params in [search,broad,title]{
+        let credits=query.artist.components(separatedBy:CharacterSet(charactersIn:",;/&")).map{clean($0)}.filter{canonical($0).count>=3}
+        let singleArtistQueries=credits.prefix(3).map{credit in
+            [URLQueryItem(name:"track_name",value:clean(query.title)),URLQueryItem(name:"artist_name",value:artistAlias(credit))]
+        }
+        for params in [search,broad]+singleArtistQueries+[title]{
             try Task.checkCancellation()
             do{
                 let bytes=try await data(url("https://lrclib.net/api/search",params))
                 let match=try lyricsMatch(JSONDecoder().decode([LyricsRecord].self,from:bytes),query:query)
-                if match.synced{return match}
-                if fallback==nil{fallback=match}
+                if match.synced && !match.needsTimingReview{return match}
+                if fallback==nil || (match.synced && fallback?.synced != true){fallback=match}
             }catch{
                 try Task.checkCancellation();last=error
                 // No point making several requests to an unavailable service.

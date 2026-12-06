@@ -103,7 +103,7 @@ struct GameSettings:View {
                         Text("Current line is emphasized; surrounding lines stay dim.").font(.caption).foregroundStyle(.secondary)
                         Text("Lyrics visibility").font(.caption)
                         Slider(value:$lyricOpacity,in:0.05...0.22,step:0.01)
-                        Text(game.lyricTicker == nil ? "No lyrics. Find or recognize them in Edit song." : (game.lyricTicker?.isTimed == true ? "Synced to the audio clock." : "Plain lyrics scroll without exact vocal timing.")).font(.caption).foregroundStyle(.secondary)
+                        Text(game.lyricTicker == nil ? "No lyrics. Find or recognize them in Edit song." : (game.lyricTicker?.isTimed == true ? "Synced to the audio clock." : "Plain lyrics are hidden during play until timestamps are added.")).font(.caption).foregroundStyle(.secondary)
                     }
                     Text("Adaptive uses the selected cover; contrast is protected even for monochrome artwork.").font(.caption).foregroundStyle(.secondary)
                     Toggle("Rolling score in gameplay",isOn:$rollingScore)

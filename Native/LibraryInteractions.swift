@@ -357,6 +357,7 @@ struct TrackResultsScreen:View {
     @State private var speechLanguage="Device"
     @State private var coverSource="Auto"
     @State private var lyricSource="Auto"
+    @State private var alternateLyrics:TrackLookup.LyricsMatch?
     private func webSearch(_ suffix:String)->URL?{
         var parts=URLComponents(string:"https://www.google.com/search")
         parts?.queryItems=[URLQueryItem(name:"q",value:name+" "+artist+" "+suffix)]
@@ -387,15 +388,22 @@ struct TrackResultsScreen:View {
     }
     private func findLyrics(){
         guard !editorBusy,let query=query() else{return}
-        lookupBusy=true;error="";lookupStatus="Searching lyrics · "+lyricSource+"…"
+        lookupBusy=true;error="";lookupStatus="Searching lyrics · "+lyricSource+"…";alternateLyrics=nil
         let source=lyricSource
         metadataTask=Task{@MainActor in
             defer{lookupBusy=false;metadataTask=nil}
             do{
                 let match=try await TrackLookup.lyrics(query,source:source)
                 try Task.checkCancellation()
-                lyrics=match.text
-                lookupStatus=(match.synced ? "Synced lyrics found · ":"Plain lyrics only · ")+match.description 
+                if match.needsTimingReview{
+                    alternateLyrics=match
+                    lookupStatus="Timed lyrics found for another recording. Review before replacing. "+match.description
+                }else if !match.synced && TimedLyrics.hasWords(lyrics){
+                    lookupStatus="Only plain lyrics found. Existing synchronized lyrics kept."
+                }else{
+                    lyrics=match.text;alternateLyrics=nil
+                    lookupStatus=(match.synced ? "Synced lyrics found · ":"Plain lyrics saved for editing only · ")+match.description
+                }
             }catch is CancellationError{}
             catch{self.error=error.localizedDescription;lookupStatus=""}
         }
@@ -411,7 +419,7 @@ struct TrackResultsScreen:View {
                     lookupStatus="Recognizing segment \(part)/\(total)…"
                 }
                 try Task.checkCancellation()
-                lyrics=result.lrc
+                lyrics=result.lrc;alternateLyrics=nil
                 lookupStatus="Local recognition: \(result.recognized)/\(result.total) segments. Review words and timestamps."
             }catch is CancellationError{}
             catch{self.error=error.localizedDescription;lookupStatus=""}
@@ -427,7 +435,7 @@ struct TrackResultsScreen:View {
                             VStack(alignment:.leading,spacing:6){Text(track.displayTitle).font(.title2.bold());Text(track.artist).foregroundStyle(.secondary);Text(track.timeLabel).font(.caption)}
                             Spacer(minLength:0)
                         }
-                        Button{ name=track.displayTitle;artist=track.userArtist ?? track.metadata?.artist ?? "";lyrics=track.displayLyrics;pendingCover=nil;removeCover=false;artwork=nil;error="";lookupStatus="";editing=true }label:{Label("Edit song information",systemImage:"pencil").font(.subheadline.weight(.semibold)).frame(maxWidth:.infinity).padding(.vertical,13).foregroundStyle(ThemeStyle.accent(GamePreferences.theme)).referenceCard()}.buttonStyle(RippleButtonStyle())
+                        Button{ name=track.displayTitle;artist=track.userArtist ?? track.metadata?.artist ?? "";lyrics=track.displayLyrics;pendingCover=nil;removeCover=false;artwork=nil;error="";lookupStatus="";alternateLyrics=nil;editing=true }label:{Label("Edit song information",systemImage:"pencil").font(.subheadline.weight(.semibold)).frame(maxWidth:.infinity).padding(.vertical,13).foregroundStyle(ThemeStyle.accent(GamePreferences.theme)).referenceCard()}.buttonStyle(RippleButtonStyle())
                         Text("Records · "+game.chartEngine.title).font(.headline)
                         if track.legacyBest>0 {Text("Legacy best: "+track.legacyBest.formatted()+" pts · before separate engine records").font(.caption).foregroundStyle(.secondary)}
                         VStack(spacing:0){
@@ -464,7 +472,14 @@ struct TrackResultsScreen:View {
                             Divider()
                             Text("Background lyrics").font(.subheadline.bold()).padding(.top,12)
                             TextEditor(text:$lyrics).font(.subheadline).scrollContentBackground(.hidden).frame(minHeight:100,maxHeight:180)
-                            Text(TimedLyrics.parse(lyrics).isEmpty ? "Plain lyrics · no exact synchronization. LRC timestamps are supported." : "Timed lyrics · line changes follow the original audio clock.").font(.caption).foregroundStyle(.secondary).padding(.bottom,8)
+                            Text(TimedLyrics.hasWords(lyrics) ? "LRC timestamps found. Blank timed lines hide the lyrics during instrumental sections." : "No timestamps. Plain text is kept, but will not play in the background. Find timed lyrics or recognize audio locally.").font(.caption).foregroundStyle(.secondary).padding(.bottom,8)
+                            if let candidate=alternateLyrics{
+                                Text(candidate.description).font(.caption).foregroundStyle(.orange)
+                                Button("Use alternate LRC · check timing"){
+                                    lyrics=candidate.text;alternateLyrics=nil
+                                    lookupStatus="Alternate timestamps loaded. Review before saving."
+                                }.buttonStyle(RippleButtonStyle()).foregroundStyle(ThemeStyle.current.accent).padding(.vertical,10).disabled(editorBusy)
+                            }
                             Picker("Lyrics source",selection:$lyricSource){
                                 ForEach(TrackLookup.lyricSources,id:\.self){Text($0).tag($0)}
                             }.tint(ThemeStyle.current.accent).disabled(editorBusy)
