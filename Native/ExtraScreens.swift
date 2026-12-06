@@ -62,7 +62,7 @@ struct GameSettings:View {
                 }
                 Section("Chart engine") {
                     HStack(alignment:.top,spacing:18) {
-                        ForEach(ChartEngine.allCases){engine in
+                        ForEach(ChartEngine.selectable){engine in
                             VStack(alignment:.leading,spacing:8){
                                 Button{game.setChartEngine(engine)}label:{
                                     EngineArtwork(engine:engine)
@@ -385,7 +385,7 @@ struct MapEditor:View {
     @State var document=MapFile()
     @State var preview:AVAudioPlayer?
     init(game:Game){self.game=game;_draft=State(initialValue:game.notes)}
-    var map:EditableMap { EditableMap(fingerprint:game.currentFingerprint,mode:game.difficulty.rawValue,duration:game.duration,notes:draft) }
+    var map:EditableMap { EditableMap(engine:game.chartEngine == .phonon ? "Phonon":nil,fingerprint:game.currentFingerprint,mode:game.difficulty.rawValue,duration:game.duration,notes:draft) }
     var normalized:[Note]{map.normalized(for:game.difficulty)}
     var report:ChartReport{game.inspectMap(normalized)}
     var body:some View {
@@ -394,6 +394,12 @@ struct MapEditor:View {
                 VStack(alignment:.leading,spacing:12) {
                     Text(game.title).font(.title2.bold())
                     Text(String(format:"%.3f s · %d notes",time,draft.count)).font(.headline.monospacedDigit())
+                    if game.chartEngine == .phonon {
+                        HStack{
+                            EngineArtwork(engine:.phonon).frame(width:30,height:30)
+                            Text(game.chartEngine.title).font(.headline)
+                        }
+                    }
                     Slider(value:$time,in:0...max(0.01,game.duration),step:0.01).onChange(of:time){v in preview?.currentTime=v}
                     HStack{
                         Button("- 50 ms"){time=max(0,time-0.05)}
@@ -466,7 +472,12 @@ struct EngineArtwork:View {
     private static let red=UIImage(data:Data(base64Encoded:"iVBORw0KGgoAAAANSUhEUgAAAKAAAACgBAMAAAB54XoeAAAAJFBMVEX////+///+/f3t4+OgTU3ABAT4AQHsAQHoAQFqAQFbAAAAAAA9mpB0AAADk0lEQVR42u2az2rbQBDGP610LTitDz0pW9Gz68R+gBK75xbyMH2CQqG0T5L0Hur4EOgtNsaHBAoVi0qhFBSrOaWtterBViTb+rfyFBSiPa3w+sc3O6vVzM5qr5HR/A8Sio1l/qqboAWiwamB1ApBDdwXxECNVd1kcqCGe2cyOVBX3hyMnFfPuvLiz1bYkaIc0LNXn+2yCrVwV+i4cSlsL+wFYyVg0GyHwDeIiIy9Dbs3L6WSUyb3dx3WwBpYA2tgDayBdwNo8cQwpyyQcVu0o8dnNrNKBEsxQbboNCME6zx0J0yWB1q23m9rv2J/7Pr6iJmiJJDb3d5GMNpvuFMuSgG52OQB6PrYIBrF7E3kAXof0xJeZmk8QO+3mLJCJlN5gN6HJxQVmk97WXlCT3A1IPt2mB2l9xwlk5ns5ozoute2gkLZfJ43pG/zPGAsCdUPcydFjxudYnKUPukF1lXXjTydrPBBBHxVZOXHJCYDj1QzxhbPBM6nqvt0JDEJ6J8qn1BFEpOAY2WBMYkJwPlQ/QgtkrgJ9I+5KPG1O0hbh/7AkSV4YE6KwsG0FA/60uZ14KepiXJt6ZZVoH8yNkVJoJGg0B9MeFkeYPJ1p5x/dbbgoXO2Cjx3J8zcgrfc85bA0cyfwLK34UFveQIw3u0BwZUALGlju3bwEYAhR4vYbGscoDkADDAOG9vTABimAAwKaWFrcEEbEh8I4hhbY9RA6ixAb5GnFZwY2KBW2HGqnppp1EDdpDa5waue3jYqn4DvC2KgRm4yq09FqueUGlg9YFDPYQWdIomB48p/9bzKO8Uj/ur51OFcUPmFPaIO57z/YLJB6uSppFUYUDslkMTAIScGesTp7dwhnsNAEgOHnBh4LWiBc0G8OYxMYqBDrHBhMSFwYTHdbuOfSVqF0iT+BAyJN9h5eFpNpfC2HmEQC6RSGBVMDGKBRApjFZ1c4HEhgSKWjyY2ayfsuc1DLxrduO3OYi/JEXKB8eDnRTtnyEm8YpLiFMZvXykMcoDnKxWYAjdnuZFZzZy/X6lIFKhUXru/rYxd5vTnDGrAgH2f81TeesmpSC014Jd/eSrP9JSB8HYvb6xk3mRXQB0Ib/ciaR6TSk7FgPD4xY8/j9fXy+cv6/oULlxbNtt/FF+RKSWn4je4mSnY3o6+YI6C2RhWUuFE5Uq4JQXYkwYAVyyetgQCVnjL2Uq97qx8aZ3xjLvTd6L9A/bHEq7ME3n6AAAAAElFTkSuQmCC") ?? Data())
     var body:some View {
         Group {
-            if let image=(engine == .classic ? Self.blue:Self.red) {
+            if engine == .phonon {
+                if let url=Bundle.main.url(forResource:"PhononIcon",withExtension:"jpg"),
+                   let icon=UIImage(contentsOfFile:url.path){
+                    Image(uiImage:icon).resizable().scaledToFit()
+                }
+            }else if let image=(engine == .classic ? Self.blue:Self.red) {
                 Image(uiImage:image).resizable().scaledToFit()
             }else{
                 RoundedRectangle(cornerRadius:12).fill(engine == .classic ? Color.blue:Color.red)

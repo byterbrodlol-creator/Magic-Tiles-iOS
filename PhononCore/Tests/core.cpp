@@ -1,0 +1,96 @@
+#include "phonon.h"
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdlib>
+#include <iostream>
+#include <memory>
+#include <vector>
+
+using Analysis = std::unique_ptr<PhAnalysis,decltype(&ph_destroy)>;
+static void check(bool result,const char* message){if(!result){std::cerr<<message<<'\n';std::exit(1);}}
+static std::vector<PhEvent> analyze(const std::vector<float>& audio,int block,double& bpm) {
+    Analysis a(ph_create(),ph_destroy);
+    check(a && ph_abi_version()==PH_ABI_VERSION,"ABI creation");
+    for(size_t i=0;i<audio.size();i+=block){
+        check(ph_push(a.get(),audio.data()+i,int(std::min<size_t>(block,audio.size()-i)))==1,"PCM feed");
+    }
+    check(ph_finish(a.get())==1 && ph_finish(a.get())==0,"finalization");
+    bpm=ph_bpm(a.get());
+    std::vector<PhEvent> result(ph_copy_events(a.get(),nullptr,0));
+    ph_copy_events(a.get(),result.data(),int(result.size()));
+    return result;
+}
+int main(){
+    constexpr int rate=PH_SAMPLE_RATE;
+    std::vector<float> silence(rate*2,0);
+    double bpm=0;
+    auto quiet=analyze(silence,4096,bpm);
+    check(quiet.size()==1&&quiet[0].type==PH_SILENCE&&quiet[0].duration_us==2'000'000&&bpm==0,"silence");
+    std::vector<float> audio(rate*10,0);
+    std::vector<int64_t> truth;
+    for(int i=1;i<17;++i){
+        const auto start=i*rate/2;
+        truth.push_back(i*500000);
+        for(int j=0;j<600;++j){
+            const auto time=j/double(rate);
+            audio[start+j]=float((i%3==0?0.10:0.6)*std::exp(-time*110)*std::cos(time*1980));
+        }
+    }
+    const auto main=analyze(audio,8192,bpm);
+    check(std::abs(bpm-120)<2.4,"tempo 120 BPM");
+    for(auto time:truth){
+        check(std::any_of(main.begin(),main.end(),[&](const auto& event){
+            return event.type<=PH_CHORD_CHANGE&&std::abs(event.time_us-time)<=50000;
+        }),"missed known attack");
+    }
+    double alternateBPM=0;
+    const auto split=analyze(audio,257,alternateBPM);
+    check(split.size()==main.size()&&alternateBPM==bpm,"chunk-invariant count and BPM");
+    for(size_t i=0;i<main.size();++i)check(main[i].time_us==split[i].time_us &&
+        main[i].type==split[i].type && main[i].importance==split[i].importance,"chunk-invariant event");
+    for(int mode=0;mode<4;++mode){
+        const PhChartOptions o{mode,std::array<double,4>{.43,.55,.83,1.25}[mode],0.225,42};
+        const auto size=ph_chart(main.data(),int(main.size()),10'000'000,o,nullptr,0);
+        check(size>0,"nonempty chart");
+        std::vector<PhNote> notes(size),again(size);
+        ph_chart(main.data(),int(main.size()),10'000'000,o,notes.data(),size);
+        ph_chart(split.data(),int(split.size()),10'000'000,o,again.data(),size);
+        check(ph_validate(notes.data(),size,10'000'000,o),"chart passed guard");
+        for(int i=0;i<size;++i){
+            check(notes[i].time_us==again[i].time_us&&notes[i].lane==again[i].lane&&notes[i].hold_us==again[i].hold_us,"deterministic chart");
+            check(std::any_of(main.begin(),main.end(),[&](const auto& e){
+                return e.type<=PH_CHORD_CHANGE && e.time_us==notes[i].time_us;
+            }),"every row must have a musical event");
+        }
+        check(!ph_validate(notes.data(),size,10,o),"invalid duration");
+        check(ph_chart(quiet.data(),1,2'000'000,o,nullptr,0)==0,"no tiles in silence");
+    }
+    {
+        const PhChartOptions o{3,1.25,.225,42};
+        PhNote invalid[]{{1'000'000,200'000,0,0,0,0,0,0},{1'260'000,0,2,0,0,0,0,0}};
+        check(!ph_validate(invalid,2,2'000'000,o),"hold collision rejected");
+        PhNote triple[]{{200'000,0,0,1,0,0,0,0},{200'000,0,1,1,0,0,0,0},{200'000,0,2,1,0,0,0,0}};
+        check(!ph_validate(triple,3,2'000'000,o),"three fingers rejected");
+    }
+    {
+        const PhChartOptions o{3,1.25,.225,42};
+        PhEvent event{500000,740000,.9f,.92f,.9f,.03f,PH_CHORD_CHANGE,67,2,0,0,
+            PH_SOURCE_DSP|PH_SOURCE_NEURAL,2};
+        PhNote pair[2]{};
+        check(ph_chart(&event,1,2'000'000,o,pair,2)==2,"polyphonic chord");
+        check(pair[0].hold_us==740000 && pair[1].hold_us==740000 &&
+              pair[0].bend_count==3 && pair[1].bend_count==3,"paired musical slide");
+        check(ph_validate(pair,2,2'000'000,o),"paired slide guard");
+        PhEvent silence{450000,300000,0,1,0,-1,PH_SILENCE,-1,-1,0,-1,PH_SOURCE_DSP,0};
+        const PhEvent blocked[]{silence,event};
+        check(ph_chart(blocked,2,2'000'000,o,nullptr,0)==0,"silence guard blocks a conflicting input event");
+    }
+    {
+        Analysis corrupt(ph_create(),ph_destroy);
+        check(!ph_finish(corrupt.get()),"empty PCM rejected");
+        check(!ph_push(corrupt.get(),nullptr,9),"missing buffer rejected");
+        check(!ph_add_prediction(corrupt.get(),123,nullptr,nullptr),"invalid model rejected");
+    }
+    std::cout<<"Phonon C ABI, streaming, silence, timing, BPM and chart guards passed\n";
+}

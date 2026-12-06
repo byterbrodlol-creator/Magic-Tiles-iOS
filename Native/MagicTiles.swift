@@ -229,6 +229,21 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
     }
     @Published private(set) var chartEngine=ChartEngine.saved
     private var preparedCharts: [String:[Note]] = [:]
+    #if canImport(CPhonon)
+    private var phononCancellation:PhononCancellation?
+    #endif
+    var canCancelAnalysis:Bool {
+        #if canImport(CPhonon)
+        loading && phononCancellation != nil
+        #else
+        false
+        #endif
+    }
+    func cancelAnalysis(){
+        #if canImport(CPhonon)
+        phononCancellation?.cancel()
+        #endif
+    }
     @Published private(set) var chartReports: [ChartReport] = []
     @Published private(set) var detectedAttacks = 0
     private var runOffsetMS = 0.0
@@ -299,7 +314,9 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
     }
     var currentFingerprint:String {library.first(where:{$0.id==selectedTrackID})?.fingerprint ?? ""}
     var originalMap:[Note]{preparedCharts[difficulty.rawValue] ?? []}
-    private var mapKey:String{currentFingerprint+"|"+difficulty.rawValue}
+    private var mapKey:String {
+        currentFingerprint+"|"+difficulty.rawValue+(chartEngine == .phonon ? "|Phonon":"")
+    }
     func inspectMap(_ map:[Note])->ChartReport{ChartReport.inspect(map,duration:duration,mode:difficulty,analysis:rawChart)}
     func saveCustomMap(_ map:EditableMap)->String {
         guard !playing,!loading,map.fingerprint==currentFingerprint,map.mode==difficulty.rawValue,map.notes.count<=30000 else{return "Map does not match selected track."}
@@ -320,7 +337,8 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
             else if let saved=preparedCache[currentFingerprint]?.reports.first(where:{$0.mode==difficulty.rawValue}){chartReports[i]=saved}
             else {chartReports[i]=inspectMap(notes)}
         }
-        status="\(notes.count) tiles"+(customActive ? " · Custom map":" · "+chartEngine.title)
+        let engineStatus=chartEngine == .phonon ? "Phonon · "+(rawChart.phonon?.mode ?? "Analysis unavailable"):chartEngine.title
+        status="\(notes.count) tiles"+(customActive ? " · Custom map":" · "+engineStatus)
     }
     func editorPlayer()->AVAudioPlayer?{guard let file=file else{return nil};return try? AVAudioPlayer(contentsOf:file)}
     func createPlaylist(_ name:String)->UUID {let item=SongPlaylist(name:name);playlists.append(item);persist(playlists,"MT.playlists");return item.id}
@@ -541,7 +559,15 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         syncProgress()
     }
     func setChartEngine(_ engine:ChartEngine) {
-        guard !loading,!playing,engine != chartEngine else{return}
+        guard !loading,!playing,engine != chartEngine,ChartEngine.selectable.contains(engine) else{return}
+        #if canImport(CPhonon)
+        if engine == .phonon || chartEngine == .phonon {
+            if let track=library.first(where:{$0.id==selectedTrackID}),let audio=audioURL(for:track.id){
+                prepare(audio,existing:track,engineOverride:engine)
+                return
+            }
+        }
+        #endif
         chartEngine=engine
         UserDefaults.standard.set(engine.rawValue,forKey:ChartEngine.storageKey)
         preparedCache.removeAll()
@@ -604,26 +630,51 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
     }
     private func finishLoading() {
         loading=false
+        #if canImport(CPhonon)
+        phononCancellation=nil
+        #endif
         if !pendingImports.isEmpty { nextImport() }
     }
-    private func prepare(_ url: URL, existing: SavedTrack?, importedTitle: String? = nil) {
+    private func prepare(_ url: URL, existing: SavedTrack?, importedTitle: String? = nil, engineOverride:ChartEngine?=nil) {
         if playing{stop()}else{finished=false;player?.stop()}
         loading = true
         status = "Analyzing rhythm and frequencies…"
         analysisProgress = 0
         let previousDifficulty=difficulty
-        let engine=chartEngine
-        let cached=existing.flatMap{preparedCache[$0.fingerprint]}
+        let engine=engineOverride ?? chartEngine
+        let cached=engine==chartEngine ? existing.flatMap{preparedCache[$0.fingerprint]}:nil
+        #if canImport(CPhonon)
+        let token=engine == .phonon ? PhononCancellation():nil
+        phononCancellation=token
+        #endif
         let librarySnapshot=library
+        let legacyProgress:(Double)->Void = {value in
+            guard existing==nil else{return}
+            DispatchQueue.main.async {
+                self.analysisProgress=value*0.86
+                self.status=value<0.25 ? "Reading audio…" : value<0.84 ? "Analyzing musical attacks…" : "Mapping tempo and sustained notes…"
+            }
+        }
         DispatchQueue.global(qos: .userInitiated).async {
             do {
                 let fingerprint = try existing?.fingerprint ?? Self.fingerprint(url)
-                let chart = try cached?.analysis ?? Self.cachedAnalysis(url,fingerprint:fingerprint) { value in
-                    guard existing == nil else{return}
-                    DispatchQueue.main.async {
-                        self.analysisProgress = value*0.86
-                        self.status = value<0.25 ? "Reading audio…" : value<0.84 ? "Analyzing musical attacks…" : "Mapping tempo and sustained notes…"
+                let chart:MusicAnalysis
+                if let cached {chart=cached.analysis}
+                else{
+                    #if canImport(CPhonon)
+                    if let token {
+                        chart=try PhononAudio.prepare(url,fingerprint:fingerprint,token:token){stage,value in
+                            DispatchQueue.main.async {
+                                self.analysisProgress=value*0.85
+                                self.status=stage.rawValue
+                            }
+                        }
+                    }else{
+                        chart=try Self.cachedAnalysis(url,fingerprint:fingerprint,progress:legacyProgress)
                     }
+                    #else
+                    chart=try Self.cachedAnalysis(url,fingerprint:fingerprint,progress:legacyProgress)
+                    #endif
                 }
                 let preparedPlayer=try AVAudioPlayer(contentsOf:url)
                 let measuredDuration=preparedPlayer.duration
@@ -631,10 +682,26 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
                 var reports=cached?.reports ?? []
                 if cached==nil {
                     for (index,mode) in Difficulty.allCases.enumerated() {
-                        let map=TileRules.chart(chart,duration:measuredDuration,difficulty:mode,engine:engine)
-                        maps[mode.rawValue]=map
-                        reports.append(ChartReport.inspect(map,duration:measuredDuration,mode:mode,analysis:chart))
-                        if existing==nil{DispatchQueue.main.async { self.analysisProgress=0.86+Double(index+1)*0.025; self.status="Checking \(mode.rawValue) chart…" }}
+                        let map:[Note]
+                        #if canImport(CPhonon)
+                        try token?.check()
+                        if let events=chart.phonon,engine == .phonon {
+                            DispatchQueue.main.async {self.status=PhononStage.patterns.rawValue}
+                            map=PhononAudio.chart(events,fingerprint:fingerprint,duration:measuredDuration,difficulty:mode)
+                            DispatchQueue.main.async {self.status=PhononStage.validation.rawValue}
+                        }else{
+                            map=TileRules.chart(chart,duration:measuredDuration,difficulty:mode,engine:engine)
+                        }
+                        #else
+                        map=TileRules.chart(chart,duration:measuredDuration,difficulty:mode,engine:engine)
+                        #endif
+                        let report=ChartReport.inspect(map,duration:measuredDuration,mode:mode,analysis:chart)
+                        maps[mode.rawValue]=report.valid || engine != .phonon ? map:[]
+                        reports.append(report)
+                        if existing==nil || engine == .phonon {DispatchQueue.main.async {
+                            self.analysisProgress=0.86+Double(index+1)*0.025
+                            if engine != .phonon {self.status="Checking \(mode.rawValue) chart…"}
+                        }}
                     }
                 }
                 preparedPlayer.enableRate=true;preparedPlayer.rate=1
@@ -653,6 +720,9 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
                     defer { try? FileManager.default.removeItem(at:tempCover) }
                     defer { if existing == nil { try? FileManager.default.removeItem(at: url) } }
                     do {
+                        #if canImport(CPhonon)
+                        try token?.check()
+                        #endif
                         let folder = try Self.trackFolder()
                         let duplicate = self.library.first(where: { $0.fingerprint == fingerprint })
                         let id = existing?.id ?? duplicate?.id ?? UUID()
@@ -688,6 +758,12 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
                         if let i=self.library.firstIndex(where:{$0.id==id}) {if changed{self.library[i]=track}}
                         else{self.library.append(track);changed=true}
                         if changed{self.persistLibrary()}
+                        if self.chartEngine != engine{
+                            self.chartEngine=engine
+                            UserDefaults.standard.set(engine.rawValue,forKey:ChartEngine.storageKey)
+                            self.preparedCache.removeAll()
+                            self.preparedOrder.removeAll()
+                        }
                         self.preparedCache[fingerprint]=PreparedSong(analysis:chart,maps:maps,reports:reports,keys:keys)
                         self.preparedOrder.removeAll{$0==fingerprint};self.preparedOrder.append(fingerprint)
                         if self.preparedOrder.count>self.preparedLimit{let old=self.preparedOrder.removeFirst();self.preparedCache.removeValue(forKey:old)}
@@ -711,13 +787,13 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
                         self.finishLoading()
                     } catch {
                         if let copied = newlyCopied { try? FileManager.default.removeItem(at:copied) }
-                        self.status = "Audio import failed: " + error.localizedDescription
+                        self.status = error is CancellationError ? "Analysis cancelled.": "Audio import failed: " + error.localizedDescription
                         self.finishLoading()
                     }
                 }
             } catch {
                 if existing == nil { try? FileManager.default.removeItem(at:url) }
-                DispatchQueue.main.async { self.status = error.localizedDescription; self.finishLoading() }
+                DispatchQueue.main.async { self.status = error is CancellationError ? "Analysis cancelled.":error.localizedDescription; self.finishLoading() }
             }
         }
     }
@@ -1549,7 +1625,16 @@ struct ContentView: View {
                             Text(game.detectedBPM.map{"≈ \(Int($0.rounded())) BPM · \(game.notes.count) tiles"} ?? "\(game.notes.count) tiles").font(.caption.bold()).foregroundStyle(ThemeStyle.accent(theme)).lineLimit(1)
                             Text(game.status).font(.caption).foregroundStyle(.secondary).lineLimit(2)
                         }.opacity(game.loading ? 0:1)
-                        VStack(alignment:.leading,spacing:6){ProgressView(value:game.analysisProgress).tint(ThemeStyle.accent(theme));Text(game.status).font(.caption2).foregroundStyle(.secondary).lineLimit(2)}.opacity(game.loading ? 1:0)
+                        VStack(alignment:.leading,spacing:6){
+                            if game.canCancelAnalysis {
+                                HStack{
+                                    EngineArtwork(engine:.phonon).frame(width:24,height:24)
+                                    Button("Cancel analysis"){game.cancelAnalysis()}.font(.caption)
+                                }
+                            }
+                            ProgressView(value:game.analysisProgress).tint(ThemeStyle.accent(theme))
+                            Text(game.status).font(.caption2).foregroundStyle(.secondary).lineLimit(2)
+                        }.opacity(game.loading ? 1:0)
                     }.frame(height:48,alignment:.leading)
                     HStack(spacing:12) {
                         Button { reportSheet=true } label:{Label("Analysis",systemImage:"waveform.path")}

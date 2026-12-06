@@ -24,8 +24,9 @@ const part = (x: unknown, max: number) => record(x) && typeof x.sha === "string"
 export function songValid(x: unknown): x is Song {
     return record(x) && str(x.id, 36) && /^[a-f0-9-]{36}$/i.test(x.id) && str(x.title, 160) &&
         typeof x.artist === "string" && x.artist.length <= 160 && ["mp3","wav","m4a","aac","aiff","caf","flac","mp4"].includes(String(x.ext)) &&
-        number(x.duration, 1, 1800) && integer(x.count, 1, 20000) && x.format === 1 &&
-        ["Classic", "Adaptive"].includes(String(x.engine)) && ["Easy","Normal","Hard","Expert"].includes(String(x.difficulty)) &&
+        number(x.duration, 1, 1800) && integer(x.count, 1, 20000) &&
+        ((x.format === 1 && ["Classic", "Adaptive"].includes(String(x.engine))) ||
+         (x.format === 2 && x.engine === "Phonon")) && ["Easy","Normal","Hard","Expert"].includes(String(x.difficulty)) &&
         modes.includes(x.mode as Mode) && part(x.audio, limits.audio) && part(x.map, limits.map) &&
         (x.cover === undefined || part(x.cover, limits.cover));
 }

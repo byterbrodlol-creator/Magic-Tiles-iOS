@@ -168,7 +168,7 @@ type Solo={id:string;fingerprint:string;difficulty:string;engine:string;chartKey
 function validSolo(x:unknown,now:number):x is Solo {
     if(!record(x)||!isUUID(x.id)||typeof x.fingerprint!=="string"||!hexPattern.test(x.fingerprint)||
         !["Easy","Normal","Hard","Expert"].includes(String(x.difficulty))||
-        !["Classic","Adaptive"].includes(String(x.engine))||typeof x.chartKey!=="string"||x.chartKey.length>100||
+        !["Classic","Adaptive","Phonon"].includes(String(x.engine))||typeof x.chartKey!=="string"||x.chartKey.length>100||
         !integer(x.seconds,0,86_400)||!integer(x.playedMs,946684800000,now+300_000)||typeof x.completed!=="boolean") return false;
     const cap=Math.min(100_000,32*(x.seconds+10));
     for(const k of ["perfect","great","cool","miss","combo"]) if(!integer(x[k],0,cap)) return false;

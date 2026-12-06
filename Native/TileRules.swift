@@ -1,17 +1,32 @@
 import Foundation
 
 enum ChartEngine: String, CaseIterable, Identifiable {
-    case classic = "Classic", adaptive = "Adaptive"
+    case classic = "Classic", adaptive = "Adaptive", phonon = "Phonon"
     var id:String { rawValue }
     static let storageKey = "MT.chartEngine"
-    static var saved:ChartEngine {
-        ChartEngine(rawValue:UserDefaults.standard.string(forKey:storageKey) ?? "") ?? .classic
+    static var previewEnabled:Bool {
+        #if PHONON_PREVIEW && canImport(CPhonon)
+        true
+        #else
+        false
+        #endif
     }
-    var title:String { self == .classic ? "Engine I" : "Engine II" }
+    static var selectable:[ChartEngine] {previewEnabled ? [.adaptive,.phonon]:[.classic,.adaptive]}
+    static var saved:ChartEngine {
+        let value=ChartEngine(rawValue:UserDefaults.standard.string(forKey:storageKey) ?? "") ?? .adaptive
+        if value == .phonon && !previewEnabled {return .adaptive}
+        if value == .classic && previewEnabled {return .adaptive}
+        return value
+    }
+    var title:String {
+        switch self{case .classic:return "Engine I";case .adaptive:return "Adaptive";case .phonon:return "Phonon"}
+    }
     var description:String {
-        self == .classic
-            ? "Original spectral generator. Pitch-led lanes and expressive slides. Preserves the previous charts."
-            : "Independent attack selection, balanced four-lane patterns, more straight holds and fewer zigzags."
+        switch self {
+        case .classic:return "Original spectral generator with pitch-led lanes and expressive slides."
+        case .adaptive:return "Classical music analysis"
+        case .phonon:return "Hybrid Music Intelligence"
+        }
     }
 }
 
@@ -154,6 +169,12 @@ enum TileRules {
         switch engine {
         case .classic:return generateChart(analysis,duration:duration,difficulty:difficulty,adaptive:false)
         case .adaptive:return generateChart(analysis,duration:duration,difficulty:difficulty,adaptive:true)
+        case .phonon:
+            #if canImport(CPhonon)
+            return analysis.phonon.map{PhononCharts.generate($0,duration:duration,difficulty:difficulty)} ?? []
+            #else
+            return []
+            #endif
         }
     }
     // Both engines consume MusicAnalysis directly. The adaptive path selects

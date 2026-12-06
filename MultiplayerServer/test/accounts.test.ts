@@ -91,7 +91,7 @@ test("D1 accounts, recovery, idempotent progress and authenticated rooms", {time
     const conflict=await account("sync",{records:[],settings:[{key:"theme",value:"Classic",revision:1}]},second.session.access);
     assert.equal(conflict.settings[0].value,"Neon");
     await api("/v2/rooms",{v:1},undefined,401);
-    const firstRoom=await api("/v2/rooms",{v:1,name:"spoof",avatar:"star.fill"},a.session.access);
+    const firstRoom=await api("/v2/rooms",{v:1,chartFormat:2,name:"spoof",avatar:"star.fill"},a.session.access);
     assert.equal(firstRoom.id,a.profile.id);
     const b=await account("register",{username:"account_b",nickname:"Two",password},undefined,201);
     const visitor=await account("public-profile",{id:a.profile.id},b.session.access);
@@ -104,7 +104,7 @@ test("D1 accounts, recovery, idempotent progress and authenticated rooms", {time
     assert.equal(visitor.settings,undefined);
     assert.equal(visitor.matches,undefined);
     const bRoom=await api(`/v2/rooms/${firstRoom.code}/join`,{v:1},b.session.access);
-    const retry=await api(`/v2/rooms/${firstRoom.code}/join`,{v:1},second.session.access);
+    const retry=await api(`/v2/rooms/${firstRoom.code}/join`,{v:1,chartFormat:2},second.session.access);
     assert.equal(firstRoom.id,retry.id);
     const [host,guest]=await Promise.all([ws(firstRoom.code,retry.token,second.session.access),ws(firstRoom.code,bRoom.token,b.session.access)]);
     const lobby=await host.read(x=>x.type==="room" && x.members.length===2);
@@ -113,6 +113,10 @@ test("D1 accounts, recovery, idempotent progress and authenticated rooms", {time
     const part={sha:"aa".repeat(32),size:2000};
     const song={id:crypto.randomUUID(),title:"Local Song",artist:"Fixture",ext:"wav",duration:1,count:5,format:1,
         difficulty:"Easy",engine:"Classic",mode:"Score Battle",audio:part,map:part};
+    const phonon={...song,format:2,engine:"Phonon"};
+    host.send("song",{song:phonon});
+    const rejected=await host.read(x=>x.type==="error");
+    assert.match(rejected.message,/Phonon-compatible/);
     host.send("song",{song});await guest.read(x=>x.type==="room"&&x.song?.id===song.id);
     guest.send("loaded",{song:song.id,audio:part.sha,map:part.sha});
     host.send("ready",{song:song.id,ready:true});guest.send("ready",{song:song.id,ready:true});
@@ -131,6 +135,13 @@ test("D1 accounts, recovery, idempotent progress and authenticated rooms", {time
     }
     assert.equal(result.stats.wins,1);
     assert.equal(result.matches.length,1);
+    host.send("rematch");
+    await host.read(x=>x.type==="room"&&x.phase==="lobby"&&x.round===1);
+    const upgraded=await api(`/v2/rooms/${firstRoom.code}/join`,{v:1,chartFormat:2},b.session.access);
+    const phononGuest=await ws(firstRoom.code,upgraded.token,b.session.access);
+    host.send("song",{song:phonon});
+    await phononGuest.read(x=>x.type==="room" && x.song?.format===2 && x.song?.engine==="Phonon");
+    await api(`/v2/rooms/${firstRoom.code}/join`,{v:1},b.session.access,409);
     const renewed=await account("refresh",{refresh:second.session.refresh});
     assert.equal(renewed.session.id,second.session.id);
     await account("sync",{records:[],settings:[]},second.session.access,401);

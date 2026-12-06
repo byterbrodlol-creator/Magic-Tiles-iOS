@@ -40,7 +40,7 @@ struct MultiplayerLobby: View {
     @State private var code=""
     @State private var chosen: UUID?
     @State private var difficulty=Difficulty.normal
-    @State private var engine=ChartEngine.classic
+    @State private var engine=ChartEngine.adaptive
     @State private var mode=MPMode.score
     @State private var sharing=false
     @State private var confirmSave=false
@@ -390,7 +390,7 @@ struct MultiplayerLobby: View {
                     }
                     caption("CHART ENGINE")
                     HStack(spacing:6){
-                        ForEach(ChartEngine.allCases){value in
+                        ForEach(ChartEngine.selectable){value in
                             choice(value.rawValue,selected:engine==value){withAnimation(motion){engine=value};republish()}
                         }
                     }
@@ -404,7 +404,10 @@ struct MultiplayerLobby: View {
     private func songDetails(_ song:MPSong)->some View {
         let engineTitle=ChartEngine(rawValue:song.engine)?.rawValue ?? song.engine
         let details=[song.mode.rawValue,song.difficulty,engineTitle].joined(separator:" · ")
-        return Text(details).font(.caption.bold()).foregroundStyle(accent)
+        return HStack(spacing:6){
+            if song.engine == "Phonon"{EngineArtwork(engine:.phonon).frame(width:22,height:22)}
+            Text(details).font(.caption.bold()).foregroundStyle(accent)
+        }
     }
 
     private var modeSection:some View {

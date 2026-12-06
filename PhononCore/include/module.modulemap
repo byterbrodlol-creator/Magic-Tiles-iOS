@@ -1,0 +1,4 @@
+module CPhonon [system] {
+  header "phonon.h"
+  export *
+}

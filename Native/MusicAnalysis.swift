@@ -15,6 +15,7 @@ struct MusicEvent: Codable {
 struct MusicAnalysis: Codable {
     let events: [MusicEvent]
     let bpm: Double?
+    var phonon: PhononEventMap? = nil
 }
 
 // Offline multiband spectral-flux onset detection. No cloud service or random chart.

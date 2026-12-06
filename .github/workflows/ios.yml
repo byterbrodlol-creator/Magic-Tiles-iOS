@@ -7,6 +7,7 @@ on:
     branches: [main]
     paths:
       - Native/**
+      - PhononCore/**
       - Tests/**
       - MultiplayerServer/**
       - .github/workflows/ios.yml
@@ -19,10 +20,36 @@ jobs:
     with:
       publish: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
     secrets: inherit
+  phonon:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Test portable Phonon core
+        run: |
+          cmake -S PhononCore -B "$RUNNER_TEMP/phonon" -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON
+          cmake --build "$RUNNER_TEMP/phonon" --parallel 2
+          ctest --test-dir "$RUNNER_TEMP/phonon" --output-on-failure
+      - name: Validate ONNX inference and synthetic timing
+        run: |
+          set -o pipefail
+          python -m pip install --disable-pip-version-check 'numpy==2.2.6' 'onnxruntime==1.23.2'
+          python PhononCore/Models/fetch.py onnx "$RUNNER_TEMP/model"
+          python PhononCore/Benchmarks/measure.py --library "$RUNNER_TEMP/phonon/libphonon.so" --model "$RUNNER_TEMP/model/nmp.onnx" --require-quality --fixtures "$RUNNER_TEMP/fixtures" | tee "$RUNNER_TEMP/fixtures-results.json"
+          cp "$RUNNER_TEMP/fixtures-results.json" "$RUNNER_TEMP/fixtures/results.json"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Phonon-synthetic-benchmark
+          path: ${{ runner.temp }}/fixtures
   ipa:
-    needs: multiplayer
+    needs: [multiplayer, phonon]
     # Preview IPA may compile even if the server runner cannot start. Production remains gated.
-    if: ${{ always() && (needs.multiplayer.result == 'success' || (github.event_name == 'pull_request' && needs.multiplayer.result == 'failure')) }}
+    if: ${{ always() && (needs.phonon.result == 'success' && (needs.multiplayer.result == 'success' || (github.event_name == 'pull_request' && needs.multiplayer.result == 'failure'))) }}
     runs-on: macos-latest
     timeout-minutes: 15
     steps:
@@ -37,8 +64,23 @@ jobs:
           python Native/build_semantic_colors.py Native/SemanticColors.json "$RUNNER_TEMP/SemanticColors.json"
       - name: Verify tile spacing and lane patterns
         run: |
-          swiftc -O Native/MusicAnalysis.swift Native/TileRules.swift Native/ChartDiagnostics.swift Native/ProgressModels.swift Native/SemanticHighlighting.swift Tests/TileRulesTests.swift -o /tmp/tile-rules-tests
+          swiftc -O Native/MusicAnalysis.swift Native/PhononData.swift Native/TileRules.swift Native/ChartDiagnostics.swift Native/ProgressModels.swift Native/SemanticHighlighting.swift Tests/TileRulesTests.swift -o /tmp/tile-rules-tests
           MT_SEMANTIC_LEXICON="$RUNNER_TEMP/SemanticLexicon.json" MT_COLOR_LEXICON="$RUNNER_TEMP/SemanticColors.json" /tmp/tile-rules-tests
+      - uses: actions/download-artifact@v4
+        with:
+          name: Phonon-synthetic-benchmark
+          path: ${{ runner.temp }}/phonon-fixtures
+      - name: Test native Phonon audio conversion and Core ML
+        run: |
+          set -euo pipefail
+          python PhononCore/Models/fetch.py coreml "$RUNNER_TEMP/phonon-model"
+          mkdir -p "$RUNNER_TEMP/phonon-bundle" "$RUNNER_TEMP/phonon-native"
+          xcrun coremlcompiler compile "$RUNNER_TEMP/phonon-model/nmp.mlpackage" "$RUNNER_TEMP/phonon-bundle"
+          for source in PhononCore/src/*.cpp; do
+            xcrun clang++ -O3 -std=c++17 -I PhononCore/include -c "$source" -o "$RUNNER_TEMP/phonon-native/$(basename "$source" .cpp).o"
+          done
+          xcrun swiftc -O -I PhononCore/include -Xlinker -lc++ Native/PhononAudio.swift Native/PhononData.swift Native/MusicAnalysis.swift Native/TileRules.swift Native/ChartDiagnostics.swift Native/ProgressModels.swift Tests/PhononNativeTests.swift "$RUNNER_TEMP"/phonon-native/*.o -o "$RUNNER_TEMP/phonon-native/test"
+          "$RUNNER_TEMP/phonon-native/test" "$RUNNER_TEMP/phonon-bundle/nmp.mlmodelc" "$RUNNER_TEMP/phonon-fixtures"
       - name: Compile native SwiftUI application
         env:
           MULTIPLAYER_SERVER: ${{ needs.multiplayer.outputs.server || 'https://magic-tiles-multiplayer.x8k4v9m2q7n6r3w5z1c8t4p6.workers.dev' }}
@@ -46,9 +88,16 @@ jobs:
           set -euo pipefail
           mkdir -p Payload/MagicTiles.app
           SDK=$(xcrun --sdk iphoneos --show-sdk-path)
-          xcrun --sdk iphoneos swiftc -swift-version 5 -parse-as-library -O -module-name MagicTiles -target arm64-apple-ios16.0 -sdk "$SDK" Native/MagicTiles.swift Native/TileRules.swift Native/RhythmPolish.swift Native/MusicAnalysis.swift Native/ChartDiagnostics.swift Native/LibraryTools.swift Native/ProgressModels.swift Native/ExtraScreens.swift Native/LibraryInteractions.swift Native/InterfacePolish.swift Native/TrackLookup.swift Native/SemanticHighlighting.swift Native/MultiplayerClient.swift Native/MultiplayerFiles.swift Native/MultiplayerViews.swift Native/Accounts.swift Native/ProfileView.swift -o Payload/MagicTiles.app/MagicTiles
+          mkdir -p "$RUNNER_TEMP/phonon-ios"
+          for source in PhononCore/src/*.cpp; do
+            xcrun --sdk iphoneos clang++ -O3 -std=c++17 -target arm64-apple-ios16.0 -isysroot "$SDK" -I PhononCore/include -c "$source" -o "$RUNNER_TEMP/phonon-ios/$(basename "$source" .cpp).o"
+          done
+          xcrun --sdk iphoneos swiftc -swift-version 5 -parse-as-library -O -module-name MagicTiles -target arm64-apple-ios16.0 -sdk "$SDK" -I PhononCore/include -Xlinker -lc++ Native/MagicTiles.swift Native/PhononAudio.swift Native/PhononData.swift Native/TileRules.swift Native/RhythmPolish.swift Native/MusicAnalysis.swift Native/ChartDiagnostics.swift Native/LibraryTools.swift Native/ProgressModels.swift Native/ExtraScreens.swift Native/LibraryInteractions.swift Native/InterfacePolish.swift Native/TrackLookup.swift Native/SemanticHighlighting.swift Native/MultiplayerClient.swift Native/MultiplayerFiles.swift Native/MultiplayerViews.swift Native/Accounts.swift Native/ProfileView.swift "$RUNNER_TEMP"/phonon-ios/*.o -o Payload/MagicTiles.app/MagicTiles
           cp "$RUNNER_TEMP/SemanticLexicon.json" Payload/MagicTiles.app/SemanticLexicon.json
           cp "$RUNNER_TEMP/SemanticColors.json" Payload/MagicTiles.app/SemanticColors.json
+          cp -R "$RUNNER_TEMP/phonon-bundle/nmp.mlmodelc" Payload/MagicTiles.app/PhononBasicPitch.mlmodelc
+          cp PhononCore/Models/BasicPitch-{LICENSE,NOTICE}.txt Payload/MagicTiles.app/
+          cp PhononCore/Resources/PhononIcon.jpg Payload/MagicTiles.app/PhononIcon.jpg
           cp Native/MultiplayerRTC.html Payload/MagicTiles.app/MultiplayerRTC.html
           cp Native/AppIcon180.png Payload/MagicTiles.app/AppIcon60x60@3x.png
           sips -z 120 120 Native/AppIcon180.png --out Payload/MagicTiles.app/AppIcon60x60@2x.png
@@ -62,8 +111,8 @@ jobs:
           <key>CFBundleDisplayName</key><string>Magic Tiles</string>
           <key>CFBundleIcons</key><dict><key>CFBundlePrimaryIcon</key><dict><key>CFBundleIconFiles</key><array><string>AppIcon60x60</string></array><key>UIPrerenderedIcon</key><true/></dict></dict>
           <key>CFBundlePackageType</key><string>APPL</string>
-          <key>CFBundleVersion</key><string>78</string>
-          <key>CFBundleShortVersionString</key><string>0.40.7</string>
+          <key>CFBundleVersion</key><string>79</string>
+          <key>CFBundleShortVersionString</key><string>0.40.8</string>
           <key>NSSpeechRecognitionUsageDescription</key><string>Recognize lyrics from your imported audio locally when you request it.</string>
           <key>MinimumOSVersion</key><string>16.0</string>
           <key>LSRequiresIPhoneOS</key><true/>
@@ -90,8 +139,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if gh release view native-v0.40.7 >/dev/null 2>&1; then
-            gh release upload native-v0.40.7 Magic-Tiles.ipa --clobber
+          if gh release view native-v0.40.8 >/dev/null 2>&1; then
+            gh release upload native-v0.40.8 Magic-Tiles.ipa --clobber
           else
-            gh release create native-v0.40.7 Magic-Tiles.ipa --target "$GITHUB_SHA" --title "Magic Tiles iOS 0.40.7" --notes "Synchronized avatar flight above the opaque circular profile reveal, shared entrance keyframes, simplified room transitions and stable player slots. Unsigned IPA."
+            gh release create native-v0.40.8 Magic-Tiles.ipa --target "$GITHUB_SHA" --title "Magic Tiles iOS 0.40.8" --notes "Adaptive is the default for new installs. Phonon core and validation infrastructure are included. Phonon itself remains in internal preview pending device and musical acceptance. Unsigned IPA."
           fi

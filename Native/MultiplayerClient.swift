@@ -17,6 +17,7 @@ struct MPMember: Codable, Identifiable {
     let name: String
     let avatar: String
     let avatarJpeg: String?
+    let maxChartFormat: Int?
     let ready: Bool
     let loaded: Bool
     let online: Bool
@@ -132,7 +133,7 @@ private struct MPServerError: LocalizedError {
                 request.httpMethod="POST"
                 request.setValue("application/json",forHTTPHeaderField:"Content-Type")
                 request.setValue("Bearer "+(try await accounts.token(for:url)),forHTTPHeaderField:"Authorization")
-                request.httpBody=try JSONSerialization.data(withJSONObject:["v":1])
+                request.httpBody=try JSONSerialization.data(withJSONObject:["v":1,"chartFormat":ChartEngine.previewEnabled ? 2:1])
                 let (data,response)=try await accounts.roomData(request)
                 guard (response as? HTTPURLResponse)?.statusCode==200 else {
                     let failure=(try? JSONSerialization.jsonObject(with:data)) as? [String:Any]
@@ -378,6 +379,9 @@ private struct MPServerError: LocalizedError {
 
     func publish(_ track: SavedTrack, difficulty: Difficulty, engine: ChartEngine, mode: MPMode) {
         guard host, connected, !busy, let game, let audio=game.audioURL(for:track.id) else { return }
+        if engine == .phonon, room?.members.contains(where:{($0.maxChartFormat ?? 1)<2}) == true{
+            status="Every player needs a Phonon-compatible build.";return
+        }
         let map=game.multiplayerMap(for:track,difficulty:difficulty,engine:engine)
         busy=true;status="Preparing shared song…"
         preparation=Task {

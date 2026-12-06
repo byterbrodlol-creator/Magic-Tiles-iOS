@@ -95,6 +95,7 @@ struct ProgressBackup: Codable {
 }
 struct EditableMap: Codable {
     var version=1
+    var engine:String? = nil
     var fingerprint:String
     var mode:String
     var duration:Double
@@ -112,7 +113,7 @@ enum RecordIdentity {
         engine.rawValue+"|"+mode.rawValue+"|"
     }
     static func key(_ engine:ChartEngine,_ mode:Difficulty,hash:String)->String {
-        prefix(engine,mode)+version+"|"+hash
+        prefix(engine,mode)+(engine == .phonon ? "p1":version)+"|"+hash
     }
     static func best(_ records:[String:Int],engine:ChartEngine,mode:Difficulty)->Int {
         records.filter{$0.key.hasPrefix(prefix(engine,mode))}.values.max() ?? 0

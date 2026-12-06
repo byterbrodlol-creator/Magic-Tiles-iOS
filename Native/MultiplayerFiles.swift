@@ -33,7 +33,8 @@ struct MPSong: Codable, Equatable {
     let cover: MPPart?
     static let extensions = ["mp3","wav","m4a","aac","aiff","caf","flac","mp4"]
     var valid: Bool {
-        UUID(uuidString:id) != nil && Self.extensions.contains(ext) && format == 1 &&
+        UUID(uuidString:id) != nil && Self.extensions.contains(ext) &&
+        ((format == 1 && engine != "Phonon") || (format == 2 && engine == "Phonon" && ChartEngine.previewEnabled)) &&
         (1...1800).contains(duration) && (1...20000).contains(count) &&
         Difficulty(rawValue:difficulty) != nil && ChartEngine(rawValue:engine) != nil &&
         audio.valid(max:80*1024*1024) && map.valid(max:4*1024*1024) &&
@@ -43,6 +44,7 @@ struct MPSong: Codable, Equatable {
 
 struct MPChart: Codable {
     let version: Int
+    var generator: Int? = nil
     let lyrics: String
     let bpm: Double?
     let notes: [Note]
@@ -131,9 +133,19 @@ actor MPFiles {
         guard MPSong.extensions.contains(ext) else { throw MPFileError.invalid }
         let media=try Self.part(audio,max:80*1024*1024)
         let player=try AVAudioPlayer(contentsOf:audio)
-        let analysis = try selectedNotes == nil ? Game.analyze(audio,progress:{_ in}) : MusicAnalysis(events:[],bpm:track.bpm)
+        let analysis:MusicAnalysis
+        #if canImport(CPhonon)
+        if selectedNotes==nil && engine == .phonon {
+            analysis=try PhononAudio.prepare(audio,fingerprint:media.sha,token:PhononCancellation(),progress:{_,_ in})
+        }else{
+            analysis=try selectedNotes==nil ? Game.analyze(audio,progress:{_ in}):MusicAnalysis(events:[],bpm:track.bpm)
+        }
+        #else
+        analysis=try selectedNotes==nil ? Game.analyze(audio,progress:{_ in}):MusicAnalysis(events:[],bpm:track.bpm)
+        #endif
         let notes=selectedNotes ?? TileRules.chart(analysis,duration:player.duration,difficulty:difficulty,engine:engine)
-        let chart=MPChart(version:1,lyrics:track.displayLyrics,bpm:analysis.bpm,notes:notes)
+        let format=engine == .phonon ? 2:1
+        let chart=MPChart(version:format,generator:format == 2 ? 1:nil,lyrics:track.displayLyrics,bpm:analysis.bpm,notes:notes)
         let dir=try folder()
         let map=dir.appendingPathComponent("chart.json")
         try JSONEncoder().encode(chart).write(to:map,options:.atomic)
@@ -146,7 +158,7 @@ actor MPFiles {
         }
         let song=MPSong(id:UUID().uuidString,title:String(track.displayTitle.prefix(80)),artist:String(track.artist.prefix(80)),
                         ext:ext,duration:player.duration,count:notes.count,difficulty:difficulty.rawValue,engine:engine.rawValue,
-                        mode:mode,format:1,audio:media,map:try Self.part(map,max:4*1024*1024),cover:coverPart)
+                        mode:mode,format:format,audio:media,map:try Self.part(map,max:4*1024*1024),cover:coverPart)
         sources=[.audio:audio,.map:map]
         sources[.cover]=coverURL
         files=sources
@@ -270,7 +282,7 @@ actor MPFiles {
         guard song.valid, let audio=files[.audio], let map=files[.map], song.cover == nil || files[.cover] != nil,
               let difficulty=Difficulty(rawValue:song.difficulty) else { throw MPFileError.invalid }
         let chart=try JSONDecoder().decode(MPChart.self,from:Data(contentsOf:map))
-        guard chart.version==song.format, chart.notes.count==song.count, chart.lyrics.utf8.count<=512*1024,
+        guard chart.version==song.format, (song.format==1 || chart.generator==1), chart.notes.count==song.count, chart.lyrics.utf8.count<=512*1024,
               chart.notes.allSatisfy({$0.bends.count<=32 && $0.hold<=120}),
               ChartReport.inspect(chart.notes,duration:song.duration,mode:difficulty,analysis:MusicAnalysis(events:[],bpm:chart.bpm)).valid,
               abs(try AVAudioPlayer(contentsOf:audio).duration-song.duration)<0.075 else { throw MPFileError.invalid }

@@ -8,7 +8,7 @@ export { PasswordAuth };
 export interface Env { ROOM: DurableObjectNamespace<Room>; ENTRY_LIMIT: RateLimit; DB: D1Database;
     PASSWORD_AUTH: DurableObjectNamespace<PasswordAuth>; AUTH_LIMIT: RateLimit; TURN_KEY_ID?: string; TURN_API_TOKEN?: string }
 type Member = { id: string; token: string; name: string; avatar: string; ready: boolean; loaded: boolean;
-    download: number; ping: number; seq: number; last: number; stats: Stats; account?: boolean; avatarJpeg?: string; maxCombo?:number };
+    download: number; ping: number; seq: number; last: number; stats: Stats; account?: boolean; maxChartFormat?:number; avatarJpeg?: string; maxCombo?:number };
 type State = { code: string; host: string; members: Member[]; expires: number; song?: Song;
     round: number; start: number; end: number; matchId?: string; resultsPending?: boolean; phase: "lobby" | "match" | "results" };
 type Attachment = { id: string; window: number; requests: number; stats: number; turn: number; accountSession?: string; checkedAt?: number };
@@ -82,7 +82,7 @@ export default {
         const name=user?.profile.nickname ?? String(input.name).trim(), avatar=user?.profile.avatar ?? String(input.avatar);
         for (let attempt = 0; attempt < (create ? 8 : 1); attempt++) {
             const code = route?.[1] ?? roomCode();
-            const result = await env.ROOM.getByName(roomKey(code)).enter(code, name, avatar, create,user?.profile);
+            const result = await env.ROOM.getByName(roomKey(code)).enter(code, name, avatar, create,user?.profile, user && input.chartFormat===2 ? 2:1);
             if (!create || result.status !== 409) return json(result.value, result.status);
         }
         return json({ error: "Room allocation failed. Try again." }, 503);
@@ -141,7 +141,7 @@ export class Room extends DurableObject<Env> {
         }
     }
 
-    async enter(code: string, name: string, avatar: string, create: boolean, user?:AccountProfile) {
+    async enter(code: string, name: string, avatar: string, create: boolean, user?:AccountProfile, maxChartFormat=1) {
         const token = uid() + uid();
         const digest = await hash(token);
         await this.expire();
@@ -151,17 +151,19 @@ export class Room extends DurableObject<Env> {
         const now = Date.now();
         this.room ??= { code, host:id, members:[], expires:now+lifetime, round:0, start:0, end:0, phase:"lobby" };
         const r = this.room;
+        if((r.song?.format ?? 1)>maxChartFormat)
+            return {status:409,value:{error:"Update Magic Tiles to join this Phonon room."}};
         const existing=user ? r.members.find(m=>m.id===id) : undefined;
         if(existing && existing.stats.state!=="left" && existing.token){
             for(const ws of this.ctx.getWebSockets(id)) ws.close(4003,"Room opened on another device");
-            Object.assign(existing,{token:digest,last:now,seq:0,name,avatar,avatarJpeg:user?.avatarJpeg ?? undefined});
+            Object.assign(existing,{token:digest,last:now,seq:0,name,avatar,maxChartFormat,avatarJpeg:user?.avatarJpeg ?? undefined});
             this.save();
             await this.schedule();
             return { status:200,value:{code,id,token,v:version} };
         }
         if (r.phase !== "lobby" || r.members.length >= 4) return { status: 409, value: { error: "Room full or match in progress" } };
         r.members.push({ id, token:digest, name, avatar, ready:false, loaded:false, download:0,
-            ping:0, seq:0, last:now, stats:initialStats(),account:!!user,avatarJpeg:user?.avatarJpeg ?? undefined });
+            ping:0, seq:0, last:now, stats:initialStats(),account:!!user,maxChartFormat,avatarJpeg:user?.avatarJpeg ?? undefined });
         r.expires = now+lifetime;
         this.save();
         this.snapshot();
@@ -236,6 +238,11 @@ export class Room extends DurableObject<Env> {
         }
         case "song":
             if (!host || r.phase !== "lobby" || !songValid(x.song)) return;
+            const format=x.song.format;
+            if (r.members.some(p=>(p.maxChartFormat ?? 1)<format)) {
+                this.send(ws,"error",{message:"Every player needs a Phonon-compatible build."});
+                return;
+            }
             r.song = x.song;
             for (const p of r.members) { p.loaded=p.id===m.id; p.download=0; p.ready=false; }
             break;
