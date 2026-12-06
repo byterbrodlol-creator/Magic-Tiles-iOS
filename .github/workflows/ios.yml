@@ -62,8 +62,8 @@ jobs:
           <key>CFBundleDisplayName</key><string>Magic Tiles</string>
           <key>CFBundleIcons</key><dict><key>CFBundlePrimaryIcon</key><dict><key>CFBundleIconFiles</key><array><string>AppIcon60x60</string></array><key>UIPrerenderedIcon</key><true/></dict></dict>
           <key>CFBundlePackageType</key><string>APPL</string>
-          <key>CFBundleVersion</key><string>76</string>
-          <key>CFBundleShortVersionString</key><string>0.40.5</string>
+          <key>CFBundleVersion</key><string>77</string>
+          <key>CFBundleShortVersionString</key><string>0.40.6</string>
           <key>NSSpeechRecognitionUsageDescription</key><string>Recognize lyrics from your imported audio locally when you request it.</string>
           <key>MinimumOSVersion</key><string>16.0</string>
           <key>LSRequiresIPhoneOS</key><true/>
@@ -90,8 +90,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if gh release view native-v0.40.5 >/dev/null 2>&1; then
-            gh release upload native-v0.40.5 Magic-Tiles.ipa --clobber
+          if gh release view native-v0.40.6 >/dev/null 2>&1; then
+            gh release upload native-v0.40.6 Magic-Tiles.ipa --clobber
           else
-            gh release create native-v0.40.5 Magic-Tiles.ipa --target "$GITHUB_SHA" --title "Magic Tiles iOS 0.40.5" --notes "Faster profile transitions, stable player arrivals, rolling profile statistics and reduced redundant lobby updates. Unsigned IPA."
+            gh release create native-v0.40.6 Magic-Tiles.ipa --target "$GITHUB_SHA" --title "Magic Tiles iOS 0.40.6" --notes "Opaque circular profile reveal using lyric keyframes, quiet cloud sync, separate avatar zoom and equalized game mode icons. Unsigned IPA."
           fi

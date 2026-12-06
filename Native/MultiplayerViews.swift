@@ -28,7 +28,6 @@ struct MultiplayerLobby: View {
     @ObservedObject var accounts: AccountStore
     let openProfile: ()->Void
     let close: ()->Void
-    var profileFlying=false
     @AppStorage("MT.theme") private var theme="Classic"
     private var server:String{MultiplayerClient.defaultServer}
     @Environment(\.accessibilityReduceMotion) private var reduced
@@ -217,7 +216,7 @@ struct MultiplayerLobby: View {
                 if let profile=accounts.profile{
                     Button(action:openProfile){
                         HStack{
-                            ProfileAvatar(symbol:profile.avatar,jpeg:profile.avatarJpeg,size:50,nickname:profile.nickname,accountID:profile.id).avatarAnchor().opacity(profileFlying ? 0:1)
+                            ProfileAvatar(symbol:profile.avatar,jpeg:profile.avatarJpeg,size:50,nickname:profile.nickname,accountID:profile.id).avatarAnchor()
                             VStack(alignment:.leading){
                                 Text(profile.nickname).font(.headline).foregroundStyle(.white)
                                 Text("@"+profile.username).font(.caption).foregroundStyle(.secondary)
@@ -327,7 +326,6 @@ struct MultiplayerLobby: View {
                 VStack(spacing:5){
                     ProfileAvatar(symbol:member.avatar,jpeg:member.avatarJpeg,size:49,nickname:member.name,accountID:member.id)
                         .background(GeometryReader{geo in Color.clear.preference(key:AvatarAnchorKey.self,value:member.id==accounts.owner ? geo.frame(in:.global):.zero)})
-                        .opacity(profileFlying && member.id==accounts.owner ? 0:1)
                         .padding(2).overlay{Circle().strokeBorder(member.ready ? Color.mint:accent.opacity(0.5),lineWidth:1.5)}
                     HStack(spacing:4){
                         Text(member.name).font(.subheadline.bold()).foregroundStyle(.white).lineLimit(1)
@@ -426,7 +424,9 @@ struct MultiplayerLobby: View {
         let label=value == .score ? "Score":value == .survival ? "Survival":"Accuracy"
         return Button{withAnimation(motion){mode=value};republish()}label:{
             VStack(spacing:8){
-                Image(systemName:icon).font(.title2)
+                Image(systemName:icon)
+                    .font(.system(size:value == .survival ? 29:25,weight:.regular))
+                    .frame(width:34,height:34)
                 Text(label).font(.caption.bold()).lineLimit(1)
             }.foregroundStyle(selected ? accent:Color.white)
                 .frame(maxWidth:.infinity).padding(.vertical,15)

@@ -1315,67 +1315,36 @@ struct ContentView: View {
     @State private var profileSheet=false
     @State private var profileAnchor:CGRect = .zero
     @State private var profileSource:CGRect = .zero
-    @State private var profileDestination:CGRect = .zero
-    @State private var profileProgress:CGFloat=0
-    @State private var profileFlying=false
-    @State private var profileOpening=false
-    @State private var profileClosing=false
+    @State private var profileTransitioning=false
+    @State private var profilePalette=ThemeStyle.fallbackAdaptive
     @State private var profileMotionTask:Task<Void,Never>?
     private func showProfile(from rect:CGRect){
-        guard !profileSheet else{return}
+        guard !profileSheet,!profileTransitioning else{return}
         profileMotionTask?.cancel()
-        profileSource=rect;profileDestination = .zero
-        profileProgress=reduced ? 1:0;profileOpening = !reduced;profileClosing=false
-        profileFlying = !reduced && accounts.profile != nil && !rect.isEmpty
-        profileSheet=true
+        profileSource=rect
+        if let profile=accounts.profile{
+            profilePalette=ThemeStyle.profilePalette(symbol:profile.avatar,jpeg:profile.avatarJpeg,accountID:profile.id)
+        }
+        profileTransitioning = !reduced
+        withAnimation(reduced ? nil:.linear(duration:0.44)){profileSheet=true}
         guard !reduced else{return}
         profileMotionTask=Task { @MainActor in
-            try? await Task.sleep(nanoseconds:35_000_000)
-            guard !Task.isCancelled,profileOpening else{return}
-            if profileDestination.isEmpty{profileFlying=false}
-            beginProfileReveal()
-        }
-    }
-    private func beginProfileReveal(){
-        guard profileOpening else{return}
-        profileOpening=false
-        profileMotionTask?.cancel()
-        withAnimation(.timingCurve(0.20,0.78,0.23,1,duration:0.26)){profileProgress=1}
-        profileMotionTask=Task { @MainActor in
-            try? await Task.sleep(nanoseconds:280_000_000)
+            try? await Task.sleep(nanoseconds:460_000_000)
             guard !Task.isCancelled else{return}
-            profileFlying=false
+            profileTransitioning=false
         }
     }
     private func hideProfile(){
-        guard profileSheet,!profileClosing else{return}
-        profileMotionTask?.cancel();profileOpening=false;profileClosing=true
-        if reduced{profileSheet=false;profileFlying=false;profileClosing=false;profileProgress=0;return}
-        let visible=UIScreen.main.bounds.intersects(profileDestination) && !profileDestination.isEmpty
-        profileFlying = accounts.profile != nil && visible && !profileSource.isEmpty
+        guard profileSheet,!profileTransitioning else{return}
+        profileMotionTask?.cancel()
+        profileTransitioning = !reduced
+        withAnimation(reduced ? nil:.linear(duration:0.36)){profileSheet=false}
+        guard !reduced else{return}
         profileMotionTask=Task { @MainActor in
-            try? await Task.sleep(nanoseconds:16_000_000)
+            try? await Task.sleep(nanoseconds:380_000_000)
             guard !Task.isCancelled else{return}
-            withAnimation(.easeInOut(duration:0.22)){profileProgress=0}
-            try? await Task.sleep(nanoseconds:240_000_000)
-            guard !Task.isCancelled else{return}
-            profileSheet=false;profileFlying=false;profileClosing=false;profileDestination = .zero
+            profileTransitioning=false
         }
-    }
-    private var profileFlightLayer:some View{
-        GeometryReader{geo in
-            if profileFlying,let profile=accounts.profile{
-                let target=profileDestination.isEmpty ? profileSource:profileDestination
-                let t=profileProgress
-                let x=profileSource.midX+(target.midX-profileSource.midX)*t
-                let y=profileSource.midY+(target.midY-profileSource.midY)*t
-                let diameter=profileSource.width+(target.width-profileSource.width)*t
-                let frame=geo.frame(in:.global)
-                ProfileAvatar(symbol:profile.avatar,jpeg:profile.avatarJpeg,size:112,nickname:profile.nickname,accountID:profile.id)
-                    .scaleEffect(max(0.01,diameter/112))
-                    .position(x:x-frame.minX,y:y-frame.minY)
-            }
-        }.allowsHitTesting(false).accessibilityHidden(true)
     }
     @State private var multiplayerOpen=false
     private var game: Game { onlineGame.playing ? onlineGame:soloGame }
@@ -1401,27 +1370,21 @@ struct ContentView: View {
         ZStack {
             LinearGradient(colors:ThemeStyle.menu(theme),startPoint:.topLeading,endPoint:.bottomTrailing).ignoresSafeArea().allowsHitTesting(false)
             if multiplayerOpen && !onlineGame.playing {
-                MultiplayerLobby(client:multiplayer,game:soloGame,accounts:accounts,openProfile:{showProfile(from:profileAnchor)},close:{withAnimation(reduced ? nil:.easeInOut(duration:0.25)){multiplayerOpen=false}},profileFlying:profileFlying).transition(.opacity.combined(with:.offset(x:16)))
+                MultiplayerLobby(client:multiplayer,game:soloGame,accounts:accounts,openProfile:{showProfile(from:profileAnchor)},close:{withAnimation(reduced ? nil:.easeInOut(duration:0.25)){multiplayerOpen=false}}).transition(.opacity.combined(with:.offset(x:16)))
             } else if game.playing { playScreen.frame(maxWidth:UIDevice.current.userInterfaceIdiom == .pad ? 650:.infinity) } else { menu.frame(maxWidth:UIDevice.current.userInterfaceIdiom == .pad ? 850:.infinity) }
         }
         .onPreferenceChange(AvatarAnchorKey.self){if !profileSheet && !$0.isEmpty && profileAnchor != $0{profileAnchor=$0}}
         .accessibilityHidden(profileSheet)
-        .allowsHitTesting(!profileSheet)
+        .allowsHitTesting(!profileSheet && !profileTransitioning)
         .overlay{
             if profileSheet{
-                ProfileView(accounts:accounts,game:soloGame,closeProfile:hideProfile,heroInFlight:profileFlying,heroProgress:profileProgress)
-                    .onPreferenceChange(ProfileDestinationKey.self){rect in
-                        // Freeze the destination throughout the flight; layout/remote changes must not retarget it.
-                        guard !rect.isEmpty,!profileClosing,(!profileFlying || profileOpening) else{return}
-                        if profileDestination != rect{profileDestination=rect}
-                        if profileOpening{beginProfileReveal()}
-                    }
-                    .opacity(Double(profileProgress))
-                    .allowsHitTesting(!profileFlying && !profileOpening && !profileClosing)
-                    .transition(.identity).zIndex(20)
+                ProfileView(accounts:accounts,game:soloGame,closeProfile:hideProfile,
+                            transitionInProgress:profileTransitioning,initialPalette:profilePalette)
+                    .allowsHitTesting(!profileTransitioning)
+                    .transition(reduced ? .identity:.profilePortal(from:profileSource))
+                    .zIndex(20)
             }
         }
-        .overlay{profileFlightLayer}
         .background {
             if multiplayer.active { MPBridge(client:multiplayer).frame(width:1,height:1).allowsHitTesting(false).accessibilityHidden(true) }
         }
@@ -1491,7 +1454,7 @@ struct ContentView: View {
                 HStack(alignment:.center) {
                     Button { showProfile(from:profileAnchor) } label: {
                         HStack(spacing:12){
-                            ProfileAvatar(symbol:accounts.profile?.avatar ?? "person.crop.circle",jpeg:accounts.profile?.avatarJpeg,size:60,nickname:accounts.profile?.nickname,accountID:accounts.profile?.id).avatarAnchor().opacity(profileFlying ? 0:1)
+                            ProfileAvatar(symbol:accounts.profile?.avatar ?? "person.crop.circle",jpeg:accounts.profile?.avatarJpeg,size:60,nickname:accounts.profile?.nickname,accountID:accounts.profile?.id).avatarAnchor()
                             VStack(alignment:.leading,spacing:4){
                                 Text(accounts.profile?.nickname ?? "Your profile").font(.custom("AvenirNext-Heavy",size:25)).lineLimit(1).minimumScaleFactor(0.65)
                                     .foregroundStyle(.white)

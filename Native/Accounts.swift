@@ -14,7 +14,7 @@ struct AccountProfile: Codable, Equatable, Identifiable {
     let revision: Int
     var appearance: String? = nil
 }
-struct AccountStats: Codable {
+struct AccountStats: Codable, Equatable {
     let played: Int, completed: Int, wins: Int
     let accuracy: Double
     let bestCombo: Int, seconds: Int
@@ -23,7 +23,7 @@ struct AccountPublicProfile:Decodable {
     let profile:AccountProfile
     let stats:AccountStats?
 }
-struct AccountMatch: Codable, Identifiable {
+struct AccountMatch: Codable, Equatable, Identifiable {
     let id: String
     let playedMs: Double
     let mode: String
@@ -206,7 +206,11 @@ private final class AccountRedirectGuard: NSObject, URLSessionTaskDelegate {
         notify()
     }
     private func notify(){
-        profile=cache.profile;stats=cache.stats;records=cache.bests ?? cache.records;matches=cache.matches
+        if profile != cache.profile{profile=cache.profile}
+        if stats != cache.stats{stats=cache.stats}
+        let nextRecords=cache.bests ?? cache.records
+        if records != nextRecords{records=nextRecords}
+        if matches != cache.matches{matches=cache.matches}
     }
     private func save(){
         if let owner=credentials?.owner {LocalProgressStore.write(cache,key:"MT.account."+owner)}

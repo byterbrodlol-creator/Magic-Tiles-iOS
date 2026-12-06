@@ -38,10 +38,6 @@ private enum ProfileAvatarCache {
         return image
     }
 }
-struct ProfileDestinationKey:PreferenceKey {
-    static var defaultValue:CGRect = .zero
-    static func reduce(value:inout CGRect,nextValue:()->CGRect){let next=nextValue();if !next.isEmpty{value=next}}
-}
 struct AvatarAnchorKey:PreferenceKey {
     static var defaultValue:CGRect = .zero
     static func reduce(value:inout CGRect,nextValue:()->CGRect){let next=nextValue();if !next.isEmpty{value=next}}
@@ -51,25 +47,31 @@ extension View {
         background(GeometryReader{geo in Color.clear.preference(key:AvatarAnchorKey.self,value:geo.frame(in:.global))})
     }
 }
-struct AvatarPortalMask:AnimatableModifier {
-    let origin:CGPoint
-    var progress:CGFloat
-    var animatableData:CGFloat {get{progress}set{progress=newValue}}
+// The same quintic keyframe curve used by the kinetic lyrics, evaluated
+// once per animation frame. A single opaque circular mask replaces the
+// competing avatar flight and whole-screen opacity animations.
+struct ProfilePortalMask:AnimatableModifier {
+    let source:CGRect
+    var progress:Double
+    var animatableData:Double {get{progress}set{progress=newValue}}
     func body(content:Content)->some View{
         content.mask{
             GeometryReader{geo in
                 let frame=geo.frame(in:.global)
+                let origin=source.isEmpty ? CGPoint(x:frame.midX,y:frame.midY):CGPoint(x:source.midX,y:source.midY)
                 let x=origin.x-frame.minX,y=origin.y-frame.minY
                 let dx=max(abs(x),abs(geo.size.width-x)),dy=max(abs(y),abs(geo.size.height-y))
-                let radius=(sqrt(dx*dx+dy*dy)+4)*max(0,progress)
-                Circle().frame(width:radius*2,height:radius*2).position(x:x,y:y)
+                let limit=sqrt(dx*dx+dy*dy)+8
+                let start=min(limit,max(1,source.width/2))
+                let radius=start+(limit-start)*CGFloat(KineticMotion.curve(progress))
+                Circle().fill(Color.white).frame(width:radius*2,height:radius*2).position(x:x,y:y)
             }.ignoresSafeArea()
         }
     }
 }
 extension AnyTransition {
-    static func avatarPortal(from origin:CGPoint)->AnyTransition{
-        .modifier(active:AvatarPortalMask(origin:origin,progress:0),identity:AvatarPortalMask(origin:origin,progress:1))
+    static func profilePortal(from source:CGRect)->AnyTransition{
+        .modifier(active:ProfilePortalMask(source:source,progress:0),identity:ProfilePortalMask(source:source,progress:1))
     }
 }
 private struct AvatarPhotoViewer:View {
@@ -78,16 +80,22 @@ private struct AvatarPhotoViewer:View {
     let nickname:String
     let accountID:String
     let close:()->Void
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @State private var appeared=false
     var body:some View{
         GeometryReader{geo in
             ZStack{
                 Color.black.ignoresSafeArea()
-                if let jpeg,let image=ProfileAvatarCache.image(jpeg){
-                    Image(uiImage:image).resizable().scaledToFit()
-                        .frame(maxWidth:geo.size.width,maxHeight:geo.size.height)
-                }else{
-                    ProfileAvatar(symbol:symbol,size:max(1,min(geo.size.width-40,320)),nickname:nickname,accountID:accountID)
-                }
+                Group{
+                    if let jpeg,let image=ProfileAvatarCache.image(jpeg){
+                        Image(uiImage:image).resizable().scaledToFit()
+                            .frame(maxWidth:geo.size.width,maxHeight:geo.size.height)
+                    }else{
+                        ProfileAvatar(symbol:symbol,size:max(1,min(geo.size.width-40,320)),nickname:nickname,accountID:accountID)
+                    }
+                }.scaleEffect(reduced || appeared ? 1:0.90)
+                    .animation(reduced ? nil:.timingCurve(0.33,0,0.2,1,duration:0.30),value:appeared)
+                    .onAppear{appeared=true}
                 VStack{
                     HStack{Spacer();Button(action:close){
                         Image(systemName:"xmark").font(.headline).frame(width:44,height:44)
@@ -103,16 +111,15 @@ struct ProfileView: View {
     @ObservedObject var accounts: AccountStore
     let game: Game
     var closeProfile:(()->Void)?=nil
-    var heroInFlight=false
-    var heroProgress:CGFloat=1
+    var transitionInProgress=false
+    var initialPalette:ThemeStyle.Palette?=nil
     @Environment(\.accessibilityReduceMotion) private var reduced
-    @State private var avatarFrame:CGRect = .zero
     @State private var viewingAvatar=false
     private func setEditing(_ value:Bool){
         withAnimation(reduced ? nil:.easeInOut(duration:0.27)){editing=value}
     }
     private func showAvatar(_ value:Bool){
-        withAnimation(reduced ? nil:(value ? .easeIn(duration:0.42):.easeOut(duration:0.32))){viewingAvatar=value}
+        withAnimation(reduced ? nil:.easeInOut(duration:0.24)){viewingAvatar=value}
     }
     @Environment(\.dismiss) private var dismiss
     @AppStorage("MT.theme") private var theme="Classic"
@@ -131,7 +138,8 @@ struct ProfileView: View {
     @State private var editingRevision=1
     @State private var avatarError=""
     @State private var appearance=ProfileAppearance()
-    @State private var palette=ThemeStyle.fallbackAdaptive
+    @State private var updatedPalette:ThemeStyle.Palette?
+    private var palette:ThemeStyle.Palette{updatedPalette ?? initialPalette ?? ThemeStyle.fallbackAdaptive}
     @State private var securityExpanded=false
     @State private var security: SecurityAction?
     @State private var currentPassword=""
@@ -176,35 +184,41 @@ struct ProfileView: View {
                     Label("Offline",systemImage:"wifi.slash").font(.subheadline.bold()).foregroundStyle(accent)
                 }
                 if !accounts.status.isEmpty{Text(accounts.status).font(.subheadline).foregroundStyle(.secondary)}
-                if accounts.busy || accounts.syncing {ProgressView().accessibilityLabel("Synchronizing")}
+                // Background synchronization must not insert/remove a spinner in the layout.
+                if accounts.busy {ProgressView().accessibilityLabel("Account request in progress")}
             }.padding(20).frame(maxWidth:580).frame(maxWidth:.infinity)
         }
         .background {
             if accounts.profile != nil {
-                ProfileBackdrop(palette:palette,appearance:activeAppearance,seed:BackdropVariation.seed(accounts.profile?.id ?? "profile"),motionPaused:heroInFlight)
+                ProfileBackdrop(palette:palette,appearance:activeAppearance,seed:BackdropVariation.seed(accounts.profile?.id ?? "profile"),motionPaused:transitionInProgress || viewingAvatar)
             }else{
-                LinearGradient(colors:ThemeStyle.menu(theme),startPoint:.topLeading,endPoint:.bottomTrailing).ignoresSafeArea()
+                ZStack{
+                    Color.black
+                    LinearGradient(colors:ThemeStyle.menu(theme),startPoint:.topLeading,endPoint:.bottomTrailing)
+                }.ignoresSafeArea()
             }
         }
-        .onPreferenceChange(AvatarAnchorKey.self){if !$0.isEmpty{avatarFrame=$0}}
         .accessibilityHidden(viewingAvatar)
         .allowsHitTesting(!viewingAvatar)
         .overlay {
             if viewingAvatar,let profile=accounts.profile{
                 AvatarPhotoViewer(symbol:profile.avatar,jpeg:profile.avatarJpeg,nickname:profile.nickname,accountID:profile.id,close:{showAvatar(false)})
-                    .transition(reduced ? .identity:.avatarPortal(from:CGPoint(x:avatarFrame.midX,y:avatarFrame.midY))).zIndex(10)
+                    .transition(reduced ? .identity:.opacity).zIndex(10)
             }
         }
+        .environment(\.profileArrivalDelay,0.14)
         .environment(\.profileAccent,accounts.profile == nil ? nil:activeAppearance.accent(palette))
         .tint(accent)
         .task(id:(accounts.profile?.id ?? "")+"|"+activeAvatar+"|"+(activePhoto ?? "")){
             let next=ThemeStyle.profilePalette(symbol:activeAvatar,jpeg:activePhoto,accountID:accounts.profile?.id)
-            withAnimation(reduced ? nil:.easeInOut(duration:0.25)){palette=next}
+            var transaction=Transaction(animation:nil)
+            transaction.disablesAnimations=true
+            withTransaction(transaction){updatedPalette=next}
         }
         .preferredColorScheme(.dark)
         .task {
             // Let the first transition render before starting cloud synchronization.
-            try? await Task.sleep(nanoseconds:350_000_000)
+            try? await Task.sleep(nanoseconds:650_000_000)
             guard !Task.isCancelled else{return}
             accounts.retry()
         }
@@ -269,11 +283,9 @@ struct ProfileView: View {
         VStack(spacing:9){
             Button{showAvatar(true)}label:{
                 ProfileAvatar(symbol:activeAvatar,jpeg:activePhoto,size:112,nickname:p.nickname,accountID:p.id)
-                    .background(GeometryReader{geo in Color.clear.preference(key:ProfileDestinationKey.self,value:geo.frame(in:.global))})
                     .padding(5).overlay{Circle().strokeBorder(activeAppearance.accent(palette).opacity(0.85),lineWidth:1.5)}
-                    .avatarAnchor().opacity(heroInFlight ? 0:1)
-                    .transaction{if heroInFlight{$0.animation=nil}}
             }.buttonStyle(RippleButtonStyle(radius:61,color:accent)).accessibilityLabel("View avatar")
+                .modifier(ProfileArrival(delay:0.01))
             Text(p.nickname).font(.custom("AvenirNext-Heavy",size:32)).lineLimit(1).minimumScaleFactor(0.6)
                 .modifier(ProfileArrival(delay:0.02))
             Text("@"+p.username).font(.subheadline).foregroundStyle(activeAppearance.accent(palette))
@@ -427,16 +439,33 @@ struct ProfileView: View {
     }
 }
 
-// Local, one-shot arrival: network updates and changing profile values do not restart it.
+private struct ProfileArrivalDelayKey:EnvironmentKey{
+    static let defaultValue=0.0
+}
+extension EnvironmentValues{
+    var profileArrivalDelay:Double{
+        get{self[ProfileArrivalDelayKey.self]}
+        set{self[ProfileArrivalDelayKey.self]=newValue}
+    }
+}
+private struct ProfileArrivalFrame:AnimatableModifier{
+    var progress:Double
+    var animatableData:Double{get{progress}set{progress=newValue}}
+    func body(content:Content)->some View{
+        let t=KineticMotion.curve(progress)
+        return content.opacity(t).offset(y:CGFloat(1-t)*10)
+    }
+}
+// Each element plays once, using the lyrics curve with stable view identity.
 struct ProfileArrival:ViewModifier {
     var delay:Double=0
     @Environment(\.accessibilityReduceMotion) private var reduced
-    @State private var entered=false
+    @Environment(\.profileArrivalDelay) private var baseDelay
+    @State private var entered=0.0
     func body(content:Content)->some View{
-        content.opacity(reduced || entered ? 1:0)
-            .offset(y:reduced || entered ? 0:8)
-            .animation(reduced ? nil:.easeOut(duration:0.24).delay(delay),value:entered)
-            .onAppear{if !entered{entered=true}}
+        content.modifier(ProfileArrivalFrame(progress:reduced ? 1:entered))
+            .animation(reduced ? nil:.linear(duration:0.34).delay(baseDelay+delay),value:entered)
+            .onAppear{if entered==0{entered=1}}
     }
 }
 private struct ProfileCard: ViewModifier {
@@ -529,6 +558,7 @@ private struct ProfileBackdrop:View {
         let accent=appearance.accent(palette)
         let second=ProfileAppearance.color(appearance.secondary) ?? palette.accentDeep
         ZStack{
+            Color.black
             LinearGradient(colors:[ProfileAppearance.color(appearance.primary) ?? palette.accent,second,palette.screen],startPoint:.topLeading,endPoint:.bottomTrailing)
             Color.black.opacity(0.68)
             if appearance.preset != "Off" && appearance.density>0 && appearance.opacity>0 {
@@ -646,10 +676,9 @@ struct VisitorProfileView:View {
     @State private var palette=ThemeStyle.fallbackAdaptive
     @State private var error=""
     @Environment(\.accessibilityReduceMotion) private var reduced
-    @State private var avatarFrame:CGRect = .zero
     @State private var viewingAvatar=false
     private func showAvatar(_ value:Bool){
-        withAnimation(reduced ? nil:(value ? .easeIn(duration:0.42):.easeOut(duration:0.32))){viewingAvatar=value}
+        withAnimation(reduced ? nil:.easeInOut(duration:0.24)){viewingAvatar=value}
     }
     var body:some View {
         let appearance=ProfileAppearance.decode(profile?.appearance).simplified
@@ -664,7 +693,7 @@ struct VisitorProfileView:View {
                 }.modifier(ProfileArrival())
                 Button{showAvatar(true)}label:{
                     ProfileAvatar(symbol:profile?.avatar ?? member.avatar,jpeg:profile == nil ? member.avatarJpeg:profile?.avatarJpeg,size:112,nickname:profile?.nickname ?? member.name,accountID:member.id)
-                        .padding(5).overlay{Circle().strokeBorder(appearance.accent(palette),lineWidth:1.5)}.avatarAnchor()
+                        .padding(5).overlay{Circle().strokeBorder(appearance.accent(palette),lineWidth:1.5)}
                 }.buttonStyle(RippleButtonStyle(radius:61,color:appearance.accent(palette))).accessibilityLabel("View avatar").modifier(ProfileArrival())
                 Text(profile?.nickname ?? member.name).font(.custom("AvenirNext-Heavy",size:32)).modifier(ProfileArrival(delay:0.03))
                 if let profile {
@@ -673,14 +702,13 @@ struct VisitorProfileView:View {
                     if let stats{ProfileSummary(stats:stats,accent:appearance.accent(palette)).padding(.top,15)}
                 }else if error.isEmpty{ProgressView()}else{Text(error).font(.caption).foregroundStyle(.secondary)}
             }.padding(20).frame(maxWidth:580).frame(maxWidth:.infinity)
-        }.background{ProfileBackdrop(palette:palette,appearance:appearance,seed:BackdropVariation.seed(member.id))}
-            .onPreferenceChange(AvatarAnchorKey.self){if !$0.isEmpty{avatarFrame=$0}}
-            .accessibilityHidden(viewingAvatar)
+        }.background{ProfileBackdrop(palette:palette,appearance:appearance,seed:BackdropVariation.seed(member.id),motionPaused:viewingAvatar)}
+                .accessibilityHidden(viewingAvatar)
             .allowsHitTesting(!viewingAvatar)
             .overlay {
                 if viewingAvatar {
                     AvatarPhotoViewer(symbol:profile?.avatar ?? member.avatar,jpeg:profile == nil ? member.avatarJpeg:profile?.avatarJpeg,nickname:profile?.nickname ?? member.name,accountID:member.id,close:{showAvatar(false)})
-                        .transition(reduced ? .identity:.avatarPortal(from:CGPoint(x:avatarFrame.midX,y:avatarFrame.midY))).zIndex(10)
+                        .transition(reduced ? .identity:.opacity).zIndex(10)
                 }
             }
             .preferredColorScheme(.dark)
