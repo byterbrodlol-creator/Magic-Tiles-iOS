@@ -1316,34 +1316,59 @@ struct ContentView: View {
     @State private var profileAnchor:CGRect = .zero
     @State private var profileSource:CGRect = .zero
     @State private var profileTransitioning=false
+    @State private var profileOpening=false
+    @State private var profileFlying=false
+    @State private var profileProgress=0.0
+    @State private var profileDestination:CGRect = .zero
     @State private var profilePalette=ThemeStyle.fallbackAdaptive
     @State private var profileMotionTask:Task<Void,Never>?
     private func showProfile(from rect:CGRect){
         guard !profileSheet,!profileTransitioning else{return}
         profileMotionTask?.cancel()
-        profileSource=rect
+        profileSource=rect;profileDestination = .zero
         if let profile=accounts.profile{
             profilePalette=ThemeStyle.profilePalette(symbol:profile.avatar,jpeg:profile.avatarJpeg,accountID:profile.id)
         }
-        profileTransitioning = !reduced
-        withAnimation(reduced ? nil:.linear(duration:0.44)){profileSheet=true}
+        profileProgress=reduced ? 1:0
+        profileTransitioning = !reduced;profileOpening = !reduced
+        profileFlying = !reduced && accounts.profile != nil && !rect.isEmpty
+        // Mount the destination at its final layout first. A single linear
+        // phase then drives the opaque portal, the hero and all arrivals.
+        profileSheet=true
         guard !reduced else{return}
         profileMotionTask=Task { @MainActor in
-            try? await Task.sleep(nanoseconds:460_000_000)
+            try? await Task.sleep(nanoseconds:50_000_000)
+            guard !Task.isCancelled,profileOpening else{return}
+            if profileDestination.isEmpty{profileFlying=false}
+            beginProfileReveal()
+        }
+    }
+    private func beginProfileReveal(){
+        guard profileOpening else{return}
+        profileOpening=false
+        profileMotionTask?.cancel()
+        withAnimation(.linear(duration:0.50)){profileProgress=1}
+        profileMotionTask=Task { @MainActor in
+            try? await Task.sleep(nanoseconds:520_000_000)
             guard !Task.isCancelled else{return}
-            profileTransitioning=false
+            profileFlying=false;profileTransitioning=false
         }
     }
     private func hideProfile(){
         guard profileSheet,!profileTransitioning else{return}
         profileMotionTask?.cancel()
-        profileTransitioning = !reduced
-        withAnimation(reduced ? nil:.linear(duration:0.36)){profileSheet=false}
-        guard !reduced else{return}
+        if reduced{profileSheet=false;profileProgress=0;return}
+        profileTransitioning=true
+        profileFlying=accounts.profile != nil && !profileSource.isEmpty &&
+            !profileDestination.isEmpty && UIScreen.main.bounds.intersects(profileDestination)
         profileMotionTask=Task { @MainActor in
-            try? await Task.sleep(nanoseconds:380_000_000)
+            // Show the travelling avatar at its exact destination before reversing.
+            await Task.yield()
             guard !Task.isCancelled else{return}
-            profileTransitioning=false
+            withAnimation(.linear(duration:0.40)){profileProgress=0}
+            try? await Task.sleep(nanoseconds:420_000_000)
+            guard !Task.isCancelled else{return}
+            profileSheet=false;profileFlying=false;profileTransitioning=false
         }
     }
     @State private var multiplayerOpen=false
@@ -1370,7 +1395,7 @@ struct ContentView: View {
         ZStack {
             LinearGradient(colors:ThemeStyle.menu(theme),startPoint:.topLeading,endPoint:.bottomTrailing).ignoresSafeArea().allowsHitTesting(false)
             if multiplayerOpen && !onlineGame.playing {
-                MultiplayerLobby(client:multiplayer,game:soloGame,accounts:accounts,openProfile:{showProfile(from:profileAnchor)},close:{withAnimation(reduced ? nil:.easeInOut(duration:0.25)){multiplayerOpen=false}}).transition(.opacity.combined(with:.offset(x:16)))
+                MultiplayerLobby(client:multiplayer,game:soloGame,accounts:accounts,openProfile:{showProfile(from:profileAnchor)},close:{withAnimation(reduced ? nil:.easeInOut(duration:0.25)){multiplayerOpen=false}},profileFlying:profileFlying).transition(.opacity.combined(with:.offset(x:16)))
             } else if game.playing { playScreen.frame(maxWidth:UIDevice.current.userInterfaceIdiom == .pad ? 650:.infinity) } else { menu.frame(maxWidth:UIDevice.current.userInterfaceIdiom == .pad ? 850:.infinity) }
         }
         .onPreferenceChange(AvatarAnchorKey.self){if !profileSheet && !$0.isEmpty && profileAnchor != $0{profileAnchor=$0}}
@@ -1379,10 +1404,25 @@ struct ContentView: View {
         .overlay{
             if profileSheet{
                 ProfileView(accounts:accounts,game:soloGame,closeProfile:hideProfile,
-                            transitionInProgress:profileTransitioning,initialPalette:profilePalette)
+                            transitionInProgress:profileTransitioning,initialPalette:profilePalette,
+                            entranceProgress:profileProgress,heroInFlight:profileFlying)
+                    .onPreferenceChange(ProfileDestinationKey.self){rect in
+                        guard !rect.isEmpty,(!profileTransitioning || profileOpening) else{return}
+                        if profileDestination != rect{profileDestination=rect}
+                        if profileOpening{beginProfileReveal()}
+                    }
+                    .modifier(ProfilePortalMask(source:profileSource,progress:profileProgress))
                     .allowsHitTesting(!profileTransitioning)
-                    .transition(reduced ? .identity:.profilePortal(from:profileSource))
+                    .transition(.identity)
                     .zIndex(20)
+            }
+        }
+        .overlay{
+            if profileFlying,let profile=accounts.profile{
+                ProfileHeroFlight(profile:profile,source:profileSource,
+                                  destination:profileDestination.isEmpty ? profileSource:profileDestination,
+                                  progress:profileProgress,accent:ProfileAppearance.decode(profile.appearance).simplified.accent(profilePalette))
+                    .allowsHitTesting(false).accessibilityHidden(true).transition(.identity)
             }
         }
         .background {
@@ -1454,7 +1494,7 @@ struct ContentView: View {
                 HStack(alignment:.center) {
                     Button { showProfile(from:profileAnchor) } label: {
                         HStack(spacing:12){
-                            ProfileAvatar(symbol:accounts.profile?.avatar ?? "person.crop.circle",jpeg:accounts.profile?.avatarJpeg,size:60,nickname:accounts.profile?.nickname,accountID:accounts.profile?.id).avatarAnchor()
+                            ProfileAvatar(symbol:accounts.profile?.avatar ?? "person.crop.circle",jpeg:accounts.profile?.avatarJpeg,size:60,nickname:accounts.profile?.nickname,accountID:accounts.profile?.id).avatarAnchor().opacity(profileFlying ? 0:1)
                             VStack(alignment:.leading,spacing:4){
                                 Text(accounts.profile?.nickname ?? "Your profile").font(.custom("AvenirNext-Heavy",size:25)).lineLimit(1).minimumScaleFactor(0.65)
                                     .foregroundStyle(.white)

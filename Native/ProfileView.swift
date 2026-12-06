@@ -38,6 +38,10 @@ private enum ProfileAvatarCache {
         return image
     }
 }
+struct ProfileDestinationKey:PreferenceKey{
+    static var defaultValue:CGRect = .zero
+    static func reduce(value:inout CGRect,nextValue:()->CGRect){let next=nextValue();if !next.isEmpty{value=next}}
+}
 struct AvatarAnchorKey:PreferenceKey {
     static var defaultValue:CGRect = .zero
     static func reduce(value:inout CGRect,nextValue:()->CGRect){let next=nextValue();if !next.isEmpty{value=next}}
@@ -47,9 +51,8 @@ extension View {
         background(GeometryReader{geo in Color.clear.preference(key:AvatarAnchorKey.self,value:geo.frame(in:.global))})
     }
 }
-// The same quintic keyframe curve used by the kinetic lyrics, evaluated
-// once per animation frame. A single opaque circular mask replaces the
-// competing avatar flight and whole-screen opacity animations.
+// The background and hero share one linear phase, mapped through the
+// same quintic keyframes used by kinetic lyrics.
 struct ProfilePortalMask:AnimatableModifier {
     let source:CGRect
     var progress:Double
@@ -63,15 +66,34 @@ struct ProfilePortalMask:AnimatableModifier {
                 let dx=max(abs(x),abs(geo.size.width-x)),dy=max(abs(y),abs(geo.size.height-y))
                 let limit=sqrt(dx*dx+dy*dy)+8
                 let start=min(limit,max(1,source.width/2))
-                let radius=start+(limit-start)*CGFloat(KineticMotion.curve(progress))
+                let radius=start+(limit-start)*CGFloat(KineticMotion.curve(progress/0.88))
                 Circle().fill(Color.white).frame(width:radius*2,height:radius*2).position(x:x,y:y)
             }.ignoresSafeArea()
         }
     }
 }
-extension AnyTransition {
-    static func profilePortal(from source:CGRect)->AnyTransition{
-        .modifier(active:ProfilePortalMask(source:source,progress:0),identity:ProfilePortalMask(source:source,progress:1))
+// Draw above the masked screen. Interpolate the actual measured avatar
+// frames, not a second implicit position animation or a guessed target.
+struct ProfileHeroFlight:View,Animatable{
+    let profile:AccountProfile
+    let source:CGRect
+    let destination:CGRect
+    var progress:Double
+    let accent:Color
+    var animatableData:Double{get{progress}set{progress=newValue}}
+    var body:some View{
+        GeometryReader{geo in
+            let t=CGFloat(KineticMotion.curve(progress))
+            let frame=geo.frame(in:.global)
+            let x=source.midX+(destination.midX-source.midX)*t-frame.minX
+            let y=source.midY+(destination.midY-source.midY)*t-frame.minY
+            let diameter=max(1,source.width+(destination.width-source.width)*t)
+            ProfileAvatar(symbol:profile.avatar,jpeg:profile.avatarJpeg,size:112,nickname:profile.nickname,accountID:profile.id)
+                .padding(5)
+                .overlay{Circle().strokeBorder(accent.opacity(0.85*Double(t)),lineWidth:1.5)}
+                .scaleEffect(diameter/112)
+                .position(x:x,y:y)
+        }
     }
 }
 private struct AvatarPhotoViewer:View {
@@ -113,6 +135,8 @@ struct ProfileView: View {
     var closeProfile:(()->Void)?=nil
     var transitionInProgress=false
     var initialPalette:ThemeStyle.Palette?=nil
+    var entranceProgress:Double?=nil
+    var heroInFlight=false
     @Environment(\.accessibilityReduceMotion) private var reduced
     @State private var viewingAvatar=false
     private func setEditing(_ value:Bool){
@@ -206,7 +230,7 @@ struct ProfileView: View {
                     .transition(reduced ? .identity:.opacity).zIndex(10)
             }
         }
-        .environment(\.profileArrivalDelay,0.14)
+        .environment(\.profileSharedProgress,entranceProgress)
         .environment(\.profileAccent,accounts.profile == nil ? nil:activeAppearance.accent(palette))
         .tint(accent)
         .task(id:(accounts.profile?.id ?? "")+"|"+activeAvatar+"|"+(activePhoto ?? "")){
@@ -283,9 +307,10 @@ struct ProfileView: View {
         VStack(spacing:9){
             Button{showAvatar(true)}label:{
                 ProfileAvatar(symbol:activeAvatar,jpeg:activePhoto,size:112,nickname:p.nickname,accountID:p.id)
+                    .background(GeometryReader{geo in Color.clear.preference(key:ProfileDestinationKey.self,value:geo.frame(in:.global))})
                     .padding(5).overlay{Circle().strokeBorder(activeAppearance.accent(palette).opacity(0.85),lineWidth:1.5)}
+                    .opacity(heroInFlight ? 0:1)
             }.buttonStyle(RippleButtonStyle(radius:61,color:accent)).accessibilityLabel("View avatar")
-                .modifier(ProfileArrival(delay:0.01))
             Text(p.nickname).font(.custom("AvenirNext-Heavy",size:32)).lineLimit(1).minimumScaleFactor(0.6)
                 .modifier(ProfileArrival(delay:0.02))
             Text("@"+p.username).font(.subheadline).foregroundStyle(activeAppearance.accent(palette))
@@ -439,33 +464,42 @@ struct ProfileView: View {
     }
 }
 
-private struct ProfileArrivalDelayKey:EnvironmentKey{
-    static let defaultValue=0.0
+private struct ProfileSharedProgressKey:EnvironmentKey{
+    static let defaultValue:Double?=nil
 }
 extension EnvironmentValues{
-    var profileArrivalDelay:Double{
-        get{self[ProfileArrivalDelayKey.self]}
-        set{self[ProfileArrivalDelayKey.self]=newValue}
+    var profileSharedProgress:Double?{
+        get{self[ProfileSharedProgressKey.self]}
+        set{self[ProfileSharedProgressKey.self]=newValue}
     }
 }
-private struct ProfileArrivalFrame:AnimatableModifier{
+struct ProfileArrivalFrame:AnimatableModifier{
     var progress:Double
+    var delay:Double=0
+    var shared=false
     var animatableData:Double{get{progress}set{progress=newValue}}
     func body(content:Content)->some View{
-        let t=KineticMotion.curve(progress)
+        let phase=shared ? (progress-delay)/0.72:progress
+        let t=KineticMotion.curve(phase)
         return content.opacity(t).offset(y:CGFloat(1-t)*10)
     }
 }
-// Each element plays once, using the lyrics curve with stable view identity.
+extension AnyTransition{
+    static var roomArrival:AnyTransition{
+        .asymmetric(insertion:.modifier(active:ProfileArrivalFrame(progress:0),identity:ProfileArrivalFrame(progress:1)),removal:.identity)
+    }
+}
+// Profile children use the screen's phase; isolated visitor/lobby items
+// retain one-shot animations without starting a second profile timeline.
 struct ProfileArrival:ViewModifier {
     var delay:Double=0
     @Environment(\.accessibilityReduceMotion) private var reduced
-    @Environment(\.profileArrivalDelay) private var baseDelay
+    @Environment(\.profileSharedProgress) private var sharedProgress
     @State private var entered=0.0
     func body(content:Content)->some View{
-        content.modifier(ProfileArrivalFrame(progress:reduced ? 1:entered))
-            .animation(reduced ? nil:.linear(duration:0.34).delay(baseDelay+delay),value:entered)
-            .onAppear{if entered==0{entered=1}}
+        content.modifier(ProfileArrivalFrame(progress:reduced ? 1:(sharedProgress ?? entered),delay:sharedProgress == nil ? 0:delay,shared:sharedProgress != nil))
+            .animation(reduced || sharedProgress != nil ? nil:.linear(duration:0.30).delay(delay),value:entered)
+            .onAppear{if sharedProgress == nil && entered==0{entered=1}}
     }
 }
 private struct ProfileCard: ViewModifier {
