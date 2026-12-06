@@ -87,6 +87,8 @@ private struct MPServerError: LocalizedError {
     private var latestStats: MPStats?
     private var selection: String?
     private var material: MPMaterial?
+    var currentCoverURL:URL? {material?.song.id == room?.song?.id ? material?.cover:nil}
+    var currentSongVerified:Bool {verified && material?.song.id == room?.song?.id && room?.song != nil}
     private var receiving = false
     private var transferBytes = 0
     private var initialTransferBytes: Int?
@@ -515,7 +517,7 @@ private struct MPServerError: LocalizedError {
         }
     }
     func ready(_ value: Bool) {
-        guard let song=room?.song, verified else { return }
+        guard let song=room?.song, currentSongVerified,!busy else { return }
         send("ready",["song":song.id,"ready":value])
     }
     func start() { send("start") }

@@ -12,11 +12,16 @@ struct AccountProfile: Codable, Equatable, Identifiable {
     let avatarJpeg: String?
     let createdMs: Double
     let revision: Int
+    var appearance: String? = nil
 }
 struct AccountStats: Codable {
     let played: Int, completed: Int, wins: Int
     let accuracy: Double
     let bestCombo: Int, seconds: Int
+}
+struct AccountPublicProfile:Decodable {
+    let profile:AccountProfile
+    let stats:AccountStats?
 }
 struct AccountMatch: Codable, Identifiable {
     let id: String
@@ -267,7 +272,7 @@ private final class AccountRedirectGuard: NSObject, URLSessionTaskDelegate {
     private func authenticated<B:Encodable,R:Decodable>(_ route:String,_ body:B)async throws->R {
         let access=try await refresh()
         do{return try await request(route,body,access:access)}
-        catch let e as AccountFailure where e.status==401 && route=="sync" {
+        catch let e as AccountFailure where e.status==401 && (route=="sync" || route=="public-profile") {
             let updated=try await refresh(true)
             return try await request(route,body,access:updated)
         }
@@ -287,11 +292,12 @@ private final class AccountRedirectGuard: NSObject, URLSessionTaskDelegate {
             await self.sync()
         }
     }
-    func saveProfile(nickname:String,avatar:String,photo:String?,revision:Int){
+    func saveProfile(nickname:String,avatar:String,photo:String?,revision:Int,appearance:ProfileAppearance){
         operate {
             struct Result:Decodable {let profile:AccountProfile}
             let values:[String:AccountValue]=["nickname":.text(nickname),"avatar":.text(avatar),
-                "avatarJpeg":photo.map(AccountValue.text) ?? .null,"revision":.number(Double(revision))]
+                "avatarJpeg":photo.map(AccountValue.text) ?? .null,"revision":.number(Double(revision)),
+                "appearance":.text(appearance.encoded)]
             let current=self.epoch
             do {
                 let r:Result=try await self.authenticated("profile",values)
@@ -301,6 +307,12 @@ private final class AccountRedirectGuard: NSObject, URLSessionTaskDelegate {
                 await self.sync();throw e
             }
         }
+    }
+    func visitorProfile(_ id:String) async throws -> AccountPublicProfile {
+        let current=epoch
+        let result:AccountPublicProfile=try await authenticated("public-profile",["id":id])
+        guard current==epoch else{throw CancellationError()}
+        return result
     }
     func secureAction(_ route:String,password:String,newPassword:String=""){
         operate {

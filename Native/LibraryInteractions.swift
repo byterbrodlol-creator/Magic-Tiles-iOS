@@ -132,8 +132,19 @@ enum ThemeStyle {
     }
     static let fallbackAdaptive=adaptive(0.58,0.67,0.45)
     static func coverPalette(_ url:URL?)->Palette {
-        guard let url=url,let source=CGImageSourceCreateWithURL(url as CFURL,nil),
-              let image=CGImageSourceCreateThumbnailAtIndex(source,0,[
+        guard let url=url,let source=CGImageSourceCreateWithURL(url as CFURL,nil) else{return fallbackAdaptive}
+        return imagePalette(source)
+    }
+    static func profilePalette(symbol:String,jpeg:String?)->Palette {
+        if let jpeg,let data=Data(base64Encoded:jpeg),
+           let source=CGImageSourceCreateWithData(data as CFData,nil){return imagePalette(source)}
+        let hues:[Double]=[0.62,0.10,0.02,0.76,0.92,0.52]
+        let symbols=["music.note","star.fill","bolt.fill","moon.fill","heart.fill","flame.fill"]
+        let hue=hues[(symbols.firstIndex(of:symbol) ?? 0)%hues.count]
+        return adaptive(hue,CoverHarmony.secondary(primary:hue,candidate:nil),0.72)
+    }
+    private static func imagePalette(_ source:CGImageSource)->Palette {
+        guard let image=CGImageSourceCreateThumbnailAtIndex(source,0,[
                 kCGImageSourceCreateThumbnailFromImageAlways:true,
                 kCGImageSourceCreateThumbnailWithTransform:true,
                 kCGImageSourceThumbnailMaxPixelSize:64

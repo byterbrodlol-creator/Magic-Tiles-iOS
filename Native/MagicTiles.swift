@@ -1361,7 +1361,7 @@ struct ContentView: View {
                 .ignoresSafeArea()
         }
         .sheet(isPresented:$reportSheet) { ChartReportView(reports:game.chartReports,bpm:game.detectedBPM,attacks:game.detectedAttacks) }
-        .sheet(isPresented:$profileSheet){ProfileView(accounts:accounts,game:soloGame)}
+        .fullScreenCover(isPresented:$profileSheet){ProfileView(accounts:accounts,game:soloGame)}
         .sheet(isPresented:$settingsSheet){GameSettings(game:game)}
         .sheet(isPresented:$statsSheet){StatsScreen(game:game)}
         .sheet(item:$statsTrack){track in TrackResultsScreen(game:game,trackID:track.id)}
@@ -1402,33 +1402,24 @@ struct ContentView: View {
         }
         }
     }
-    var menu: some View {
-        VStack(spacing:0) {
-            HStack(spacing:10){
-                Button { multiplayerOpen=true } label: {
-                    Label("Multiplayer",systemImage:"person.2.fill").font(.headline)
-                        .frame(maxWidth:.infinity).padding(.vertical,12)
-                        .background(ThemeStyle.panel(theme),in:RoundedRectangle(cornerRadius:12))
-                }.buttonStyle(.plain)
-                Button { profileSheet=true } label: {
-                    Label("Profile",systemImage:"person.crop.circle").font(.headline)
-                        .padding(.horizontal,12).padding(.vertical,12)
-                        .background(ThemeStyle.panel(theme),in:RoundedRectangle(cornerRadius:12))
-                }.buttonStyle(.plain)
-            }.padding(.horizontal,18).padding(.top,8)
-            libraryMenu
-        }
-    }
+    var menu: some View { libraryMenu }
 
     var libraryMenu: some View {
         ScrollView(showsIndicators:false) {
             VStack(alignment:.leading,spacing:22) {
                 HStack(alignment:.center) {
-                    VStack(alignment:.leading,spacing:4) {
-                        Text("MAGIC TILES").font(.custom("AvenirNext-HeavyItalic",size:34))
-                            .foregroundStyle(LinearGradient(colors:[.white,ThemeStyle.accent(theme)],startPoint:.topLeading,endPoint:.bottomTrailing))
-                        Text("YOUR MUSIC. YOUR RHYTHM.").font(.system(size:10,weight:.bold)).tracking(2).foregroundStyle(ThemeStyle.accent(theme))
-                    }
+                    Button { profileSheet=true } label: {
+                        HStack(spacing:12){
+                            ProfileAvatar(symbol:accounts.profile?.avatar ?? "person.crop.circle",jpeg:accounts.profile?.avatarJpeg,size:60)
+                            VStack(alignment:.leading,spacing:4){
+                                Text(accounts.profile?.nickname ?? "Your profile").font(.custom("AvenirNext-Heavy",size:25)).lineLimit(1).minimumScaleFactor(0.65)
+                                    .foregroundStyle(.white)
+                                Text(accounts.profile.map{"@"+$0.username} ?? "Sign in or create account")
+                                    .font(.caption.bold()).foregroundStyle(ThemeStyle.accent(theme)).lineLimit(1)
+                            }
+                            Image(systemName:"chevron.right").font(.caption.bold()).foregroundStyle(ThemeStyle.accent(theme))
+                        }
+                    }.buttonStyle(.plain).accessibilityLabel("Open profile")
                     Spacer()
                     Button { settingsSheet=true } label: {
                         Image(systemName:"slider.horizontal.3").font(.system(size:25,weight:.medium))
@@ -1503,6 +1494,18 @@ struct ContentView: View {
                         Label("Import music",systemImage:"plus.circle").font(.headline).frame(maxWidth:.infinity).padding(12)
                             .foregroundStyle(ThemeStyle.accent(theme)).background(ThemeStyle.accent(theme).opacity(0.10),in:RoundedRectangle(cornerRadius:15))
                     }.buttonStyle(RippleButtonStyle()).disabled(game.loading)
+                    Divider().overlay(Color.white.opacity(0.08))
+                    Button { multiplayerOpen=true } label:{
+                        HStack(spacing:12){
+                            Image(systemName:"person.2.fill").font(.title2).foregroundStyle(ThemeStyle.accent(theme))
+                            VStack(alignment:.leading,spacing:3){
+                                Text("Multiplayer").font(.headline).foregroundStyle(.white)
+                                Text("Play with friends").font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Image(systemName:"chevron.right").font(.caption.bold()).foregroundStyle(ThemeStyle.accent(theme))
+                        }.padding(13).background(ThemeStyle.accent(theme).opacity(0.10),in:RoundedRectangle(cornerRadius:12))
+                    }.buttonStyle(RippleButtonStyle())
                 }.padding(18).background(ThemeStyle.panel(theme),in:RoundedRectangle(cornerRadius:22))
                     .overlay(RoundedRectangle(cornerRadius:22).strokeBorder(.white.opacity(0.13),lineWidth:1))
                 VStack(alignment:.leading,spacing:12) {
@@ -2072,6 +2075,9 @@ struct TileBackdrop: View {
     let particleSeed:Int
     var previewPreset:String?=nil
     var previewTheme:String?=nil
+    var profileDensity:Double?=nil
+    var profileTint:Color?=nil
+    var profileSize:Double?=nil
     @Environment(\.accessibilityReduceMotion) private var reduced
 
     private static let palettes: [[SIMD3<Double>]] = [
@@ -2141,13 +2147,13 @@ struct TileBackdrop: View {
                 let life = unit(legacySeed(i,8)+t*speed)
                 let x = w*CGFloat(legacySeed(i,9))+CGFloat(sin(t*(0.6+legacySeed(i,10))+Double(i)*2.1))*w*0.042
                 let y = h*CGFloat(life*1.18-0.09)
-                let radius=w*CGFloat(0.007+legacySeed(i,11)*0.019)*CGFloat(1+(reduced ? 0:beatPulse*0.035))
+                let radius=w*CGFloat(0.007+legacySeed(i,11)*0.019)*CGFloat(profileSize ?? (1+(reduced ? 0:beatPulse*0.035)))
                 let spin = legacySeed(i,12)*6.28+t*(0.55+legacySeed(i,13)*1.1)*(i%2==0 ? 1 : -1)
                 let fade = min(1,life*12,(1-life)*12)
                 let shimmer = 0.6+0.4*sin(t*3.1+Double(i)*1.7)
                 let alpha = (0.12+legacySeed(i,14)*0.24)*fade*shimmer
                 let p = polygon(CGPoint(x:x,y:y),radius,i%5==0 ? 3:4,spin)
-                let tint = i%4==0 ? ThemeStyle.accent(theme) : .white
+                let tint = profileTint ?? (i%4==0 ? ThemeStyle.accent(theme) : .white)
                 ctx.fill(p,with:.color(tint.opacity(alpha)))
             }
             // A second independent layer of tiny moving glints and soft halos.
@@ -2157,22 +2163,23 @@ struct TileBackdrop: View {
                 let pulse = pow(max(0,sin(cycle*Double.pi)),7)
                 let x = w*CGFloat(unit(legacySeed(i,17)+t*0.005))
                 let y = h*CGFloat(unit(legacySeed(i,18)+t*(0.012+legacySeed(i,19)*0.023)))
-                let r = CGFloat(1+legacySeed(i,20)*2.5)
+                let r = CGFloat(1+legacySeed(i,20)*2.5)*CGFloat(profileSize ?? 1)
                 let center = CGPoint(x:x,y:y)
                 let opacity = pulse*(0.28+legacySeed(i,21)*0.64)
+                let glint=profileTint ?? .white
                 if i%4==0 {
                     let halo = r*4
-                    ctx.fill(Path(ellipseIn:CGRect(x:x-halo,y:y-halo,width:2*halo,height:2*halo)),with:.radialGradient(Gradient(colors:[.white.opacity(opacity*0.7),.white.opacity(opacity*0.16),.clear]),center:center,startRadius:0,endRadius:halo))
-                    ctx.fill(sparkle(center,r*2),with:.color(.white.opacity(opacity)))
+                    ctx.fill(Path(ellipseIn:CGRect(x:x-halo,y:y-halo,width:2*halo,height:2*halo)),with:.radialGradient(Gradient(colors:[glint.opacity(opacity*0.7),glint.opacity(opacity*0.16),.clear]),center:center,startRadius:0,endRadius:halo))
+                    ctx.fill(sparkle(center,r*2),with:.color(glint.opacity(opacity)))
                 } else {
-                    ctx.fill(Path(ellipseIn:CGRect(x:x-r,y:y-r,width:r*2,height:r*2)),with:.color(.white.opacity(opacity)))
+                    ctx.fill(Path(ellipseIn:CGRect(x:x-r,y:y-r,width:r*2,height:r*2)),with:.color(glint.opacity(opacity)))
                 }
             }
 
     }
-    private func drawParticles(_ ctx:GraphicsContext,size:CGSize,time:Double,theme:String){
+    func drawParticles(_ ctx:GraphicsContext,size:CGSize,time:Double,theme:String){
         let w=size.width,h=size.height
-        let density=previewPreset==nil ? min(1,max(0,GamePreferences.particles)):1
+        let density=profileDensity ?? (previewPreset==nil ? min(1,max(0,GamePreferences.particles)):1)
         let preset=BackdropVariation.preset(previewPreset ?? GamePreferences.particlePreset,seed:particleSeed)
         if preset=="Classic"{
             drawClassicParticles(ctx,size:size,time:time,theme:theme,density:density)
@@ -2191,11 +2198,11 @@ struct TileBackdrop: View {
             let down=i%3==0
             let y=down ? -margin+(h+2*margin)*CGFloat(life):h+margin-(h+2*margin)*CGFloat(life)
             let center=CGPoint(x:x,y:y)
-            let r=CGFloat(1.0+seed(i,74)*(kind==0 ? 2.4:5.2))*CGFloat(1+(reduced ? 0:beatPulse*0.10))
+            let r=CGFloat(1.0+seed(i,74)*(kind==0 ? 2.4:5.2))*CGFloat(profileSize ?? (1+(reduced ? 0:beatPulse*0.10)))
             let fade=min(1,life*8,(1-life)*8)
             let pulse=0.68+0.32*sin(time*(0.9+seed(i,75)*2)+Double(i)*1.8)
             let alpha=(0.12+seed(i,76)*0.25)*fade*pulse
-            let tint=theme=="Minimal" ? ink:(i%4==0 ? accent:ink)
+            let tint=profileTint ?? (theme=="Minimal" ? ink:(i%4==0 ? accent:ink))
             let spin=seed(i,77)*2*Double.pi+time*(0.18+seed(i,78)*0.7)*(i%2==0 ? 1:-1)
             switch kind{
             case 0:

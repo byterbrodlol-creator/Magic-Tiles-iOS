@@ -25,17 +25,17 @@ const nicknameOK=(x:unknown):x is string=>typeof x==="string" && x.trim().length
     x.trim().length<=24 && !/[\p{Cc}\p{Cf}]/u.test(x);
 
 export type AccountProfile={id:string; username:string; nickname:string; avatar:string;
-    avatarJpeg:string|null; createdMs:number; revision:number};
+    avatarJpeg:string|null; createdMs:number; revision:number; appearance?:string|null};
 type UserRow={id:string;username:string;nickname:string;avatar:string;avatar_jpeg:string|null;
-    created_ms:number;profile_revision:number;password_hash:string;password_salt:string;password_version:number};
+    created_ms:number;profile_revision:number;appearance_json?:string|null;password_hash:string;password_salt:string;password_version:number};
 const profile=(u:UserRow):AccountProfile=>({id:u.id,username:u.username,nickname:u.nickname,avatar:u.avatar,
-    avatarJpeg:u.avatar_jpeg,createdMs:u.created_ms,revision:u.profile_revision});
+    avatarJpeg:u.avatar_jpeg,createdMs:u.created_ms,revision:u.profile_revision,appearance:u.appearance_json ?? null});
 export type Identity={sessionId:string; profile:AccountProfile};
 export async function identity(db:D1Database,authorization:string|null):Promise<Identity|null> {
     const token=authorization?.match(/^Bearer ([0-9a-f]{64})$/)?.[1];
     if(!token) return null;
     const user=await db.prepare(`SELECT a.id,a.username,a.nickname,a.avatar,a.avatar_jpeg,a.created_ms,
-        a.profile_revision,s.id AS session_id FROM account_sessions s JOIN accounts a ON a.id=s.account_id
+        a.profile_revision,a.appearance_json,s.id AS session_id FROM account_sessions s JOIN accounts a ON a.id=s.account_id
         WHERE s.access_hash=? AND s.access_expires_ms>?`).bind(digest(token),Date.now())
         .first<UserRow & {session_id:string}>();
     return user ? {sessionId:user.session_id,profile:profile(user)}:null;
@@ -271,6 +271,19 @@ function validJPEG(x:unknown):x is string{
     return false;
 }
 
+function validAppearance(value:unknown):boolean{
+    if(typeof value!=="string"||value.length>512)return false;
+    try{
+        const a=JSON.parse(value);
+        if(!a||typeof a!=="object"||Array.isArray(a))return false;
+        const keys=["primary","secondary","particleColor","preset","density","speed","opacity","size"];
+        if(Object.keys(a).some(k=>!keys.includes(k)))return false;
+        const color=(x:unknown)=>x===undefined||x===null||(typeof x==="string"&&/^#[0-9A-Fa-f]{6}$/.test(x));
+        return color(a.primary)&&color(a.secondary)&&color(a.particleColor)&&
+            ["Classic","Mixed","Sparkles","Dust","Confetti","Orbits","Off"].includes(a.preset)&&
+            [a.density,a.speed,a.opacity,a.size].every(x=>typeof x==="number"&&Number.isFinite(x)&&x>=0&&x<=1);
+    }catch{return false;}
+}
 export async function accountRoute(request:Request,env:Env,path:string):Promise<Response>{
     const pieces=path.split("/");
     const action=pieces.length===4?pieces[3]:"";
@@ -282,7 +295,7 @@ export async function accountRoute(request:Request,env:Env,path:string):Promise<
     const ip=request.headers.get("CF-Connecting-IP") ?? "local";
     const authActions=["register","login","recover","password","codes","delete","refresh","logout"];
     if(authActions.includes(action)&&!(await env.AUTH_LIMIT.limit({key:ip})).success) return fail("Too many requests. Try again in a minute.",429);
-    const data=await body(request,action==="profile"?36_000:action==="sync"?32_000:2048);
+    const data=await body(request,action==="profile"?38_000:action==="sync"?32_000:2048);
     if(!data) return fail("Invalid request.");
     const db=env.DB;
     if(action==="refresh"||action==="logout"){
@@ -311,12 +324,30 @@ export async function accountRoute(request:Request,env:Env,path:string):Promise<
         return new Response(done.body,{status:done.status,headers:{"Content-Type":"application/json","Cache-Control":"no-store","X-Content-Type-Options":"nosniff"}});
     }
     if(action==="sync")return sync(db,who!,data);
+    if(action==="public-profile"){
+        if(typeof data.id!=="string"||!uuidPattern.test(data.id))return fail("Invalid profile.");
+        if(!(await env.AUTH_LIMIT.limit({key:"profile:"+who!.profile.id})).success)return fail("Too many requests.",429);
+        const row=await db.prepare("SELECT id,username,nickname,avatar,avatar_jpeg,created_ms,profile_revision,appearance_json FROM accounts WHERE id=?")
+            .bind(data.id).first<UserRow>();
+        if(!row)return fail("Profile not found.",404);
+        // Only aggregate counts are public; individual play records, settings and credentials stay private.
+        const stats=await db.prepare(`WITH rounds AS (
+            SELECT completed,combo,seconds,(3.0*perfect+2*great+cool)/MAX(1,3.0*(perfect+great+cool+miss)) AS accuracy,0 AS won
+            FROM account_play_records WHERE account_id=?
+            UNION ALL
+            SELECT completed,combo,seconds,accuracy,won FROM account_match_results WHERE account_id=?
+        ) SELECT COUNT(*) AS played,COALESCE(SUM(completed),0) AS completed,
+            COALESCE(AVG(accuracy),0) AS accuracy,COALESCE(MAX(combo),0) AS bestCombo,
+            COALESCE(SUM(seconds),0) AS seconds,COALESCE(SUM(won),0) AS wins FROM rounds`).bind(row.id,row.id).first();
+        return response({profile:profile(row),stats});
+    }
     if(action==="profile"){
+        if(data.appearance!==undefined&&!validAppearance(data.appearance))return fail("Invalid profile appearance.");
         if(!nicknameOK(data.nickname)||!avatarNames.includes(String(data.avatar))||!integer(data.revision,1,2147483647)||
             !(data.avatarJpeg===null||validJPEG(data.avatarJpeg)))return fail("Invalid nickname or avatar.");
-        const updated=await db.prepare(`UPDATE accounts SET nickname=?,avatar=?,avatar_jpeg=?,profile_revision=profile_revision+1
+        const updated=await db.prepare(`UPDATE accounts SET nickname=?,avatar=?,avatar_jpeg=?,appearance_json=COALESCE(?,appearance_json),profile_revision=profile_revision+1
             WHERE id=? AND profile_revision=? RETURNING *`)
-            .bind(data.nickname.trim(),data.avatar as string,data.avatarJpeg as string|null,who!.profile.id,data.revision).first<UserRow>();
+            .bind(data.nickname.trim(),data.avatar as string,data.avatarJpeg as string|null,typeof data.appearance==="string"?data.appearance:null,who!.profile.id,data.revision).first<UserRow>();
         return updated?response({profile:profile(updated)}):fail("Profile changed on another device. Refresh and retry.",409);
     }
     return fail("Unknown account endpoint.",404);

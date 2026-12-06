@@ -62,9 +62,13 @@ test("D1 accounts, recovery, idempotent progress and authenticated rooms", {time
     assert.equal(a.profile.id,second.profile.id);
     assert.notEqual(a.session.access,second.session.access);
     const avatar="/9j/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAABAAEDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAX/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFAEBAAAAAAAAAAAAAAAAAAAAAP/EABQRAQAAAAAAAAAAAAAAAAAAAAD/2gAMAwEAAhEDEQA/AJwAf//Z";
-    const patch={nickname:"Updated",avatar:"heart.fill",avatarJpeg:avatar,revision:1};
+    const appearance=JSON.stringify({preset:"Sparkles",density:0.35,speed:0.25,opacity:0.6,size:0.5,primary:"#AA88FF"});
+    const patch={nickname:"Updated",avatar:"heart.fill",avatarJpeg:avatar,revision:1,appearance};
     const edited=await account("profile",patch,a.session.access);
     assert.equal(edited.profile.avatarJpeg,avatar);
+    assert.equal(edited.profile.appearance,appearance);
+    await account("profile",{...patch,revision:2,appearance:JSON.stringify({preset:"bad"})},a.session.access,400);
+    await account("public-profile",{id:a.profile.id},undefined,401);
     await account("profile",patch,second.session.access,409);
     const fake={...patch,avatarJpeg:"data:image/png;base64,abc",revision:2};
     await account("profile",fake,second.session.access,400);
@@ -76,6 +80,7 @@ test("D1 accounts, recovery, idempotent progress and authenticated rooms", {time
     const two=await account("sync",body,second.session.access);
     assert.equal(two.profile.nickname,"Updated");
     assert.equal(two.profile.avatarJpeg,avatar);
+    assert.equal(two.profile.appearance,appearance);
     assert.equal(one.rejected.length,1);
     assert.deepEqual(one.stats,two.stats);
     assert.equal(two.stats.played,1);
@@ -89,6 +94,15 @@ test("D1 accounts, recovery, idempotent progress and authenticated rooms", {time
     const firstRoom=await api("/v2/rooms",{v:1,name:"spoof",avatar:"star.fill"},a.session.access);
     assert.equal(firstRoom.id,a.profile.id);
     const b=await account("register",{username:"account_b",nickname:"Two",password},undefined,201);
+    const visitor=await account("public-profile",{id:a.profile.id},b.session.access);
+    assert.equal(visitor.profile.appearance,appearance);
+    assert.equal(visitor.profile.nickname,"Updated");
+    assert.equal(visitor.profile.password_hash,undefined);
+    assert.equal(visitor.profile.session,undefined);
+    assert.equal(visitor.stats.played,1);
+    assert.equal(visitor.records,undefined);
+    assert.equal(visitor.settings,undefined);
+    assert.equal(visitor.matches,undefined);
     const bRoom=await api(`/v2/rooms/${firstRoom.code}/join`,{v:1},b.session.access);
     const retry=await api(`/v2/rooms/${firstRoom.code}/join`,{v:1},second.session.access);
     assert.equal(firstRoom.id,retry.id);
