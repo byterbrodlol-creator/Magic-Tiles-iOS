@@ -1,7 +1,6 @@
 import SwiftUI
 import UIKit
 import QuartzCore
-import CoreText
 import UIKit.UIGestureRecognizerSubclass
 
 struct CrownMark:Shape {
@@ -815,6 +814,7 @@ struct LyricTimeline {
     let lines:[TimedLyricLine]
     private let tickers:[LyricTicker?]
     private let wordSchedules:[[TimedLyricWord]]
+    private let kineticSchedule:[KineticTransition]
     let isTimed:Bool
     init?(_ text:String){
         guard !text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else{return nil}
@@ -822,6 +822,7 @@ struct LyricTimeline {
         isTimed=TimedLyrics.hasWords(lines)
         tickers=lines.map{LyricTicker($0.text)}
         let parsed=lines
+        kineticSchedule=KineticTransition.shuffledSchedule(count:parsed.count)
         wordSchedules=parsed.indices.map{LyricWords.schedule(parsed[$0],end:TimedLyrics.displayEnd($0,in:parsed))}
     }
     struct WordFrame {
@@ -836,6 +837,7 @@ struct LyricTimeline {
         let incremental:Bool
         let start:Double
         let end:Double
+        var autoEffect:KineticTransition = .split
     }
     func wordFrame(at time:Double,rate:Double,reduced:Bool,incremental:Bool)->WordFrame?{
         guard isTimed,let line=TimedLyrics.visibleIndex(at:time,in:lines) else{return nil}
@@ -846,7 +848,7 @@ struct LyricTimeline {
         let elapsed=max(0,time-start)
         let gap=max(0.001,end-start)
         let transition=reduced ? 1:KineticMotion.curve(elapsed/KineticMotion.duration(window:gap,rate:rate,preferred:0.68))
-        return WordFrame(line:line,words:words,previous:old,time:time,rate:rate,transition:transition,visibility:TimedLyrics.visibility(at:time,index:line,in:lines,rate:rate,reduced:reduced),reduced:reduced,incremental:incremental,start:start,end:end)
+        return WordFrame(line:line,words:words,previous:old,time:time,rate:rate,transition:transition,visibility:TimedLyrics.visibility(at:time,index:line,in:lines,rate:rate,reduced:reduced),reduced:reduced,incremental:incremental,start:start,end:end,autoEffect:kineticSchedule[line])
     }
     struct Slot:Identifiable {
         let id:Int
@@ -1043,66 +1045,32 @@ struct LyricStyleIllustration:View{
 
 // Measured typography with stable final glyph positions. All motion is driven
 // by the audio clock; no timers, random state, or independent animations.
-// Shape each simple word once, using the font's real glyph advances and
-// kerning. The exact same outlines and positions are used when moving and
-// at rest, so there is no final-frame change of text renderer.
-private final class KineticGlyphWord:NSObject {
-    struct Glyph {
-        let path:Path
-        let center:CGPoint
-    }
-    let glyphs:[Glyph]
-    let width:CGFloat
-    let height:CGFloat
-    init(glyphs:[Glyph],width:CGFloat,height:CGFloat){
-        self.glyphs=glyphs;self.width=width;self.height=height
-    }
-    private static let cache:NSCache<NSString,KineticGlyphWord>={
-        let cache=NSCache<NSString,KineticGlyphWord>()
-        cache.countLimit=512
+// Use the original SwiftUI font and the original resolved word throughout.
+// Cached normalized letter boundaries are only needed for emphasized words.
+private final class KineticLetterCuts:NSObject {
+    let edges:[CGFloat]
+    init(_ edges:[CGFloat]){self.edges=edges}
+    private static let cache:NSCache<NSString,KineticLetterCuts>={
+        let cache=NSCache<NSString,KineticLetterCuts>()
+        cache.countLimit=256
         return cache
     }()
-    static func shaped(_ word:String)->KineticGlyphWord?{
-        guard !word.isEmpty,word.count<=24,
+    static func edges(_ word:String,context:GraphicsContext,width:CGFloat,base:CGFloat,ink:Color)->[CGFloat]?{
+        let chars=Array(word)
+        guard chars.count>=3,chars.count<=14,width>0,
               word.unicodeScalars.allSatisfy({$0.value>=0x20 && $0.value<=0x052F}) else{return nil}
-        if let cached=cache.object(forKey:word as NSString){return cached}
-        let base=UIFont.systemFont(ofSize:48,weight:.heavy)
-        let font=base.fontDescriptor.withSymbolicTraits([.traitCondensed]).map{UIFont(descriptor:$0,size:48)} ?? base
-        let ctFont=CTFontCreateWithName(font.fontName as CFString,48,nil)
-        let attrs:[NSAttributedString.Key:Any]=[
-            NSAttributedString.Key(kCTFontAttributeName as String):ctFont,
-            NSAttributedString.Key(kCTKernAttributeName as String):CGFloat(-0.45)
-        ]
-        let line=CTLineCreateWithAttributedString(NSAttributedString(string:word,attributes:attrs))
-        var ascent:CGFloat=0,descent:CGFloat=0
-        let width=CGFloat(CTLineGetTypographicBounds(line,&ascent,&descent,nil))
-        let height=ascent+descent
-        guard width>0,height>0 else{return nil}
-        var glyphs:[Glyph]=[]
-        for run in CTLineGetGlyphRuns(line) as! [CTRun] {
-            let count=CTRunGetGlyphCount(run)
-            let range=CFRange(location:0,length:count)
-            var ids=Array(repeating:CGGlyph(0),count:count)
-            var positions=Array(repeating:CGPoint.zero,count:count)
-            CTRunGetGlyphs(run,range,&ids)
-            CTRunGetPositions(run,range,&positions)
-            let attributes=CTRunGetAttributes(run) as NSDictionary
-            guard let runFont=attributes[kCTFontAttributeName] else{return nil}
-            let actualFont=runFont as! CTFont
-            for i in ids.indices{
-                guard ids[i] != 0,let outline=CTFontCreatePathForGlyph(actualFont,ids[i],nil) else{return nil}
-                var transform=CGAffineTransform(a:1,b:0,c:0,d:-1,tx:positions[i].x-width/2,ty:(ascent-descent)/2-positions[i].y)
-                guard let transformed=outline.copy(using:&transform) else{return nil}
-                let path=Path(transformed)
-                let bounds=path.boundingRect
-                let center=bounds.isEmpty ? CGPoint(x:positions[i].x-width/2,y:0):CGPoint(x:bounds.midX,y:bounds.midY)
-                glyphs.append(Glyph(path:path,center:center))
-            }
+        if let stored=cache.object(forKey:word as NSString){return stored.edges}
+        var edges:[CGFloat]=[0]
+        for i in 1..<chars.count {
+            let prefix=String(chars.prefix(i))
+            let text=Text(prefix).font(.system(size:base,weight:.heavy)).fontWidth(.condensed).tracking(-0.45).foregroundColor(ink)
+            let measured=context.resolve(text).measure(in:CGSize(width:4000,height:200)).width
+            let previous=edges.last ?? 0
+            edges.append(min(1,max(previous,measured/width)))
         }
-        guard !glyphs.isEmpty else{return nil}
-        let result=KineticGlyphWord(glyphs:glyphs,width:width,height:height)
-        cache.setObject(result,forKey:word as NSString)
-        return result
+        edges.append(1)
+        cache.setObject(KineticLetterCuts(edges),forKey:word as NSString)
+        return edges
     }
 }
 
@@ -1112,7 +1080,7 @@ private struct KineticWordView:View {
     let opacity:Double
 
     private var effect:KineticTransition {
-        KineticTransition.resolve(GamePreferences.kineticTransition,line:frame.line)
+        KineticTransition(rawValue:GamePreferences.kineticTransition) ?? frame.autoEffect
     }
 
     private func render(_ original:GraphicsContext,size:CGSize,words:[TimedLyricWord],line:Int,old:Bool,style:KineticTransition,face:Bool=false){
@@ -1139,11 +1107,8 @@ private struct KineticWordView:View {
         let resolved=words.map{
             context.resolve(Text($0.text.uppercased()).font(.system(size:base,weight:.heavy)).fontWidth(.condensed).tracking(-0.45).foregroundColor(ink))
         }
-        let shaped=words.map{KineticGlyphWord.shaped($0.text.uppercased())}
-        let measures=resolved.enumerated().map{index,text in
-            if let word=shaped[index]{return CGSize(width:word.width,height:word.height)}
-            return text.measure(in:CGSize(width:4000,height:200))
-        }
+        let measures=resolved.map{$0.measure(in:CGSize(width:4000,height:200))}
+        let accented=KineticMotion.accentIndices(words.map{$0.text})
         let totals=rows.map{row in row.indices.reduce(CGFloat(0)){$0+measures[$1].width}+CGFloat(max(0,row.indices.count-1))*base*0.17}
         let rawScales=rows.enumerated().map{idx,row in
             min(maxWidth/max(1,totals[idx]),CGFloat(row.emphasis ? 2.45:1.55))
@@ -1179,7 +1144,8 @@ private struct KineticWordView:View {
                     let wordWidth=measured.width*rowScale
                     item.translateBy(x:x+wordWidth/2,y:y+heights[rowIndex]/2)
                     item.scaleBy(x:rowScale,y:rowScale)
-                    drawWord(item,shaped:shaped[index],resolved:resolved[index],measured:measured,base:base,phase:reveal,style:style,index:index)
+                    let wordStyle=accented.contains(index) ? style:.split
+                    drawWord(item,word:word.text.uppercased(),resolved:resolved[index],measured:measured,base:base,phase:reveal,style:wordStyle,index:index)
                 }
                 x+=(measured.width+base*0.17)*rowScale
             }
@@ -1187,77 +1153,67 @@ private struct KineticWordView:View {
         }
     }
 
-    private func drawWord(_ ctx:GraphicsContext,shaped:KineticGlyphWord?,resolved:GraphicsContext.ResolvedText,measured:CGSize,base:CGFloat,phase:Double,style:KineticTransition,index:Int){
-        // Use the identical outline for every transition and at rest.
-        func paint(_ item:GraphicsContext){
-            if let shaped=shaped{
-                for glyph in shaped.glyphs{item.fill(glyph.path,with:.color(ink))}
-            }else{item.draw(resolved,at:.zero)}
-        }
+    private func drawWord(_ ctx:GraphicsContext,word:String,resolved:GraphicsContext.ResolvedText,measured:CGSize,base:CGFloat,phase:Double,style:KineticTransition,index:Int){
         let p=KineticMotion.curve(phase)
         let rest=CGFloat(1-p)
         if frame.reduced || phase>=1 {
-            paint(ctx)
+            ctx.draw(resolved,at:.zero)
             return
         }
         switch style{
-        case .slice:
-            // Moving slices carry their own masks; a final exact drawing
-            // prevents thin seams without changing the layout.
-            let band=max(1,measured.height/3)
-            let settle=KineticMotion.curve((phase-0.78)/0.22)
-            for i in 0..<3 {
-                let progress=KineticMotion.stagger(phase,index:i,count:3,spread:0.18)
-                var strip=ctx
-                let top = -measured.height/2+CGFloat(i)*band
-                strip.opacity*=progress*(1-settle)
-                strip.translateBy(x:CGFloat(1-progress)*measured.width*0.22*(i%2==0 ? -1:1),y:0)
-                strip.clip(to:Path(CGRect(x:-measured.width/2-5,y:top-0.3,width:measured.width+10,height:band+0.6)))
-                paint(strip)
-            }
-            if settle>0{
-                var final=ctx
-                final.opacity*=settle
-                paint(final)
-            }
         case .rise,.scatter,.scramble:
-            guard let shaped=shaped else{
+            guard let edges=KineticLetterCuts.edges(word,context:ctx,width:measured.width,base:base,ink:ink) else{
                 var item=ctx
                 item.opacity*=p
                 item.translateBy(x:0,y:rest*base*0.22)
-                paint(item)
+                item.draw(resolved,at:.zero)
                 return
             }
-            for (i,glyph) in shaped.glyphs.enumerated(){
-                let progress=KineticMotion.stagger(phase,index:i,count:shaped.glyphs.count,spread:0.22)
+            let count=edges.count-1
+            // Each animated letter is a mask of the original shaped word.
+            // Resting typography is exactly the same SwiftUI Text as before.
+            let settle=KineticMotion.curve((phase-0.84)/0.16)
+            for i in 0..<count{
+                let progress=KineticMotion.stagger(phase,index:i,count:count,spread:0.18)
                 if progress<=0{continue}
                 let t=CGFloat(1-progress)
                 let direction:CGFloat=(i+index)%2==0 ? 1:-1
-                let lift=base*0.29
+                let left=measured.width*(edges[i]-0.5)
+                let right=measured.width*(edges[i+1]-0.5)
+                let center=(left+right)/2
+                let lift=base*0.26
                 var item=ctx
-                item.opacity*=KineticMotion.curve(min(1,progress*1.6))
-                item.translateBy(x:glyph.center.x,y:glyph.center.y)
+                item.opacity*=KineticMotion.curve(min(1,progress*1.6))*(1-settle)
+                item.translateBy(x:center,y:0)
                 switch style{
                 case .rise:
                     item.translateBy(x:0,y:t*lift)
                 case .scatter:
-                    item.translateBy(x:direction*t*base*0.22,y:t*lift*CGFloat((i%3)-1))
-                    item.rotate(by:.degrees(Double(direction*t)*12))
-                    let scale=1-t*0.13
+                    item.translateBy(x:direction*t*base*0.16,y:t*lift*CGFloat((i%3)-1))
+                    item.rotate(by:.degrees(Double(direction*t)*9))
+                    let scale=1-t*0.08
                     item.scaleBy(x:scale,y:scale)
                 default:
-                    item.translateBy(x:direction*t*base*0.10,y:t*lift*direction)
-                    item.rotate(by:.degrees(Double(direction*t)*18))
-                    item.scaleBy(x:1-t*0.18,y:1-t*0.08)
+                    item.translateBy(x:direction*t*base*0.08,y:t*lift*direction)
+                    item.rotate(by:.degrees(Double(direction*t)*14))
+                    item.scaleBy(x:1-t*0.12,y:1-t*0.06)
                 }
-                item.translateBy(x:-glyph.center.x,y:-glyph.center.y)
-                item.fill(glyph.path,with:.color(ink))
+                item.translateBy(x:-center,y:0)
+                let extraLeft:CGFloat=i==0 ? 3:0
+                let extraRight:CGFloat=i==count-1 ? 3:0
+                item.clip(to:Path(CGRect(x:left-extraLeft,y:-measured.height/2-4,width:max(0.01,right-left+extraLeft+extraRight),height:measured.height+8)))
+                item.draw(resolved,at:.zero)
+            }
+            if settle>0{
+                var final=ctx
+                final.opacity*=settle
+                final.draw(resolved,at:.zero)
             }
         default:
             var item=ctx
             item.opacity*=p
             item.translateBy(x:0,y:rest*min(11,measured.height*0.21))
-            paint(item)
+            item.draw(resolved,at:.zero)
         }
     }
 

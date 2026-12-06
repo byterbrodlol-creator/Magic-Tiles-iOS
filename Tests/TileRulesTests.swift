@@ -94,9 +94,18 @@ import Foundation
         check(aligned?.matched==6,"Local alignment lost matching words")
         check(TimedLyrics.parse(aligned?.lrc ?? "").first?.text=="Hello bright world","Alignment changed reference text")
         check(LyricAlignment.align(reference:"Completely unrelated words",recognized:recognized)==nil,"Bad alignment accepted")
-        check(Set((0..<7).map{KineticTransition.resolve("Auto",line:$0).rawValue}).count==7,"Auto kinetic transitions repeat too early")
-        check(KineticTransition.resolve("Cube Horizontal",line:4) == .cubeHorizontal,"Manual cube selection ignored")
-        check(KineticTransition.resolve("Auto",line:-1) == KineticTransition.resolve("Auto",line:6),"Negative line transition index")
+        let shuffledEffects=KineticTransition.shuffledSchedule(count:36)
+        check(shuffledEffects.count==36,"Incomplete kinetic transition schedule")
+        check(!KineticTransition.choices.contains("Slice Reveal"),"Removed effect remains selectable")
+        check(KineticTransition(rawValue:"Cube Horizontal") == .cubeHorizontal,"Manual cube selection ignored")
+        check(KineticTransition(rawValue:"Slice Reveal")==nil,"Legacy slice selection should fall back to Auto")
+        for start in stride(from:0,to:36,by:6){
+            check(Set(shuffledEffects[start..<start+6].map{$0.rawValue}).count==6,"Shuffle bag lost an effect")
+        }
+        check(zip(shuffledEffects,shuffledEffects.dropFirst()).allSatisfy{$0.0 != $0.1},"Adjacent transitions repeat")
+        check(KineticMotion.accentIndices(["I","follow","the","light"]).count==1,"Short phrase has too many letter effects")
+        check(KineticMotion.accentIndices(["We","are","running","through","the","night"]).count==2,"Long phrase should have only two letter effects")
+        check(KineticMotion.accentIndices(["a","I"]).isEmpty,"Short words should not be fragmented")
         check(KineticMotion.curve(0)==0 && KineticMotion.curve(1)==1,"Kinetic endpoint mismatch")
         check(KineticMotion.curve(0.01)<0.00002 && 1-KineticMotion.curve(0.99)<0.00002,"Kinetic endpoint velocity too high")
         for i in 0..<24{

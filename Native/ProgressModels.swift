@@ -616,22 +616,41 @@ enum KineticTransition:String,CaseIterable {
     case rise="Rise In"
     case scatter="Scatter Assemble"
     case scramble="Scramble Resolve"
-    case slice="Slice Reveal"
     case cubeHorizontal="Cube Horizontal"
     case cubeVertical="Cube Vertical"
     static var choices:[String]{["Auto"]+allCases.map{$0.rawValue}}
-    static func resolve(_ selection:String,line:Int)->Self{
-        if let effect=Self(rawValue:selection){return effect}
-        let effects=allCases
-        let index=((line % effects.count)+effects.count)%effects.count
-        return effects[index]
+
+    // Shuffle once per lyric timeline, not during the frame render.
+    // Each bag contains all effects, and adjacent bags cannot repeat.
+    static func shuffledSchedule(count:Int)->[Self]{
+        guard count>0 else{return []}
+        var result:[Self]=[]
+        while result.count<count{
+            var bag=allCases.shuffled()
+            if let last=result.last,bag.first==last,bag.count>1{
+                bag.swapAt(0,1)
+            }
+            result.append(contentsOf:bag)
+        }
+        return Array(result.prefix(count))
     }
 }
-
 
 // Shared audio-clock motion curves: C2-continuous at both endpoints,
 // with a bounded stagger that reaches the exact same resting state.
 enum KineticMotion {
+    // Limit letter animation to at most two meaningful words in a phrase.
+    static func accentIndices(_ words:[String])->Set<Int>{
+        let candidates=words.indices.filter{index in
+            let word=words[index]
+            return word.count>=3 && word.count<=14 &&
+                word.unicodeScalars.allSatisfy{$0.value>=0x20 && $0.value<=0x052F}
+        }.sorted{a,b in
+            let ac=words[a].count,bc=words[b].count
+            return ac==bc ? a<b:ac>bc
+        }
+        return Set(candidates.prefix(words.count>=5 ? 2:1))
+    }
     static func curve(_ progress:Double)->Double{
         let t=min(1,max(0,progress))
         return t*t*t*(t*(t*6-15)+10)

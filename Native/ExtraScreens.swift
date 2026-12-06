@@ -166,10 +166,10 @@ struct GameSettings:View {
                         }
                         if lyricStyle=="Kinetic"{
                             Toggle("Sync split-text reveal to words",isOn:$lyricWords)
-                            Picker("Kinetic transition",selection:$kineticTransition){
+                            Picker("Kinetic transition",selection:Binding(get:{KineticTransition.choices.contains(kineticTransition) ? kineticTransition:"Auto"},set:{kineticTransition=$0})){
                                 ForEach(KineticTransition.choices,id:\.self){name in Text(name).tag(name)}
                             }
-                            Text("Auto cycles through typography effects. Words follow the original audio timestamps; no decorative shapes obscure the lyrics.").font(.caption).foregroundStyle(.secondary)
+                            Text("Auto shuffles transitions. Only one or two emphasized words animate letter by letter; other words retain the original typography and audio timing.").font(.caption).foregroundStyle(.secondary)
                                 .transition(.opacity.combined(with:.move(edge:.top)))
                         }
                         Text("Current line is emphasized; surrounding lines stay dim.").font(.caption).foregroundStyle(.secondary)
