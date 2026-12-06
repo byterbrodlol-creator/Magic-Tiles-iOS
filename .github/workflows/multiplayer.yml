@@ -43,7 +43,7 @@ jobs:
         run: |
           set -euo pipefail
           npx wrangler deploy | tee "$RUNNER_TEMP/worker-deploy.log"
-          server=$(rg -o 'https://magic-tiles-multiplayer\.[a-z0-9-]+\.workers\.dev' "$RUNNER_TEMP/worker-deploy.log" | head -n 1)
+          server=$(grep -m 1 -Eo 'https://magic-tiles-multiplayer\.[a-z0-9-]+\.workers\.dev' "$RUNNER_TEMP/worker-deploy.log")
           curl --retry 5 --retry-all-errors --fail --silent --show-error "$server/health" |
             jq -e '.v == 1 and .ok == true'
           echo "server=$server" >> "$GITHUB_OUTPUT"

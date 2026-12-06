@@ -56,6 +56,7 @@ private struct MPServerError: LocalizedError {
     @Published private(set) var busy = false
     @Published private(set) var transfer: Transfer?
     @Published private(set) var verified = false
+    @Published private(set) var reusedAudio = false
     @Published private(set) var exportURL: URL?
     @Published private(set) var canSave = false
     @Published private(set) var rtt: Int? = nil
@@ -95,6 +96,8 @@ private struct MPServerError: LocalizedError {
     private var pendingRTC: [(String,String,String)] = []
     private var ice: [[String:Any]] = [["urls":["stun:stun.cloudflare.com:3478"]]]
     private var iceReady = false
+    private var iceReceivedAt = 0.0
+    private var pendingOffers: [(String,String,String)] = []
     private var webView: WKWebView?
     weak var game: Game?
     weak var matchGame: Game?
@@ -134,7 +137,7 @@ private struct MPServerError: LocalizedError {
                 let session=try JSONDecoder().decode(MPSession.self,from:data)
                 guard session.v==1 else { throw MPServerError(message:"Update the game to connect.") }
                 self.session=session;sequence=0;lastRound=0;clockSamples=[]
-                iceReady=false
+                iceReady=false;iceReceivedAt=0;pendingOffers=[]
                 makeRTC()
                 loop=Task { await connectionLoop(session,url:url) }
             } catch { status=error.localizedDescription }
@@ -251,16 +254,28 @@ private struct MPServerError: LocalizedError {
         case "signal":
             guard let peer=x["from"] as? String, let manifest=x["song"] as? String, manifest==selection,
                   let signal=x["data"] as? [String:String], let kind=signal["kind"], let value=signal["value"] else { return }
-            if host && kind=="offer" { queueRTC(peer,"reset","") }
-            queueRTC(peer,kind,value)
+            if host && !currentICE {
+                if pendingOffers.count<128 { pendingOffers.append((peer,kind,value)) }
+                if pendingOffers.count==1 { send("turn") }
+                return
+            }
+            acceptSignal(peer,kind,value)
         case "turn":
             if let offered=x["ice"] as? [[String:Any]], !offered.isEmpty { ice=offered }
-            iceReady=true
+            iceReady=true;iceReceivedAt=CACurrentMediaTime()
+            let pending=pendingOffers;pendingOffers=[]
+            for (peer,kind,value) in pending { acceptSignal(peer,kind,value) }
             if receiving { dial() }
         case "error": status=x["message"] as? String ?? "Room request failed."
         case "closed": teardown(x["message"] as? String ?? "Room closed.")
         default: break
         }
+    }
+
+    private var currentICE: Bool { iceReady && CACurrentMediaTime()-iceReceivedAt<480 }
+    private func acceptSignal(_ peer:String,_ kind:String,_ value:String) {
+        if host && kind=="offer" { queueRTC(peer,"reset","") }
+        queueRTC(peer,kind,value)
     }
 
     private func makeRTC() {
@@ -358,13 +373,14 @@ private struct MPServerError: LocalizedError {
         }
     }
     private func changeSong(_ song: MPSong?) async {
-        selection=song?.id;verified=false;material=nil;canSave=false;stopTransfer();transferBytes=0
+        selection=song?.id;verified=false;material=nil;canSave=false;reusedAudio=false;stopTransfer();transferBytes=0
         queueRTC("","closeAll","")
         await files.reset()
         guard let song, song.valid, let game else { return }
         let matches=game.library.filter{$0.fingerprint==song.audio.sha}.compactMap{game.audioURL(for:$0.id)}
-        await files.useLocal(matches,song:song)
+        let reused=await files.useLocal(matches,song:song)
         guard selection==song.id else { return }
+        reusedAudio=reused
         let next=await files.next(song)
         status=next == nil ? "" : "Verify the shared song before readying up."
     }
@@ -374,11 +390,11 @@ private struct MPServerError: LocalizedError {
         status="Establishing a direct transfer…"
         let total=song.audio.size+song.map.size+(song.cover?.size ?? 0)
         transfer=Transfer(fraction:Double(transferBytes)/Double(total),size:total,bytesPerSecond:0,remaining:nil)
-        if iceReady { dial() } else { send("turn") }
+        if currentICE { dial() } else { send("turn") }
         armTimeout()
     }
     private func dial() {
-        guard receiving, rtcReady, iceReady, let peer=room?.host else { return }
+        guard receiving, rtcReady, currentICE, let peer=room?.host else { return }
         queueRTC(peer,"reset","");queueRTC(peer,"dial","")
     }
     private func armTimeout() {
@@ -457,6 +473,7 @@ private struct MPServerError: LocalizedError {
         Task {
             do {
                 try await files.manual(url,song:song)
+                reusedAudio=true
                 if await files.next(song)==nil { await verify(song) }
                 else { status="Audio verified. Receive or import the host’s match files." }
             } catch { status=error.localizedDescription }
@@ -500,7 +517,7 @@ private struct MPServerError: LocalizedError {
         webView?.stopLoading();webView=nil;rtcReady=false;iceReady=false
         ice=[["urls":["stun:stun.cloudflare.com:3478"]]]
         connected=false;session=nil;room=nil;selection=nil;material=nil;transfer=nil
-        verified=false;receiving=false;exportURL=nil;canSave=false;status=message
+        verified=false;reusedAudio=false;receiving=false;exportURL=nil;canSave=false;status=message
         outbound=[];latestStats=nil
         Task { await files.reset() }
     }
@@ -528,7 +545,9 @@ private struct MPServerError: LocalizedError {
     private func flushStats() {
         guard connected,let room,room.phase=="match",room.round==lastRound,
               let member=room.members.first(where:{$0.id==id}) else { return }
-        while let event=outbound.first, member.stats.state==event.state && member.stats.continues==event.continues {
+        while let event=outbound.first,
+              member.stats.continues>event.continues ||
+              (member.stats.state==event.state && member.stats.continues==event.continues) {
             outbound.removeFirst()
         }
         guard let state=outbound.first ?? latestStats, state != member.stats,

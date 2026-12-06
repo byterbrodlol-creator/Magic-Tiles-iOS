@@ -17,7 +17,7 @@ jobs:
   multiplayer:
     uses: ./.github/workflows/multiplayer.yml
     with:
-      publish: ${{ (github.ref == 'refs/heads/main' && github.event_name != 'pull_request') || (github.event_name == 'pull_request' && github.event.pull_request.number == 1 && github.event.pull_request.head.ref == 'codex/online-multiplayer' && github.event.pull_request.head.repo.full_name == github.repository) }}
+      publish: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
     secrets: inherit
   ipa:
     needs: multiplayer
@@ -39,7 +39,7 @@ jobs:
           MT_SEMANTIC_LEXICON="$RUNNER_TEMP/SemanticLexicon.json" MT_COLOR_LEXICON="$RUNNER_TEMP/SemanticColors.json" /tmp/tile-rules-tests
       - name: Compile native SwiftUI application
         env:
-          MULTIPLAYER_SERVER: ${{ needs.multiplayer.outputs.server }}
+          MULTIPLAYER_SERVER: ${{ needs.multiplayer.outputs.server || 'https://magic-tiles-multiplayer.gans292706.workers.dev' }}
         run: |
           set -euo pipefail
           mkdir -p Payload/MagicTiles.app

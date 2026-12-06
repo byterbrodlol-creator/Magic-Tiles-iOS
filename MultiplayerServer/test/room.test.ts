@@ -5,17 +5,18 @@ import { setTimeout as sleep } from "node:timers/promises";
 import WebSocket from "ws";
 
 test("four delayed clients share a verified manifest, reconnect, start together and rematch", {timeout:45_000}, async t => {
-    const origin="http://127.0.0.1:18765";
-    const worker=spawn(process.execPath,["node_modules/wrangler/bin/wrangler.js","dev","--ip","127.0.0.1",
+    const local="http://127.0.0.1:18765";
+    const origin=process.env.MT_TEST_WORKER_URL ?? local;
+    const worker=origin===local ? spawn(process.execPath,["node_modules/wrangler/bin/wrangler.js","dev","--ip","127.0.0.1",
         "--port","18765","--persist-to",await import("node:fs/promises").then(fs=>fs.mkdtemp("/tmp/magic-tiles-worker-"))],
-        {env:{...process.env,WRANGLER_SEND_METRICS:"false"},stdio:["ignore","ignore","pipe"]});
+        {env:{...process.env,WRANGLER_SEND_METRICS:"false"},stdio:["ignore","ignore","pipe"]}) : null;
     let logs="";
-    worker.stderr.on("data", chunk=>logs+=chunk.toString());
+    worker?.stderr.on("data", chunk=>logs+=chunk.toString());
     const sockets: WebSocket[]=[];
-    t.after(()=>{ for(const ws of sockets) ws.terminate(); worker.kill(); });
+    t.after(()=>{ for(const ws of sockets) ws.terminate(); worker?.kill(); });
     for(let n=0;;n++){
         if(await fetch(origin+"/health").then(r=>r.ok).catch(()=>false)) break;
-        if(n===100 || worker.exitCode!==null) throw new Error(logs || "Worker did not start");
+        if(n===100 || (worker!=null && worker.exitCode!==null)) throw new Error(logs || "Worker did not start");
         await sleep(100);
     }
     const post=async(path:string,name:string)=>fetch(origin+path,{

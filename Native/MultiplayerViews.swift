@@ -203,7 +203,7 @@ struct MultiplayerLobby: View {
                         }
                         Button("Cancel Transfer",action:client.stopTransfer).buttonStyle(.bordered)
                     } else if !client.verified, !client.host {
-                        Button("Receive Song",action:client.download).buttonStyle(.borderedProminent)
+                        Button(client.reusedAudio ? "Receive Match Files":"Receive Song",action:client.download).buttonStyle(.borderedProminent)
                         DisclosureGroup("Import manually") {
                             Button("Import original audio") { manualAudio=true }
                             Button("Import match files") { manualMap=true }
@@ -238,6 +238,7 @@ struct MultiplayerHUD: View {
     @ObservedObject var client: MultiplayerClient
     let game: Game
     @AppStorage("MT.theme") private var theme="Classic"
+    @State private var leaveMatch=false
     var body: some View {
         VStack(spacing:10) {
             if let room=client.room,let song=room.song {
@@ -258,7 +259,10 @@ struct MultiplayerHUD: View {
                                 .bold().monospacedDigit()
                         }.font(.caption2).padding(6).background(ThemeStyle.panel(theme),in:Capsule())
                     }
-                }.allowsHitTesting(false)
+                    Button { leaveMatch=true } label: {
+                        Image(systemName:"rectangle.portrait.and.arrow.right").padding(6)
+                    }.background(ThemeStyle.panel(theme),in:Capsule()).accessibilityLabel("Leave match")
+                }
                 if !client.connected {
                     Text("Reconnecting…").font(.caption.bold()).padding(6)
                         .background(ThemeStyle.panel(theme),in:Capsule()).allowsHitTesting(false)
@@ -273,6 +277,8 @@ struct MultiplayerHUD: View {
                 Button("Continue −50") { game.continueMultiplayer() }
                     .font(.headline).buttonStyle(.borderedProminent).controlSize(.large)
             }
-        }
+        }.confirmationDialog("Leave this match?",isPresented:$leaveMatch,titleVisibility:.visible) {
+            Button("Leave Room",role:.destructive,action:client.leave)
+        } message: { if client.host { Text("Leaving as host closes the room.") } }
     }
 }

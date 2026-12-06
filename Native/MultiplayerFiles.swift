@@ -152,13 +152,14 @@ actor MPFiles {
         files=sources
         return try material(song)
     }
-    func useLocal(_ candidates: [URL], song: MPSong) {
+    func useLocal(_ candidates: [URL], song: MPSong) -> Bool {
         for url in candidates {
             if let part=try? Self.part(url,max:80*1024*1024), part==song.audio {
                 files[.audio]=url
-                return
+                return true
             }
         }
+        return false
     }
     func manual(_ url: URL, song: MPSong) throws {
         let granted=url.startAccessingSecurityScopedResource()
