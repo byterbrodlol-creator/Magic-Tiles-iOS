@@ -1,6 +1,6 @@
-# Phonon internal preview
+# Phonon — experimental engine
 
-Production 0.40.8 includes the portable core, model resources and native bridge. The existing player-facing engines stay available for this release. A developer build with `-D PHONON_PREVIEW` exposes Adaptive and Phonon. Adaptive is the default on fresh installs. Existing identifiers and records remain readable. The release flag stays off while genre-wide evaluation and device playtesting are incomplete.
+Production 0.40.9 includes the portable core, model resources and native bridge, and enables `-D PHONON_PREVIEW` in the regular iOS IPA. Settings → Chart engine exposes Classic, Adaptive and Phonon. Adaptive remains the default on fresh installs; existing selections, identifiers and records remain readable. Phonon is experimental while genre-wide evaluation and device playtesting are incomplete.
 
 ## Pipeline
 
