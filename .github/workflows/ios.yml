@@ -15,16 +15,24 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Prepare offline semantic lexicon
+        run: |
+          python -m pip install --disable-pip-version-check 'numpy<2' 'lemminflect==0.2.3' 'pymorphy3==2.0.4' 'pymorphy3-dicts-ru==2.4.417150.4580142'
+          python Native/build_semantic_lexicon.py Native/SemanticLexicon.json "$RUNNER_TEMP/SemanticLexicon.json"
       - name: Verify tile spacing and lane patterns
         run: |
-          swiftc -O Native/MusicAnalysis.swift Native/TileRules.swift Native/ChartDiagnostics.swift Native/ProgressModels.swift Tests/TileRulesTests.swift -o /tmp/tile-rules-tests
-          /tmp/tile-rules-tests
+          swiftc -O Native/MusicAnalysis.swift Native/TileRules.swift Native/ChartDiagnostics.swift Native/ProgressModels.swift Native/SemanticHighlighting.swift Tests/TileRulesTests.swift -o /tmp/tile-rules-tests
+          MT_SEMANTIC_LEXICON="$RUNNER_TEMP/SemanticLexicon.json" /tmp/tile-rules-tests
       - name: Compile native SwiftUI application
         run: |
           set -euo pipefail
           mkdir -p Payload/MagicTiles.app
           SDK=$(xcrun --sdk iphoneos --show-sdk-path)
-          xcrun --sdk iphoneos swiftc -swift-version 5 -parse-as-library -O -module-name MagicTiles -target arm64-apple-ios16.0 -sdk "$SDK" Native/MagicTiles.swift Native/TileRules.swift Native/RhythmPolish.swift Native/MusicAnalysis.swift Native/ChartDiagnostics.swift Native/LibraryTools.swift Native/ProgressModels.swift Native/ExtraScreens.swift Native/LibraryInteractions.swift Native/InterfacePolish.swift Native/TrackLookup.swift -o Payload/MagicTiles.app/MagicTiles
+          xcrun --sdk iphoneos swiftc -swift-version 5 -parse-as-library -O -module-name MagicTiles -target arm64-apple-ios16.0 -sdk "$SDK" Native/MagicTiles.swift Native/TileRules.swift Native/RhythmPolish.swift Native/MusicAnalysis.swift Native/ChartDiagnostics.swift Native/LibraryTools.swift Native/ProgressModels.swift Native/ExtraScreens.swift Native/LibraryInteractions.swift Native/InterfacePolish.swift Native/TrackLookup.swift Native/SemanticHighlighting.swift -o Payload/MagicTiles.app/MagicTiles
+          cp "$RUNNER_TEMP/SemanticLexicon.json" Payload/MagicTiles.app/SemanticLexicon.json
           cp Native/AppIcon180.png Payload/MagicTiles.app/AppIcon60x60@3x.png
           sips -z 120 120 Native/AppIcon180.png --out Payload/MagicTiles.app/AppIcon60x60@2x.png
           cat > Payload/MagicTiles.app/Info.plist <<'PLIST'
@@ -37,8 +45,8 @@ jobs:
           <key>CFBundleDisplayName</key><string>Magic Tiles</string>
           <key>CFBundleIcons</key><dict><key>CFBundlePrimaryIcon</key><dict><key>CFBundleIconFiles</key><array><string>AppIcon60x60</string></array><key>UIPrerenderedIcon</key><true/></dict></dict>
           <key>CFBundlePackageType</key><string>APPL</string>
-          <key>CFBundleVersion</key><string>61</string>
-          <key>CFBundleShortVersionString</key><string>0.35.2</string>
+          <key>CFBundleVersion</key><string>62</string>
+          <key>CFBundleShortVersionString</key><string>0.36.0</string>
           <key>NSSpeechRecognitionUsageDescription</key><string>Recognize lyrics from your imported audio locally when you request it.</string>
           <key>MinimumOSVersion</key><string>16.0</string>
           <key>LSRequiresIPhoneOS</key><true/>
@@ -61,8 +69,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if gh release view native-v0.35.2 >/dev/null 2>&1; then
-            gh release upload native-v0.35.2 Magic-Tiles.ipa --clobber
+          if gh release view native-v0.36.0 >/dev/null 2>&1; then
+            gh release upload native-v0.36.0 Magic-Tiles.ipa --clobber
           else
-            gh release create native-v0.35.2 Magic-Tiles.ipa --target "$GITHUB_SHA" --title "Magic Tiles iOS 0.35.2" --notes "Stability: validate moving hold contact per finger, stop holds when leaving the tile, preserve real audio word cues and original lyrics, line-only fallback for incomplete timing, improve interruption recovery and regression tests. Unsigned IPA."
+            gh release create native-v0.36.0 Magic-Tiles.ipa --target "$GITHUB_SHA" --title "Magic Tiles iOS 0.36.0" --notes "Offline semantic lyric highlighting in Kinetic, Cinematic, Slide Up and Wave. Local English/Russian lexicon and morphological forms, context phrases, deterministic density limits and a persistent setting. Theme-aware glyph gradients without changing lyric cues or gameplay. Fixes previous preview compilation error. Unsigned IPA."
           fi

@@ -190,6 +190,38 @@ import Foundation
                 }
             }
         }
+        // Semantic highlighting uses the shipped local lexicon, not word
+        // length, a random seed, audio timing or runtime network access.
+        check(SemanticHighlighting.formCounts["en",default:0]>=1200 && SemanticHighlighting.formCounts["ru",default:0]>=2000,"Semantic lexicon missing")
+        check(SemanticHighlighting.phraseCount>=380,"Semantic phrase dictionary incomplete")
+        for form in ["can","CAN!","Can?","can't","can’t","cannot","could","couldn't","могу","МОГУ!","можешь","смогу","смогла","love","loved","loving","loves","broke","broken","cried","crying","went","gone","held","люблю","любила","любимого","сердцем","слёзами","забыла","ушёл","уйдёшь","влюбилась","свободными"]{
+            check(SemanticHighlighting.candidate(form) != nil,"Missing semantic form: "+form)
+        }
+        check(SemanticHighlighting.normalize("слёзы")==SemanticHighlighting.normalize("СЛЕЗЫ!"),"Yo normalization failed")
+        check(SemanticHighlighting.normalize("can’t")==SemanticHighlighting.normalize("CAN'T"),"Apostrophe normalization failed")
+        for word in ["candy","canvas","heartfelt","сердцевина","светофор"]{
+            check(SemanticHighlighting.candidate(word)==nil,"False semantic match: "+word)
+        }
+        check(SemanticHighlighting.candidate("больше")?.weight==6,"Amplifier confused with pain")
+        let modalPlan=SemanticHighlighting.plan(["I can do it"])
+        check(modalPlan.highlights[0]==Set([1]),"Modal expression failed")
+        check(SemanticHighlighting.plan(["только ты"]).highlights[0]==Set([1]),"Context pronoun failed")
+        check(SemanticHighlighting.plan(["I am you"]).count==0,"Neutral pronouns highlighted")
+        check(SemanticHighlighting.plan(["The book is on the table."]).count==0,"Unknown words forced into budget")
+        let lyricRows=Array(repeating:["I can't let you go","Моё сердце разбито","only you and me","love love love love"],count:20).flatMap{$0}
+        let semantic=SemanticHighlighting.plan(lyricRows)
+        check(semantic==SemanticHighlighting.plan(lyricRows),"Semantic selection not deterministic")
+        check(Double(semantic.count)/Double(semantic.lexicalCount)<=0.30,"Semantic density exceeded")
+        var semanticPositions:[Bool]=[]
+        for (i,line) in lyricRows.enumerated(){
+            for j in SemanticHighlighting.tokens(line).indices{semanticPositions.append(semantic.highlights[i].contains(j))}
+        }
+        for i in semanticPositions.indices{
+            check(semanticPositions[i..<min(i+12,semanticPositions.count)].filter{$0}.count<=3,"Semantic local window exceeded")
+            if i+2<semanticPositions.count{check(!(semanticPositions[i] && semanticPositions[i+1] && semanticPositions[i+2]),"Three adjacent semantic accents")}
+        }
+        check(SemanticHighlighting.cueHighlights(Set([1,3]),words:["I can't","let","you"])==[Set([1]),Set<Int>(),Set([0])],"Cue mapping changed segment IDs")
+        check(SemanticHighlighting.plan(["", "。", "unknownword"]).count==0,"Empty semantic selection failed")
         let design=KineticLayout.rows(["Design","beyond","the","obvious"])
         check(design.flatMap{$0.indices}==[0,1,2,3],"Kinetic layout changed word order")
         check(design.filter{$0.emphasis}.count==1,"Missing typographic hierarchy")
