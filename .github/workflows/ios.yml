@@ -21,6 +21,8 @@ jobs:
     secrets: inherit
   ipa:
     needs: multiplayer
+    # Preview IPA may compile even if the server runner cannot start. Production remains gated.
+    if: ${{ always() && (needs.multiplayer.result == 'success' || (github.event_name == 'pull_request' && needs.multiplayer.result == 'failure')) }}
     runs-on: macos-latest
     timeout-minutes: 15
     steps:
