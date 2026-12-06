@@ -4,7 +4,7 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [main]
+    branches: [main, codex/accounts-profiles]
     paths:
       - Native/**
       - Tests/**
@@ -17,7 +17,7 @@ jobs:
   multiplayer:
     uses: ./.github/workflows/multiplayer.yml
     with:
-      publish: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
+      publish: ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/codex/accounts-profiles') && github.event_name != 'pull_request' }}
     secrets: inherit
   ipa:
     needs: multiplayer
@@ -44,7 +44,7 @@ jobs:
           set -euo pipefail
           mkdir -p Payload/MagicTiles.app
           SDK=$(xcrun --sdk iphoneos --show-sdk-path)
-          xcrun --sdk iphoneos swiftc -swift-version 5 -parse-as-library -O -module-name MagicTiles -target arm64-apple-ios16.0 -sdk "$SDK" Native/MagicTiles.swift Native/TileRules.swift Native/RhythmPolish.swift Native/MusicAnalysis.swift Native/ChartDiagnostics.swift Native/LibraryTools.swift Native/ProgressModels.swift Native/ExtraScreens.swift Native/LibraryInteractions.swift Native/InterfacePolish.swift Native/TrackLookup.swift Native/SemanticHighlighting.swift Native/MultiplayerClient.swift Native/MultiplayerFiles.swift Native/MultiplayerViews.swift -o Payload/MagicTiles.app/MagicTiles
+          xcrun --sdk iphoneos swiftc -swift-version 5 -parse-as-library -O -module-name MagicTiles -target arm64-apple-ios16.0 -sdk "$SDK" Native/MagicTiles.swift Native/TileRules.swift Native/RhythmPolish.swift Native/MusicAnalysis.swift Native/ChartDiagnostics.swift Native/LibraryTools.swift Native/ProgressModels.swift Native/ExtraScreens.swift Native/LibraryInteractions.swift Native/InterfacePolish.swift Native/TrackLookup.swift Native/SemanticHighlighting.swift Native/MultiplayerClient.swift Native/MultiplayerFiles.swift Native/MultiplayerViews.swift Native/Accounts.swift Native/ProfileView.swift -o Payload/MagicTiles.app/MagicTiles
           cp "$RUNNER_TEMP/SemanticLexicon.json" Payload/MagicTiles.app/SemanticLexicon.json
           cp "$RUNNER_TEMP/SemanticColors.json" Payload/MagicTiles.app/SemanticColors.json
           cp Native/MultiplayerRTC.html Payload/MagicTiles.app/MultiplayerRTC.html
@@ -60,8 +60,8 @@ jobs:
           <key>CFBundleDisplayName</key><string>Magic Tiles</string>
           <key>CFBundleIcons</key><dict><key>CFBundlePrimaryIcon</key><dict><key>CFBundleIconFiles</key><array><string>AppIcon60x60</string></array><key>UIPrerenderedIcon</key><true/></dict></dict>
           <key>CFBundlePackageType</key><string>APPL</string>
-          <key>CFBundleVersion</key><string>70</string>
-          <key>CFBundleShortVersionString</key><string>0.39.1</string>
+          <key>CFBundleVersion</key><string>71</string>
+          <key>CFBundleShortVersionString</key><string>0.40.0</string>
           <key>NSSpeechRecognitionUsageDescription</key><string>Recognize lyrics from your imported audio locally when you request it.</string>
           <key>MinimumOSVersion</key><string>16.0</string>
           <key>LSRequiresIPhoneOS</key><true/>
@@ -84,12 +84,12 @@ jobs:
           name: Magic-Tiles-IPA
           path: Magic-Tiles.ipa
       - name: Publish direct IPA download in private repository
-        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        if: (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/codex/accounts-profiles') && github.event_name != 'pull_request'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if gh release view native-v0.39.1 >/dev/null 2>&1; then
-            gh release upload native-v0.39.1 Magic-Tiles.ipa --clobber
+          if gh release view native-v0.40.0 >/dev/null 2>&1; then
+            gh release upload native-v0.40.0 Magic-Tiles.ipa --clobber
           else
-            gh release create native-v0.39.1 Magic-Tiles.ipa --target "$GITHUB_SHA" --title "Magic Tiles iOS 0.39.1" --notes "Private online rooms, peer-to-peer song sharing, and three multiplayer modes. Unsigned IPA."
+            gh release create native-v0.40.0 Magic-Tiles.ipa --target "$GITHUB_SHA" --title "Magic Tiles iOS 0.40.0" --notes "Player accounts, private profiles, and cross-device progress. Unsigned IPA."
           fi

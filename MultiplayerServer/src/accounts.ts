@@ -1,0 +1,323 @@
+import { DurableObject } from "cloudflare:workers";
+import { pbkdf2 } from "@noble/hashes/pbkdf2.js";
+import { sha256 } from "@noble/hashes/sha2.js";
+import { avatarNames, integer, number, record } from "./protocol";
+import type { Env } from "./index";
+
+const accessTTL=15*60_000, refreshTTL=30*24*60*60_000;
+const encoder=new TextEncoder();
+const passwordIterations=600_000;
+const usernamePattern=/^[a-z0-9_]{3,24}$/;
+const uuidPattern=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const hexPattern=/^[0-9a-f]{64}$/;
+export const response=(value:unknown,status=200)=>Response.json(value,{status,headers:{
+    "Cache-Control":"no-store", "X-Content-Type-Options":"nosniff",
+}});
+const fail=(error:string,status=400)=>response({ error },status);
+const hex=(bytes:Uint8Array)=>Array.from(bytes,b=>b.toString(16).padStart(2,"0")).join("");
+const unhex=(value:string)=>Uint8Array.from(value.match(/../g) ?? [],x=>parseInt(x,16));
+const random=(size:number)=>hex(crypto.getRandomValues(new Uint8Array(size)));
+const digest=(value:string)=>hex(sha256(encoder.encode(value)));
+const usernameOf=(x:unknown)=>typeof x==="string" ? x.toLowerCase().trim() : "";
+const passwordOK=(x:unknown):x is string=>typeof x==="string" && x.length>=12 &&
+    x.length<=128 && encoder.encode(x).length<=256;
+const nicknameOK=(x:unknown):x is string=>typeof x==="string" && x.trim().length>0 &&
+    x.trim().length<=24 && !/[\p{Cc}\p{Cf}]/u.test(x);
+
+export type AccountProfile={id:string; username:string; nickname:string; avatar:string;
+    avatarJpeg:string|null; createdMs:number; revision:number};
+type UserRow={id:string;username:string;nickname:string;avatar:string;avatar_jpeg:string|null;
+    created_ms:number;profile_revision:number;password_hash:string;password_salt:string;password_version:number};
+const profile=(u:UserRow):AccountProfile=>({id:u.id,username:u.username,nickname:u.nickname,avatar:u.avatar,
+    avatarJpeg:u.avatar_jpeg,createdMs:u.created_ms,revision:u.profile_revision});
+export type Identity={sessionId:string; profile:AccountProfile};
+export async function identity(db:D1Database,authorization:string|null):Promise<Identity|null> {
+    const token=authorization?.match(/^Bearer ([0-9a-f]{64})$/)?.[1];
+    if(!token) return null;
+    const user=await db.prepare(`SELECT a.id,a.username,a.nickname,a.avatar,a.avatar_jpeg,a.created_ms,
+        a.profile_revision,s.id AS session_id FROM account_sessions s JOIN accounts a ON a.id=s.account_id
+        WHERE s.access_hash=? AND s.access_expires_ms>?`).bind(digest(token),Date.now())
+        .first<UserRow & {session_id:string}>();
+    return user ? {sessionId:user.session_id,profile:profile(user)}:null;
+}
+export async function sessionAlive(db:D1Database,id:string,account:string) {
+    return !!await db.prepare("SELECT 1 FROM account_sessions WHERE id=? AND account_id=? AND access_expires_ms>?")
+        .bind(id,account,Date.now()).first();
+}
+
+async function body(req:Request,max:number):Promise<Record<string,unknown>|null> {
+    if(!req.headers.get("content-type")?.startsWith("application/json") || !req.body) return null;
+    const reader=req.body.getReader(), chunks=[];
+    let size=0;
+    for(;;){
+        const {done,value}=await reader.read();
+        if(done) break;
+        if((size+=value.length)>max){await reader.cancel();return null;}
+        chunks.push(value);
+    }
+    const data=new Uint8Array(size);
+    let at=0;
+    for(const chunk of chunks){data.set(chunk,at);at+=chunk.length;}
+    try {const x:unknown=JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(data));return record(x)?x:null;}
+    catch {return null;}
+}
+
+function newSession() {
+    return {id:crypto.randomUUID(),access:random(32),accessExpiresMs:Date.now()+accessTTL,
+        refresh:random(32),refreshExpiresMs:Date.now()+refreshTTL};
+}
+function insertSession(db:D1Database,id:string,s:ReturnType<typeof newSession>) {
+    return db.prepare(`INSERT INTO account_sessions(id,account_id,access_hash,access_expires_ms,refresh_hash,refresh_expires_ms)
+        VALUES(?,?,?,?,?,?)`).bind(s.id,id,digest(s.access),s.accessExpiresMs,digest(s.refresh),s.refreshExpiresMs);
+}
+function recoveryStatements(db:D1Database,id:string) {
+    const codes=Array.from({length:8},()=>random(12).match(/.{4}/g)!.join("-"));
+    return {codes, statements:codes.map(code=>db.prepare("INSERT INTO account_recovery(account_id,code_hash) VALUES(?,?)")
+        .bind(id,digest(code.replaceAll("-",""))))};
+}
+function passwordHash(password:string,salt:string) {
+    return pbkdf2(sha256,encoder.encode(password),unhex(salt),{c:passwordIterations,dkLen:32});
+}
+function sameHash(a:Uint8Array,b:Uint8Array) {
+    let mismatch=a.length ^ b.length;
+    for(let i=0;i<32;i++) mismatch|=(a[i] ?? 0) ^ (b[i] ?? 0);
+    return mismatch===0;
+}
+const isUUID=(x:unknown):x is string=>typeof x==="string" && uuidPattern.test(x.toLowerCase());
+type Command={action:string;username:string;data:Record<string,unknown>;owner?:string;session?:string};
+
+// Each username is serialized in its own SQLite Durable Object. Its CPU budget
+// covers the full OWASP PBKDF2 work factor even on a Workers Free account.
+export class PasswordAuth extends DurableObject<Env> {
+    async execute(cmd:Command):Promise<{status:number;body:string}> {
+        return this.ctx.blockConcurrencyWhile(async()=>{
+            const done=(value:unknown,status=200)=>({body:JSON.stringify(value),status});
+            const bad=(error:string,status=400)=>done({error},status);
+            const now=Date.now();
+            const attempt=await this.ctx.storage.get<{start:number;count:number}>("attempt");
+            const window=attempt && now-attempt.start<15*60_000 ? attempt:{start:now,count:0};
+            if(window.count>=20) return bad("Too many attempts. Try again in 15 minutes.",429);
+            await this.ctx.storage.put("attempt",{...window,count:window.count+1});
+            const db=this.env.DB;
+            const data=cmd.data;
+            const existing=await db.prepare("SELECT * FROM accounts WHERE username=?").bind(cmd.username).first<UserRow>();
+            if(cmd.action==="register"){
+                if(!passwordOK(data.password)||!nicknameOK(data.nickname)) return bad("Use a nickname and a password of 12–128 characters.");
+                if(existing) return bad("Username already taken.",409);
+                const id=crypto.randomUUID(), salt=random(16), s=newSession(), recovery=recoveryStatements(db,id);
+                const u:UserRow={id,username:cmd.username,nickname:data.nickname.trim(),avatar:"music.note",
+                    avatar_jpeg:null,created_ms:now,profile_revision:1,password_hash:hex(passwordHash(data.password,salt)),
+                    password_salt:salt,password_version:1};
+                await db.batch([db.prepare(`INSERT INTO accounts(id,username,nickname,password_hash,password_salt,created_ms)
+                    VALUES(?,?,?,?,?,?)`).bind(u.id,u.username,u.nickname,u.password_hash,salt,now),
+                    insertSession(db,id,s),...recovery.statements]);
+                return done({profile:profile(u),session:s,recoveryCodes:recovery.codes},201);
+            }
+            if(cmd.action==="recover"){
+                if(!passwordOK(data.newPassword) || typeof data.code!=="string") return bad("Enter a recovery code and a new password.");
+                const code=data.code.trim().toLowerCase().replaceAll("-","");
+                if(!existing || !/^[0-9a-f]{24}$/.test(code)) return bad("Invalid username or recovery code.",401);
+                const hashed=digest(code);
+                const match=await db.prepare("SELECT 1 FROM account_recovery WHERE account_id=? AND code_hash=? AND used_ms IS NULL")
+                    .bind(existing.id,hashed).first();
+                if(!match) return bad("Invalid username or recovery code.",401);
+                const salt=random(16), password=hex(passwordHash(data.newPassword,salt)), s=newSession();
+                await db.batch([
+                    db.prepare("UPDATE account_recovery SET used_ms=? WHERE account_id=? AND code_hash=?").bind(now,existing.id,hashed),
+                    db.prepare("UPDATE accounts SET password_hash=?,password_salt=? WHERE id=?").bind(password,salt,existing.id),
+                    db.prepare("DELETE FROM account_sessions WHERE account_id=?").bind(existing.id),
+                    insertSession(db,existing.id,s),
+                ]);
+                return done({profile:profile(existing),session:s});
+            }
+            if(!passwordOK(data.password)) return bad("Invalid username or password.",401);
+            if(cmd.action!=="login" && (!existing || existing.id!==cmd.owner || !cmd.session ||
+                !await sessionAlive(db,cmd.session,cmd.owner))) return bad("Sign in again.",401);
+            if(existing && existing.password_version!==1) return bad("Password format unavailable.",503);
+            const calculated=passwordHash(data.password,existing?.password_salt ?? "630b0f668c8a9e0397c1af07dfd80fba");
+            if(!existing || !sameHash(calculated,unhex(existing.password_hash))) return bad("Invalid username or password.",401);
+            if(cmd.action==="delete"){
+                await db.prepare("DELETE FROM accounts WHERE id=?").bind(existing.id).run();
+                return done({ok:true});
+            }
+            if(cmd.action==="codes"){
+                const next=recoveryStatements(db,existing.id);
+                await db.batch([db.prepare("DELETE FROM account_recovery WHERE account_id=?").bind(existing.id),...next.statements]);
+                return done({recoveryCodes:next.codes});
+            }
+            const s=newSession();
+            if(cmd.action==="password"){
+                if(!passwordOK(data.newPassword)) return bad("Use a new password of 12–128 characters.");
+                const salt=random(16), password=hex(passwordHash(data.newPassword,salt));
+                await db.batch([
+                    db.prepare("UPDATE accounts SET password_hash=?,password_salt=? WHERE id=?").bind(password,salt,existing.id),
+                    db.prepare("DELETE FROM account_sessions WHERE account_id=?").bind(existing.id),
+                    insertSession(db,existing.id,s),
+                ]);
+            }else{
+                await db.batch([db.prepare("DELETE FROM account_sessions WHERE account_id=? AND refresh_expires_ms<=?")
+                    .bind(existing.id,now),insertSession(db,existing.id,s)]);
+            }
+            return done({profile:profile(existing),session:s});
+        });
+    }
+}
+const soloColumns=["id","fingerprint","difficulty","engine","chartKey","score","perfect","great","cool","miss","combo","seconds","completed","playedMs"] as const;
+type Solo={id:string;fingerprint:string;difficulty:string;engine:string;chartKey:string;score:number;
+    perfect:number;great:number;cool:number;miss:number;combo:number;seconds:number;completed:boolean;playedMs:number};
+function validSolo(x:unknown,now:number):x is Solo {
+    if(!record(x)||!isUUID(x.id)||typeof x.fingerprint!=="string"||!hexPattern.test(x.fingerprint)||
+        !["Easy","Normal","Hard","Expert"].includes(String(x.difficulty))||
+        !["Classic","Adaptive"].includes(String(x.engine))||typeof x.chartKey!=="string"||x.chartKey.length>100||
+        !integer(x.seconds,0,86_400)||!integer(x.playedMs,946684800000,now+300_000)||typeof x.completed!=="boolean") return false;
+    const cap=Math.min(100_000,32*(x.seconds+10));
+    for(const k of ["perfect","great","cool","miss","combo"]) if(!integer(x[k],0,cap)) return false;
+    const s=x as unknown as Solo,hits=s.perfect+s.great+s.cool;
+    return hits<=cap && s.combo<=hits && integer(s.score,0,Math.min(4_000_000,12*(s.seconds+10)+3*hits));
+}
+const settingValidators={
+    theme:(v:unknown)=>["Classic","Neon","Glass","Minimal","Adaptive"].includes(String(v)),
+    lyricStyle:(v:unknown)=>["Wave","Slide Up","Kinetic","Cinematic"].includes(String(v)),
+    particles:(v:unknown)=>number(v,0,1.5),
+    lyricOpacity:(v:unknown)=>number(v,0.05,0.22),
+    lyricWave:(v:unknown)=>typeof v==="boolean",
+    lyricWords:(v:unknown)=>typeof v==="boolean",
+    semanticHighlighting:(v:unknown)=>typeof v==="boolean",
+    colorWords:(v:unknown)=>typeof v==="boolean",
+    beatPulse:(v:unknown)=>typeof v==="boolean",
+    rollingScore:(v:unknown)=>typeof v==="boolean",
+    floatingPoints:(v:unknown)=>typeof v==="boolean",
+    flashes:(v:unknown)=>typeof v==="boolean",
+} as const;
+async function sync(db:D1Database,who:Identity,x:Record<string,unknown>){
+    const records=x.records,settings=x.settings,now=Date.now(),id=who.profile.id;
+    if(!Array.isArray(records)||records.length>30||!Array.isArray(settings)||settings.length>16) return fail("Invalid sync batch.");
+    const statements:D1PreparedStatement[]=[], accepted:string[]=[], rejected:string[]=[];
+    for(const row of records){
+        if(!validSolo(row,now)){
+            if(record(row)&&isUUID(row.id)) rejected.push(row.id.toLowerCase());
+            continue;
+        }
+        const values=soloColumns.map(k=>k==="id" ? row.id.toLowerCase():k==="completed" ? +row.completed:row[k] as string|number);
+        // Keep one coherent snapshot per attempt and accept only monotonically progressing counters.
+        statements.push(db.prepare(`INSERT INTO account_play_records VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+            ON CONFLICT(account_id,id) DO UPDATE SET score=MAX(score,excluded.score),perfect=excluded.perfect,
+            great=excluded.great,cool=excluded.cool,miss=excluded.miss,combo=MAX(combo,excluded.combo),
+            seconds=excluded.seconds,completed=MAX(completed,excluded.completed)
+            WHERE fingerprint=excluded.fingerprint AND difficulty=excluded.difficulty AND engine=excluded.engine
+                AND chart_key=excluded.chart_key AND excluded.seconds>=seconds AND excluded.perfect>=perfect
+                AND excluded.great>=great AND excluded.cool>=cool AND excluded.miss>=miss`).bind(id,...values));
+        accepted.push(row.id.toLowerCase());
+    }
+    for(const item of settings){
+        if(!record(item)||typeof item.key!=="string"||!Object.hasOwn(settingValidators,item.key)||
+            !integer(item.revision,0,2147483647)||!settingValidators[item.key as keyof typeof settingValidators](item.value)) return fail("Invalid setting.");
+        if(item.revision===0){
+            statements.push(db.prepare("INSERT OR IGNORE INTO account_settings VALUES(?,?,?,1)")
+                .bind(id,item.key,JSON.stringify(item.value)));
+        }else{
+            statements.push(db.prepare(`UPDATE account_settings SET value_json=?,revision=revision+1
+                WHERE account_id=? AND setting_key=? AND revision=?`).bind(JSON.stringify(item.value),id,item.key,item.revision));
+        }
+    }
+    if(statements.length) await db.batch(statements);
+    const recordFields="id,fingerprint,difficulty,engine,chart_key AS chartKey,score,perfect,great,cool,miss,combo,seconds,completed,played_ms AS playedMs";
+    const [stats,local,bests,matches,prefs]=await db.batch<Record<string,unknown>>([
+        db.prepare(`WITH rounds AS (
+            SELECT completed,combo,seconds,(3.0*perfect+2*great+cool)/MAX(1,3.0*(perfect+great+cool+miss)) AS accuracy,0 AS won
+            FROM account_play_records WHERE account_id=?
+            UNION ALL
+            SELECT completed,combo,seconds,accuracy,won FROM account_match_results WHERE account_id=?
+        ) SELECT COUNT(*) AS played,COALESCE(SUM(completed),0) AS completed,
+            COALESCE(AVG(accuracy),0) AS accuracy,COALESCE(MAX(combo),0) AS bestCombo,
+            COALESCE(SUM(seconds),0) AS seconds,COALESCE(SUM(won),0) AS wins FROM rounds`).bind(id,id),
+        db.prepare(`SELECT ${recordFields} FROM account_play_records WHERE account_id=?
+            ORDER BY played_ms DESC,id LIMIT 60`).bind(id),
+        db.prepare(`SELECT ${recordFields} FROM (
+            SELECT *, ROW_NUMBER() OVER(PARTITION BY fingerprint, difficulty, engine, chart_key
+                ORDER BY score DESC, played_ms DESC, id) AS position
+            FROM account_play_records WHERE account_id=?
+        ) WHERE position=1 ORDER BY score DESC, played_ms DESC LIMIT 100`).bind(id),
+        db.prepare(`SELECT match_id AS id,played_ms AS playedMs,mode,difficulty,score,accuracy,place,players,won
+            FROM account_match_results WHERE account_id=? ORDER BY played_ms DESC,match_id LIMIT 60`).bind(id),
+        db.prepare("SELECT setting_key AS key,value_json AS json,revision FROM account_settings WHERE account_id=?").bind(id),
+    ]);
+    return response({profile:who.profile,stats:stats.results[0],records:local.results.map(r=>({...r,completed:!!r.completed})),
+        bests:bests.results.map(r=>({...r,completed:!!r.completed})),
+        matches:matches.results.map(r=>({...r,won:!!r.won})),settings:prefs.results.map(r=>({key:r.key,value:JSON.parse(String(r.json)),revision:r.revision})),
+        accepted,rejected});
+}
+
+// Restrict uploaded photos to a bounded, metadata-free JPEG. iOS re-encodes
+// at 256 px; the server does not trust the extension or the declared MIME.
+function validJPEG(x:unknown):x is string{
+    if(typeof x!=="string"||x.length<64||x.length>32_768||!/^[A-Za-z0-9+/]+={0,2}$/.test(x))return false;
+    let data:string;
+    try{data=atob(x);}catch{return false;}
+    const b=(i:number)=>data.charCodeAt(i);
+    if(b(0)!==255||b(1)!==216||b(data.length-2)!==255||b(data.length-1)!==217)return false;
+    let i=2,found=false;
+    while(i+4<data.length&&b(i++)===255){
+        const m=b(i++),size=b(i)*256+b(i+1);
+        if(m===218) return found && size>=6 && i+size<data.length-2;
+        if(size<2||i+size>data.length-2||m===254||m>=225&&m<=239)return false;
+        if(m===192||m===194){
+            const h=b(i+3)*256+b(i+4),w=b(i+5)*256+b(i+6);
+            if(found||size<8||w<1||h<1||w>256||h>256)return false;
+            found=true;
+        }
+        i+=size;
+    }
+    return false;
+}
+
+export async function accountRoute(request:Request,env:Env,path:string):Promise<Response>{
+    const pieces=path.split("/");
+    const action=pieces.length===4?pieces[3]:"";
+    if(action==="health"&&request.method==="GET"){
+        await env.DB.prepare("SELECT 1 FROM accounts LIMIT 1").first();
+        return response({ok:true,version:1});
+    }
+    if(request.method!=="POST") return fail("Unknown account endpoint.",404);
+    const ip=request.headers.get("CF-Connecting-IP") ?? "local";
+    const authActions=["register","login","recover","password","codes","delete","refresh","logout"];
+    if(authActions.includes(action)&&!(await env.AUTH_LIMIT.limit({key:ip})).success) return fail("Too many requests. Try again in a minute.",429);
+    const data=await body(request,action==="profile"?36_000:action==="sync"?32_000:2048);
+    if(!data) return fail("Invalid request.");
+    const db=env.DB;
+    if(action==="refresh"||action==="logout"){
+        const token=data.refresh;
+        if(typeof token!=="string"||!hexPattern.test(token))return fail("Session expired.",401);
+        const hashed=digest(token);
+        if(action==="logout"){
+            await db.prepare("DELETE FROM account_sessions WHERE refresh_hash=?").bind(hashed).run();
+            return response({ok:true});
+        }
+        const s=newSession(),now=Date.now();
+        const swapped=await db.prepare(`UPDATE account_sessions SET access_hash=?,access_expires_ms=?,refresh_hash=?,refresh_expires_ms=?
+            WHERE refresh_hash=? AND refresh_expires_ms>? RETURNING id,account_id`)
+            .bind(digest(s.access),s.accessExpiresMs,digest(s.refresh),s.refreshExpiresMs,hashed,now).first<{id:string;account_id:string}>();
+        if(!swapped)return fail("Session expired. Sign in again.",401);
+        const u=await db.prepare("SELECT * FROM accounts WHERE id=?").bind(swapped.account_id).first<UserRow>();
+        return u?response({session:{...s,id:swapped.id},profile:profile(u)}):fail("Session expired.",401);
+    }
+    const publicAuth=["register","login","recover"].includes(action);
+    const who=publicAuth?null:await identity(db,request.headers.get("authorization"));
+    if(!publicAuth&&!who)return fail("Sign in to your account.",401);
+    if(publicAuth||["password","codes","delete"].includes(action)){
+        const username=who?.profile.username ?? usernameOf(data.username);
+        if(!usernamePattern.test(username))return fail("Use 3–24 letters, numbers or underscores for your username.");
+        const done=await env.PASSWORD_AUTH.getByName(username).execute({action,username,data,owner:who?.profile.id,session:who?.sessionId});
+        return new Response(done.body,{status:done.status,headers:{"Content-Type":"application/json","Cache-Control":"no-store","X-Content-Type-Options":"nosniff"}});
+    }
+    if(action==="sync")return sync(db,who!,data);
+    if(action==="profile"){
+        if(!nicknameOK(data.nickname)||!avatarNames.includes(String(data.avatar))||!integer(data.revision,1,2147483647)||
+            !(data.avatarJpeg===null||validJPEG(data.avatarJpeg)))return fail("Invalid nickname or avatar.");
+        const updated=await db.prepare(`UPDATE accounts SET nickname=?,avatar=?,avatar_jpeg=?,profile_revision=profile_revision+1
+            WHERE id=? AND profile_revision=? RETURNING *`)
+            .bind(data.nickname.trim(),data.avatar as string,data.avatarJpeg as string|null,who!.profile.id,data.revision).first<UserRow>();
+        return updated?response({profile:profile(updated)}):fail("Profile changed on another device. Refresh and retry.",409);
+    }
+    return fail("Unknown account endpoint.",404);
+}

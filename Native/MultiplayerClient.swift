@@ -16,10 +16,11 @@ struct MPMember: Codable, Identifiable {
     let id: String
     let name: String
     let avatar: String
+    let avatarJpeg: String?
     let ready: Bool
     let loaded: Bool
     let online: Bool
-    let ping: Int
+    var ping: Int
     let download: Double
     let rank: Int
     var stats: MPStats
@@ -101,6 +102,7 @@ private struct MPServerError: LocalizedError {
     private var webView: WKWebView?
     weak var game: Game?
     weak var matchGame: Game?
+    weak var accounts: AccountStore?
     var id: String { session?.id ?? "" }
     var host: Bool { room?.host == session?.id && session != nil }
     var active: Bool { session != nil }
@@ -108,28 +110,28 @@ private struct MPServerError: LocalizedError {
         Bundle.main.object(forInfoDictionaryKey:"MultiplayerServer") as? String ?? ""
     }
 
-    func enter(server value: String, code: String?, name: String, avatar: String) {
+    func enter(server value: String, code: String?) {
         guard !busy,!active else { return }
         guard let url=URL(string:value.trimmingCharacters(in:.whitespacesAndNewlines)), url.scheme=="https",
               url.host != nil, url.user==nil, url.password==nil, url.query==nil, url.fragment==nil else {
             status="Enter the HTTPS address of the multiplayer server."; return
         }
-        let name=name.trimmingCharacters(in:.whitespacesAndNewlines)
-        guard !name.isEmpty, name.utf16.count<=24, Self.avatars.contains(avatar),
-              code.map({$0.utf8.count==6 && $0.utf8.allSatisfy{(48...57).contains($0)}}) ?? true else {
-            status="Enter a player name and a six-digit room code."; return
+        guard let accounts,accounts.signedIn else {status="Sign in to enter multiplayer.";return}
+        guard code.map({$0.utf8.count==6 && $0.utf8.allSatisfy{(48...57).contains($0)}}) ?? true else {
+            status="Enter a six-digit room code.";return
         }
         busy=true;status="Connecting…"
         Task {
             defer { busy=false }
             do {
-                var endpoint=url.appendingPathComponent("v1/rooms")
+                var endpoint=url.appendingPathComponent("v2/rooms")
                 if let code { endpoint=endpoint.appendingPathComponent(code).appendingPathComponent("join") }
                 var request=URLRequest(url:endpoint,timeoutInterval:15)
                 request.httpMethod="POST"
                 request.setValue("application/json",forHTTPHeaderField:"Content-Type")
-                request.httpBody=try JSONSerialization.data(withJSONObject:["v":1,"name":name,"avatar":avatar])
-                let (data,response)=try await URLSession.shared.data(for:request)
+                request.setValue("Bearer "+(try await accounts.token(for:url)),forHTTPHeaderField:"Authorization")
+                request.httpBody=try JSONSerialization.data(withJSONObject:["v":1])
+                let (data,response)=try await accounts.roomData(request)
                 guard (response as? HTTPURLResponse)?.statusCode==200 else {
                     let failure=(try? JSONSerialization.jsonObject(with:data)) as? [String:Any]
                     throw MPServerError(message:failure?["error"] as? String ?? "Could not enter the room.")
@@ -145,7 +147,7 @@ private struct MPServerError: LocalizedError {
     }
 
     private func connectionLoop(_ session: MPSession, url: URL) async {
-        var components=URLComponents(url:url.appendingPathComponent("v1/rooms")
+        var components=URLComponents(url:url.appendingPathComponent("v2/rooms")
             .appendingPathComponent(session.code).appendingPathComponent("connect"),resolvingAgainstBaseURL:false)!
         components.scheme="wss"
         let endpoint=components.url!
@@ -154,7 +156,15 @@ private struct MPServerError: LocalizedError {
         while !Task.isCancelled, self.session?.id==session.id {
             var request=URLRequest(url:endpoint,timeoutInterval:20)
             request.setValue("Bearer "+session.token,forHTTPHeaderField:"Authorization")
-            let ws=URLSession.shared.webSocketTask(with:request)
+            guard let accounts else {teardown("Sign in to reconnect.");return}
+            do {request.setValue("Bearer "+(try await accounts.token(for:url)),forHTTPHeaderField:"X-Account-Authorization")}
+            catch {
+                if !accounts.signedIn || CACurrentMediaTime()-lostAt>deadline {
+                    teardown(error.localizedDescription);return
+                }
+                try? await Task.sleep(nanoseconds:1_000_000_000);continue
+            }
+            let ws=accounts.roomSocket(request)
             socket=ws;ws.resume()
             do {
                 while !Task.isCancelled {
@@ -220,7 +230,11 @@ private struct MPServerError: LocalizedError {
         case "room":
             guard let next=try? JSONDecoder().decode(MPRoom.self,from:data) else { return }
             let resumed = room != nil && room?.members.first(where:{$0.id==id})?.online == false
+            let wasResults=room?.phase=="results"
             room=next
+            if next.phase=="results",!wasResults {
+                Task{try? await Task.sleep(nanoseconds:1_500_000_000);await accounts?.sync()}
+            }
             if !host,verified,next.phase=="lobby",
                next.members.first(where:{$0.id==id})?.loaded == false, let song=material?.song {
                 announceLoaded(song)
@@ -237,6 +251,10 @@ private struct MPServerError: LocalizedError {
                 if matchGame?.multiplayerMode != nil { matchGame?.exitMultiplayer() }
                 outbound=[];latestStats=nil
             }
+        case "pingState":
+            guard let id=x["id"] as? String,let ping=x["ping"] as? Int,
+                  let i=room?.members.firstIndex(where:{$0.id==id}) else{return}
+            room?.members[i].ping=ping
         case "stats":
             struct Update: Codable { let id: String; let round: Int; let stats: MPStats }
             guard let update=try? JSONDecoder().decode(Update.self,from:data), room?.round==update.round,

@@ -1,13 +1,17 @@
 import { DurableObject } from "cloudflare:workers";
-import { version, avatarNames, initialStats, compare, integer, number, str, record, terminal, songValid, statsValid } from "./protocol";
+import { version, avatarNames, initialStats, compare, accuracy, integer, number, str, record, terminal, songValid, statsValid } from "./protocol";
 import type { Song, Stats } from "./protocol";
+import { accountRoute, identity, sessionAlive, PasswordAuth } from "./accounts";
+import type { AccountProfile } from "./accounts";
+export { PasswordAuth };
 
-interface Env { ROOM: DurableObjectNamespace<Room>; ENTRY_LIMIT: RateLimit; TURN_KEY_ID?: string; TURN_API_TOKEN?: string }
+export interface Env { ROOM: DurableObjectNamespace<Room>; ENTRY_LIMIT: RateLimit; DB: D1Database;
+    PASSWORD_AUTH: DurableObjectNamespace<PasswordAuth>; AUTH_LIMIT: RateLimit; TURN_KEY_ID?: string; TURN_API_TOKEN?: string }
 type Member = { id: string; token: string; name: string; avatar: string; ready: boolean; loaded: boolean;
-    download: number; ping: number; seq: number; last: number; stats: Stats };
+    download: number; ping: number; seq: number; last: number; stats: Stats; account?: boolean; avatarJpeg?: string; maxCombo?:number };
 type State = { code: string; host: string; members: Member[]; expires: number; song?: Song;
-    round: number; start: number; end: number; phase: "lobby" | "match" | "results" };
-type Attachment = { id: string; window: number; requests: number; stats: number; turn: number };
+    round: number; start: number; end: number; matchId?: string; resultsPending?: boolean; phase: "lobby" | "match" | "results" };
+type Attachment = { id: string; window: number; requests: number; stats: number; turn: number; accountSession?: string; checkedAt?: number };
 
 const lifetime = 20 * 60_000;
 const grace = 45_000;
@@ -42,26 +46,43 @@ export default {
     async fetch(request: Request, env: Env) {
         const path = new URL(request.url).pathname;
         if (path === "/health" && request.method === "GET") return json({ v: version, ok: true });
-        const route = /^\/v1\/rooms\/(\d{6})\/(join|connect)$/.exec(path);
-        const create = path === "/v1/rooms" && request.method === "POST";
+        if (path.startsWith("/v1/accounts/")) {
+            try { return await accountRoute(request,env,path); }
+            catch { return json({error:"Account service is temporarily unavailable."},503); }
+        }
+        const route = /^\/v[12]\/rooms\/(\d{6})\/(join|connect)$/.exec(path);
+        const create = /^\/v[12]\/rooms$/.test(path) && request.method === "POST";
+        const accountRoom = path.startsWith("/v2/");
+        const roomKey=(code:string)=>accountRoom ? "account:"+code : code;
         if (!create && (!route || (route[2] === "join" ? request.method !== "POST" : request.method !== "GET"))) {
             return json({ error: "Unknown endpoint" }, 404);
         }
         const { success } = await env.ENTRY_LIMIT.limit({ key: request.headers.get("CF-Connecting-IP") ?? "local" });
         if (!success) return json({ error: "Too many requests. Try again in a minute." }, 429);
+        const user=accountRoom ? await identity(env.DB,request.headers.get(
+            route?.[2]==="connect" ? "X-Account-Authorization":"Authorization")) : null;
+        if(accountRoom&&!user) return json({error:"Sign in to enter this room."},401);
         if (route?.[2] === "connect") {
             if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") return json({ error: "WebSocket required" }, 426);
-            return env.ROOM.getByName(route[1]).fetch(request);
+            const headers=new Headers(request.headers);
+            headers.delete("X-Verified-Account");
+            headers.delete("X-Verified-Session");
+            headers.delete("X-Account-Authorization");
+            if(user){
+                headers.set("X-Verified-Account",user.profile.id);
+                headers.set("X-Verified-Session",user.sessionId);
+            }
+            return env.ROOM.getByName(roomKey(route[1])).fetch(new Request(request,{headers}));
         }
         const input = await smallBody(request);
-        if (!record(input) || input.v !== version || !str(input.name, 24) || !input.name.trim() ||
-            /[\u0000-\u001f\u007f]/.test(input.name) || !avatarNames.includes(String(input.avatar))) {
+        if (!record(input) || input.v !== version || (!user && (!str(input.name,24) || !input.name.trim() ||
+            /[\u0000-\u001f\u007f]/.test(input.name) || !avatarNames.includes(String(input.avatar))))) {
             return json({ error: "Invalid profile or protocol version" }, 400);
         }
-        const name = input.name.trim(), avatar = String(input.avatar);
+        const name=user?.profile.nickname ?? String(input.name).trim(), avatar=user?.profile.avatar ?? String(input.avatar);
         for (let attempt = 0; attempt < (create ? 8 : 1); attempt++) {
             const code = route?.[1] ?? roomCode();
-            const result = await env.ROOM.getByName(code).enter(code, name, avatar, create);
+            const result = await env.ROOM.getByName(roomKey(code)).enter(code, name, avatar, create,user?.profile);
             if (!create || result.status !== 409) return json(result.value, result.status);
         }
         return json({ error: "Room allocation failed. Try again." }, 503);
@@ -110,7 +131,7 @@ export class Room extends DurableObject<Env> {
     private async schedule() {
         const r = this.room;
         if (!r) return;
-        const deadlines = [r.expires, ...(r.phase === "match" ? [r.end] : []),
+        const deadlines = [r.expires, ...(r.resultsPending ? [Date.now()+10_000] : []), ...(r.phase === "match" ? [r.end] : []),
             ...r.members.filter(m => !this.connected(m.id) && (r.phase !== "match" || !terminal(m.stats)))
                 .map(m => m.last + grace)];
         const next = Math.max(Date.now() + 10, Math.min(...deadlines));
@@ -120,19 +141,27 @@ export class Room extends DurableObject<Env> {
         }
     }
 
-    async enter(code: string, name: string, avatar: string, create: boolean) {
+    async enter(code: string, name: string, avatar: string, create: boolean, user?:AccountProfile) {
         const token = uid() + uid();
         const digest = await hash(token);
         await this.expire();
         if (create && this.room) return { status: 409, value: { error: "Room exists" } };
         if (!create && !this.room) return { status: 404, value: { error: "Room not found" } };
-        const id = uid();
+        const id = user?.id ?? uid();
         const now = Date.now();
         this.room ??= { code, host:id, members:[], expires:now+lifetime, round:0, start:0, end:0, phase:"lobby" };
         const r = this.room;
+        const existing=user ? r.members.find(m=>m.id===id) : undefined;
+        if(existing && existing.stats.state!=="left" && existing.token){
+            for(const ws of this.ctx.getWebSockets(id)) ws.close(4003,"Room opened on another device");
+            Object.assign(existing,{token:digest,last:now,seq:0,name,avatar,avatarJpeg:user?.avatarJpeg ?? undefined});
+            this.save();
+            await this.schedule();
+            return { status:200,value:{code,id,token,v:version} };
+        }
         if (r.phase !== "lobby" || r.members.length >= 4) return { status: 409, value: { error: "Room full or match in progress" } };
         r.members.push({ id, token:digest, name, avatar, ready:false, loaded:false, download:0,
-            ping:0, seq:0, last:now, stats:initialStats() });
+            ping:0, seq:0, last:now, stats:initialStats(),account:!!user,avatarJpeg:user?.avatarJpeg ?? undefined });
         r.expires = now+lifetime;
         this.save();
         this.snapshot();
@@ -146,11 +175,12 @@ export class Room extends DurableObject<Env> {
         const digest = await hash(secret);
         await this.expire();
         const member = this.room?.members.find(m => m.token === digest);
-        if (!member || member.stats.state === "left") return json({ error: "Session expired" }, 401);
+        const verified=req.headers.get("X-Verified-Account"), accountSession=req.headers.get("X-Verified-Session");
+        if (!member || member.stats.state === "left" || (member.account && (verified!==member.id || !accountSession))) return json({ error: "Session expired" }, 401);
         for (const old of this.ctx.getWebSockets(member.id)) old.close(4001, "Reconnected");
         const pair = new WebSocketPair();
         this.ctx.acceptWebSocket(pair[1], [member.id]);
-        pair[1].serializeAttachment({ id:member.id, window:0, requests:0, stats:0, turn:0 } satisfies Attachment);
+        pair[1].serializeAttachment({ id:member.id, window:0, requests:0, stats:0, turn:0, accountSession:accountSession ?? undefined, checkedAt:Date.now() } satisfies Attachment);
         member.last = Date.now();
         this.save();
         this.snapshot();
@@ -165,6 +195,13 @@ export class Room extends DurableObject<Env> {
         const m = r?.members.find(p => p.id === meta.id);
         if (!r || !m || m.stats.state === "left" || ws.readyState !== WebSocket.OPEN) return;
         const now = Date.now();
+        if (m.account && now-(meta.checkedAt ?? 0)>=20_000) {
+            if (!meta.accountSession || !await sessionAlive(this.env.DB,meta.accountSession,m.id)) {
+                ws.close(4002,"Account authorization expired"); return;
+            }
+            meta.checkedAt=now;
+            if (this.room!==r || !r.members.includes(m) || ws.readyState!==WebSocket.OPEN) return;
+        }
         if (meta.window + 1000 <= now) Object.assign(meta,{window:now,requests:0});
         meta.requests++;
         ws.serializeAttachment(meta);
@@ -180,7 +217,10 @@ export class Room extends DurableObject<Env> {
             if (!number(x.sent,0,1e15)) return;
             if (integer(x.rtt,0,60_000)) m.ping=x.rtt;
             this.send(ws,"pong",{sent:x.sent,server:Date.now()});
-            if (r.phase !== "match") this.snapshot();
+            if (r.phase !== "match") {
+                if(m.account) this.broadcast("pingState",{id:m.id,ping:m.ping});
+                else this.snapshot();
+            }
             return;
         case "turn":
             if (meta.turn+30_000 > now) return;
@@ -214,8 +254,8 @@ export class Room extends DurableObject<Env> {
                 !r.members.every(p => p.loaded && p.ready && this.connected(p.id))) {
                 this.send(ws,"error",{message:"All players must be connected, verified and ready."}); return;
             }
-            r.round++; r.start=now+5000; r.end=r.start+Math.ceil(r.song.duration*1000)+15_000; r.phase="match";
-            for (const p of r.members) p.stats=initialStats();
+            r.round++; r.matchId=uid(); r.resultsPending=false; r.start=now+5000; r.end=r.start+Math.ceil(r.song.duration*1000)+15_000; r.phase="match";
+            for (const p of r.members) {p.stats=initialStats();p.maxCombo=0;}
             break;
         case "stats":
             if (r.phase !== "match" || !r.song || x.round !== r.round || now < r.start-1000 ||
@@ -223,6 +263,7 @@ export class Room extends DurableObject<Env> {
             if (x.stats.state === m.stats.state && x.stats.continues === m.stats.continues && now-meta.stats<180) return;
             meta.stats=now; ws.serializeAttachment(meta);
             m.stats=x.stats;
+            m.maxCombo=Math.max(m.maxCombo ?? 0,x.stats.combo);
             if (!this.finishIfNeeded(now)) {
                 if (terminal(m.stats) || m.stats.state !== "playing" || m.stats.continues > 0 && m.stats.combo === 0) this.save();
                 this.broadcast("stats",{id:m.id,stats:m.stats,round:r.round});
@@ -231,6 +272,8 @@ export class Room extends DurableObject<Env> {
             break;
         case "rematch":
             if (!host || r.phase !== "results") return;
+            await this.persistResults();
+            if(r.resultsPending){this.send(ws,"error",{message:"Saving match results. Try again shortly."});return;}
             r.phase="lobby"; r.start=0;
             r.members=r.members.filter(p => p.stats.state!=="left" && this.connected(p.id));
             for (const p of r.members) { p.ready=false; p.stats=initialStats(); }
@@ -244,7 +287,7 @@ export class Room extends DurableObject<Env> {
             break;
         default: return;
         }
-        if (this.room) { this.save(); this.snapshot(); await this.schedule(); }
+        if (this.room) { this.save(); this.snapshot(); await this.persistResults(); await this.schedule(); }
     }
 
     private finishIfNeeded(now: number) {
@@ -260,9 +303,29 @@ export class Room extends DurableObject<Env> {
             for (const p of r.members) if (!terminal(p.stats)) {
                 p.stats.state = r.song?.mode === "Survival" && this.connected(p.id) ? "finished" : "left";
             }
-            r.phase="results"; return true;
+            r.phase="results"; r.resultsPending=r.members.some(m=>m.account) && !!r.matchId; return true;
         }
         return false;
+    }
+    private async persistResults(){
+        const r=this.room, song=r?.song;
+        if(!r?.resultsPending || !song || !r.matchId || r.phase!=="results")return;
+        const sorted=[...r.members].sort((a,b)=>compare(a.stats,b.stats,song));
+        let rank=1;
+        const entries=sorted.flatMap((m,i)=>{
+            if(i && compare(sorted[i-1].stats,m.stats,song)!==0)rank=i+1;
+            if(!m.account)return [];
+            return [this.env.DB.prepare(`INSERT OR IGNORE INTO account_match_results
+                SELECT id,?,?,?,?,?,?,?,?,?,?,?,? FROM accounts WHERE id=?`).bind(r.matchId!,r.start,song.mode,
+                song.difficulty,m.stats.score,accuracy(m.stats,song.count),rank,sorted.length,
+                +(rank===1 && m.stats.state!=="left" && sorted.some(v=>v.id!==m.id && v.stats.state!=="left")),
+                +(m.stats.state==="finished" && m.stats.progress>=0.99),m.maxCombo ?? 0,
+                Math.round(m.stats.progress*song.duration),m.id)];
+        });
+        try {
+            if(entries.length) await this.env.DB.batch(entries);
+            if(this.room===r && r.phase==="results"){r.resultsPending=false;this.save();}
+        } catch { /* The room alarm retries this idempotent batch. */ }
     }
     private remove(id: string, reason: string) {
         const r = this.room!;
@@ -298,6 +361,7 @@ export class Room extends DurableObject<Env> {
             }
         }
         if (this.finishIfNeeded(now) || changed) { this.save(); this.snapshot(); }
+        await this.persistResults();
     }
     async alarm() { this.alarmAt=0; await this.expire(); await this.schedule(); }
     async webSocketClose(ws: WebSocket) {
