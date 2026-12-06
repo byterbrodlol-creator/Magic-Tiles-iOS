@@ -91,6 +91,9 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
     @Published var playing = false
     @Published var paused = false
     @Published private(set) var resumeRemaining:Double=0
+    @Published private(set) var stageRemaining:Double=0
+    private var stageDeadline:Double?
+    private func clearStageTransition(){stageDeadline=nil;stageRemaining=0}
     private var resumeDeadline:Double?
     @Published var finished = false
     @Published var clock = -2.0
@@ -175,7 +178,14 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         applyRate(RunTempo.rate(lap:lap))
         resetLap()
         feedback = stageLabel
-        if lap <= 2 { showMedal(lap*3) }
+        if lap <= 2 {
+            showMedal(lap*3)
+            let now=CACurrentMediaTime()
+            stageDeadline=now+3;stageRemaining=3
+            // The three-second rest precedes the ordinary approach preroll.
+            startAt=now+3+1.3
+            sessionHost=nil
+        }
     }
     private func showMedal(_ index: Int) {
         guard index > lastMedal, index <= 6 else { return }
@@ -243,7 +253,15 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
     var currentMisses:Int {session?.totalMisses ?? lastResult?.totalMisses ?? 0}
     private func registerMiss(_ id:Int?,shielded:Bool=false){
         guard var record=session else{return}
-        if missLedger.register(id,shielded:shielded,record:&record){session=record}
+        if missLedger.register(id,shielded:shielded,record:&record){
+            session=record
+            if let id=id,notes.indices.contains(id){
+                let note=notes[id]
+                let y=min(0.88,max(0.18,TileRules.bottom(note,at:clock)))
+                let x=TileRules.xCenter(note,at:clock,y:y)
+                tileEffects.append(HitEffect(lane:note.lane,noteTime:note.time,time:clock,perfect:false,y:y,label:"MISS",x:min(0.96,max(0.04,x)),rate:playbackRate))
+            }
+        }
     }
     private var recordThreshold=0
     @Published private(set) var newRecordOnFailure=false
@@ -359,6 +377,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         cloudStatus=store.synchronize() ? "Sync requested. Requires a valid iCloud entitlement." : "Cloud not available or pending. Local copy retained."
     }
     var chartPlayable: Bool { !notes.isEmpty && chartReports.first(where:{$0.mode==difficulty.rawValue})?.valid != false }
+    var lyricTime:Double{clock+clockCorrection}
     private var clockCorrection: Double { TimingRules.correction(runOffsetMS,rate:playbackRate) }
     @Published private(set) var analysisProgress: Double = 0
     @Published private(set) var detectedBPM: Double? = nil
@@ -378,7 +397,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
     @Published private(set) var library: [SavedTrack] = Game.readLibrary()
     @Published private(set) var selectedTrackID: UUID?
     @Published private(set) var artworkRevision=0
-    @Published private(set) var lyricTicker:LyricTicker?
+    @Published private(set) var lyricTicker:LyricTimeline?
     private var artworkRequest=UUID()
     private func refreshAdaptiveCover(_ track:SavedTrack){
         let request=UUID();artworkRequest=request
@@ -432,7 +451,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
             let clean=lyrics.trimmingCharacters(in:.whitespacesAndNewlines)
             library[i].userLyrics=clean.isEmpty ? nil:String(clean.prefix(12000))
         }
-        if selectedTrackID==id{self.title=library[i].displayTitle;self.lyricTicker=LyricTicker(library[i].displayLyrics);refreshAdaptiveCover(library[i])}
+        if selectedTrackID==id{self.title=library[i].displayTitle;self.lyricTicker=LyricTimeline(library[i].displayLyrics);refreshAdaptiveCover(library[i])}
         persistLibrary();return ""
     }
     func deleteSong(_ track:SavedTrack)->String {
@@ -477,7 +496,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
                     if let i=self.library.firstIndex(where:{$0.id==track.id}), self.library[i].metadata==nil {
                         self.library[i].metadata=info
                         self.persistLibrary()
-                        if self.selectedTrackID==track.id { self.title=self.library[i].displayTitle;self.lyricTicker=LyricTicker(self.library[i].displayLyrics);self.refreshAdaptiveCover(self.library[i]) }
+                        if self.selectedTrackID==track.id { self.title=self.library[i].displayTitle;self.lyricTicker=LyricTimeline(self.library[i].displayLyrics);self.refreshAdaptiveCover(self.library[i]) }
                     }
                 }
             }
@@ -660,7 +679,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
                         self.file = dst; self.player = p
                         self.artworkRequest=UUID()
                         ThemeStyle.adaptivePalette=coverPalette
-                        self.lyricTicker=LyricTicker(track.displayLyrics)
+                        self.lyricTicker=LyricTimeline(track.displayLyrics)
                         self.selectedTrackID = id
                         self.artworkRevision+=1
                         self.duration = p.duration
@@ -769,7 +788,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
     }
     func start() {
         guard !loading, player != nil, chartPlayable else { return }
-        cancelResumeCountdown()
+        cancelResumeCountdown();clearStageTransition()
         if playing {saveSession()}
         try? AVAudioSession.sharedInstance().setCategory(.playback,mode:.default)
         try? AVAudioSession.sharedInstance().setActive(true)
@@ -793,7 +812,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
     }
     func stop() {
         let wasPlaying=playing
-        cancelResumeCountdown()
+        cancelResumeCountdown();clearStageTransition()
         if playing { if !failed && score>0{recordResult(completed:false)};saveSession() }
         player?.stop(); playing = false; paused = false; waitingForStart = false
         finished = false; failed = false; holds = [:]; fingers = [:]; suspendedHolds=[:]; releasedHolds = [:]; shieldRemaining = 0; missedTouch = nil
@@ -825,7 +844,11 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
             paused=false;return
         }
         do {
-            if preRoll { startAt += CACurrentMediaTime() - pauseAt }
+            if preRoll {
+                let elapsed=CACurrentMediaTime()-pauseAt
+                startAt+=elapsed
+                if let deadline=stageDeadline{stageDeadline=deadline+elapsed}
+            }
             else if let end=audioEndHost { audioEndHost=end+CACurrentMediaTime()-pauseAt }
             else {
                 try? AVAudioSession.sharedInstance().setActive(true)
@@ -846,6 +869,11 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         }
         guard playing, !paused, !failed, !waitingForStart, let p = player else { return }
         let frameHost = CACurrentMediaTime()
+        if let deadline=stageDeadline{
+            let left=max(0,deadline-frameHost)
+            if left>0{stageRemaining=left;return}
+            clearStageTransition();sessionHost=nil
+        }
         if let previous=sessionHost, !preRoll {session?.seconds += min(0.2,max(0,frameHost-previous))}
         sessionHost=frameHost
         let currentMaxRate=max(session?.maxRate ?? 1,playbackRate)
@@ -936,12 +964,13 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         // Continue resets points, not cumulative run statistics.
         score = 0; combo = 0; perfectChain = 0
         sessionHost=nil;recordThreshold=best;newRecordOnFailure=false
+        tileEffects=[]
         if let id = failedNote { skipNote(id) }
         for note in notes where TileRules.expired(note,at:clock) && !successful.contains(note.id) {
             skipNote(note.id)
         }
         failedNote = nil; missedTouch = nil; failed = false; paused = false
-        hitEffect = nil; pairEffect = nil; tileEffects = []
+        hitEffect = nil; pairEffect = nil
         shieldRemaining = ShieldRules.duration
         shieldLastHost = CACurrentMediaTime()
         feedback = "SHIELD"
@@ -1011,7 +1040,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
     }
 
     func hit(_ touchX: Double, at touchY: Double, finger: ObjectIdentifier, timestamp: Double) {
-        guard playing, !paused, !failed, !waitingForStart else { return }
+        guard playing, !paused, !failed, !waitingForStart,stageRemaining<=0 else { return }
         // The touch and renderer use the same normalized rectangles.
         // There is no lower-screen-only timing gate.
         let visible = TileRules.visible(notes, at: clock).filter {
@@ -1326,11 +1355,11 @@ struct ContentView: View {
                 ZStack {
                 TileBackdrop(clock: game.clock, progress: max(0, min(1, game.clock / max(0.01,game.duration))), combo: game.combo, effect: game.hitEffect,beatPulse:game.beatPulse)
                     .frame(width: width, height: h)
-                if GamePreferences.lyricWave,let ticker=game.lyricTicker{
-                    LyricsWave(ticker:ticker,clock:game.clock,opacity:GamePreferences.lyricOpacity,theme:theme)
+                if GamePreferences.lyricWave,let active=game.lyricTicker?.active(at:game.lyricTime){
+                    LyricsWave(ticker:active.ticker,clock:active.elapsed,opacity:GamePreferences.lyricOpacity,theme:theme)
                         .frame(width:width,height:h).allowsHitTesting(false)
                 }
-                TileBoard(notes: game.waitingForStart ? [] : game.notes, removed: game.removed,
+                TileBoard(notes: game.waitingForStart || game.stageRemaining>0 ? [] : game.notes, removed: game.removed,
                           successful: game.successful, clock: game.clock, duration: game.duration,
                           holds: game.displayHolds, releasedHolds:game.releasedHolds, failedNote: game.failedNote,
                           effects:game.tileEffects, scale: displayScale)
@@ -1345,21 +1374,10 @@ struct ContentView: View {
                 TouchBoard(onDown: { x,y,finger,timestamp in game.hit(x,at:y,finger:finger,timestamp:timestamp) },
                            onMove: { finger,x,y in game.move(finger,x:x,y:y) },
                            onUp: { finger in game.release(finger) },onCancel:{game.cancelTouch($0)})
-                    .frame(width:width,height:h).allowsHitTesting(!game.failed && !game.paused && !game.waitingForStart)
+                    .frame(width:width,height:h).allowsHitTesting(!game.failed && !game.paused && !game.waitingForStart && game.stageRemaining<=0)
                 VStack(spacing: 3) {
                     if !game.failed {starTrack}
-                    if !game.failed {HStack(spacing:5) {
-                        if game.lap==1{MedalMark(crown:true,earned:true,size:12)}else{Image(systemName:game.lap==0 ? "star.fill":"infinity")}
-                        Text(game.stageLabel)
-                        Text(String(format:"×%.2f",game.playbackRate)).monospacedDigit()
-                        if game.currentMisses>0{
-                            Text("· MISS \(game.currentMisses)").foregroundStyle(ThemeStyle.miss).monospacedDigit()
-                        }
-                    }.font(.system(size:10,weight:.heavy)).tracking(1)
-                        .foregroundStyle(.white)
-                        .padding(.horizontal,10).padding(.vertical,4)
-                        .background(.black.opacity(0.17),in:Capsule())}
-                    if !game.failed {ScoreHUD(score:game.score,best:game.best,chain:game.perfectChain,effect:game.hitEffect,clock:game.clock,rate:game.playbackRate).frame(maxWidth:.infinity)}
+                                        if !game.failed {ScoreHUD(score:game.score,best:game.best,chain:game.perfectChain,effect:game.hitEffect,clock:game.clock,rate:game.playbackRate).frame(maxWidth:.infinity)}
                     if game.shieldRemaining > 0 {
                         ShieldBanner(remaining:game.shieldRemaining)
                     }
@@ -1367,7 +1385,7 @@ struct ContentView: View {
                 .padding(.horizontal, 15)
                 .padding(.top,hudTop)
                 .allowsHitTesting(false)
-                if game.medalIndex > 0 && !game.waitingForStart && !game.failed {
+                if game.medalIndex > 0 && !game.waitingForStart && !game.failed && game.stageRemaining<=0 {
                     let age = (game.clock-game.medalAt)/max(0.01,game.playbackRate)
                     if age >= 0 && age < 1.65 {
                         MedalCelebration(index:game.medalIndex,age:age)
@@ -1400,6 +1418,11 @@ struct ContentView: View {
                         .strokeBorder(LinearGradient(colors:[.white,ThemeStyle.current.accent,ThemeStyle.current.accentDeep,ThemeStyle.current.accent,.white],startPoint:.topLeading,endPoint:.bottomTrailing),lineWidth:3)
                         .shadow(color:ThemeStyle.current.accent.opacity(0.8),radius:12)
                         .padding(3).allowsHitTesting(false)
+                }
+                if game.stageRemaining>0 && !game.paused && !game.failed {
+                    Color.black.opacity(0.42).allowsHitTesting(false)
+                    StageTransitionPanel(lap:game.lap,rate:game.playbackRate,remaining:game.stageRemaining)
+                        .frame(maxWidth:.infinity,maxHeight:.infinity).allowsHitTesting(false)
                 }
                 if game.failed {
                     Color.black.opacity(0.53).allowsHitTesting(false)
@@ -1536,7 +1559,7 @@ struct TileBoard: View {
                     }
                 }
             }
-            for fx in effects {
+            for fx in effects where fx.label != "MISS" {
                 let age = (clock-fx.time)/max(0.01,fx.rate)
                 if age >= 0 && age < 0.50 {
                     let t = age/0.50
@@ -1551,14 +1574,20 @@ struct TileBoard: View {
 
                 }
             }
-            for fx in effects where fx.points > 0 && GamePreferences.floatingPoints {
+            for fx in effects where fx.label=="MISS" || (fx.points>0 && GamePreferences.floatingPoints) {
                 let age = (clock-fx.time)/max(0.01,fx.rate)
                 if age >= 0 && age < 0.80 {
                     let x = fx.x.map { CGFloat($0)*size.width } ?? (edge(fx.lane)+edge(fx.lane+1))/2
                     let y = max(24,h*CGFloat(fx.y)-CGFloat(32+age*90))
                     var layer = context
                     layer.opacity = min(1,(0.8-age)*4)
-                    layer.draw(Text("+\(fx.points)").font(.custom("AvenirNext-Heavy",size:26)).foregroundColor(.white),at:CGPoint(x:x,y:y))
+                    let miss=fx.label=="MISS"
+                    let value=miss ? "MISS":"+\(fx.points)"
+                    if miss{
+                        var glow=layer;glow.addFilter(.blur(radius:4))
+                        glow.draw(Text(value).font(.system(size:22,weight:.heavy)).foregroundColor(ThemeStyle.miss),at:CGPoint(x:x,y:y))
+                    }
+                    layer.draw(Text(value).font(.custom("AvenirNext-Heavy",size:miss ? 22:26)).foregroundColor(miss ? ThemeStyle.miss:.white),at:CGPoint(x:x,y:y))
                 }
             }
             for lane in 1..<4 {

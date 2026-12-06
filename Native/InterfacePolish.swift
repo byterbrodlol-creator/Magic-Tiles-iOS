@@ -823,3 +823,51 @@ struct LyricsWave:View{
         }.accessibilityHidden(true)
     }
 }
+
+
+struct StageTransitionPanel:View{
+    let lap:Int
+    let rate:Double
+    let remaining:Double
+    var body:some View{
+        let accent=ThemeStyle.current.accent
+        let progress=max(0,min(1,1-remaining/3))
+        VStack(spacing:15){
+            if lap==1{MedalMark(crown:true,earned:true,size:40)}
+            else{Image(systemName:"infinity").font(.system(size:39,weight:.heavy)).foregroundStyle(accent)}
+            Text(lap==1 ? "CROWN MODE":"ENDLESS MODE")
+                .font(.system(size:20,weight:.heavy)).tracking(3).foregroundStyle(accent)
+            Text(String(format:"×%.2f",rate)).font(.system(size:72,weight:.heavy,design:.rounded)).monospacedDigit()
+                .shadow(color:accent.opacity(0.65),radius:12)
+            ZStack{
+                Circle().stroke(.white.opacity(0.16),lineWidth:6)
+                Circle().trim(from:0,to:CGFloat(progress))
+                    .stroke(LinearGradient(colors:[accent,ThemeStyle.current.accentDeep,accent],startPoint:.topLeading,endPoint:.bottomTrailing),style:StrokeStyle(lineWidth:6,lineCap:.round)).rotationEffect(.degrees(-90))
+                Text("\(max(1,Int(ceil(remaining))))").font(.system(size:36,weight:.heavy,design:.rounded)).monospacedDigit()
+            }.frame(width:84,height:84)
+            Text("GET READY").font(.caption.bold()).tracking(2).foregroundStyle(ThemeStyle.muted)
+        }.foregroundStyle(.white).accessibilityElement(children:.combine)
+    }
+}
+
+
+struct LyricTimeline{
+    let lines:[TimedLyricLine]
+    private let tickers:[LyricTicker?]
+    private let plain:LyricTicker?
+    init?(_ text:String){
+        let parsed=TimedLyrics.parse(text)
+        if parsed.isEmpty{
+            guard let ticker=LyricTicker(text) else{return nil}
+            lines=[];tickers=[];plain=ticker
+        }else{
+            lines=parsed;tickers=parsed.map{LyricTicker($0.text)};plain=nil
+        }
+    }
+    var isTimed:Bool{!lines.isEmpty}
+    func active(at time:Double)->(ticker:LyricTicker,elapsed:Double)?{
+        if let plain=plain{return (plain,max(0,time))}
+        guard let index=TimedLyrics.index(at:time,in:lines),let ticker=tickers[index] else{return nil}
+        return (ticker,max(0,time-lines[index].time))
+    }
+}

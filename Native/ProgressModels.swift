@@ -207,3 +207,50 @@ enum CoverHueSelection {
         return Choice(hue:primary,secondary:secondary,saturation:saturationSum[first]/bins[first])
     }
 }
+
+
+// LRC uses timestamps from the original recording, not the current game speed.
+struct TimedLyricLine:Equatable {
+    let time:Double
+    let text:String
+}
+enum TimedLyrics {
+    static func parse(_ raw:String)->[TimedLyricLine] {
+        let pattern=#"\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]"#
+        guard let regex=try? NSRegularExpression(pattern:pattern) else{return []}
+        let offsetPattern=#"\[offset:([+-]?\d+)\]"#
+        var offset=0.0
+        if let re=try? NSRegularExpression(pattern:offsetPattern,options:.caseInsensitive),
+           let match=re.firstMatch(in:raw,range:NSRange(raw.startIndex...,in:raw)),
+           let range=Range(match.range(at:1),in:raw),let value=Double(raw[range]){
+            offset=value/1000
+        }
+        var result:[TimedLyricLine]=[]
+        for line in raw.components(separatedBy:.newlines){
+            let range=NSRange(line.startIndex...,in:line)
+            let matches=regex.matches(in:line,range:range)
+            guard !matches.isEmpty else{continue}
+            let text=regex.stringByReplacingMatches(in:line,range:range,withTemplate:"").trimmingCharacters(in:.whitespacesAndNewlines)
+            for match in matches{
+                guard let a=Range(match.range(at:1),in:line),let b=Range(match.range(at:2),in:line),
+                      let minute=Double(line[a]),let second=Double(line[b]),second<60 else{continue}
+                var fraction=0.0
+                if let f=Range(match.range(at:3),in:line){fraction=Double("0."+line[f]) ?? 0}
+                result.append(TimedLyricLine(time:max(0,minute*60+second+fraction+offset),text:text))
+            }
+        }
+        return result.sorted{$0.time<$1.time}
+    }
+    static func index(at time:Double,in lines:[TimedLyricLine])->Int?{
+        var lo=0,hi=lines.count
+        while lo<hi{
+            let mid=(lo+hi)/2
+            if lines[mid].time<=time{lo=mid+1}else{hi=mid}
+        }
+        return lo==0 ? nil:lo-1
+    }
+    static func stamp(_ time:Double)->String{
+        let cs=Int(max(0,time)*100+0.5)
+        return String(format:"[%02d:%02d.%02d]",cs/6000,(cs/100)%60,cs%100)
+    }
+}

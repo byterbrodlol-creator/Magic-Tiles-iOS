@@ -51,8 +51,7 @@ enum RhythmPolish {
         let glow = CGRect(x:rect.midX-radius,y:y-radius,width:radius*2,height:radius*2)
         ctx.fill(Path(ellipseIn:glow),with:.radialGradient(Gradient(colors:[.white.opacity(0.95),aqua.opacity(0.65),.clear]),center:CGPoint(x:rect.midX,y:y),startRadius:0,endRadius:radius))
         // A single leading edge: no extra independently moving white line.
-        let shine = CGRect(x:rect.minX,y:y,width:rect.width*0.12,height:fill.height)
-        ctx.fill(Path(shine),with:.color(.white.opacity(0.16)))
+        // No separate rectangular highlight on the leading edge.
     }
 
     static func slide(context:GraphicsContext,rect:CGRect,note:Note,done:Bool,hold:ActiveHold?,screenHeight:CGFloat) {

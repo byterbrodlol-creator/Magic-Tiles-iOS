@@ -46,6 +46,10 @@ import Foundation
         check(CoverHueSelection.select(pastel) != nil,"Pastel cover ignored")
         check(CoverHueSelection.select(dark) != nil,"Dark colored cover ignored")
         check(CoverHueSelection.select(grey)==nil,"Neutral cover misclassified")
+        let lines=TimedLyrics.parse("[offset:100]\n[00:02.30][00:12.500] first\n[00:04.0]\n[00:08.90] next")
+        check(lines.count==4 && abs(lines[0].time-2.4)<0.001 && lines[1].text.isEmpty,"LRC parsing/offset")
+        check(TimedLyrics.index(at:1,in:lines)==nil && TimedLyrics.index(at:9,in:lines)==2,"LRC active line")
+        check(TimedLyrics.stamp(61.25)=="[01:01.25]","LRC timestamp serialization")
         var legacy=PlayRecord(title:"Legacy",fingerprint:"song",mode:"Normal")
         legacy.perfect=3;legacy.misses=1;legacy.skipped=1
         check(abs(legacy.accuracy-60)<0.001,"Legacy accuracy changed")
