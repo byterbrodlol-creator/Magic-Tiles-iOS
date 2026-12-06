@@ -1088,7 +1088,7 @@ struct ContentView: View {
                     HStack {
                         Image(systemName:"magnifyingglass").foregroundStyle(.secondary)
                         TextField("Search songs, artists, albums",text:$query).autocorrectionDisabled()
-                        if !query.isEmpty { Button { query="" } label: { Image(systemName:"xmark.circle.fill") }.foregroundStyle(.secondary) }
+                        if !query.isEmpty { Button { query="" } label: { Image(systemName:"xmark.circle.fill") }.foregroundStyle(.secondary).buttonStyle(RippleButtonStyle(radius:8)) }
                     }.padding(12).background(.white.opacity(0.08),in:RoundedRectangle(cornerRadius:14))
                     ScrollView(.horizontal,showsIndicators:false) {
                         HStack(spacing:8) {
@@ -1153,7 +1153,7 @@ struct ContentView: View {
                 TouchBoard(onDown: { x,y,finger,timestamp in game.hit(x,at:y,finger:finger,timestamp:timestamp) },
                            onMove: { finger,x,y in game.move(finger,x:x,y:y) },
                            onUp: { finger in game.release(finger) })
-                    .frame(width:width,height:h).allowsHitTesting(!game.failed && !game.paused)
+                    .frame(width:width,height:h).allowsHitTesting(!game.failed && !game.paused && !game.waitingForStart)
                 VStack(spacing: 3) {
                     if !game.failed {starTrack}
                     if !game.failed {HStack(spacing:5) {

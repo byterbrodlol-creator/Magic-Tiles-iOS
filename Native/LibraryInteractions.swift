@@ -23,10 +23,10 @@ enum ThemeStyle {
     }
     static func ring(_ name:String)->[Color] {
         switch name{
-        case "Glass":return [.indigo,Color(red:0.50,green:0.80,blue:1),.white,Color(red:0.69,green:0.47,blue:0.99),.indigo]
-        case "Neon":return [.cyan,.blue,.purple,.cyan]
+        case "Glass":return [Color(red:0.40,green:0.45,blue:0.94),Color(red:0.50,green:0.80,blue:1),.white,Color(red:0.60,green:0.62,blue:1),Color(red:0.40,green:0.45,blue:0.94)]
+        case "Neon":return [.cyan,.blue,.mint,.cyan]
         case "Minimal":return [Color(white:0.6),.white,Color(white:0.75),Color(white:0.6)]
-        default:return [.cyan,.blue,.white,.purple,.cyan]
+        default:return [.cyan,.blue,.white,.cyan]
         }
     }
     static func menu(_ name:String)->[Color] {
@@ -73,6 +73,7 @@ struct SongArtwork:View {
 struct SongRowGestures:UIViewRepresentable {
     var tap:()->Void
     var pressing:(Bool,CGPoint)->Void
+    var holding:(Bool)->Void
     var held:()->Void
     var drag:(CGFloat)->Void
     var swiped:(Bool)->Void
@@ -87,20 +88,45 @@ struct SongRowGestures:UIViewRepresentable {
         return v
     }
     func updateUIView(_ uiView:UIView,context:Context){context.coordinator.parent=self}
-    static func dismantleUIView(_ uiView:UIView,coordinator:Coordinator){coordinator.timer?.cancel()}
+    static func dismantleUIView(_ uiView:UIView,coordinator:Coordinator){coordinator.invalidateTimers()}
     final class Coordinator:NSObject,UIGestureRecognizerDelegate {
         var parent:SongRowGestures
         var timer:DispatchWorkItem?
+        var holdTimer:DispatchWorkItem?
+        var touchToken:UUID?
         var origin=CGPoint.zero
         var didHold=false
         var moved=false
         init(_ parent:SongRowGestures){self.parent=parent}
-        func cancel(){timer?.cancel();timer=nil;parent.pressing(false,origin)}
+        func invalidateTimers(){
+            touchToken=nil
+            holdTimer?.cancel();holdTimer=nil
+            timer?.cancel();timer=nil
+        }
+        func cancel(){
+            invalidateTimers()
+            parent.holding(false)
+            parent.pressing(false,origin)
+        }
         @objc func didPress(_ recognizer:UILongPressGestureRecognizer) {
             switch recognizer.state {
             case .began:
-                didHold=false;moved=false;origin=recognizer.location(in:recognizer.view);parent.pressing(true,origin)
-                let task=DispatchWorkItem{[weak self] in guard let self=self,!self.moved else{return};self.didHold=true;self.parent.pressing(false,self.origin);self.parent.held()}
+                invalidateTimers()
+                didHold=false;moved=false;origin=recognizer.location(in:recognizer.view)
+                let token=UUID();touchToken=token
+                parent.pressing(true,origin)
+                let hold=DispatchWorkItem{[weak self,weak recognizer] in
+                    guard let self=self,let recognizer=recognizer,self.touchToken==token,!self.moved,
+                          recognizer.state == .began || recognizer.state == .changed else{return}
+                    self.parent.holding(true)
+                }
+                holdTimer=hold
+                DispatchQueue.main.asyncAfter(deadline:.now()+0.45,execute:hold)
+                let task=DispatchWorkItem{[weak self,weak recognizer] in
+                    guard let self=self,let recognizer=recognizer,self.touchToken==token,!self.moved,
+                          recognizer.state == .began || recognizer.state == .changed else{return}
+                    self.didHold=true;self.parent.holding(false);self.parent.pressing(false,self.origin);self.parent.held()
+                }
                 timer=task;DispatchQueue.main.asyncAfter(deadline:.now()+3,execute:task)
             case .changed:
                 let p=recognizer.location(in:recognizer.view)
@@ -167,17 +193,27 @@ struct LibrarySongRow:View {
                 }.frame(maxWidth:.infinity,alignment:.leading).contentShape(Rectangle())
                 .overlay {
                     SongRowGestures(tap:{if !busy{select()}},pressing:{ active,point in
-                        if active && !busy{let wave=PressWave(point:CGPoint(x:point.x+12,y:point.y+12),time:Date());waves.append(wave);if waves.count>6{waves.removeFirst()};DispatchQueue.main.asyncAfter(deadline:.now()+0.5){waves.removeAll{$0.id==wave.id}};fill=0;withAnimation(.linear(duration:3)){fill=1}}
-                        else{withAnimation(.easeOut(duration:0.15)){fill=0}}
+                        if active && !busy {
+                            let wave=PressWave(point:CGPoint(x:point.x+12,y:point.y+12),time:Date())
+                            waves.append(wave);if waves.count>6{waves.removeFirst()}
+                            DispatchQueue.main.asyncAfter(deadline:.now()+0.5){waves.removeAll{$0.id==wave.id}}
+                        }
+                    },holding:{active in
+                        if active && !busy {
+                            fill=0
+                            withAnimation(.linear(duration:2.55)){fill=1}
+                        }else{
+                            withAnimation(.easeOut(duration:0.12)){fill=0}
+                        }
                     },held:{if !busy{stats()}},drag:{value in if !busy{offset=value}},swiped:{left in if !busy{if left{remove()}else{addPlaylist()}}})
                 }
-                Button(action:favorite){Image(systemName:track.favorite==true ? "heart.fill":"heart").foregroundStyle(track.favorite==true ? .pink:.secondary).font(.system(size:20))}.buttonStyle(RippleButtonStyle(radius:10))
+                Button(action:favorite){Image(systemName:track.favorite==true ? "heart.fill":"heart").foregroundStyle(track.favorite==true ? ThemeStyle.accent(theme):Color.secondary).font(.system(size:20))}.buttonStyle(RippleButtonStyle(radius:10))
             }.padding(12).frame(height:104)
             .background {
                 GeometryReader{geo in
                     ZStack(alignment:.leading){
-                        RoundedRectangle(cornerRadius:17).fill(LinearGradient(colors:[selected ? ThemeStyle.selectedCard(theme):ThemeStyle.card(theme),ThemeStyle.card(theme)],startPoint:.topLeading,endPoint:.bottomTrailing))
-                        Rectangle().fill(ThemeStyle.accent(theme).opacity(0.32)).frame(width:geo.size.width*fill)
+                        RoundedRectangle(cornerRadius:17).fill(ThemeStyle.card(theme))
+                        Rectangle().fill(ThemeStyle.accent(theme).opacity(0.22)).frame(width:geo.size.width*fill)
                     }.clipShape(RoundedRectangle(cornerRadius:17))
                 }
             }.overlay{RippleLayer(waves:waves,color:ThemeStyle.accent(theme),reduced:reduced).clipShape(RoundedRectangle(cornerRadius:17)).allowsHitTesting(false).accessibilityHidden(true)}
