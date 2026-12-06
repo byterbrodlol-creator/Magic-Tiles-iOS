@@ -80,6 +80,7 @@ test("D1 accounts, recovery, idempotent progress and authenticated rooms", {time
     const two=await account("sync",body,second.session.access);
     assert.equal(two.profile.nickname,"Updated");
     assert.equal(two.profile.avatarJpeg,avatar);
+    assert.equal(two.profile.appearance,appearance);
     assert.equal(one.rejected.length,1);
     assert.deepEqual(one.stats,two.stats);
     assert.equal(two.stats.played,1);

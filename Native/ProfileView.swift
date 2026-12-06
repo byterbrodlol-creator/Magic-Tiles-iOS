@@ -90,6 +90,7 @@ struct ProfileView: View {
             }
         }
         .environment(\.profileAccent,accounts.profile == nil ? nil:activeAppearance.accent(palette))
+        .tint(accent)
         .task(id:activeAvatar+"|"+(activePhoto ?? "")){
             palette=ThemeStyle.profilePalette(symbol:activeAvatar,jpeg:activePhoto)
         }
@@ -350,6 +351,8 @@ struct ProfileAppearance:Codable,Equatable {
     var size=0.5
     static func decode(_ value:String?)->Self{
         guard let value,let data=value.data(using:.utf8),let decoded=try? JSONDecoder().decode(Self.self,from:data) else{return Self()}
+        guard (BackdropVariation.presets+["Off"]).contains(decoded.preset),
+              [decoded.density,decoded.speed,decoded.opacity,decoded.size].allSatisfy({$0.isFinite && (0...1).contains($0)}) else{return Self()}
         return decoded
     }
     var encoded:String{(try? JSONEncoder().encode(self)).flatMap{String(data:$0,encoding:.utf8)} ?? "{}"}
@@ -469,6 +472,7 @@ struct VisitorProfileView:View {
             }.padding(20).frame(maxWidth:580).frame(maxWidth:.infinity)
         }.background{ProfileBackdrop(palette:palette,appearance:appearance,seed:BackdropVariation.seed(member.id))}
             .preferredColorScheme(.dark)
+            .tint(appearance.accent(palette))
             .task(id:member.id){
                 palette=ThemeStyle.profilePalette(symbol:member.avatar,jpeg:member.avatarJpeg)
                 do{
