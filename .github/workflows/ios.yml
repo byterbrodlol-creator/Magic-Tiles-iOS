@@ -39,7 +39,7 @@ jobs:
           MT_SEMANTIC_LEXICON="$RUNNER_TEMP/SemanticLexicon.json" MT_COLOR_LEXICON="$RUNNER_TEMP/SemanticColors.json" /tmp/tile-rules-tests
       - name: Compile native SwiftUI application
         env:
-          MULTIPLAYER_SERVER: ${{ needs.multiplayer.outputs.server || 'https://magic-tiles-multiplayer.49842284297.workers.dev' }}
+          MULTIPLAYER_SERVER: ${{ needs.multiplayer.outputs.server || 'https://magic-tiles-multiplayer.m49842284297.workers.dev' }}
         run: |
           set -euo pipefail
           mkdir -p Payload/MagicTiles.app

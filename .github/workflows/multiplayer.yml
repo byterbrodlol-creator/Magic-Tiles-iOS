@@ -52,13 +52,19 @@ jobs:
           fi
           current=$(curl --fail-with-body --silent --show-error --header "$auth" "$root/subdomain" | jq -er '.result.subdomain')
           if [[ "$current" == "gans292706" ]]; then
-            change=$(curl --silent --show-error --request PUT --header "$auth" --header 'Content-Type: application/json' --data '{"subdomain":"49842284297"}' "$root/subdomain")
-            if ! jq -e '.success and .result.subdomain == "49842284297"' <<<"$change" >/dev/null; then
-              jq -r '.errors[] | .message' <<<"$change"
-              exit 1
-            fi
-          elif [[ "$current" != "49842284297" ]]; then
-            echo "::error::Account subdomain changed independently. No rename attempted."
+            for candidate in "49842284297" "m49842284297"; do
+              payload=$(jq -nc --arg subdomain "$candidate" '{subdomain:$subdomain}')
+              change=$(curl --silent --show-error --request PUT --header "$auth" --json "$payload" "$root/subdomain")
+              if jq -e --arg candidate "$candidate" '.success and .result.subdomain == $candidate' <<<"$change" >/dev/null; then
+                current=$candidate
+                break
+              fi
+              echo "Cloudflare response for $candidate:"
+              jq -c '{success, errors, subdomain: .result.subdomain}' <<<"$change"
+            done
+          fi
+          if [[ "$current" != "49842284297" && "$current" != "m49842284297" ]]; then
+            echo "::error::Cloudflare did not change the account subdomain."
             exit 1
           fi
           npx wrangler deploy | tee "$RUNNER_TEMP/worker-deploy.log"
