@@ -1313,6 +1313,13 @@ struct ContentView: View {
     @StateObject private var multiplayer = MultiplayerClient()
     @StateObject private var accounts = AccountStore()
     @State private var profileSheet=false
+    @State private var profileAnchor:CGRect = .zero
+    @State private var profileOrigin:CGPoint = .zero
+    private func showProfile(from rect:CGRect){
+        profileOrigin=CGPoint(x:rect.midX,y:rect.midY)
+        withAnimation(reduced ? nil:.easeIn(duration:0.42)){profileSheet=true}
+    }
+    private func hideProfile(){withAnimation(reduced ? nil:.easeOut(duration:0.32)){profileSheet=false}}
     @State private var multiplayerOpen=false
     private var game: Game { onlineGame.playing ? onlineGame:soloGame }
     @State private var importing = false
@@ -1337,8 +1344,17 @@ struct ContentView: View {
         ZStack {
             LinearGradient(colors:ThemeStyle.menu(theme),startPoint:.topLeading,endPoint:.bottomTrailing).ignoresSafeArea().allowsHitTesting(false)
             if multiplayerOpen && !onlineGame.playing {
-                MultiplayerLobby(client:multiplayer,game:soloGame,accounts:accounts,openProfile:{profileSheet=true},close:{multiplayerOpen=false})
+                MultiplayerLobby(client:multiplayer,game:soloGame,accounts:accounts,openProfile:{showProfile(from:profileAnchor)},close:{withAnimation(reduced ? nil:.easeInOut(duration:0.25)){multiplayerOpen=false}}).transition(.opacity.combined(with:.offset(x:16)))
             } else if game.playing { playScreen.frame(maxWidth:UIDevice.current.userInterfaceIdiom == .pad ? 650:.infinity) } else { menu.frame(maxWidth:UIDevice.current.userInterfaceIdiom == .pad ? 850:.infinity) }
+        }
+        .onPreferenceChange(AvatarAnchorKey.self){if !$0.isEmpty{profileAnchor=$0}}
+        .accessibilityHidden(profileSheet)
+        .allowsHitTesting(!profileSheet)
+        .overlay{
+            if profileSheet{
+                ProfileView(accounts:accounts,game:soloGame,closeProfile:hideProfile)
+                    .transition(reduced ? .identity:.avatarPortal(from:profileOrigin)).zIndex(20)
+            }
         }
         .background {
             if multiplayer.active { MPBridge(client:multiplayer).frame(width:1,height:1).allowsHitTesting(false).accessibilityHidden(true) }
@@ -1361,7 +1377,6 @@ struct ContentView: View {
                 .ignoresSafeArea()
         }
         .sheet(isPresented:$reportSheet) { ChartReportView(reports:game.chartReports,bpm:game.detectedBPM,attacks:game.detectedAttacks) }
-        .fullScreenCover(isPresented:$profileSheet){ProfileView(accounts:accounts,game:soloGame)}
         .sheet(isPresented:$settingsSheet){GameSettings(game:game)}
         .sheet(isPresented:$statsSheet){StatsScreen(game:game)}
         .sheet(item:$statsTrack){track in TrackResultsScreen(game:game,trackID:track.id)}
@@ -1408,9 +1423,9 @@ struct ContentView: View {
         ScrollView(showsIndicators:false) {
             VStack(alignment:.leading,spacing:22) {
                 HStack(alignment:.center) {
-                    Button { profileSheet=true } label: {
+                    Button { showProfile(from:profileAnchor) } label: {
                         HStack(spacing:12){
-                            ProfileAvatar(symbol:accounts.profile?.avatar ?? "person.crop.circle",jpeg:accounts.profile?.avatarJpeg,size:60)
+                            ProfileAvatar(symbol:accounts.profile?.avatar ?? "person.crop.circle",jpeg:accounts.profile?.avatarJpeg,size:60,nickname:accounts.profile?.nickname,accountID:accounts.profile?.id).avatarAnchor()
                             VStack(alignment:.leading,spacing:4){
                                 Text(accounts.profile?.nickname ?? "Your profile").font(.custom("AvenirNext-Heavy",size:25)).lineLimit(1).minimumScaleFactor(0.65)
                                     .foregroundStyle(.white)
@@ -1419,7 +1434,7 @@ struct ContentView: View {
                             }
                             Image(systemName:"chevron.right").font(.caption.bold()).foregroundStyle(ThemeStyle.accent(theme))
                         }
-                    }.buttonStyle(.plain).accessibilityLabel("Open profile")
+                    }.buttonStyle(RippleButtonStyle(color:ThemeStyle.accent(theme))).accessibilityLabel("Open profile")
                     Spacer()
                     Button { settingsSheet=true } label: {
                         Image(systemName:"slider.horizontal.3").font(.system(size:25,weight:.medium))
@@ -1495,7 +1510,7 @@ struct ContentView: View {
                             .foregroundStyle(ThemeStyle.accent(theme)).background(ThemeStyle.accent(theme).opacity(0.10),in:RoundedRectangle(cornerRadius:15))
                     }.buttonStyle(RippleButtonStyle()).disabled(game.loading)
                     Divider().overlay(Color.white.opacity(0.08))
-                    Button { multiplayerOpen=true } label:{
+                    Button { withAnimation(reduced ? nil:.easeInOut(duration:0.25)){multiplayerOpen=true} } label:{
                         HStack(spacing:12){
                             Image(systemName:"person.2.fill").font(.title2).foregroundStyle(ThemeStyle.accent(theme))
                             VStack(alignment:.leading,spacing:3){

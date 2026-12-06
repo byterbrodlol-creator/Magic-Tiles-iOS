@@ -135,12 +135,12 @@ enum ThemeStyle {
         guard let url=url,let source=CGImageSourceCreateWithURL(url as CFURL,nil) else{return fallbackAdaptive}
         return imagePalette(source)
     }
-    static func profilePalette(symbol:String,jpeg:String?)->Palette {
+    static func profilePalette(symbol:String,jpeg:String?,accountID:String?=nil)->Palette {
         if let jpeg,let data=Data(base64Encoded:jpeg),
            let source=CGImageSourceCreateWithData(data as CFData,nil){return imagePalette(source)}
         let hues:[Double]=[0.62,0.10,0.02,0.76,0.92,0.52]
         let symbols=["music.note","star.fill","bolt.fill","moon.fill","heart.fill","flame.fill"]
-        let hue=hues[(symbols.firstIndex(of:symbol) ?? 0)%hues.count]
+        let hue=accountID.map{Double(BackdropVariation.seed($0)%360)/360} ?? hues[(symbols.firstIndex(of:symbol) ?? 0)%hues.count]
         return adaptive(hue,CoverHarmony.secondary(primary:hue,candidate:nil),0.72)
     }
     private static func imagePalette(_ source:CGImageSource)->Palette {
