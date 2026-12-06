@@ -792,7 +792,11 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
     private func completeAudioEnd() {
         guard !reachedEnd else { return }
         reachedEnd=true; audioEndHost=nil; clock=duration
-        for id in Array(holds.keys) { completeHold(id) }
+        for id in Array(holds.keys) {
+            guard let hold=holds[id],notes.indices.contains(id) else{continue}
+            let valid=TileRules.holdContact(notes[id],at:min(clock,hold.end),x:hold.x,y:hold.y)
+            completeHold(id,partial:!valid || clock<hold.end)
+        }
         if shieldRemaining>0 { for note in notes where !successful.contains(note.id) { skipNote(note.id) } }
         if let missed=notes.first(where:{!successful.contains($0.id)}) { fail(missed.id) }
         else { advanceLap() }
@@ -898,7 +902,11 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
                 preRoll = false
                 clock = -clockCorrection
                 p.rate = Float(playbackRate)
-                if !p.play() { paused = true; feedback = "Tap to resume audio" }
+                if !p.play() {
+                    pauseAt=frameHost;suspendHolds();paused=true
+                    feedback="Tap to resume audio"
+                    return
+                }
                 smoothClock.reset(audio:0,host:CACurrentMediaTime())
             }
         } else {
@@ -946,7 +954,13 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         for id in Array(holds.keys) {
             guard var hold = holds[id], notes.indices.contains(id) else { continue }
             let note = notes[id]
-            hold.updateFill(at:clock)
+            // Even a stationary finger must remain on the moving tile.
+            // Test the exact tail deadline, not a later display frame.
+            if !TileRules.holdContact(note,at:min(clock,hold.end),x:hold.x,y:hold.y){
+                completeHold(id,partial:true)
+                continue
+            }
+            hold.updateFill(at:min(clock,hold.end))
             if note.isSlide {updateSlide(note,&hold)}
             holds[id]=hold
             if clock>=hold.end {completeHold(id)}
@@ -1002,7 +1016,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
             p.rate = Float(playbackRate)
             smoothClock.reset(audio:p.currentTime,host:shieldLastHost)
             clock = p.currentTime-clockCorrection
-            if !p.play() { paused = true; feedback = "Tap to resume audio" }
+            if !p.play() {pauseAt=CACurrentMediaTime();suspendHolds();paused=true;feedback="Tap to resume audio"}
         }
     }
 
@@ -1103,10 +1117,21 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
     func move(_ finger: ObjectIdentifier, x: Double, y: Double) {
         guard playing, !paused, !failed, let id = fingers[finger],
               var hold = holds[id] else { return }
-        hold.y = min(1,max(0,y))
-        hold.x = min(1,max(0,x))
-        if notes.indices.contains(id), notes[id].isSlide { updateSlide(notes[id],&hold) }
-        holds[id] = hold
+        guard notes.indices.contains(id) else{return}
+        // Do not clamp an off-board touch back onto the playing field.
+        // Exit is equivalent to lifting this specific finger immediately.
+        if clock>=hold.end{
+            completeHold(id)
+            return
+        }
+        let note=notes[id]
+        guard TileRules.holdContact(note,at:clock,x:x,y:y) else{
+            completeHold(id,partial:true)
+            return
+        }
+        hold.y=y;hold.x=x
+        if note.isSlide {updateSlide(note,&hold)}
+        holds[id]=hold
     }
 
     func completeHold(_ id: Int, partial: Bool = false) {
@@ -2098,7 +2123,11 @@ struct TouchBoard: UIViewRepresentable {
             }
         }
         override func touchesEnded(_ touches:Set<UITouch>,with event:UIEvent?) {
-            for touch in touches { onUp?(ObjectIdentifier(touch)) }
+            for touch in touches {
+                let point=touch.location(in:self),finger=ObjectIdentifier(touch)
+                onMove?(finger,Double(point.x/max(1,bounds.width)),Double(point.y/max(1,bounds.height)))
+                onUp?(finger)
+            }
         }
         override func touchesCancelled(_ touches:Set<UITouch>,with event:UIEvent?) {
             for touch in touches { onCancel?(ObjectIdentifier(touch)) }

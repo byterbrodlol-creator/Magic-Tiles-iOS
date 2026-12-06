@@ -123,6 +123,16 @@ enum TileRules {
     static func contains(_ note: Note, at time: Double, x: Double, y: Double) -> Bool {
         contains(note,at:time,y:y) && abs(x-xCenter(note,at:time,y:y)) <= 0.125
     }
+    // Touches must stay on the original moving hold, including slides.
+    // Small numerical tolerance at the edges avoids false release at the
+    // exact tail frame. Outside the board is always invalid.
+    static func holdContact(_ note:Note,at time:Double,x:Double,y:Double)->Bool{
+        guard note.hold>0,x.isFinite,y.isFinite,time.isFinite,
+              x>=0,x<=1,y>=0,y<=1 else{return false}
+        let epsilon=0.004
+        return y>=top(note,at:time)-epsilon && y<=bottom(note,at:time)+epsilon &&
+            abs(x-xCenter(note,at:time,y:y))<=0.125+epsilon
+    }
     static func expired(_ note: Note, at time: Double) -> Bool {
         top(note,at:time) >= 1
     }

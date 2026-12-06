@@ -814,6 +814,7 @@ struct LyricTimeline {
     let lines:[TimedLyricLine]
     private let tickers:[LyricTicker?]
     private let wordSchedules:[[TimedLyricWord]]
+    private let exactWordTiming:[Bool]
     private let kineticSchedule:[KineticTransition]
     let isTimed:Bool
     init?(_ text:String){
@@ -823,7 +824,8 @@ struct LyricTimeline {
         tickers=lines.map{LyricTicker($0.text)}
         let parsed=lines
         kineticSchedule=KineticTransition.shuffledSchedule(count:parsed.count)
-        wordSchedules=parsed.indices.map{LyricWords.schedule(parsed[$0],end:TimedLyrics.displayEnd($0,in:parsed))}
+        wordSchedules=parsed.indices.map{LyricWords.displaySchedule(parsed[$0],end:TimedLyrics.displayEnd($0,in:parsed))}
+        exactWordTiming=parsed.indices.map{LyricWords.exactSchedule(parsed[$0],end:TimedLyrics.displayEnd($0,in:parsed)) != nil}
     }
     struct WordFrame {
         let line:Int
@@ -835,6 +837,7 @@ struct LyricTimeline {
         let visibility:Double
         let reduced:Bool
         let incremental:Bool
+        let exactWords:Bool
         let start:Double
         let end:Double
         var autoEffect:KineticTransition = .split
@@ -848,7 +851,7 @@ struct LyricTimeline {
         let elapsed=max(0,time-start)
         let gap=max(0.001,end-start)
         let transition=reduced ? 1:KineticMotion.curve(elapsed/KineticMotion.duration(window:gap,rate:rate,preferred:0.68))
-        return WordFrame(line:line,words:words,previous:old,time:time,rate:rate,transition:transition,visibility:TimedLyrics.visibility(at:time,index:line,in:lines,rate:rate,reduced:reduced),reduced:reduced,incremental:incremental,start:start,end:end,autoEffect:kineticSchedule[line])
+        return WordFrame(line:line,words:words,previous:old,time:time,rate:rate,transition:transition,visibility:TimedLyrics.visibility(at:time,index:line,in:lines,rate:rate,reduced:reduced),reduced:reduced,incremental:incremental,exactWords:exactWordTiming[line],start:start,end:end,autoEffect:kineticSchedule[line])
     }
     struct Slot:Identifiable {
         let id:Int
@@ -1150,12 +1153,17 @@ private struct KineticWordView:View {
                     ? min(0.34*frame.rate,max(0.001,(frame.end-frame.start)*0.90/Double(max(1,words.count))))
                     : min(0.09*frame.rate,max(0.001,(frame.end-frame.start)*0.42/Double(max(1,words.count))))
                 let begin=frame.incremental ? word.time:frame.start+Double(index)*stagger
-                let available=frame.incremental ? max(0.001,next-begin):max(0.001,frame.end-begin)
-                var wordStyle=accented.contains(index) ? style:.split
-                let window=max(0.001,min(frame.end-begin,max(available*1.35,0.25*frame.rate)))
+                let available=frame.incremental ? max(0,next-begin):max(0.001,frame.end-begin)
+                let lineOnly=frame.incremental && !frame.exactWords
+                var wordStyle=accented.contains(index) && !lineOnly ? style:.split
+                let window=frame.incremental && frame.exactWords
+                    ? KineticMotion.springCueWindow(start:begin,next:min(frame.end,next),rate:frame.rate)
+                    : max(0.001,min(frame.end-begin,max(available*1.35,0.25*frame.rate)))
                 let count=word.text.uppercased().count
                 let duration:Double
-                if style == .spring{
+                if lineOnly{
+                    duration=0
+                }else if style == .spring{
                     let nextCue=index+1<words.count
                         ? (frame.incremental ? next:frame.start+Double(index+1)*stagger)
                         : frame.end
@@ -1169,9 +1177,9 @@ private struct KineticWordView:View {
                         ? KineticMotion.springDuration(count:count,window:budget,rate:frame.rate)
                         : min(budget,0.18*max(0.01,frame.rate))
                 }else{
-                    duration=KineticMotion.duration(window:window,rate:frame.rate,preferred:0.64)
+                    duration=window<=0 ? 0:KineticMotion.duration(window:window,rate:frame.rate,preferred:0.64)
                 }
-                let reveal=old || frame.reduced ? 1:duration<=0 ? (frame.time>=begin ? 1:0):min(1,max(0,(frame.time-begin)/duration))
+                let reveal=old ? 1:frame.time<begin ? 0:(frame.reduced || duration<=0) ? 1:min(1,max(0,(frame.time-begin)/duration))
                 if reveal>0{
                     var item=context
                     let wordWidth=measured.width*rowScale
@@ -1334,9 +1342,13 @@ private struct CinematicLyricView:View {
                 var x=(size.width-totals[rowIndex]*scale)/2
                 for index in row.indices{
                     let begin=frame.incremental ? words[index].time:frame.start+Double(index)*0.06*frame.rate
-                    let window=max(0.001,frame.end-begin)
-                    let duration=KineticMotion.duration(window:window,rate:frame.rate,preferred:0.48)
-                    let p=old || frame.reduced ? 1:KineticMotion.curve((frame.time-begin)/duration)
+                    let next=index+1<words.count ? words[index+1].time:frame.end
+                    let lineOnly=frame.incremental && !frame.exactWords
+                    let window=frame.incremental
+                        ? KineticMotion.springCueWindow(start:begin,next:min(frame.end,next),rate:frame.rate)
+                        : max(0.001,frame.end-begin)
+                    let duration=lineOnly || window<=0 ? 0:KineticMotion.duration(window:window,rate:frame.rate,preferred:0.48)
+                    let p=old ? 1:frame.time<begin ? 0:(frame.reduced || duration<=0) ? 1:KineticMotion.curve((frame.time-begin)/duration)
                     if p>0{
                         var item=context
                         item.translateBy(x:x+measures[index].width*scale/2,y:y+height/2)

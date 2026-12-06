@@ -88,10 +88,20 @@ import Foundation
         let estimated=LyricWords.schedule(TimedLyricLine(time:10,text:"I follow light"),end:13)
         check(estimated.count==3 && estimated[0].time==10 && estimated[2].time<13,"Estimated word timing exceeds line")
         check(LyricWords.index(at:9,in:estimated)==nil,"Word displayed before vocal cue")
+        let lineOnly=LyricWords.displaySchedule(TimedLyricLine(time:10,text:"I follow light"),end:13)
+        check(lineOnly.count==3 && lineOnly.allSatisfy{$0.time==10},"Untimed words got invented cues")
+        check(LyricWords.exactSchedule(enhanced[0],end:7)==enhanced[0].words,"Real word cues changed")
+        check(LyricWords.displaySchedule(enhanced[0],end:7)==enhanced[0].words,"Display ignored real cues")
         let reference="[00:05.00] Hello bright world\n[00:08.00]\n[00:12.00] We keep moving\n[00:15.00]"
         let recognized="[00:05.10]<00:05.10>Hello <00:05.60>bright <00:06.20>world\n[00:12.10]<00:12.10>We <00:12.60>keep <00:13.10>moving"
         let aligned=LyricAlignment.align(reference:reference,recognized:recognized)
-        check(aligned?.matched==6,"Local alignment lost matching words")
+        check(aligned?.matched==6 && aligned?.linked==6,"Local alignment lost matching words")
+        let partialReference="[00:05.00] Hello bright world\n[00:08.00]\n[00:12.00] We keep moving\n[00:15.00]"
+        let partialSpeech="[00:05.10]<00:05.10>Hello <00:05.60>wrong <00:06.20>world\n[00:12.10]<00:12.10>We <00:12.60>keep <00:13.10>moving"
+        let partial=LyricAlignment.align(reference:partialReference,recognized:partialSpeech)
+        let partialLines=TimedLyrics.parse(partial?.lrc ?? "")
+        check(partial?.linked==3 && partialLines.first?.text=="Hello bright world" && partialLines.first?.words.isEmpty==true,"Unmatched lyrics overwritten or synthetic cue created")
+        check(partialLines.first(where:{$0.text=="We keep moving"})?.words.first?.time==12.10,"Confirmed audio cue moved")
         check(TimedLyrics.parse(aligned?.lrc ?? "").first?.text=="Hello bright world","Alignment changed reference text")
         check(LyricAlignment.align(reference:"Completely unrelated words",recognized:recognized)==nil,"Bad alignment accepted")
         let bagSize=KineticTransition.allCases.count
@@ -202,6 +212,20 @@ import Foundation
         check(keyA != keyB && RecordIdentity.best([keyA:99,"Normal":1000],engine:.adaptive,mode:.normal)==0)
         check(TimingRules.points(clock:TimingRules.eventClock(1.13,delay:0.04,rate:1),noteTime:1)==3)
         check(!HoldRules.qualifies(HoldRules.fraction(elapsed:0.1,required:1)) && HoldRules.qualifies(0.8))
+        for mode in Difficulty.allCases{
+            let h=Note(id:0,time:2,lane:1,hold:1,scrollSpeed:mode.scrollSpeed)
+            let x=0.375,y=TileRules.hitY
+            let tail=2+(y-TileRules.top(h,at:2))/h.scrollSpeed
+            check(TileRules.holdContact(h,at:2,x:x,y:y),"Correct hold rejected")
+            check(TileRules.holdContact(h,at:tail,x:x,y:y),"Natural tail rejected")
+            check(!TileRules.holdContact(h,at:2,x:0.875,y:y),"Hold survived cross-lane drag")
+            check(!TileRules.holdContact(h,at:2,x:x,y:-0.01),"Hold survived off-board drag")
+            check(!TileRules.holdContact(h,at:tail+0.05,x:x,y:y),"Hold survived outside moving tail")
+        }
+        let slide=Note(id:0,time:2,lane:1,hold:1,slide:1)
+        let sy=TileRules.hitY
+        check(TileRules.holdContact(slide,at:2,x:TileRules.xCenter(slide,at:2,y:sy),y:sy),"Slide path contact rejected")
+        check(!TileRules.holdContact(slide,at:2,x:0.99,y:sy),"Slide survived off-path drag")
         let fixture=EditableMap(fingerprint:"song",mode:"Normal",duration:10,notes:[Note(id:8,time:2,lane:1),Note(id:7,time:1,lane:0)])
         let restored=try! JSONDecoder().decode(EditableMap.self,from:JSONEncoder().encode(fixture))
         check(restored.normalized(for:.normal).map{$0.id}==[0,1])
