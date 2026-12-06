@@ -6,25 +6,108 @@ struct ProfileAvatar: View {
     let symbol: String
     var jpeg: String? = nil
     var size: CGFloat = 44
+    var nickname:String?=nil
+    var accountID:String?=nil
     var body: some View {
-        let index=MultiplayerClient.avatars.firstIndex(of:symbol) ?? 0
-        let hues:[Double]=[0.62,0.10,0.02,0.76,0.92,0.52]
-        let tint=Color(hue:hues[index],saturation:0.72,brightness:0.90)
+        let hue=Double(BackdropVariation.seed(accountID ?? nickname ?? symbol)%360)/360
+        let tint=Color(hue:hue,saturation:0.62,brightness:0.82)
         ZStack {
             LinearGradient(colors:[tint,tint.opacity(0.35)],startPoint:.topLeading,endPoint:.bottomTrailing)
-            if let jpeg,let data=Data(base64Encoded:jpeg),let image=UIImage(data:data){
+            if let jpeg,let image=ProfileAvatarCache.image(jpeg){
                 Image(uiImage:image).resizable().scaledToFill()
+            }else if let initial=nickname?.trimmingCharacters(in:.whitespacesAndNewlines).first{
+                Text(String(initial).uppercased()).font(.system(size:size*0.49,weight:.heavy,design:.rounded))
+                    .minimumScaleFactor(0.5).lineLimit(1).foregroundStyle(.white)
             }else{
-                Image(systemName:symbol).font(.system(size:size*0.42,weight:.semibold)).foregroundStyle(.white)
+                Image(systemName:"person.crop.circle").font(.system(size:size*0.42,weight:.semibold)).foregroundStyle(.white)
             }
         }.frame(width:size,height:size).clipShape(Circle())
             .accessibilityHidden(true)
     }
 }
 
+private enum ProfileAvatarCache {
+    static let cache:NSCache<NSString,UIImage> = {
+        let c=NSCache<NSString,UIImage>();c.countLimit=32;c.totalCostLimit=6*1024*1024;return c
+    }()
+    static func image(_ jpeg:String)->UIImage?{
+        let key=jpeg as NSString
+        if let image=cache.object(forKey:key){return image}
+        guard let data=Data(base64Encoded:jpeg),let image=UIImage(data:data)else{return nil}
+        cache.setObject(image,forKey:key,cost:Int(image.size.width*image.size.height*image.scale*image.scale*4))
+        return image
+    }
+}
+struct AvatarAnchorKey:PreferenceKey {
+    static var defaultValue:CGRect = .zero
+    static func reduce(value:inout CGRect,nextValue:()->CGRect){let next=nextValue();if !next.isEmpty{value=next}}
+}
+extension View {
+    func avatarAnchor()->some View{
+        background(GeometryReader{geo in Color.clear.preference(key:AvatarAnchorKey.self,value:geo.frame(in:.global))})
+    }
+}
+struct AvatarPortalMask:AnimatableModifier {
+    let origin:CGPoint
+    var progress:CGFloat
+    var animatableData:CGFloat {get{progress}set{progress=newValue}}
+    func body(content:Content)->some View{
+        content.mask{
+            GeometryReader{geo in
+                let frame=geo.frame(in:.global)
+                let x=origin.x-frame.minX,y=origin.y-frame.minY
+                let dx=max(abs(x),abs(geo.size.width-x)),dy=max(abs(y),abs(geo.size.height-y))
+                let radius=(sqrt(dx*dx+dy*dy)+4)*max(0,progress)
+                Circle().frame(width:radius*2,height:radius*2).position(x:x,y:y)
+            }.ignoresSafeArea()
+        }
+    }
+}
+extension AnyTransition {
+    static func avatarPortal(from origin:CGPoint)->AnyTransition{
+        .modifier(active:AvatarPortalMask(origin:origin,progress:0),identity:AvatarPortalMask(origin:origin,progress:1))
+    }
+}
+private struct AvatarPhotoViewer:View {
+    let symbol:String
+    let jpeg:String?
+    let nickname:String
+    let accountID:String
+    let close:()->Void
+    var body:some View{
+        GeometryReader{geo in
+            ZStack{
+                Color.black.ignoresSafeArea()
+                if let jpeg,let image=ProfileAvatarCache.image(jpeg){
+                    Image(uiImage:image).resizable().scaledToFit()
+                        .frame(maxWidth:geo.size.width,maxHeight:geo.size.height)
+                }else{
+                    ProfileAvatar(symbol:symbol,size:max(1,min(geo.size.width-40,320)),nickname:nickname,accountID:accountID)
+                }
+                VStack{
+                    HStack{Spacer();Button(action:close){
+                        Image(systemName:"xmark").font(.headline).frame(width:44,height:44)
+                            .background(Color.white.opacity(0.14),in:Circle())
+                    }.buttonStyle(RippleButtonStyle(radius:22,color:.white)).accessibilityLabel("Close avatar")}
+                    Spacer()
+                }.padding(16)
+            }.contentShape(Rectangle()).onTapGesture(perform:close)
+        }.accessibilityAddTraits(.isModal)
+    }
+}
 struct ProfileView: View {
     @ObservedObject var accounts: AccountStore
     let game: Game
+    var closeProfile:(()->Void)?=nil
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @State private var avatarFrame:CGRect = .zero
+    @State private var viewingAvatar=false
+    private func setEditing(_ value:Bool){
+        withAnimation(reduced ? nil:.easeInOut(duration:0.27)){editing=value}
+    }
+    private func showAvatar(_ value:Bool){
+        withAnimation(reduced ? nil:(value ? .easeIn(duration:0.42):.easeOut(duration:0.32))){viewingAvatar=value}
+    }
     @Environment(\.dismiss) private var dismiss
     @AppStorage("MT.theme") private var theme="Classic"
     @State private var flow=Flow.login
@@ -60,20 +143,27 @@ struct ProfileView: View {
         ScrollView{
             VStack(alignment:.leading,spacing:16){
                 HStack{
+                    Button {
+                        if editing{photo=nil;setEditing(false)}else if let closeProfile{closeProfile()}else{dismiss()}
+                    } label:{Image(systemName:"chevron.left").font(.headline).frame(width:44,height:44)}
+                        .buttonStyle(RippleButtonStyle(radius:12,color:accent)).accessibilityLabel(editing ? "Cancel editing":"Close profile")
+                        .disabled(editing && accounts.busy)
+                    Spacer()
                     Text(editing ? "Edit profile":"Profile").font(.title2.bold())
                         .accessibilityAddTraits(.isHeader)
                     Spacer()
-                    Button {if editing{editing=false}else{dismiss()}} label:{Image(systemName:"chevron.left").font(.headline).frame(width:44,height:44)}
-                        .buttonStyle(ProfileButton(theme:theme,primary:false)).accessibilityLabel("Close profile")
+                    Color.clear.frame(width:44,height:44).accessibilityHidden(true)
                 }
                 if let profile=accounts.profile {
-                    if editing { editor }else{
+                    if editing { editor.transition(.offset(x:18,y:0).combined(with:.opacity)) }else{
+                    VStack(alignment:.leading,spacing:16){
                     overview(profile)
                     if let s=accounts.stats{stats(s)}
                     if !accounts.recoveryCodes.isEmpty{codes}
                     if !accounts.records.isEmpty{DisclosureGroup("Records"){records}.modifier(ProfileCard(theme:theme))}
                     if !accounts.matches.isEmpty{DisclosureGroup("Match history"){matches}.modifier(ProfileCard(theme:theme))}
                     DisclosureGroup("Account settings",isExpanded:$securityExpanded){securityCard}.modifier(ProfileCard(theme:theme))
+                    }.transition(.offset(x:-18,y:0).combined(with:.opacity))
                     }
                 }else{entry}
                 if accounts.offline{
@@ -90,10 +180,20 @@ struct ProfileView: View {
                 LinearGradient(colors:ThemeStyle.menu(theme),startPoint:.topLeading,endPoint:.bottomTrailing).ignoresSafeArea()
             }
         }
+        .onPreferenceChange(AvatarAnchorKey.self){if !$0.isEmpty{avatarFrame=$0}}
+        .accessibilityHidden(viewingAvatar)
+        .allowsHitTesting(!viewingAvatar)
+        .overlay {
+            if viewingAvatar,let profile=accounts.profile{
+                AvatarPhotoViewer(symbol:profile.avatar,jpeg:profile.avatarJpeg,nickname:profile.nickname,accountID:profile.id,close:{showAvatar(false)})
+                    .transition(reduced ? .identity:.avatarPortal(from:CGPoint(x:avatarFrame.midX,y:avatarFrame.midY))).zIndex(10)
+            }
+        }
         .environment(\.profileAccent,accounts.profile == nil ? nil:activeAppearance.accent(palette))
         .tint(accent)
-        .task(id:activeAvatar+"|"+(activePhoto ?? "")){
-            palette=ThemeStyle.profilePalette(symbol:activeAvatar,jpeg:activePhoto)
+        .task(id:(accounts.profile?.id ?? "")+"|"+activeAvatar+"|"+(activePhoto ?? "")){
+            let next=ThemeStyle.profilePalette(symbol:activeAvatar,jpeg:activePhoto,accountID:accounts.profile?.id)
+            withAnimation(reduced ? nil:.easeInOut(duration:0.25)){palette=next}
         }
         .preferredColorScheme(.dark)
         .onAppear{accounts.retry()}
@@ -102,7 +202,7 @@ struct ProfileView: View {
                current.nickname==editNickname.trimmingCharacters(in:.whitespacesAndNewlines),
                current.avatar==chosenAvatar,current.avatarJpeg==chosenPhoto,
                ProfileAppearance.decode(current.appearance)==appearance {
-                editing=false
+                setEditing(false)
             }
         }
         .onChange(of:accounts.owner){_ in password="";newPassword="";currentPassword="";editing=false;security=nil}
@@ -156,8 +256,11 @@ struct ProfileView: View {
 
     private func overview(_ p:AccountProfile)->some View {
         VStack(spacing:9){
-            ProfileAvatar(symbol:activeAvatar,jpeg:activePhoto,size:112)
-                .padding(5).overlay{Circle().strokeBorder(activeAppearance.accent(palette).opacity(0.85),lineWidth:1.5)}
+            Button{showAvatar(true)}label:{
+                ProfileAvatar(symbol:activeAvatar,jpeg:activePhoto,size:112,nickname:p.nickname,accountID:p.id)
+                    .padding(5).overlay{Circle().strokeBorder(activeAppearance.accent(palette).opacity(0.85),lineWidth:1.5)}
+                    .avatarAnchor()
+            }.buttonStyle(RippleButtonStyle(radius:61,color:accent)).accessibilityLabel("View avatar")
             Text(p.nickname).font(.custom("AvenirNext-Heavy",size:32)).lineLimit(1).minimumScaleFactor(0.6)
             Text("@"+p.username).font(.subheadline).foregroundStyle(activeAppearance.accent(palette))
             Text("Joined "+Date(timeIntervalSince1970:p.createdMs/1000).formatted(date:.abbreviated,time:.omitted))
@@ -165,7 +268,7 @@ struct ProfileView: View {
             if !editing {
                 Button {
                     editNickname=p.nickname;chosenAvatar=p.avatar;chosenPhoto=p.avatarJpeg;editingRevision=p.revision
-                    appearance=savedAppearance;avatarError="";photo=nil;editing=true
+                    appearance=savedAppearance;avatarError="";photo=nil;setEditing(true)
                 }label:{Label("Edit profile",systemImage:"pencil").padding(.horizontal,12)}
                     .buttonStyle(ProfileButton(theme:theme,primary:false))
             }
@@ -176,7 +279,7 @@ struct ProfileView: View {
             VStack(spacing:10){
                 PhotosPicker(selection:$photo,matching:.images){
                     ZStack(alignment:.bottomTrailing){
-                        ProfileAvatar(symbol:chosenAvatar,jpeg:chosenPhoto,size:112)
+                        ProfileAvatar(symbol:chosenAvatar,jpeg:chosenPhoto,size:112,nickname:editNickname,accountID:accounts.profile?.id)
                             .padding(4).overlay{Circle().strokeBorder(accent,lineWidth:1.5)}
                         Image(systemName:"camera.fill").font(.system(size:15,weight:.semibold))
                             .foregroundStyle(.black).frame(width:34,height:34).background(accent,in:Circle())
@@ -187,14 +290,10 @@ struct ProfileView: View {
                 if loadingImage{ProgressView()}
                 if !avatarError.isEmpty{Text(avatarError).font(.caption).foregroundStyle(.secondary)}
             }.frame(maxWidth:.infinity).padding(.vertical,8)
-            LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:5),count:6),spacing:8){
-                ForEach(MultiplayerClient.avatars,id:\.self){symbol in
-                    Button{photo=nil;chosenAvatar=symbol;chosenPhoto=nil}label:{
-                        ProfileAvatar(symbol:symbol,size:42).padding(2).overlay{
-                            Circle().strokeBorder(symbol==chosenAvatar && chosenPhoto==nil ? accent:.clear,lineWidth:2)
-                        }
-                    }.buttonStyle(.plain).accessibilityLabel(symbol)
-                }
+            if chosenPhoto != nil {
+                Button("Remove photo"){photo=nil;chosenPhoto=nil}
+                    .font(.caption.bold()).foregroundStyle(accent).buttonStyle(RippleButtonStyle(color:accent))
+                    .frame(maxWidth:.infinity)
             }
             VStack(alignment:.leading,spacing:8){
                 Text("DISPLAY NAME").font(.caption.bold()).tracking(1).foregroundStyle(accent)
@@ -210,7 +309,7 @@ struct ProfileView: View {
             }label:{
                 Text("Save changes").font(.headline).frame(maxWidth:.infinity).padding(15)
                     .foregroundStyle(.black).background(accent,in:RoundedRectangle(cornerRadius:12))
-            }.buttonStyle(.plain).disabled(accounts.busy || loadingImage || editNickname.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
+            }.buttonStyle(RippleButtonStyle(color:accent)).disabled(accounts.busy || loadingImage || editNickname.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
         }.disabled(accounts.busy)
     }
     private func stats(_ s:AccountStats)->some View{
@@ -334,6 +433,7 @@ private struct ProfileButton: ButtonStyle {
     let primary:Bool
     @Environment(\.profileAccent) private var profileAccent
     @Environment(\.isEnabled) private var enabled
+    @Environment(\.accessibilityReduceMotion) private var reduced
     func makeBody(configuration:Configuration)->some View{
         let accent=profileAccent ?? ThemeStyle.accent(theme)
         configuration.label.font(.subheadline.weight(.semibold)).padding(.horizontal,12).padding(.vertical,8)
@@ -341,6 +441,8 @@ private struct ProfileButton: ButtonStyle {
             .background(primary ? accent:accent.opacity(0.13),
                         in:RoundedRectangle(cornerRadius:10))
             .opacity(!enabled ? 0.48:configuration.isPressed ? 0.76:1)
+            .scaleEffect(configuration.isPressed && !reduced ? 0.96:1)
+            .animation(reduced ? nil:.easeOut(duration:0.14),value:configuration.isPressed)
     }
 }
 
@@ -359,12 +461,12 @@ struct ProfileAppearance:Codable,Equatable {
     var size=0.5
     static func decode(_ value:String?)->Self{
         guard let value,let data=value.data(using:.utf8),let decoded=try? JSONDecoder().decode(Self.self,from:data) else{return Self()}
-        guard (BackdropVariation.presets+["Off"]).contains(decoded.preset),
+        guard (BackdropVariation.presets+["Auto","Off"]).contains(decoded.preset),
               [decoded.density,decoded.speed,decoded.opacity,decoded.size].allSatisfy({$0.isFinite && (0...1).contains($0)}) else{return Self()}
         return decoded
     }
     var simplified:Self{
-        var result=Self();result.primary=primary;result.secondary=secondary;result.preset=preset == "Off" ? "Off":"Classic";return result
+        var result=Self();result.primary=primary;result.secondary=secondary;result.preset=(BackdropVariation.presets+["Auto","Off"]).contains(preset) ? preset:"Classic";return result
     }
     var encoded:String{(try? JSONEncoder().encode(self)).flatMap{String(data:$0,encoding:.utf8)} ?? "{}"}
     static func color(_ hex:String?)->Color?{
@@ -422,6 +524,8 @@ private struct ProfileAppearanceEditor:View {
     @Environment(\.profileAccent) private var profileAccent
     private var accent:Color{profileAccent ?? palette.accent}
     private var automatic:Bool{appearance.primary==nil && appearance.secondary==nil}
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @State private var effectsExpanded=false
     private let swatches=["#8BCBE7","#A98CF2","#ECA1C6","#9AD9AF","#EBC58B","#B6C5DA"]
     var body:some View{
         VStack(alignment:.leading,spacing:10){
@@ -447,13 +551,49 @@ private struct ProfileAppearanceEditor:View {
                 ColorPicker("Secondary color",selection:Binding(get:{ProfileAppearance.color(appearance.secondary) ?? palette.accentDeep},set:{appearance.secondary=ProfileAppearance.hex($0)}),supportsOpacity:false)
                     .padding(12).background(Color.black.opacity(0.22),in:RoundedRectangle(cornerRadius:10))
             }
-            Toggle(isOn:Binding(get:{appearance.preset != "Off"},set:{appearance.preset=$0 ? "Classic":"Off"})){
-                Label("Background effects",systemImage:"sparkles").font(.subheadline.weight(.semibold))
-            }.tint(accent).padding(13).background(Color.black.opacity(0.24),in:RoundedRectangle(cornerRadius:12))
+            VStack(alignment:.leading,spacing:10){
+                Button{
+                    withAnimation(reduced ? nil:.easeInOut(duration:0.25)){effectsExpanded.toggle()}
+                }label:{
+                    HStack(spacing:10){
+                        Image(systemName:"sparkles").foregroundStyle(accent)
+                        Text("Background effects").font(.subheadline.bold()).foregroundStyle(.white)
+                        Spacer()
+                        Text(appearance.preset).font(.caption.bold()).foregroundStyle(accent)
+                        Image(systemName:"chevron.down").font(.caption.bold()).rotationEffect(.degrees(effectsExpanded ? 180:0)).foregroundStyle(.secondary)
+                    }.padding(.vertical,4)
+                }.buttonStyle(RippleButtonStyle(color:accent))
+                .accessibilityLabel("Background effects: "+appearance.preset)
+                if effectsExpanded{
+                    LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:8),count:3),spacing:9){
+                        ForEach(["Off","Auto"]+BackdropVariation.presets,id:\.self){preset in
+                            Button{
+                                withAnimation(reduced ? nil:.easeOut(duration:0.2)){appearance.preset=preset}
+                            }label:{
+                                VStack(spacing:5){
+                                    ZStack{
+                                        Color.black.opacity(0.25)
+                                        if preset=="Off"{Image(systemName:"nosign").font(.title3).foregroundStyle(.secondary)}
+                                        else{
+                                            TileBackdrop(clock:9.4,progress:0,combo:0,effect:nil,beatPulse:0,particleSeed:preset=="Auto" ? 11:0,previewPreset:preset,previewTheme:"Classic",profileDensity:0.6,profileTint:accent)
+                                            if preset=="Auto"{Image(systemName:"shuffle").font(.headline).foregroundStyle(.white)}
+                                        }
+                                    }.frame(height:54).clipShape(RoundedRectangle(cornerRadius:7)).allowsHitTesting(false)
+                                    Text(preset).font(.caption2.bold()).lineLimit(1).foregroundStyle(appearance.preset==preset ? accent:.white)
+                                }.padding(3).overlay{
+                                    RoundedRectangle(cornerRadius:9).strokeBorder(appearance.preset==preset ? accent:Color.white.opacity(0.08),lineWidth:appearance.preset==preset ? 1.5:1)
+                                }
+                            }.buttonStyle(RippleButtonStyle(radius:9,color:accent))
+                             .accessibilityAddTraits(appearance.preset==preset ? .isSelected:[])
+                        }
+                    }.transition(.opacity.combined(with:.offset(y:-6)))
+                }
+            }.padding(13).background(Color.black.opacity(0.24),in:RoundedRectangle(cornerRadius:12))
+
         }
     }
     private func option(_ title:String,_ subtitle:String,_ icon:String,_ selected:Bool,action:@escaping ()->Void)->some View{
-        Button(action:action){
+        Button{withAnimation(reduced ? nil:.easeInOut(duration:0.22)){action()}}label:{
             HStack(spacing:12){
                 Image(systemName:icon).font(.title2).foregroundStyle(accent).frame(width:30)
                 VStack(alignment:.leading,spacing:4){
@@ -464,7 +604,7 @@ private struct ProfileAppearanceEditor:View {
                 Image(systemName:selected ? "checkmark.circle.fill":"circle").foregroundStyle(selected ? accent:Color.white.opacity(0.25))
             }.padding(14).background(Color.black.opacity(0.24),in:RoundedRectangle(cornerRadius:12))
                 .overlay{RoundedRectangle(cornerRadius:12).strokeBorder(selected ? accent.opacity(0.85):Color.white.opacity(0.10))}
-        }.buttonStyle(.plain)
+        }.buttonStyle(RippleButtonStyle(color:accent))
     }
 }
 struct VisitorProfileView:View {
@@ -475,6 +615,12 @@ struct VisitorProfileView:View {
     @State private var stats:AccountStats?
     @State private var palette=ThemeStyle.fallbackAdaptive
     @State private var error=""
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @State private var avatarFrame:CGRect = .zero
+    @State private var viewingAvatar=false
+    private func showAvatar(_ value:Bool){
+        withAnimation(reduced ? nil:(value ? .easeIn(duration:0.42):.easeOut(duration:0.32))){viewingAvatar=value}
+    }
     var body:some View {
         let appearance=ProfileAppearance.decode(profile?.appearance).simplified
         ScrollView{
@@ -486,8 +632,10 @@ struct VisitorProfileView:View {
                     Spacer()
                     Color.clear.frame(width:44,height:44)
                 }
-                ProfileAvatar(symbol:profile?.avatar ?? member.avatar,jpeg:profile == nil ? member.avatarJpeg:profile?.avatarJpeg,size:112)
-                    .padding(5).overlay{Circle().strokeBorder(appearance.accent(palette),lineWidth:1.5)}
+                Button{showAvatar(true)}label:{
+                    ProfileAvatar(symbol:profile?.avatar ?? member.avatar,jpeg:profile == nil ? member.avatarJpeg:profile?.avatarJpeg,size:112,nickname:profile?.nickname ?? member.name,accountID:member.id)
+                        .padding(5).overlay{Circle().strokeBorder(appearance.accent(palette),lineWidth:1.5)}.avatarAnchor()
+                }.buttonStyle(RippleButtonStyle(radius:61,color:appearance.accent(palette))).accessibilityLabel("View avatar")
                 Text(profile?.nickname ?? member.name).font(.custom("AvenirNext-Heavy",size:32))
                 if let profile {
                     Text("@"+profile.username).foregroundStyle(appearance.accent(palette))
@@ -496,14 +644,23 @@ struct VisitorProfileView:View {
                 }else if error.isEmpty{ProgressView()}else{Text(error).font(.caption).foregroundStyle(.secondary)}
             }.padding(20).frame(maxWidth:580).frame(maxWidth:.infinity)
         }.background{ProfileBackdrop(palette:palette,appearance:appearance,seed:BackdropVariation.seed(member.id))}
+            .onPreferenceChange(AvatarAnchorKey.self){if !$0.isEmpty{avatarFrame=$0}}
+            .accessibilityHidden(viewingAvatar)
+            .allowsHitTesting(!viewingAvatar)
+            .overlay {
+                if viewingAvatar {
+                    AvatarPhotoViewer(symbol:profile?.avatar ?? member.avatar,jpeg:profile == nil ? member.avatarJpeg:profile?.avatarJpeg,nickname:profile?.nickname ?? member.name,accountID:member.id,close:{showAvatar(false)})
+                        .transition(reduced ? .identity:.avatarPortal(from:CGPoint(x:avatarFrame.midX,y:avatarFrame.midY))).zIndex(10)
+                }
+            }
             .preferredColorScheme(.dark)
             .tint(appearance.accent(palette))
             .task(id:member.id){
-                palette=ThemeStyle.profilePalette(symbol:member.avatar,jpeg:member.avatarJpeg)
+                palette=ThemeStyle.profilePalette(symbol:member.avatar,jpeg:member.avatarJpeg,accountID:member.id)
                 do{
                     let loaded=try await accounts.visitorProfile(member.id)
                     guard !Task.isCancelled else{return}
-                    profile=loaded.profile;stats=loaded.stats;palette=ThemeStyle.profilePalette(symbol:loaded.profile.avatar,jpeg:loaded.profile.avatarJpeg)
+                    profile=loaded.profile;stats=loaded.stats;palette=ThemeStyle.profilePalette(symbol:loaded.profile.avatar,jpeg:loaded.profile.avatarJpeg,accountID:loaded.profile.id)
                 }catch{if !Task.isCancelled{self.error="Profile unavailable. Try again later."}}
             }
     }

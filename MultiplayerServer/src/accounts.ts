@@ -280,7 +280,7 @@ function validAppearance(value:unknown):boolean{
         if(Object.keys(a).some(k=>!keys.includes(k)))return false;
         const color=(x:unknown)=>x===undefined||x===null||(typeof x==="string"&&/^#[0-9A-Fa-f]{6}$/.test(x));
         return color(a.primary)&&color(a.secondary)&&color(a.particleColor)&&
-            ["Classic","Mixed","Sparkles","Dust","Confetti","Orbits","Off"].includes(a.preset)&&
+            ["Classic","Mixed","Sparkles","Dust","Confetti","Orbits","Auto","Off"].includes(a.preset)&&
             [a.density,a.speed,a.opacity,a.size].every(x=>typeof x==="number"&&Number.isFinite(x)&&x>=0&&x<=1);
     }catch{return false;}
 }

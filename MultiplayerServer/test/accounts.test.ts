@@ -62,7 +62,7 @@ test("D1 accounts, recovery, idempotent progress and authenticated rooms", {time
     assert.equal(a.profile.id,second.profile.id);
     assert.notEqual(a.session.access,second.session.access);
     const avatar="/9j/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAABAAEDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAX/xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFAEBAAAAAAAAAAAAAAAAAAAAAP/EABQRAQAAAAAAAAAAAAAAAAAAAAD/2gAMAwEAAhEDEQA/AJwAf//Z";
-    const appearance=JSON.stringify({preset:"Sparkles",density:0.35,speed:0.25,opacity:0.6,size:0.5,primary:"#AA88FF"});
+    const appearance=JSON.stringify({preset:"Auto",density:0.35,speed:0.25,opacity:0.6,size:0.5,primary:"#AA88FF"});
     const patch={nickname:"Updated",avatar:"heart.fill",avatarJpeg:avatar,revision:1,appearance};
     const edited=await account("profile",patch,a.session.access);
     assert.equal(edited.profile.avatarJpeg,avatar);

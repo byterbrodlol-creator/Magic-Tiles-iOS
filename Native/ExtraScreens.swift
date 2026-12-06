@@ -78,9 +78,9 @@ struct GameSettings:View {
                                         .frame(maxWidth:.infinity)
                                 }.buttonStyle(RippleButtonStyle())
                                     .disabled(game.loading || game.playing)
-                                    .accessibilityLabel(engine.title)
+                                    .accessibilityLabel(engine.rawValue)
                                     .accessibilityAddTraits(game.chartEngine==engine ? .isSelected:[])
-                                Text(engine.title+" · "+engine.rawValue).font(.subheadline.bold()).lineLimit(2)
+                                Text(engine.rawValue).font(.subheadline.bold()).lineLimit(2)
                                 Text(engine.description).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
                             }.frame(maxWidth:.infinity,alignment:.leading)
                         }
