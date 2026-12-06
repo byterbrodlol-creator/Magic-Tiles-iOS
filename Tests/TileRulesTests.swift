@@ -98,6 +98,10 @@ import Foundation
         let shuffledEffects=KineticTransition.shuffledSchedule(count:bagSize*6)
         check(shuffledEffects.count==bagSize*6,"Incomplete kinetic transition schedule")
         check(KineticTransition.choices.contains("Spring Type-In"),"Spring effect missing")
+        for removed in ["Rise In","Scatter Assemble","Scramble Resolve"]{
+            check(!KineticTransition.choices.contains(removed),"Removed reverse letter effect remains selectable")
+            check(KineticTransition.normalizedSelection(removed)=="Spring Type-In","Legacy letter effect did not migrate to spring")
+        }
         check(!KineticTransition.choices.contains("Slice Reveal"),"Removed effect remains selectable")
         check(KineticTransition(rawValue:"Cube Horizontal") == .cubeHorizontal,"Manual cube selection ignored")
         check(KineticTransition(rawValue:"Slice Reveal")==nil,"Legacy slice selection should fall back to Auto")
@@ -152,6 +156,19 @@ import Foundation
         check(KineticMotion.spring(0)==0 && KineticMotion.spring(1)==1,"Spring endpoint mismatch")
         check(KineticMotion.spring(0.25)>1,"Spring has no overshoot")
         check(KineticMotion.springDuration(count:5,window:0.3,rate:1)==0.3,"Spring overruns lyric cue")
+        check(KineticMotion.springDuration(count:5,window:3,rate:1)<0.62,"Spring still too slow")
+        check(KineticMotion.springCueWindow(start:1,next:1,rate:1)==0,"Simultaneous cue not handled")
+        check(!KineticMotion.springCanAnimate(count:8,window:0.06,rate:1),"Unreadably short spring was not suppressed")
+        for rate in [0.5,1.0,1.5,2.0]{
+            for gap in [0.05,0.12,0.25,0.5,1.0,2.0]{
+                for count in 3...14{
+                    let budget=KineticMotion.springCueWindow(start:2,next:2+gap,rate:rate)
+                    let duration=KineticMotion.springDuration(count:count,window:budget,rate:rate)
+                    check(duration<=budget && budget<gap+0.0000001,"Spring spills into next word")
+                    check(KineticMotion.springLetterPhase(1,index:count-1,count:count)>=0.999999,"Last letter unsettled at cue")
+                }
+            }
+        }
         for count in 1...14{
             for i in 0..<count{
                 check(KineticMotion.springLetterPhase(0,index:i,count:count)==0,"Premature spring glyph")

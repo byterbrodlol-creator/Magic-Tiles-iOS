@@ -613,13 +613,14 @@ extension TimedLyrics {
 // Deterministic cycling prevents transition changes during playback/re-render.
 enum KineticTransition:String,CaseIterable {
     case split="Split Reveal"
-    case rise="Rise In"
-    case scatter="Scatter Assemble"
-    case scramble="Scramble Resolve"
     case spring="Spring Type-In"
     case cubeHorizontal="Cube Horizontal"
     case cubeVertical="Cube Vertical"
     static var choices:[String]{["Auto"]+allCases.map{$0.rawValue}}
+    static func normalizedSelection(_ value:String)->String{
+        if ["Rise In","Scatter Assemble","Scramble Resolve"].contains(value){return Self.spring.rawValue}
+        return choices.contains(value) ? value:"Auto"
+    }
 
     // Shuffle once per lyric timeline, not during the frame render.
     // Each bag contains all effects, and adjacent bags cannot repeat.
@@ -662,13 +663,22 @@ enum KineticMotion {
         let completed=min(n,Int(position.rounded(.down)))
         return (completed,completed==n ? 0:position-Double(completed))
     }
-    // The preview uses 460 ms flights and 155 ms stagger. For gameplay,
-    // a nominal 720 ms flight keeps the softer rhythm of the 50% preview;
-    // short lyric cues proportionally compress the entire sequence.
+    // Reserve a small settled interval before the next word. The spring
+    // must finish within that cue, never merely before the end of the line.
+    static func springCueWindow(start:Double,next:Double,rate:Double)->Double{
+        let gap=max(0,next-start)
+        return max(0,gap-min(0.018*max(0.01,rate),gap*0.08))
+    }
+    static func springCanAnimate(count:Int,window:Double,rate:Double)->Bool{
+        let factor=1+Double(max(0,count-1))*(155.0/460.0)
+        return window>=0.085*max(0.01,rate)*factor
+    }
+    // Same approved spring shape and letter spacing ratio, faster flight.
+    // Proportionally compress all letters to respect their next cue.
     static func springDuration(count:Int,window:Double,rate:Double)->Double{
-        let flight=0.72
+        let flight=0.26
         let stagger=flight*(155.0/460.0)
-        return duration(window:window,rate:rate,preferred:flight+Double(max(0,count-1))*stagger)
+        return max(0,min(window,(flight+Double(max(0,count-1))*stagger)*max(0.01,rate)))
     }
     static func springLetterPhase(_ progress:Double,index:Int,count:Int)->Double{
         let flight=460.0

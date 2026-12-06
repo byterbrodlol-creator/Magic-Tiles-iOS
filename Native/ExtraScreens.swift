@@ -190,7 +190,7 @@ struct GameSettings:View {
                 }
                 if lyricWave && lyricStyle=="Kinetic"{
                     Section("Kinetic typography"){
-                        Picker("Transition",selection:Binding(get:{KineticTransition.choices.contains(kineticTransition) ? kineticTransition:"Auto"},set:{kineticTransition=$0})){
+                        Picker("Transition",selection:Binding(get:{KineticTransition.normalizedSelection(kineticTransition)},set:{kineticTransition=$0})){
                             ForEach(KineticTransition.choices,id:\.self){name in Text(name).tag(name)}
                         }
                         Picker("Letter animation",selection:$kineticAccentLimit){
@@ -198,7 +198,7 @@ struct GameSettings:View {
                             Text("1 accent word").tag(1)
                             Text("Up to 2 accent words").tag(2)
                         }
-                        Text("Spring Type-In gives each letter its own matching spring trajectory. Auto shuffles transitions.").font(.caption).foregroundStyle(.secondary)
+                        Text("Spring Type-In uses matching letter trajectories and finishes before the next word cue. Auto shuffles transitions.").font(.caption).foregroundStyle(.secondary)
                     }
                 }
                 if lyricWave && lyricStyle=="Cinematic"{
