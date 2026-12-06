@@ -90,10 +90,30 @@ struct GameSettings:View {
                     Text("Actual refresh rate depends on display and iOS.").font(.caption).foregroundStyle(.secondary)
                     Text("Particle density \(Int(particles*100))%")
                     Slider(value:$particles,in:0...1,step:0.1)
-                    Picker("Background particles",selection:$particlePreset){
-                        ForEach(["Auto"]+BackdropVariation.presets,id:\.self){Text($0).tag($0)}
-                    }
-                    Text("Auto chooses a stable particle style for each song.").font(.caption).foregroundStyle(.secondary)
+                    Text("Background particles").font(.subheadline.bold())
+                    LazyVGrid(columns:[GridItem(.adaptive(minimum:102),spacing:10)],spacing:12){
+                        ForEach(["Auto"]+BackdropVariation.presets,id:\.self){preset in
+                            Button{particlePreset=preset}label:{
+                                VStack(spacing:6){
+                                    ZStack{
+                                        TileBackdrop(clock:9.4,progress:0,combo:0,effect:nil,beatPulse:0,particleSeed:preset=="Auto" ? 11:0,previewPreset:preset,previewTheme:theme)
+                                        if preset=="Auto"{
+                                            Image(systemName:"shuffle").font(.system(size:24,weight:.bold)).foregroundStyle(.white).shadow(radius:3)
+                                        }
+                                    }.frame(height:78).clipShape(RoundedRectangle(cornerRadius:8))
+                                    .padding(3)
+                                    .overlay{RoundedRectangle(cornerRadius:11).strokeBorder(particlePreset==preset ? ThemeStyle.accent(theme):Color.clear,lineWidth:2)}
+                                    HStack(spacing:3){
+                                        Text(preset).font(.caption.bold())
+                                        if particlePreset==preset{Image(systemName:"checkmark.circle.fill").font(.caption2).foregroundStyle(ThemeStyle.accent(theme))}
+                                    }.foregroundStyle(.primary)
+                                }
+                            }.buttonStyle(RippleButtonStyle(radius:11))
+                            .accessibilityLabel(preset+" particles")
+                            .accessibilityAddTraits(particlePreset==preset ? .isSelected:[])
+                        }
+                    }.padding(.vertical,4)
+                    Text("Classic restores the original particles. Auto chooses a stable style for each song.").font(.caption).foregroundStyle(.secondary)
                     Toggle("Impact flashes",isOn:$flashes)
                     Picker("Tile hit color",selection:$hitColor){
                         ForEach(["White","Theme","Blue","Green","Violet","Gold","Judgment"],id:\.self){name in Text(name).tag(name)}
@@ -102,16 +122,32 @@ struct GameSettings:View {
                     Toggle("Beat-reactive background",isOn:$beatPulse)
                     Toggle("Background lyrics",isOn:$lyricWave)
                     if lyricWave{
-                        Picker("Lyrics animation",selection:$lyricStyle){
-                            Text("Wave").tag("Wave")
-                            Text("Slide Up").tag("Slide Up")
-                        }.pickerStyle(.segmented)
+                        Text("Lyrics animation").font(.subheadline.bold())
+                        LazyVGrid(columns:[GridItem(.adaptive(minimum:102),spacing:10)],spacing:12){
+                            ForEach(["Wave","Slide Up","Kinetic"],id:\.self){style in
+                                Button{lyricStyle=style}label:{
+                                    VStack(spacing:6){
+                                        LyricStyleIllustration(style:style)
+                                            .frame(height:78)
+                                            .clipShape(RoundedRectangle(cornerRadius:8))
+                                            .padding(3)
+                                            .overlay{RoundedRectangle(cornerRadius:11).strokeBorder(lyricStyle==style ? ThemeStyle.accent(theme):Color.clear,lineWidth:2)}
+                                        HStack(spacing:3){
+                                            Text(style).font(.caption.bold())
+                                            if lyricStyle==style{Image(systemName:"checkmark.circle.fill").font(.caption2).foregroundStyle(ThemeStyle.accent(theme))}
+                                        }.foregroundStyle(.primary)
+                                    }
+                                }.buttonStyle(RippleButtonStyle(radius:11))
+                                    .accessibilityLabel(style+" lyrics")
+                                    .accessibilityAddTraits(lyricStyle==style ? .isSelected:[])
+                            }
+                        }
                         Text("Current line is emphasized; surrounding lines stay dim.").font(.caption).foregroundStyle(.secondary)
                         Text("Lyrics visibility").font(.caption)
                         Slider(value:$lyricOpacity,in:0.05...0.22,step:0.01)
                         Text(game.lyricTicker == nil ? "No lyrics. Find or recognize them in Edit song." : (game.lyricTicker?.isTimed == true ? "Synced to the audio clock." : "Plain lyrics are hidden during play until timestamps are added.")).font(.caption).foregroundStyle(.secondary)
                     }
-                    Text("Adaptive uses the selected cover; contrast is protected even for monochrome artwork.").font(.caption).foregroundStyle(.secondary)
+                    Text("Adaptive uses neighboring hues from the cover for smooth gradients, with only necessary contrast correction.").font(.caption).foregroundStyle(.secondary)
                     Toggle("Rolling score in gameplay",isOn:$rollingScore)
                     Toggle("Floating hit points",isOn:$floatingPoints)
                     Text("Results keep their number animations.").font(.caption).foregroundStyle(.secondary)

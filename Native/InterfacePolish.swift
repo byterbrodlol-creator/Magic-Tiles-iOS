@@ -812,12 +812,14 @@ struct StageTransitionPanel:View{
 struct LyricTimeline {
     let lines:[TimedLyricLine]
     private let tickers:[LyricTicker?]
+    private let kineticRows:[[KineticPhrase.Row]]
     let isTimed:Bool
     init?(_ text:String){
         guard !text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else{return nil}
         lines=TimedLyrics.parse(text)
         isTimed=TimedLyrics.hasWords(lines)
         tickers=lines.map{LyricTicker($0.text)}
+        kineticRows=lines.map{KineticPhrase.rows($0.text)}
     }
     struct Slot:Identifiable {
         let id:Int
@@ -826,10 +828,12 @@ struct LyricTimeline {
         let position:Double
         let emphasis:Double
         let active:Bool
+        let kinetic:[KineticPhrase.Row]
     }
     struct Display {
         let slots:[Slot]
         let activeText:String
+        let progress:Double
     }
     func display(at time:Double,rate:Double,reduced:Bool)->Display?{
         guard isTimed,time>=0,time.isFinite,
@@ -852,9 +856,9 @@ struct LyricTimeline {
             let new=LyricMotion.emphasis(relative)
             let emphasis=(old+(new-old)*progress)*visibility
             if emphasis<=0.001{continue}
-            slots.append(Slot(id:i,text:lines[i].text,ticker:ticker,position:Double(relative)+1-progress,emphasis:emphasis,active:relative==0))
+            slots.append(Slot(id:i,text:lines[i].text,ticker:ticker,position:Double(relative)+1-progress,emphasis:emphasis,active:relative==0,kinetic:kineticRows[i]))
         }
-        return Display(slots:slots,activeText:lines[current].text)
+        return Display(slots:slots,activeText:lines[current].text,progress:reduced ? 1:frame.progress)
     }
 }
 struct BackgroundLyrics:View {
@@ -872,7 +876,10 @@ struct BackgroundLyrics:View {
         GeometryReader{geo in
             if let display=timeline.display(at:clock,rate:rate,reduced:reduced){
                 Group{
-                    if style=="Slide Up"{
+                    if style=="Kinetic"{
+                        LyricsKinetic(display:display,ink:ink,opacity:opacity,reduced:reduced)
+                            .frame(width:geo.size.width*0.92,height:min(geo.size.height*0.28,218))
+                    }else if style=="Slide Up"{
                         LyricsSlideUp(display:display,ink:ink,opacity:opacity)
                             .frame(width:geo.size.width*0.92,height:138)
                     }else{
@@ -959,5 +966,121 @@ private struct LyricsWave:View{
                 }
             }
         }.clipped().accessibilityHidden(true)
+    }
+}
+
+
+// Condensed, uppercase lyric compositions inspired by the supplied motion
+// typography reference. The effect never changes the actual background or
+// interferes with touch input; no full-screen flashes or VHS glitches.
+struct KineticPhrase {
+    struct Row:Identifiable {
+        let id:Int
+        let text:String
+        let weight:Double
+    }
+    static func rows(_ text:String)->[Row]{
+        let words=text.uppercased().split(whereSeparator:{$0.isWhitespace}).map(String.init)
+        guard !words.isEmpty else{return []}
+        var groups:[String]=[],current=""
+        for word in words{
+            // Preserve all words. Long phrases are wrapped into the last
+            // block rather than creating an unbounded stack of text.
+            if !current.isEmpty && current.count+word.count+1>19 && groups.count<2{
+                groups.append(current);current=""
+            }
+            current += (current.isEmpty ? "":" ")+word
+        }
+        if !current.isEmpty{groups.append(current)}
+        let emphasis=groups.indices.min(by:{groups[$0].count<groups[$1].count}) ?? 0
+        return groups.enumerated().map{index,phrase in
+            Row(id:index,text:phrase,weight:index==emphasis ? 1:0.72)
+        }
+    }
+}
+private struct KineticStack:View {
+    let rows:[KineticPhrase.Row]
+    let width:CGFloat
+    let height:CGFloat
+    let ink:Color
+    let opacity:Double
+    let progress:Double
+    let reduced:Bool
+    var body:some View {
+        VStack(spacing:2){
+            ForEach(rows){row in
+                let phase=reduced ? 1:LyricMotion.eased(progress,delay:Double(row.id)*0.14)
+                let maxSize=min(64.0,Double(height)/Double(max(1,rows.count))*0.88)
+                let desired=min(maxSize,Double(width)*1.62/Double(max(4,row.text.count)))
+                Text(row.text)
+                    .font(.system(size:CGFloat(max(16,desired*row.weight)),weight:.heavy))
+                    .fontWidth(.condensed)
+                    .tracking(-0.45)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.48)
+                    .multilineTextAlignment(.center)
+                    .foregroundStyle(ink)
+                    .opacity(opacity*phase)
+                    .scaleEffect(reduced ? 1:0.94+0.06*phase)
+                    .offset(x:reduced ? 0:CGFloat(1-phase)*width*0.095*(row.id%2==0 ? 1:-1),y:reduced ? 0:CGFloat(1-phase)*10)
+                    .blur(radius:reduced ? 0:CGFloat(1-phase)*1.4)
+                    .frame(maxWidth:.infinity)
+                    .accessibilityHidden(true)
+            }
+        }.frame(width:width,height:height)
+    }
+}
+private struct LyricsKinetic:View {
+    let display:LyricTimeline.Display
+    let ink:Color
+    let opacity:Double
+    let reduced:Bool
+    var body:some View {
+        GeometryReader{geo in
+            ZStack{
+                ForEach(display.slots.filter{$0.active || ($0.position<=0 && $0.position > -1 && display.progress<1 && !reduced)}){slot in
+                    let current=slot.active
+                    let entrance=current ? display.progress:1
+                    let fade=current ? slot.emphasis:slot.emphasis*(1-LyricMotion.eased(display.progress))
+                    KineticStack(rows:slot.kinetic,width:geo.size.width,height:geo.size.height,ink:ink,opacity:opacity*fade,progress:entrance,reduced:reduced)
+                        .offset(y:current ? 0:-CGFloat(LyricMotion.eased(display.progress))*18)
+                }
+            }.frame(maxWidth:.infinity,maxHeight:.infinity).clipped()
+        }
+    }
+}
+struct LyricStyleIllustration:View{
+    let style:String
+    var body:some View{
+        ZStack{
+            LinearGradient(colors:[Color(red:0.28,green:0.33,blue:0.47),Color(red:0.13,green:0.17,blue:0.25)],startPoint:.topLeading,endPoint:.bottomTrailing)
+            if style=="Kinetic"{
+                GeometryReader{geo in
+                    KineticStack(rows:KineticPhrase.rows("FOLLOW THE LIGHT"),width:geo.size.width*0.9,height:geo.size.height,ink:.white,opacity:0.86,progress:1,reduced:true)
+                        .position(x:geo.size.width/2,y:geo.size.height/2)
+                }
+            }else if style=="Slide Up"{
+                VStack(spacing:4){
+                    Text("IN THE QUIET").opacity(0.28)
+                    Text("FOLLOW THE LIGHT").opacity(0.9)
+                    Text("KEEP MOVING").opacity(0.28)
+                }.font(.system(size:10,weight:.semibold)).foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.5)
+            }else{
+                Canvas{ctx,size in
+                    let words=Array("FOLLOW THE LIGHT · FOLLOW THE LIGHT")
+                    let width=Double(size.width)
+                    let k=2*Double.pi/max(1,width)
+                    for (i,char) in words.enumerated(){
+                        let x=Double(i)*5.5-10
+                        if x<0 || x>width{continue}
+                        let y=Double(size.height)*0.5+7*sin(x*k)
+                        var layer=ctx
+                        layer.translateBy(x:CGFloat(x),y:CGFloat(y))
+                        layer.rotate(by:.radians(atan(7*k*cos(x*k))))
+                        layer.draw(Text(String(char)).font(.system(size:9,weight:.semibold)).foregroundColor(.white.opacity(0.8)),at:.zero)
+                    }
+                }
+            }
+        }.accessibilityHidden(true)
     }
 }

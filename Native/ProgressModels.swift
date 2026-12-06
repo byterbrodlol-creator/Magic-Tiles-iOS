@@ -204,7 +204,7 @@ enum CoverHueSelection {
             return value<0 ? value+1:value
         }
         let primary=hue(first)
-        let other=bins.indices.filter{let d=abs($0-first);return min(d,n-d)>=5}.max(by:{bins[$0]<bins[$1]})
+        let other=bins.indices.filter{let d=abs($0-first);let gap=min(d,n-d);return gap>=2 && gap<=5}.max(by:{bins[$0]<bins[$1]})
         let actual=other.flatMap{bins[$0]>=bins[first]*0.13 ? hue($0):nil}
         let secondary=CoverHarmony.secondary(primary:primary,candidate:actual)
         return Choice(hue:primary,secondary:secondary,saturation:saturationSum[first]/bins[first],brightness:brightnessSum[first]/bins[first])
@@ -331,8 +331,13 @@ enum CoverHarmony {
         return min(d,1-d)
     }
     static func secondary(primary:Double,candidate:Double?)->Double{
-        if let candidate=candidate,distance(primary,candidate)>=0.16{return wrap(candidate)}
-        return wrap(primary+5.0/12.0)
+        if let candidate=candidate{
+            let gap=distance(primary,candidate)
+            if gap>=0.045 && gap<=0.15{return wrap(candidate)}
+        }
+        // Analogous, about 32 degrees away. Keep the gradient in one
+        // color family, even when the cover has only one dominant hue.
+        return wrap(primary+0.09)
     }
     struct RGB {
         let r:Double,g:Double,b:Double
@@ -381,7 +386,7 @@ enum CoverHarmony {
     }
 }
 enum BackdropVariation {
-    static let presets=["Mixed","Sparkles","Dust","Confetti","Orbits"]
+    static let presets=["Classic","Mixed","Sparkles","Dust","Confetti","Orbits"]
     static func seed(_ key:String)->Int{
         var hash:UInt32=2166136261
         for byte in key.utf8{hash=(hash ^ UInt32(byte)) &* 16777619}
@@ -389,7 +394,7 @@ enum BackdropVariation {
     }
     static func preset(_ requested:String,seed:Int)->String{
         if requested=="Auto"{return presets[abs(seed % presets.count)]}
-        return presets.contains(requested) ? requested:"Mixed"
+        return presets.contains(requested) ? requested:"Classic"
     }
     static func shape(_ preset:String,index:Int,seed:Int)->Int{
         switch preset{
