@@ -95,7 +95,7 @@ enum TrackLookup {
         if !query.knownArtist,Set(candidates.map{canonical($0.artistName ?? "")}).count>1{throw MetadataLookupError.noMatch}
         let sorted=candidates.sorted{a,b in
             func score(_ r:LyricsRecord)->Double{
-                let synced=!(r.syncedLyrics ?? "").isEmpty
+                let synced = !(r.syncedLyrics ?? "").isEmpty
                 let album=(!query.album.isEmpty && canonical(r.albumName ?? "")==canonical(query.album)) ? 2.0:0
                 return (synced ? 5.0:0)+album-abs((r.duration ?? 0)-query.duration)
             }
@@ -172,7 +172,7 @@ enum TrackLookup {
 
 // One request per audio chunk; completion, timeout and cancellation are
 // serialized to avoid double-resuming a checked continuation.
-private final class SpeechChunkWaiter {
+private final class SpeechChunkWaiter: @unchecked Sendable {
     private let lock=NSLock()
     private var continuation:CheckedContinuation<[TimedLyricLine],Error>?
     private var outcome:Result<[TimedLyricLine],Error>?
