@@ -33,6 +33,16 @@ import Foundation
         var backup=ProgressBackup(tracks:["song":ProgressEntry(best:10,completions:1,records:["Normal":10],clears:["Normal":1])])
         backup.merge(ProgressBackup(tracks:["song":ProgressEntry(best:30,completions:2,records:["Normal":20],clears:["Normal":2])]))
         check(backup.tracks["song"]?.best==30 && backup.tracks["song"]?.clears["Normal"]==2)
+        var devA=ProgressEntry(best:0,completions:10,records:[:],clears:["Normal":10],lastPlayed:nil)
+        var devB=devA
+        for _ in 0..<3{devA.incrementClear(key:"Classic|Normal|2|test",device:"A")}
+        for _ in 0..<4{devB.incrementClear(key:"Classic|Normal|2|test",device:"B")}
+        devA.merge(devB);devA.merge(devB)
+        check(devA.completions==17 && devA.clears["Classic|Normal|2|test"]==7,"Concurrent clears lost")
+        let keyA=RecordIdentity.key(.classic,.normal,hash:"a"),keyB=RecordIdentity.key(.adaptive,.normal,hash:"b")
+        check(keyA != keyB && RecordIdentity.best([keyA:99,"Normal":1000],engine:.adaptive,mode:.normal)==0)
+        check(TimingRules.points(clock:TimingRules.eventClock(1.13,delay:0.04,rate:1),noteTime:1)==3)
+        check(!HoldRules.qualifies(HoldRules.fraction(elapsed:0.1,required:1)) && HoldRules.qualifies(0.8))
         let fixture=EditableMap(fingerprint:"song",mode:"Normal",duration:10,notes:[Note(id:8,time:2,lane:1),Note(id:7,time:1,lane:0)])
         let restored=try! JSONDecoder().decode(EditableMap.self,from:JSONEncoder().encode(fixture))
         check(restored.normalized(for:.normal).map{$0.id}==[0,1])
@@ -106,7 +116,7 @@ import Foundation
             let b=TileRules.chart(low,duration:177,difficulty:mode,engine:.adaptive)
             let report=ChartReport.inspect(b,duration:177,mode:mode,analysis:low)
             check(report.valid,report.issues.joined(separator:", "))
-            check(Set(a.map(\.time))==Set(b.map(\.time)),"Engine II altered detected attack times")
+            check(Set(b.map(\.time)).isSubset(of:Set(low.events.map(\.time))),"Engine II invented attack times")
             let left=report.laneCounts.prefix(2).reduce(0,+)
             let right=report.laneCounts.suffix(2).reduce(0,+)
             check(abs(left-right)<=max(4,b.count/10),"Unbalanced hands")

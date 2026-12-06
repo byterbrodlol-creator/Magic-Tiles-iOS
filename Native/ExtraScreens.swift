@@ -134,11 +134,11 @@ struct ResultsDetail:View {
     var body:some View {
         VStack(spacing:8) {
             Text(record.title).font(.headline).lineLimit(2).multilineTextAlignment(.center)
-            Text(record.mode.uppercased()+(record.custom ? " · CUSTOM":"")).font(.caption.bold()).foregroundStyle(ThemeStyle.accent(GamePreferences.theme)).padding(.horizontal,12).padding(.vertical,5).background(ThemeStyle.accent(GamePreferences.theme).opacity(0.15),in:RoundedRectangle(cornerRadius:6))
+            Text(record.mode.uppercased()+" · "+(record.engine.flatMap{ChartEngine(rawValue:$0)}?.title ?? "LEGACY")+(record.custom ? " · CUSTOM":"")).font(.caption.bold()).foregroundStyle(ThemeStyle.accent(GamePreferences.theme)).padding(.horizontal,12).padding(.vertical,5).background(ThemeStyle.accent(GamePreferences.theme).opacity(0.15),in:RoundedRectangle(cornerRadius:6))
             RollingNumber(value:record.score,size:36,grouped:true,animateEntry:true).foregroundStyle(.yellow)
             Text(String(format:"%.1f%% ACCURACY",record.accuracy)).font(.headline).foregroundStyle(.mint)
             HStack { ForEach(0..<6){i in MedalMark(crown:i>=3,earned:i<3 ? i<record.stars:i-3<record.crowns)} }
-            HStack { metric("PERFECT",record.perfect,.yellow);metricDivider;metric("GREAT",record.great,.cyan);metricDivider;metric("COOL",record.cool,.mint) }
+            HStack { metric("PERFECT",record.perfect,.yellow);metricDivider;metric("GREAT",record.great,.green);metricDivider;metric("COOL",record.cool,.mint) }
             Divider()
             HStack { metric("MISS",record.misses,.red);metricDivider;metric("SKIPPED",record.skipped,.orange);metricDivider;metric("MAX COMBO",record.maxCombo,.white) }
             Divider()
@@ -179,7 +179,7 @@ struct StatsScreen:View {
                             ForEach(totals.indices,id:\.self){i in
                                 BarMark(x:.value("Rating",totals[i].0),y:.value("Count",totals[i].1)).foregroundStyle(by:.value("Rating",totals[i].0))
                             }
-                        }.chartForegroundStyleScale(["Perfect":Color.blue,"Great":Color.green,"Cool":Color.orange,"Miss":Color.purple])
+                        }.chartForegroundStyleScale(["Perfect":Color.yellow,"Great":Color.green,"Cool":Color.mint,"Miss":Color.red])
                             .chartLegend(position:.bottom,alignment:.leading)
                             .frame(height:170).padding(14).referenceCard()
                         VStack(spacing:8){

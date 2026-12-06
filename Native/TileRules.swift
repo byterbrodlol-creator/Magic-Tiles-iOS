@@ -11,7 +11,7 @@ enum ChartEngine: String, CaseIterable, Identifiable {
     var description:String {
         self == .classic
             ? "Original spectral generator. Pitch-led lanes and expressive slides. Preserves the previous charts."
-            : "Balanced four-lane patterns, more straight holds, fewer zigzags. Uses the same detected musical attacks."
+            : "Independent attack selection, balanced four-lane patterns, more straight holds and fewer zigzags."
     }
 }
 
@@ -24,14 +24,6 @@ enum Difficulty: String, CaseIterable, Identifiable {
         case .normal: return 0.55
         case .hard: return 0.83
         case .expert: return 1.25
-        }
-    }
-    var beatFactor: Double {
-        switch self {
-        case .easy: return 1.36
-        case .normal: return 1
-        case .hard: return 0.75
-        case .expert: return 0.54
         }
     }
     // Same physical tile size for every mode, as in the original chart.
@@ -51,14 +43,6 @@ enum Difficulty: String, CaseIterable, Identifiable {
         case .normal: return 0.83
         case .hard: return 0.68
         case .expert: return 0.54
-        }
-    }
-    var pairInterval: Int {
-        switch self {
-        case .easy: return 29
-        case .normal: return 17
-        case .hard: return 13
-        case .expert: return 9
         }
     }
 }
@@ -111,7 +95,6 @@ enum SlideCheckpoints {
 enum TileRules {
     static let tileHeight = 0.225
     static let speed = 0.55
-    static let minimumGap = 0.45
     static let hitY = 0.72
 
     static func center(_ note: Note, at time: Double) -> Double {
@@ -158,19 +141,24 @@ enum TileRules {
         return notes[bound(lower)..<bound(upper)]
     }
     static func chart(_ analysis: MusicAnalysis, duration: Double, difficulty: Difficulty = .normal, engine: ChartEngine = .classic) -> [Note] {
-        let original = classicChart(analysis,duration:duration,difficulty:difficulty)
-        return engine == .classic ? original : balancedChart(original)
+        switch engine {
+        case .classic:return generateChart(analysis,duration:duration,difficulty:difficulty,adaptive:false)
+        case .adaptive:return generateChart(analysis,duration:duration,difficulty:difficulty,adaptive:true)
+        }
     }
-    private static func classicChart(_ analysis: MusicAnalysis, duration: Double, difficulty: Difficulty) -> [Note] {
+    // Both engines consume MusicAnalysis directly. The adaptive path selects
+    // events and sustained phrases independently before lane balancing.
+    private static func generateChart(_ analysis: MusicAnalysis, duration: Double, difficulty: Difficulty,adaptive:Bool) -> [Note] {
         guard duration.isFinite, duration > 0 else { return [] }
         let end = max(0.01,duration-0.06)
         let gap = difficulty.minimumGap
         let all = analysis.events.filter { $0.time.isFinite && $0.time >= 0 && $0.time <= end }.sorted { $0.time < $1.time }
         guard !all.isEmpty else { return [] }
         func priority(_ event: MusicEvent) -> Double {
-            event.strength + event.beatWeight*(difficulty == .easy ? 0.22:0.10) + event.bass*0.08
+            if adaptive{return event.strength*0.88+event.beatWeight*0.18+event.high*0.10+event.bass*0.06}
+            return event.strength + event.beatWeight*(difficulty == .easy ? 0.22:0.10) + event.bass*0.08
         }
-        var candidates = all.filter { priority($0) >= difficulty.onsetThreshold }
+        var candidates = all.filter { priority($0) >= difficulty.onsetThreshold*(adaptive ? 0.94:1) }
         if candidates.isEmpty, let strongest = all.max(by:{priority($0)<priority($1)}) { candidates = [strongest] }
 
         // Keep real onset timestamps. Pick the strongest nearby event only
@@ -260,7 +248,7 @@ enum TileRules {
             var next = row+1
             // Holds only follow actual sustained tonal material. Preserve
             // strong attacks; a few weak onsets may be covered by the hold.
-            let holdGap = difficulty == .expert ? 3.8 : 4.5
+            let holdGap = adaptive ? (difficulty == .expert ? 3.1:3.8) : (difficulty == .expert ? 3.8 : 4.5)
             // A sustained melody may run over drum attacks. Let the player
             // hold through the first portion instead of turning every drum into a tap.
             // A second real sustained accent can extend a paired-hold
@@ -282,7 +270,7 @@ enum TileRules {
                     let nextHoldAccent = following.sustain >= 0.55 &&
                         following.layered >= 0.75 && following.strength >= 0.66
                     if elapsed >= 0.48+gap &&
-                        (nextHoldAccent || (following.strength>=0.88 && following.beatWeight>=0.65)) { break }
+                        (nextHoldAccent || (following.strength >= (adaptive ? 0.78:0.88) && following.beatWeight >= (adaptive ? 0.45:0.65))) { break }
                     stop+=1
                 }
                 let limit = stop<selected.count ? selected[stop].time-time-gap : end-time
@@ -341,10 +329,10 @@ enum TileRules {
             previousWasPair = lanes.count == 2
             row=next
         }
-        return notes
+        return adaptive ? balancedChart(notes):notes
     }
-    // Engine II retains the timing, speed and height of every generated row.
-    // Moving holds are drawn only from the measured pitch contour of Engine I.
+    // Engine II balances its own selected musical rows.
+    // Moving holds are drawn only from measured pitch contours.
     // Budget limits are upper bounds, not probabilities or synthetic patterns.
     static func balancedChart(_ original:[Note]) -> [Note] {
         let rows=Dictionary(grouping:original,by:{$0.time}).sorted{$0.key<$1.key}
@@ -407,7 +395,7 @@ enum TileRules {
                 let spread=(projected.max() ?? 0)-(projected.min() ?? 0)
                 let localSpread=(window.max() ?? 0)-(window.min() ?? 0)
                 let register=lanes.map{abs($0-first.lane)}.min() ?? 0
-                return Double(hand)*5+Double(spread)*3+Double(localHand)*3+Double(localSpread)*2+Double(register)*0.15
+                return Double(hand)*5+Double(spread)*3+Double(localHand)*3+Double(localSpread)*2+Double(register)*0.65
             }
             let lanes=choices.min{a,b in
                 let l=cost(a),r=cost(b)

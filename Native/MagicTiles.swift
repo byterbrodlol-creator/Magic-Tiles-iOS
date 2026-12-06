@@ -51,6 +51,7 @@ struct SavedTrack: Codable, Identifiable {
     var lastPlayed: Date? = nil
     var modeBests: [String:Int]? = nil
     var modeCompletions: [String:Int]? = nil
+    var deviceClears:[String:[String:Int]]? = nil
     var lastDifficulty: String? = nil
     var metadata: TrackMetadata? = nil
     var bpm: Double? = nil
@@ -61,8 +62,13 @@ struct SavedTrack: Codable, Identifiable {
     var customCover: Bool? = nil
     var displayTitle: String { if let value=userTitle, !value.isEmpty{return value};if let value=metadata?.title, !value.isEmpty { return value }; return title }
     var artist: String { if let value=userArtist{return value.isEmpty ? "Unknown artist":value};if let value=metadata?.artist, !value.isEmpty { return value }; return "Unknown artist" }
-    func record(for mode: Difficulty) -> Int { modeBests?[mode.rawValue] ?? (mode == .normal ? best : 0) }
-    func clears(for mode: Difficulty) -> Int { modeCompletions?[mode.rawValue] ?? (mode == .normal ? completions : 0) }
+    func record(for mode: Difficulty,engine:ChartEngine=ChartEngine.saved) -> Int { RecordIdentity.best(modeBests ?? [:],engine:engine,mode:mode) }
+    func clears(for mode: Difficulty,engine:ChartEngine=ChartEngine.saved) -> Int {
+        (modeCompletions ?? [:]).filter{$0.key.hasPrefix(RecordIdentity.prefix(engine,mode))}.values.reduce(0,+)
+    }
+    var legacyBest:Int {
+        max((modeBests ?? [:]).filter{!$0.key.contains("|")}.values.max() ?? 0,modeBests == nil ? best:0)
+    }
     var timeLabel: String {
         let seconds = Int(duration)
         return "\(seconds/60):\(String(format: "%02d",seconds%60))"
@@ -80,7 +86,6 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
     @Published var score = 0
     @Published var combo = 0
     @Published var best = 0
-    @Published var misses = 0
     @Published var feedback = ""
     @Published var notes: [Note] = []
     @Published var removed = Set<Int>()
@@ -204,9 +209,26 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
     private var cloudBackup:ProgressBackup = Game.decode("MT.cloudBackup",fallback:ProgressBackup())
     private var syncing=false
     static func decode<T:Decodable>(_ key:String,fallback:T)->T {
-        guard let data=UserDefaults.standard.data(forKey:key),let value=try? JSONDecoder().decode(T.self,from:data) else{return fallback};return value
+        LocalProgressStore.read(key,fallback:fallback)
     }
-    private func persist<T:Encodable>(_ value:T,_ key:String) {if let data=try? JSONEncoder().encode(value){UserDefaults.standard.set(data,forKey:key)}}
+    private func persist<T:Encodable>(_ value:T,_ key:String) {LocalProgressStore.write(value,key:key)}
+    private var activeRecordKey=""
+    private var runRecordKey=""
+    private static let deviceID:String = {
+        let key="MT.progress.deviceID"
+        if let id=UserDefaults.standard.string(forKey:key){return id}
+        let id=UUID().uuidString;UserDefaults.standard.set(id,forKey:key);return id
+    }()
+    private func refreshBest() {
+        guard !customActive,let track=library.first(where:{$0.id==selectedTrackID}) else{best=0;return}
+        best=track.modeBests?[activeRecordKey] ?? 0
+    }
+    private func updateRecordIdentity() {
+        let encoder=JSONEncoder();encoder.outputFormatting=[.sortedKeys]
+        let hash=(try? encoder.encode(notes)).map{SHA256.hash(data:$0).map{String(format:"%02x",Int($0))}.joined()} ?? "unavailable"
+        activeRecordKey=RecordIdentity.key(chartEngine,difficulty,hash:hash)
+        refreshBest()
+    }
     var currentFingerprint:String {library.first(where:{$0.id==selectedTrackID})?.fingerprint ?? ""}
     var originalMap:[Note]{preparedCharts[difficulty.rawValue] ?? []}
     private var mapKey:String{currentFingerprint+"|"+difficulty.rawValue}
@@ -224,6 +246,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         let candidate=customMaps[mapKey]?.normalized(for:difficulty)
         let chosen=candidate.flatMap{inspectMap($0).valid ? $0:nil}
         customActive=chosen != nil;notes=chosen ?? base
+        updateRecordIdentity()
         if let i=chartReports.firstIndex(where:{$0.mode==difficulty.rawValue}) {
             if chosen != nil {chartReports[i]=inspectMap(notes)}
             else if let saved=preparedCache[currentFingerprint]?.reports.first(where:{$0.mode==difficulty.rawValue}){chartReports[i]=saved}
@@ -242,6 +265,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
     private func beginSession(){
         var record=PlayRecord(title:title,fingerprint:currentFingerprint,mode:difficulty.rawValue,custom:customActive)
         record.skippedIncludedInMisses=true
+        record.engine=chartEngine.rawValue;record.chartKey=activeRecordKey;runRecordKey=activeRecordKey
         session=record
         recordThreshold=best;newRecordOnFailure=false
         sessionHost=nil;lastResult=nil
@@ -267,7 +291,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         _=store.synchronize()
         var local=cloudBackup
         for track in library {
-            let item=ProgressEntry(best:track.best,completions:track.completions,records:track.modeBests ?? ["Normal":track.best],clears:track.modeCompletions ?? ["Normal":track.completions],lastPlayed:track.lastPlayed)
+            let item=ProgressEntry(best:track.best,completions:track.completions,records:track.modeBests ?? ["Normal":track.best],clears:track.modeCompletions ?? ["Normal":track.completions],lastPlayed:track.lastPlayed,deviceClears:track.deviceClears)
             if var old=local.tracks[track.fingerprint]{old.merge(item);local.tracks[track.fingerprint]=old}else{local.tracks[track.fingerprint]=item}
         }
         local.merge(ProgressBackup(history:history))
@@ -275,13 +299,13 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         for i in library.indices{
             if let value=local.tracks[library[i].fingerprint]{
                 library[i].best=value.best;library[i].completions=value.completions
-                library[i].modeBests=value.records;library[i].modeCompletions=value.clears
+                library[i].modeBests=value.records;library[i].modeCompletions=value.clears;library[i].deviceClears=value.deviceClears
                 library[i].lastPlayed=value.lastPlayed
             }
         }
         history=local.history;cloudBackup=local
         persist(history,"MT.history");persist(cloudBackup,"MT.cloudBackup");persistLibrary()
-        if let id=selectedTrackID,let track=library.first(where:{$0.id==id}){best=track.record(for:difficulty)}
+        refreshBest()
         // KVS is quota limited. Preserve the full local history even when upload is too large.
         var upload=local;upload.history=Array(upload.history.prefix(500))
         guard let data=try? JSONEncoder().encode(upload),data.count<850000 else{cloudStatus="Cloud quota reached. Full progress remains local.";return}
@@ -297,7 +321,6 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         difficulty = mode
         if let id = selectedTrackID, let i = library.firstIndex(where: { $0.id == id }) {
             library[i].lastDifficulty = mode.rawValue
-            best = library[i].record(for:mode)
             persistLibrary()
         }
         if player != nil {
@@ -311,14 +334,10 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
     private static let libraryKey = "MagicTiles.SavedTracks.v1"
 
     private static func readLibrary() -> [SavedTrack] {
-        guard let data = UserDefaults.standard.data(forKey: libraryKey),
-              let tracks = try? JSONDecoder().decode([SavedTrack].self, from: data) else { return [] }
-        return tracks
+        LocalProgressStore.read(libraryKey,fallback:[])
     }
     private func persistLibrary() {
-        if let data = try? JSONEncoder().encode(library) {
-            UserDefaults.standard.set(data, forKey: Self.libraryKey)
-        }
+        LocalProgressStore.write(library,key:Self.libraryKey)
     }
     private static func trackFolder() throws -> URL {
         let root = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
@@ -361,8 +380,11 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
             if FileManager.default.fileExists(atPath:audio.path){try FileManager.default.removeItem(at:audio)}
             for url in [Self.coverURL(track),Self.customCoverURL(track)].compactMap({$0}) {try? FileManager.default.removeItem(at:url);CoverCache.shared.invalidate(url)}
             let root=try FileManager.default.url(for:.applicationSupportDirectory,in:.userDomainMask,appropriateFor:nil,create:true)
-            let cache=root.appendingPathComponent("MusicAnalysis",isDirectory:true)
-            if let files=try? FileManager.default.contentsOfDirectory(at:cache,includingPropertiesForKeys:nil){for url in files where url.lastPathComponent.hasSuffix("-"+track.fingerprint+".json"){try? FileManager.default.removeItem(at:url)}}
+            let caches=FileManager.default.urls(for:.cachesDirectory,in:.userDomainMask).first
+            for base in [root,caches].compactMap({$0}) {
+                let cache=base.appendingPathComponent("MusicAnalysis",isDirectory:true)
+                if let files=try? FileManager.default.contentsOfDirectory(at:cache,includingPropertiesForKeys:nil){for url in files where url.lastPathComponent.hasSuffix("-"+track.fingerprint+".json"){try? FileManager.default.removeItem(at:url)}}
+            }
             preparedCache.removeValue(forKey:track.fingerprint);preparedOrder.removeAll{$0==track.fingerprint}
             for i in playlists.indices{playlists[i].fingerprints.removeAll{$0==track.fingerprint}}
             persist(playlists,"MT.playlists")
@@ -408,14 +430,14 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         guard !customActive else{return}
         best = max(best, score)
         guard let id = selectedTrackID, let i = library.firstIndex(where: { $0.id == id }) else { return }
-        var records = library[i].modeBests ?? ["Normal":library[i].best]
-        var clears = library[i].modeCompletions ?? ["Normal":library[i].completions]
-        records[difficulty.rawValue] = max(records[difficulty.rawValue] ?? 0,score)
-        if completed { clears[difficulty.rawValue,default:0] += 1 }
-        library[i].modeBests = records
-        library[i].modeCompletions = clears
-        library[i].best = max(library[i].best,score)
-        if completed { library[i].completions += 1 }
+        guard !runRecordKey.isEmpty else{return}
+        let track=library[i]
+        var entry=ProgressEntry(best:track.best,completions:track.completions,records:track.modeBests ?? ["Normal":track.best],clears:track.modeCompletions ?? ["Normal":track.completions],lastPlayed:track.lastPlayed,deviceClears:track.deviceClears)
+        entry.records[runRecordKey]=max(entry.records[runRecordKey] ?? 0,score)
+        if completed{entry.incrementClear(key:runRecordKey,device:Self.deviceID)}
+        library[i].modeBests=entry.records;library[i].modeCompletions=entry.clears
+        library[i].deviceClears=entry.deviceClears
+        library[i].best=max(track.best,score);library[i].completions=entry.completions
         library[i].lastDifficulty = difficulty.rawValue
         library[i].lastPlayed = Date()
         persistLibrary()
@@ -451,7 +473,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
             guard FileManager.default.fileExists(atPath:url.path) else {
                 status = "Audio missing. Import the original file again."; return
             }
-            prepare(url, existing: track, autoplay: false)
+            prepare(url, existing: track)
         } catch { status = error.localizedDescription }
     }
     func loadMany(_ urls: [URL]) {
@@ -486,7 +508,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         loading=false
         if !pendingImports.isEmpty { nextImport() }
     }
-    private func prepare(_ url: URL, existing: SavedTrack?, importedTitle: String? = nil, autoplay: Bool = false) {
+    private func prepare(_ url: URL, existing: SavedTrack?, importedTitle: String? = nil) {
         stop()
         loading = true
         status = "Analyzing rhythm and frequencies…"
@@ -570,13 +592,11 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
                         self.difficulty = mode
                         self.notes = notes
                         self.title = track.displayTitle
-                        self.best = track.record(for:mode)
                         self.status = "\(track.timeLabel) · \(notes.count) tiles"
                         self.applyCustomMap()
                         if existing==nil{self.syncProgress()}
                         self.analysisProgress=1
                         self.finishLoading()
-                        if autoplay && !self.loading { self.start() }
                     } catch {
                         if let copied = newlyCopied { try? FileManager.default.removeItem(at:copied) }
                         self.status = "Audio import failed: " + error.localizedDescription
@@ -591,7 +611,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
     }
 
     private static func cachedAnalysis(_ url: URL, fingerprint: String, progress: @escaping (Double)->Void) throws -> MusicAnalysis {
-        let root = try FileManager.default.url(for:.applicationSupportDirectory,in:.userDomainMask,appropriateFor:nil,create:true)
+        let root = try FileManager.default.url(for:.cachesDirectory,in:.userDomainMask,appropriateFor:nil,create:true)
         let folder = root.appendingPathComponent("MusicAnalysis",isDirectory:true)
         try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true)
         let cache = folder.appendingPathComponent("v\(MusicAnalyzer.cacheVersion)-\(fingerprint).json")
@@ -651,7 +671,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
                 self.audioEndHost = CACurrentMediaTime()
                 if self.clockCorrection<=0 { self.completeAudioEnd() }
             } else {
-                self.paused = true
+                self.pauseAt=CACurrentMediaTime();self.holds=[:];self.fingers=[:];self.paused = true
                 self.feedback = "Playback interrupted"
             }
         }
@@ -676,7 +696,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         applyRate(1)
         resetLap()
         haptics.prepare()
-        removed = []; successful = []; score = 0; combo = 0; perfectChain = 0; misses = 0; feedback = ""; clock = -1.3-clockCorrection
+        removed = []; successful = []; score = 0; combo = 0; perfectChain = 0; feedback = ""; clock = -1.3-clockCorrection
         reachedEnd = false; nextMissIndex = 0; hitEffect = nil; pairEffect = nil
         holds = [:]; fingers = [:]; failed = false; failedNote = nil
         preRoll = true; waitingForStart = true
@@ -692,6 +712,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         if playing { if !failed && score>0{recordResult(completed:false)};saveSession() }
         player?.stop(); playing = false; paused = false; waitingForStart = false
         finished = false; failed = false; holds = [:]; fingers = [:]; releasedHolds = [:]; shieldRemaining = 0; missedTouch = nil
+        syncProgress()
     }
     func togglePause() {
         guard playing, !failed else { return }
@@ -708,8 +729,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
             paused = false
         } else {
             pauseAt = CACurrentMediaTime(); player?.pause(); paused = true
-            for id in Array(holds.keys) { completeHold(id, partial: true) }
-            fingers = [:]
+            holds = [:]; fingers = [:]
         }
     }
     func tick() {
@@ -740,7 +760,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
                 if clock>=duration { completeAudioEnd(); return }
             } else if !p.isPlaying {
                 if clock < duration - 0.3 {
-                    paused = true
+                    pauseAt=frameHost;holds=[:];fingers=[:];paused = true
                     feedback = "Tap to resume audio"
                 }
                 return
@@ -798,7 +818,6 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
 
     private func skipNote(_ id: Int,alreadyMissed:Bool=false) {
         if !successful.contains(id) && !alreadyMissed {
-            misses += 1
             session?.countMiss(shielded:true)
         }
         removed.insert(id); successful.insert(id)
@@ -843,7 +862,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         guard playing, !failed else { return }
         player?.pause()
         missedTouch = touch
-        failed = true; failedNote = id; misses += 1
+        failed = true; failedNote = id
         combo = 0; perfectChain = 0; feedback = "MISS"
         session?.countMiss(shielded:false)
         newRecordOnFailure = !customActive && score>recordThreshold
@@ -892,10 +911,9 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
             return
         }
         // UITouch timestamps use the same monotonic timebase as CACurrentMediaTime.
-        let eventClock=clock-min(0.05,max(0,CACurrentMediaTime()-timestamp))*playbackRate
+        let eventClock=TimingRules.eventClock(clock,delay:CACurrentMediaTime()-timestamp,rate:playbackRate)
         let timing=TimingRules.offsetMilliseconds(clock:eventClock,noteTime:note.time,rate:playbackRate)
-        let distance = abs(clock-note.time)
-        let points = distance < 0.11 ? 3 : distance < 0.26 ? 2 : 1
+        let points=TimingRules.points(clock:eventClock,noteTime:note.time)
         if note.hold > 0 {
             let tailTime = clock + max(0.10,(touchY-TileRules.top(note,at:clock))/note.scrollSpeed)
             var hold = ActiveHold(start:clock,end:min(duration,tailTime),points:points,y:touchY,x:touchX,timingMS:timing)
@@ -938,6 +956,15 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         let fill = partial ? min(1,max(0,(TileRules.bottom(note,at:clock)-hold.y)/span)) : 1.0
         releasedHolds[id] = ReleasedHold(hold:hold,fraction:fill,time:clock,rate:playbackRate)
         let bonus = Int(Double(max(2,Int(note.hold*4)))*fraction*accuracy)
+        let held=HoldRules.fraction(elapsed:clock-hold.start,required:note.hold)
+        let quality=min(held,accuracy)
+        if !HoldRules.qualifies(quality) {
+            removed.insert(id);successful.insert(id)
+            score+=bonus;combo=0;perfectChain=0
+            session?.countMiss(shielded:false)
+            feedback="MISS"
+            return
+        }
         award(note,points:hold.points+bonus,y:hold.y,x:hold.x,rating:hold.points,timingMS:hold.timingMS)
     }
 
@@ -1855,15 +1882,6 @@ struct SongDocumentPicker: UIViewControllerRepresentable {
         func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
             parent.onCancel()
         }
-    }
-}
-
-struct LaneTouch: ViewModifier {
-    let action: () -> Void
-    @GestureState private var touching = false
-    func body(content: Content) -> some View {
-        content.gesture(DragGesture(minimumDistance: 0).updating($touching) { _, state, _ in state = true })
-            .onChange(of: touching) { value in if value { action() } }
     }
 }
 

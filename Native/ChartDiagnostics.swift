@@ -77,6 +77,13 @@ enum TimingRules {
     static func offsetMilliseconds(clock: Double, noteTime: Double, rate: Double) -> Double {
         (clock-noteTime)/max(0.01,rate)*1000
     }
+    static func eventClock(_ clock:Double, delay:Double, rate:Double)->Double {
+        clock-min(0.05,max(0,delay))*max(0.01,rate)
+    }
+    static func points(clock:Double,noteTime:Double)->Int {
+        let distance=abs(clock-noteTime)
+        return distance<0.11 ? 3 : distance<0.26 ? 2 : 1
+    }
     static func label(_ ms: Double) -> String {
         abs(ms)<45 ? "ON BEAT" : ms<0 ? "EARLY" : "LATE"
     }
@@ -85,4 +92,11 @@ enum TimingRules {
         guard !v.isEmpty else { return nil }
         return (v[(v.count-1)/2]+v[v.count/2])/2
     }
+}
+
+enum HoldRules {
+    static func fraction(elapsed:Double,required:Double)->Double {
+        min(1,max(0,elapsed/max(0.01,required)))
+    }
+    static func qualifies(_ fraction:Double)->Bool { fraction >= 0.75 }
 }

@@ -15,6 +15,8 @@ struct PlayRecord: Codable, Identifiable {
     var custom=false
     var skippedIncludedInMisses:Bool? = nil
     var updatedAt:Date? = nil
+    var engine:String? = nil
+    var chartKey:String? = nil
     var hits:Int { perfect+great+cool }
     var accuracy:Double {
         let errors=misses+(skippedIncludedInMisses==true ? 0:skipped)
@@ -37,10 +39,39 @@ struct ProgressEntry: Codable {
     var records:[String:Int]
     var clears:[String:Int]
     var lastPlayed:Date?
+    // Legacy totals are one shared baseline. Subsequent device increments
+    // are independent grow-only counters; repeated merges are idempotent.
+    var deviceClears:[String:[String:Int]]? = nil
+    private var counters:[String:[String:Int]] {
+        deviceClears ?? ["legacy":clears.merging(["@total":completions],uniquingKeysWith:max)]
+    }
+    mutating func incrementClear(key:String,device:String) {
+        var all=counters
+        all[device,default:[:]][key,default:0]+=1
+        all[device,default:[:]]["@total",default:0]+=1
+        deviceClears=all
+        refreshClears()
+    }
+    private mutating func refreshClears() {
+        guard let all=deviceClears else{return}
+        var totals:[String:Int]=[:]
+        for values in all.values { for (key,value) in values {totals[key,default:0]+=value} }
+        completions=totals.removeValue(forKey:"@total") ?? 0
+        clears=totals
+    }
     mutating func merge(_ other:Self) {
-        best=max(best,other.best); completions=max(completions,other.completions)
+        if deviceClears != nil || other.deviceClears != nil {
+            var all=counters
+            for (device,values) in other.counters {
+                all[device,default:[:]].merge(values,uniquingKeysWith:max)
+            }
+            deviceClears=all;refreshClears()
+        } else {
+            completions=max(completions,other.completions)
+            clears.merge(other.clears,uniquingKeysWith:max)
+        }
+        best=max(best,other.best)
         records.merge(other.records,uniquingKeysWith:max)
-        clears.merge(other.clears,uniquingKeysWith:max)
         lastPlayed=max(lastPlayed ?? .distantPast,other.lastPlayed ?? .distantPast)
     }
 }
@@ -69,5 +100,43 @@ struct EditableMap: Codable {
         notes.sorted{ a,b in a.time==b.time ? a.lane<b.lane : a.time<b.time }.enumerated().map { i,n in
             Note(id:i,time:n.time,lane:n.lane,hold:n.hold,chord:n.chord,slide:n.slide,scrollSpeed:difficulty.scrollSpeed,bends:n.bends,height:TileRules.tileHeight)
         }
+    }
+}
+
+enum RecordIdentity {
+    static let version="2"
+    static func prefix(_ engine:ChartEngine,_ mode:Difficulty)->String {
+        engine.rawValue+"|"+mode.rawValue+"|"
+    }
+    static func key(_ engine:ChartEngine,_ mode:Difficulty,hash:String)->String {
+        prefix(engine,mode)+version+"|"+hash
+    }
+    static func best(_ records:[String:Int],engine:ChartEngine,mode:Difficulty)->Int {
+        records.filter{$0.key.hasPrefix(prefix(engine,mode))}.values.max() ?? 0
+    }
+}
+
+enum LocalProgressStore {
+    static func url(_ key:String)throws->URL {
+        let root=try FileManager.default.url(for:.applicationSupportDirectory,in:.userDomainMask,appropriateFor:nil,create:true)
+        let dir=root.appendingPathComponent("ProgressV2",isDirectory:true)
+        try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:true)
+        return dir.appendingPathComponent(key+".json")
+    }
+    static func read<T:Decodable>(_ key:String,fallback:T)->T {
+        if let file=try? url(key),let data=try? Data(contentsOf:file),let value=try? JSONDecoder().decode(T.self,from:data){return value}
+        if let data=UserDefaults.standard.data(forKey:key),let value=try? JSONDecoder().decode(T.self,from:data){
+            write(valueData:data,key:key)
+            return value
+        }
+        return fallback
+    }
+    static func write<T:Encodable>(_ value:T,key:String) {
+        guard let data=try? JSONEncoder().encode(value) else{return}
+        write(valueData:data,key:key)
+    }
+    private static func write(valueData:Data,key:String) {
+        do {try valueData.write(to:url(key),options:.atomic);UserDefaults.standard.removeObject(forKey:key)}
+        catch {UserDefaults.standard.set(valueData,forKey:key)}
     }
 }

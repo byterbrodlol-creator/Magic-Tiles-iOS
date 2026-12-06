@@ -62,9 +62,10 @@ final class CoverCache {
 struct SongArtwork:View {
     let track:SavedTrack
     let size:CGFloat
+    @AppStorage("MT.theme") private var theme="Classic"
     var body:some View {
         ZStack {
-            RoundedRectangle(cornerRadius:12).fill(LinearGradient(colors:track.completions>0 ? [.mint.opacity(0.5),.blue.opacity(0.5)] : [.purple.opacity(0.65),.blue.opacity(0.4)],startPoint:.topLeading,endPoint:.bottomTrailing))
+            RoundedRectangle(cornerRadius:12).fill(LinearGradient(colors:[ThemeStyle.accent(theme).opacity(0.48),ThemeStyle.card(theme)],startPoint:.topLeading,endPoint:.bottomTrailing))
             if let url=Game.displayCoverURL(track),let image=CoverCache.shared.image(url){Image(uiImage:image).resizable().scaledToFill()}
             else{Image(systemName:"music.note").font(.system(size:22,weight:.semibold)).foregroundStyle(.white)}
         }.frame(width:size,height:size).clipShape(RoundedRectangle(cornerRadius:12))
@@ -257,8 +258,8 @@ struct TrackResultsScreen:View {
                                 HStack{
                                     Text(mode.rawValue)
                                     Spacer()
-                                    Text("\(track.record(for:mode).formatted()) pts").foregroundStyle(.yellow).monospacedDigit()
-                                    Text("\(track.clears(for:mode)) clears").foregroundStyle(.secondary).frame(width:76,alignment:.trailing)
+                                    Text("\(track.record(for:mode,engine:game.chartEngine).formatted()) pts").foregroundStyle(.yellow).monospacedDigit()
+                                    Text("\(track.clears(for:mode,engine:game.chartEngine)) clears").foregroundStyle(.secondary).frame(width:76,alignment:.trailing)
                                 }.font(.subheadline).padding(.vertical,10)
                                 Divider()
                             }

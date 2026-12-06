@@ -276,8 +276,6 @@ extension ThemeStyle {
         default:return Color(red:0.09,green:0.105,blue:0.13)
         }
     }
-    // Selecting a song never changes its base hue.
-    static func selectedCard(_ theme:String)->Color{card(theme)}
 }
 struct ReferenceCard:ViewModifier {
     @AppStorage("MT.theme") private var theme="Classic"

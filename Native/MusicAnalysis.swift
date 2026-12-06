@@ -25,7 +25,6 @@ enum MusicAnalyzer {
         var low: Double = 0
         var mid: Double = 0
         var high: Double = 0
-        var flux: Double = 0
         var pitch: Double = 0
         var tonal: Double = 0
     }
@@ -124,8 +123,7 @@ enum MusicAnalyzer {
             lo /= Double(max(1,lowEnd))
             mid /= Double(max(1,midEnd-lowEnd))
             hi /= Double(max(1,upper-midEnd))
-            let flux = lo*0.34+mid*0.38+hi*0.28
-            frames.append(Frame(energy:sqrt(energy),low:lo,mid:mid,high:hi,flux:flux,
+            frames.append(Frame(energy:sqrt(energy),low:lo,mid:mid,high:hi,
                                 pitch:Double(pitchBin)*hz,tonal:pitchPeak/max(1e-12,tonalTotal)))
             if i%256==0 { progress?(Double(i)/Double(count)*0.82) }
         }
