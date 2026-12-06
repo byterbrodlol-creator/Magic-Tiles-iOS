@@ -252,7 +252,8 @@ struct TrackResultsScreen:View {
                             Spacer(minLength:0)
                         }
                         Button{ name=track.displayTitle;artist=track.userArtist ?? track.metadata?.artist ?? "";pendingCover=nil;removeCover=false;artwork=nil;error="";editing=true }label:{Label("Edit song information",systemImage:"pencil").font(.subheadline.weight(.semibold)).frame(maxWidth:.infinity).padding(.vertical,13).foregroundStyle(ThemeStyle.accent(GamePreferences.theme)).referenceCard()}.buttonStyle(.plain)
-                        Text("Records by difficulty").font(.headline)
+                        Text("Records · "+game.chartEngine.title).font(.headline)
+                        if track.legacyBest>0 {Text("Legacy best: "+track.legacyBest.formatted()+" pts · before separate engine records").font(.caption).foregroundStyle(.secondary)}
                         VStack(spacing:0){
                             ForEach(Difficulty.allCases){mode in
                                 HStack{

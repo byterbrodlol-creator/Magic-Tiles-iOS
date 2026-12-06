@@ -124,11 +124,11 @@ enum LocalProgressStore {
         return dir.appendingPathComponent(key+".json")
     }
     static func read<T:Decodable>(_ key:String,fallback:T)->T {
-        if let file=try? url(key),let data=try? Data(contentsOf:file),let value=try? JSONDecoder().decode(T.self,from:data){return value}
         if let data=UserDefaults.standard.data(forKey:key),let value=try? JSONDecoder().decode(T.self,from:data){
             write(valueData:data,key:key)
             return value
         }
+        if let file=try? url(key),let data=try? Data(contentsOf:file),let value=try? JSONDecoder().decode(T.self,from:data){return value}
         return fallback
     }
     static func write<T:Encodable>(_ value:T,key:String) {

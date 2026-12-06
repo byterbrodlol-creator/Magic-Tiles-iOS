@@ -83,25 +83,43 @@ enum MusicAnalyzer {
     private static func unit(_ x: Double) -> Double { min(1,max(0,x)) }
 
     static func analyze(_ samples: [Float], sampleRate: Double, progress: ((Double)->Void)? = nil) -> MusicAnalysis {
-        guard sampleRate > 1000, !samples.isEmpty else { return MusicAnalysis(events:[],bpm:nil) }
+        var sent=false
+        return (try? analyzeStreaming(sampleCount:samples.count,sampleRate:sampleRate,nextChunk:{
+            if sent{return []};sent=true;return samples
+        },progress:progress)) ?? MusicAnalysis(events:[],bpm:nil)
+    }
+    static func analyzeStreaming(sampleCount:Int,sampleRate:Double,nextChunk:() throws -> [Float],progress:((Double)->Void)?=nil) throws -> MusicAnalysis {
+        guard sampleRate.isFinite,sampleRate>1000,sampleCount>0 else{return MusicAnalysis(events:[],bpm:nil)}
         let n = 2048
         let hop = max(1,Int(sampleRate*0.012))
         let dt = Double(hop)/sampleRate
         let fft = FFT(n)
-        let count = (samples.count-1)/hop+1
+        let expectedFrames=(sampleCount-1)/hop+1
+        var pending:[Float]=[]
+        var base=0,received=0
+        var eof=false
         var real = Array(repeating:0.0,count:n)
         var imag = real
         var previous = Array(repeating:0.0,count:n/2)
         var frames: [Frame] = []
-        frames.reserveCapacity(count)
+        frames.reserveCapacity(expectedFrames)
         let hz = sampleRate/Double(n)
         let lowEnd = max(2,Int(180/hz))
         let midEnd = max(lowEnd+1,Int(2200/hz))
         let upper = min(n/2-1,Int(9000/hz))
         let pitchLo = max(2,Int(120/hz))
         let pitchHi = min(upper,Int(1800/hz))
-        for i in 0..<count {
-            fft.transform(samples,center:i*hop,real:&real,imag:&imag)
+        for i in 0..<expectedFrames {
+            let center=i*hop
+            let discard=max(0,center-n/2-base)
+            if discard>=8192 && discard<=pending.count {pending.removeFirst(discard);base+=discard}
+            while !eof && received<center+n/2 {
+                let chunk=try nextChunk()
+                if chunk.isEmpty {eof=true;break}
+                pending.append(contentsOf:chunk);received+=chunk.count
+            }
+            if eof && center>=received{break}
+            fft.transform(pending,center:center-base,real:&real,imag:&imag)
             var lo = 0.0, mid = 0.0, hi = 0.0, energy = 0.0
             var pitchPeak = 0.0, pitchBin = 0, tonalTotal = 0.0
             if upper > 1 {
@@ -125,8 +143,9 @@ enum MusicAnalyzer {
             hi /= Double(max(1,upper-midEnd))
             frames.append(Frame(energy:sqrt(energy),low:lo,mid:mid,high:hi,
                                 pitch:Double(pitchBin)*hz,tonal:pitchPeak/max(1e-12,tonalTotal)))
-            if i%256==0 { progress?(Double(i)/Double(count)*0.82) }
+            if i%256==0 { progress?(Double(i)/Double(expectedFrames)*0.82) }
         }
+        let count=frames.count
         progress?(0.84)
         let maxEnergy = frames.map(\.energy).max() ?? 0
         guard maxEnergy > 0.00005, count > 0 else { return MusicAnalysis(events:[],bpm:nil) }

@@ -175,7 +175,8 @@ struct ChartReportView: View {
                             HStack { Text("Taps \(report.taps)"); Spacer(); Text("Holds \(report.holds)") }
                             HStack { Text("Diagonals \(report.diagonals)"); Spacer(); Text("Zigzags \(report.zigzags)") }
                             HStack { Text("Pairs \(report.pairs)"); Spacer(); Text("Double holds \(report.doubleHolds)") }
-                            Text("Double zigzags \(report.doubleZigzags) · Straight holds \(report.straightHolds)")
+                            Text("Hold rows \(report.holdRows) · Straight \(report.straightHoldRows) · Diagonal \(report.diagonalRows) · Zigzag \(report.zigzagRows)")
+                            Text("Double zigzag rows \(report.doubleZigzags) · Straight hold tiles \(report.straightHolds)")
                             HStack(spacing:8){
                                 ForEach(report.laneCounts.indices,id:\.self){i in
                                     VStack(alignment:.leading,spacing:3){

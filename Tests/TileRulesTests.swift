@@ -120,7 +120,8 @@ import Foundation
             let left=report.laneCounts.prefix(2).reduce(0,+)
             let right=report.laneCounts.suffix(2).reduce(0,+)
             check(abs(left-right)<=max(4,b.count/10),"Unbalanced hands")
-            check(report.straightHolds>=report.diagonals+report.zigzags,"Too many moving holds")
+            check(report.straightHoldRows>=report.diagonalRows+report.zigzagRows,"Too many moving hold rows")
+            check(report.holdRows==report.straightHoldRows+report.diagonalRows+report.zigzagRows,"Incorrect hold row counts")
             check(report.laneCounts.allSatisfy{$0>0},"Unused lane")
         }
         for mode in Difficulty.allCases{
@@ -175,6 +176,12 @@ import Foundation
             }
         }
         let detected = MusicAnalyzer.analyze(samples,sampleRate:sr)
+        var offset=0
+        let streamed=try! MusicAnalyzer.analyzeStreaming(sampleCount:samples.count,sampleRate:sr,nextChunk:{
+            let end=min(samples.count,offset+3179)
+            let chunk=Array(samples[offset..<end]);offset=end;return chunk
+        })
+        check(streamed.events.map(\.time)==detected.events.map(\.time) && streamed.bpm==detected.bpm,"Streaming analysis changed event timing")
         print("Detected synthetic attacks: \(detected.events.map(\.time))")
         for hit in hits {
             if !detected.events.contains(where:{abs($0.time-hit)<0.09}) { print("Missed synthetic attack \(hit)"); exit(1) }

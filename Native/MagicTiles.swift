@@ -19,8 +19,8 @@ struct HitEffect {
     var timingMS: Double? = nil
 }
 struct ActiveHold {
-    let start: Double
-    let end: Double
+    var start: Double
+    var end: Double
     let points: Int
     var y: Double
     var x: Double
@@ -108,6 +108,11 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
     @Published var failedNote: Int?
     @Published private(set) var missedTouch: CGPoint?
     private var fingers: [ObjectIdentifier: Int] = [:]
+    private var suspendedHolds:[Int:(hold:ActiveHold,clock:Double)]=[:]
+    private func suspendHolds() {
+        for (id,hold) in holds {suspendedHolds[id]=(hold,clock)}
+        holds=[:];fingers=[:]
+    }
     private var player: AVAudioPlayer?
     private var startAt: CFTimeInterval = 0
     private let haptics = UIImpactFeedbackGenerator(style: .light)
@@ -134,7 +139,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
     }
     private func resetLap() {
         reachedEnd = false; nextMissIndex = 0; audioEndHost=nil
-        removed = []; successful = []; holds = [:]; fingers = [:]; releasedHolds = [:]
+        removed = []; successful = []; holds = [:]; fingers = [:]; suspendedHolds=[:]; releasedHolds = [:]
         hitEffect = nil; pairEffect = nil; tileEffects = []; failedNote = nil; missedTouch = nil
         preRoll = true
         clock = -1.3*playbackRate-clockCorrection
@@ -619,6 +624,13 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
             progress(1)
             return analysis
         }
+        if let oldRoot=FileManager.default.urls(for:.applicationSupportDirectory,in:.userDomainMask).first {
+            let old=oldRoot.appendingPathComponent("MusicAnalysis").appendingPathComponent(cache.lastPathComponent)
+            if let data=try? Data(contentsOf:old),let analysis=try? JSONDecoder().decode(MusicAnalysis.self,from:data) {
+                do{try data.write(to:cache,options:.atomic);try? FileManager.default.removeItem(at:old)}catch{}
+                progress(1);return analysis
+            }
+        }
         let analysis = try analyze(url,progress:progress)
         if let data = try? JSONEncoder().encode(analysis) { try? data.write(to:cache,options:.atomic) }
         return analysis
@@ -631,35 +643,33 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         let sampleRate = format.sampleRate/Double(divisor)
         let capacity: AVAudioFrameCount = 8192
         guard let buffer = AVAudioPCMBuffer(pcmFormat:format,frameCapacity:capacity) else { throw CocoaError(.fileReadCorruptFile) }
-        var samples: [Float] = []
-        // Box-filter before decimating the PCM; analyze both channels through a mono mix.
-        var accumulator: Float = 0
-        var accumulated = 0
-        var lastPercent = -1
-        while file.framePosition < file.length {
-            try file.read(into:buffer,frameCount:capacity)
-            let count = Int(buffer.frameLength)
-            guard count>0,let channels = buffer.floatChannelData else { break }
-            let channelsCount = Int(format.channelCount)
-            for i in 0..<count {
-                var value: Float = 0
-                for c in 0..<channelsCount { value += channels[c][i] }
-                accumulator += value/Float(max(1,channelsCount))
-                accumulated += 1
-                if accumulated==divisor {
-                    samples.append(accumulator/Float(divisor)); accumulator=0; accumulated=0
+        // Decode and decimate one small chunk at a time; FFT keeps only
+        // its active window and compact per-hop spectral features.
+        var accumulator:Float=0
+        var accumulated=0
+        var previous = -1
+        let expected=Int((file.length+Int64(divisor)-1)/Int64(divisor))
+        return try MusicAnalyzer.analyzeStreaming(sampleCount:expected,sampleRate:sampleRate,nextChunk:{
+            var chunk:[Float]=[]
+            while chunk.isEmpty && file.framePosition<file.length {
+                try file.read(into:buffer,frameCount:capacity)
+                let count=Int(buffer.frameLength)
+                guard count>0,let channels=buffer.floatChannelData else{break}
+                let channelsCount=Int(format.channelCount)
+                for i in 0..<count {
+                    var value:Float=0
+                    for c in 0..<channelsCount{value+=channels[c][i]}
+                    accumulator+=value/Float(max(1,channelsCount));accumulated+=1
+                    if accumulated==divisor{chunk.append(accumulator/Float(divisor));accumulator=0;accumulated=0}
                 }
             }
-            let fraction = Double(file.framePosition)/Double(max(1,file.length))
-            let percent = Int(fraction*20)
-            if percent != lastPercent { lastPercent=percent; progress(fraction*0.2) }
-        }
-        if accumulated>0 { samples.append(accumulator/Float(accumulated)) }
-        var previous = -1
-        return MusicAnalyzer.analyze(samples,sampleRate:sampleRate) { fraction in
-            let value = 0.2+fraction*0.8
-            let percent = Int(value*100)
-            if percent != previous { previous=percent; progress(value) }
+            if file.framePosition>=file.length && accumulated>0 {
+                chunk.append(accumulator/Float(accumulated));accumulator=0;accumulated=0
+            }
+            return chunk
+        }) {value in
+            let percent=Int(value*100)
+            if percent != previous {previous=percent;progress(value)}
         }
     }
 
@@ -671,7 +681,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
                 self.audioEndHost = CACurrentMediaTime()
                 if self.clockCorrection<=0 { self.completeAudioEnd() }
             } else {
-                self.pauseAt=CACurrentMediaTime();self.holds=[:];self.fingers=[:];self.paused = true
+                self.pauseAt=CACurrentMediaTime();self.suspendHolds();self.paused = true
                 self.feedback = "Playback interrupted"
             }
         }
@@ -698,7 +708,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         haptics.prepare()
         removed = []; successful = []; score = 0; combo = 0; perfectChain = 0; feedback = ""; clock = -1.3-clockCorrection
         reachedEnd = false; nextMissIndex = 0; hitEffect = nil; pairEffect = nil
-        holds = [:]; fingers = [:]; failed = false; failedNote = nil
+        holds = [:]; fingers = [:]; suspendedHolds=[:]; failed = false; failedNote = nil
         preRoll = true; waitingForStart = true
         finished = false; paused = false; playing = true
         player?.volume=Float(GamePreferences.volume)
@@ -711,7 +721,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
     func stop() {
         if playing { if !failed && score>0{recordResult(completed:false)};saveSession() }
         player?.stop(); playing = false; paused = false; waitingForStart = false
-        finished = false; failed = false; holds = [:]; fingers = [:]; releasedHolds = [:]; shieldRemaining = 0; missedTouch = nil
+        finished = false; failed = false; holds = [:]; fingers = [:]; suspendedHolds=[:]; releasedHolds = [:]; shieldRemaining = 0; missedTouch = nil
         syncProgress()
     }
     func togglePause() {
@@ -729,7 +739,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
             paused = false
         } else {
             pauseAt = CACurrentMediaTime(); player?.pause(); paused = true
-            holds = [:]; fingers = [:]
+            suspendHolds()
         }
     }
     func tick() {
@@ -760,7 +770,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
                 if clock>=duration { completeAudioEnd(); return }
             } else if !p.isPlaying {
                 if clock < duration - 0.3 {
-                    pauseAt=frameHost;holds=[:];fingers=[:];paused = true
+                    pauseAt=frameHost;suspendHolds();paused = true
                     feedback = "Tap to resume audio"
                 }
                 return
@@ -821,7 +831,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
             session?.countMiss(shielded:true)
         }
         removed.insert(id); successful.insert(id)
-        holds.removeValue(forKey:id)
+        holds.removeValue(forKey:id);suspendedHolds.removeValue(forKey:id)
         fingers = fingers.filter { $0.value != id }
     }
 
@@ -866,14 +876,14 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         combo = 0; perfectChain = 0; feedback = "MISS"
         session?.countMiss(shielded:false)
         newRecordOnFailure = !customActive && score>recordThreshold
-        holds = [:]; fingers = [:]; recordResult(completed: false)
+        holds = [:]; fingers = [:]; suspendedHolds=[:]; recordResult(completed: false)
         saveSession(finalize:false)
         if GamePreferences.vibration>0 {UINotificationFeedbackGenerator().notificationOccurred(.error)}
     }
 
     func finish() {
         player?.stop(); playing = false; paused = false; finished = true
-        holds = [:]; fingers = [:]
+        holds = [:]; fingers = [:]; suspendedHolds=[:]
         recordResult(completed: true)
         saveSession()
     }
@@ -917,6 +927,15 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         if note.hold > 0 {
             let tailTime = clock + max(0.10,(touchY-TileRules.top(note,at:clock))/note.scrollSpeed)
             var hold = ActiveHold(start:clock,end:min(duration,tailTime),points:points,y:touchY,x:touchX,timingMS:timing)
+            if let saved=suspendedHolds.removeValue(forKey:note.id) {
+                hold=saved.hold
+                hold.start += max(0,clock-saved.clock)
+                hold.end=min(duration,tailTime)
+                hold.y=touchY;hold.x=touchX
+                holds[note.id]=hold;fingers[finger]=note.id
+                feedback=note.isSlide ? "SLIDE":"HOLD"
+                return
+            }
             if note.isSlide {
                 let span = max(0.001,TileRules.bottom(note,at:clock)-TileRules.top(note,at:clock))
                 let fraction = min(1,max(0,(TileRules.bottom(note,at:clock)-touchY)/span))
@@ -955,9 +974,9 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         let span = max(0.001,TileRules.bottom(note,at:clock)-TileRules.top(note,at:clock))
         let fill = partial ? min(1,max(0,(TileRules.bottom(note,at:clock)-hold.y)/span)) : 1.0
         releasedHolds[id] = ReleasedHold(hold:hold,fraction:fill,time:clock,rate:playbackRate)
-        let bonus = Int(Double(max(2,Int(note.hold*4)))*fraction*accuracy)
         let held=HoldRules.fraction(elapsed:clock-hold.start,required:note.hold)
         let quality=min(held,accuracy)
+        let bonus = Int(Double(max(2,Int(note.hold*4)))*min(fraction,held)*accuracy)
         if !HoldRules.qualifies(quality) {
             removed.insert(id);successful.insert(id)
             score+=bonus;combo=0;perfectChain=0
@@ -966,6 +985,11 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
             return
         }
         award(note,points:hold.points+bonus,y:hold.y,x:hold.x,rating:hold.points,timingMS:hold.timingMS)
+    }
+
+    func cancelTouch(_ finger:ObjectIdentifier) {
+        guard fingers[finger] != nil else{return}
+        if playing && !paused && !failed {togglePause()}
     }
 
     func release(_ finger: ObjectIdentifier) {
@@ -1003,7 +1027,13 @@ struct ContentView: View {
         .preferredColorScheme(.dark)
         .tint(ThemeStyle.accent(theme))
         .background(FrameClock(running: game.playing && !game.paused && !game.failed && !game.waitingForStart, tick: { game.tick() }).frame(width: 0, height: 0).allowsHitTesting(false))
-        .onChange(of: phase) { value in if value == .background && game.playing && !game.paused { game.togglePause() } }
+        .onChange(of: phase) { value in if value != .active && game.playing && !game.paused { game.togglePause() } }
+        .onReceive(NotificationCenter.default.publisher(for:AVAudioSession.interruptionNotification).receive(on:RunLoop.main)){notification in
+            if (notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt)==AVAudioSession.InterruptionType.began.rawValue,game.playing,!game.paused,!game.failed {game.togglePause()}
+        }
+        .onReceive(NotificationCenter.default.publisher(for:AVAudioSession.routeChangeNotification).receive(on:RunLoop.main)){notification in
+            if (notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt)==AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue,game.playing,!game.paused,!game.failed {game.togglePause()}
+        }
         .sheet(isPresented: $importing) {
             SongDocumentPicker(onPick: { urls in
                 game.loadMany(urls)
@@ -1203,7 +1233,7 @@ struct ContentView: View {
                 .allowsHitTesting(false)
                 TouchBoard(onDown: { x,y,finger,timestamp in game.hit(x,at:y,finger:finger,timestamp:timestamp) },
                            onMove: { finger,x,y in game.move(finger,x:x,y:y) },
-                           onUp: { finger in game.release(finger) })
+                           onUp: { finger in game.release(finger) },onCancel:{game.cancelTouch($0)})
                     .frame(width:width,height:h).allowsHitTesting(!game.failed && !game.paused && !game.waitingForStart)
                 VStack(spacing: 3) {
                     if !game.failed {starTrack}
@@ -1814,20 +1844,22 @@ struct TouchBoard: UIViewRepresentable {
     let onDown: (Double,Double,ObjectIdentifier,Double)->Void
     let onMove: (ObjectIdentifier,Double,Double)->Void
     let onUp: (ObjectIdentifier)->Void
+    let onCancel:(ObjectIdentifier)->Void
     func makeUIView(context:Context)->BoardView {
         let v = BoardView()
         v.backgroundColor = .clear
         v.isMultipleTouchEnabled = true
-        v.onDown = onDown; v.onMove = onMove; v.onUp = onUp
+        v.onDown = onDown; v.onMove = onMove; v.onUp = onUp;v.onCancel=onCancel
         return v
     }
     func updateUIView(_ uiView:BoardView,context:Context) {
-        uiView.onDown = onDown; uiView.onMove = onMove; uiView.onUp = onUp
+        uiView.onDown = onDown; uiView.onMove = onMove; uiView.onUp = onUp;uiView.onCancel=onCancel
     }
     final class BoardView:UIView {
         var onDown: ((Double,Double,ObjectIdentifier,Double)->Void)?
         var onMove: ((ObjectIdentifier,Double,Double)->Void)?
         var onUp: ((ObjectIdentifier)->Void)?
+        var onCancel:((ObjectIdentifier)->Void)?
         override func touchesBegan(_ touches:Set<UITouch>,with event:UIEvent?) {
             for touch in touches {
                 let point = touch.location(in:self)
@@ -1845,7 +1877,7 @@ struct TouchBoard: UIViewRepresentable {
             for touch in touches { onUp?(ObjectIdentifier(touch)) }
         }
         override func touchesCancelled(_ touches:Set<UITouch>,with event:UIEvent?) {
-            for touch in touches { onUp?(ObjectIdentifier(touch)) }
+            for touch in touches { onCancel?(ObjectIdentifier(touch)) }
         }
     }
 }
