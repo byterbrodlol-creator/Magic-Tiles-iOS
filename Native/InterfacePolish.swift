@@ -904,7 +904,7 @@ struct BackgroundLyrics:View {
                     if style=="Kinetic"{
                         if let phrase=timeline.wordFrame(at:clock,rate:rate,reduced:reduced,incremental:GamePreferences.lyricWords){
                             KineticWordView(frame:phrase,ink:ink,opacity:opacity)
-                                .frame(width:geo.size.width*0.91,height:min(geo.size.height*0.29,228))
+                                .frame(width:geo.size.width*0.96,height:min(geo.size.height*0.34,270))
                         }
                     }else if style=="Slide Up"{
                         LyricsSlideUp(display:display,ink:ink,opacity:opacity)
@@ -1040,51 +1040,43 @@ struct LyricStyleIllustration:View{
 
 
 
-// Measured natural word spacing, varied row scale, stable positions.
-// The same composition is rendered whether the split reveal is enabled
-// or not. Every word has a uniform fade-up entrance; decorative motion
-// belongs to the composition, not individual glyphs.
+// Measured typography with stable final glyph positions. All motion is driven
+// by the audio clock; no timers, random state, or independent animations.
 private struct KineticWordView:View {
     let frame:LyricTimeline.WordFrame
     let ink:Color
     let opacity:Double
-    private func render(_ original:GraphicsContext,size:CGSize,words:[TimedLyricWord],line:Int,old:Bool){
+
+    private var effect:KineticTransition {
+        KineticTransition.resolve(GamePreferences.kineticTransition,line:frame.line)
+    }
+
+    private func render(_ original:GraphicsContext,size:CGSize,words:[TimedLyricWord],line:Int,old:Bool,style:KineticTransition,face:Bool=false){
         guard !words.isEmpty,size.width>0,size.height>0 else{return}
         let width=size.width,height=size.height
         let rows=KineticLayout.rows(words.map{$0.text})
         guard !rows.isEmpty else{return}
         let variant=((line%4)+4)%4
         let phase=frame.transition
-        let exit=old ? phase:0
-        let entry=old ? 1:phase
+        let leaving=old ? phase:0
         var context=original
-        context.opacity=opacity*frame.visibility*(old ? 1-exit:1)
+        context.opacity=opacity*frame.visibility
+        if old && !face {context.opacity*=1-leaving}
         context.translateBy(x:width/2,y:height/2)
-        if !frame.reduced{
-            let amount=old ? exit:1-entry
-            let sign:CGFloat=old ? -1:1
-            switch variant{
-            case 0:context.translateBy(x:0,y:sign*amount*height*0.11)
-            case 1:
-                context.rotate(by:.degrees(Double(sign*amount)*8))
-                context.scaleBy(x:1-amount*0.075,y:1-amount*0.075)
-            case 2:context.translateBy(x:sign*amount*width*0.10,y:0)
-            default:context.scaleBy(x:1+amount*0.10,y:1+amount*0.10)
-            }
+        if !frame.reduced && !face && old{
+            context.translateBy(x:0,y:-CGFloat(leaving)*height*0.10)
         }
-        let maxWidth=width*0.91
-        let maxHeight=height*0.80
+        let maxWidth=width*0.94
+        let maxHeight=height*0.88
         let base:CGFloat=48
-        let gap:CGFloat=2.5
-        // Text measures use a common condensed font; fit each natural
-        // row to its available width without stretching its glyphs.
+        let gap:CGFloat=3
         let resolved=words.map{
             context.resolve(Text($0.text.uppercased()).font(.system(size:base,weight:.heavy)).fontWidth(.condensed).tracking(-0.45).foregroundColor(ink))
         }
         let measures=resolved.map{$0.measure(in:CGSize(width:4000,height:200))}
         let totals=rows.map{row in row.indices.reduce(CGFloat(0)){$0+measures[$1].width}+CGFloat(max(0,row.indices.count-1))*base*0.17}
         let rawScales=rows.enumerated().map{idx,row in
-            min(maxWidth/max(1,totals[idx]),CGFloat(row.emphasis ? 1.65:1.04))
+            min(maxWidth/max(1,totals[idx]),CGFloat(row.emphasis ? 2.45:1.55))
         }
         let rawHeights=rows.enumerated().map{idx,row in
             (row.indices.map{measures[$0].height}.max() ?? base)*rawScales[idx]
@@ -1093,29 +1085,7 @@ private struct KineticWordView:View {
         let heights=rawHeights.map{$0*scale}
         let blockHeight=heights.reduce(0,+)+gap*CGFloat(max(0,rows.count-1))*scale
         var y = -blockHeight/2
-        let accent=ThemeStyle.current.accent
-        // Clean, original vector graphics: editorial brackets, fine
-        // rules, outlined ring or diagonal accent, selected per phrase.
-        let graphicAlpha=(old ? 1-exit:entry)*0.46
-        var decoration=context
-        decoration.opacity*=Double(graphicAlpha)
-        let left = -maxWidth/2,right=maxWidth/2,top = -blockHeight/2-7,bottom=blockHeight/2+7
-        var path=Path()
-        switch variant{
-        case 0:
-            path.move(to:CGPoint(x:left+12,y:top));path.addLine(to:CGPoint(x:left,y:top));path.addLine(to:CGPoint(x:left,y:top+12))
-            path.move(to:CGPoint(x:right-12,y:bottom));path.addLine(to:CGPoint(x:right,y:bottom));path.addLine(to:CGPoint(x:right,y:bottom-12))
-        case 1:
-            let r=min(width,height)*0.40
-            path.addEllipse(in:CGRect(x:-r,y:-r,width:r*2,height:r*2))
-        case 2:
-            path.move(to:CGPoint(x:left,y:top));path.addLine(to:CGPoint(x:right*0.22,y:top))
-            path.move(to:CGPoint(x:left*0.22,y:bottom));path.addLine(to:CGPoint(x:right,y:bottom))
-        default:
-            path.move(to:CGPoint(x:left,y:bottom));path.addLine(to:CGPoint(x:left+18,y:bottom-10))
-            path.move(to:CGPoint(x:right-18,y:top+10));path.addLine(to:CGPoint(x:right,y:top))
-        }
-        decoration.stroke(path,with:.color(accent),style:StrokeStyle(lineWidth:1.35,lineCap:.round,lineJoin:.round))
+        // Intentionally no floating ornaments: the animation is the typography.
         for (rowIndex,row) in rows.enumerated(){
             let rowScale=rawScales[rowIndex]*scale
             let rowWidth=totals[rowIndex]*rowScale
@@ -1126,32 +1096,134 @@ private struct KineticWordView:View {
                 let word=words[index]
                 let measured=measures[index]
                 let next=index+1<words.count ? words[index+1].time:frame.end
-                // Full phrase mode uses a short stagger; synchronized
-                // mode starts each word at its supplied audio timestamp.
                 let stagger=min(0.09*frame.rate,max(0.001,(frame.end-frame.start)*0.42/Double(max(1,words.count))))
                 let begin=frame.incremental ? word.time:frame.start+Double(index)*stagger
                 let available=frame.incremental ? max(0.001,next-begin):max(0.001,frame.end-begin)
-                let duration=min(0.26*max(0.01,frame.rate),available*0.85)
+                let duration=min(0.32*max(0.01,frame.rate),available*0.88)
                 let reveal=old || frame.reduced ? 1:LyricMotion.eased((frame.time-begin)/max(0.001,duration))
                 if reveal>0{
                     var item=context
-                    item.opacity*=reveal
                     let wordWidth=measured.width*rowScale
-                    item.translateBy(x:x+wordWidth/2,y:y+heights[rowIndex]/2+CGFloat(1-reveal)*min(12,heights[rowIndex]*0.22))
+                    item.translateBy(x:x+wordWidth/2,y:y+heights[rowIndex]/2)
                     item.scaleBy(x:rowScale,y:rowScale)
-                    item.draw(resolved[index],at:.zero)
+                    drawWord(item,word:word.text.uppercased(),resolved:resolved[index],measured:measured,base:base,phase:reveal,style:style,index:index)
                 }
                 x+=(measured.width+base*0.17)*rowScale
             }
             y+=heights[rowIndex]+gap*scale
         }
     }
-    var body:some View{
-        Canvas{ctx,size in
-            if !frame.previous.isEmpty && frame.transition<1 && !frame.reduced{
-                render(ctx,size:size,words:frame.previous,line:frame.line-1,old:true)
+
+    private func drawWord(_ ctx:GraphicsContext,word:String,resolved:GraphicsContext.ResolvedText,measured:CGSize,base:CGFloat,phase:Double,style:KineticTransition,index:Int){
+        if phase>=0.999 || frame.reduced {
+            ctx.draw(resolved,at:.zero)
+            return
+        }
+        let rest=CGFloat(1-phase)
+        switch style {
+        case .slice:
+            // Three clipped horizontal strips slide together without reflow.
+            let band=max(1,measured.height/3)
+            for i in 0..<3 {
+                let p=LyricMotion.eased(phase,delay:Double(i)*0.12)
+                var strip=ctx
+                let top = -measured.height/2+CGFloat(i)*band
+                strip.clip(to:Path(CGRect(x:-measured.width/2-2,y:top,width:measured.width+4,height:band+0.3)))
+                strip.opacity*=p
+                strip.translateBy(x:CGFloat(1-p)*measured.width*0.40*(i%2==0 ? -1:1),y:0)
+                strip.draw(resolved,at:.zero)
             }
-            render(ctx,size:size,words:frame.words,line:frame.line,old:false)
+        case .rise,.scatter,.scramble:
+            // Animate original glyphs only. Once the reveal ends, use the
+            // original resolved word (kerning and shaping are unchanged).
+            // Complex scripts and long words use the intact word renderer.
+            let chars=Array(word)
+            if chars.count>18 || chars.contains(where:{!$0.isASCII && $0.unicodeScalars.contains(where:{$0.value>0x052F})}) {
+                var item=ctx
+                item.opacity*=phase
+                item.translateBy(x:0,y:rest*base*0.36)
+                item.draw(resolved,at:.zero)
+                return
+            }
+            let glyphs=chars.map{ctx.resolve(Text(String($0)).font(.system(size:base,weight:.heavy)).fontWidth(.condensed).foregroundColor(ink))}
+            let sizes=glyphs.map{$0.measure(in:CGSize(width:4000,height:200))}
+            let sum=sizes.reduce(CGFloat(0)){$0+$1.width}
+            let fit=measured.width/max(1,sum)
+            var cursor = -measured.width/2
+            for i in glyphs.indices {
+                let p=LyricMotion.eased(phase,delay:Double(i)*0.34/Double(max(1,glyphs.count-1)))
+                let t=CGFloat(1-p)
+                let direction:CGFloat=(i+index)%2==0 ? 1:-1
+                let gw=sizes[i].width*fit
+                if p>0{
+                    var item=ctx
+                    item.opacity*=p
+                    item.translateBy(x:cursor+gw/2,y:0)
+                    switch style{
+                    case .rise:
+                        item.translateBy(x:0,y:t*base*0.65)
+                    case .scatter:
+                        item.translateBy(x:direction*t*base*0.45,y:t*base*0.48*CGFloat((i%3)-1))
+                        item.rotate(by:.degrees(Double(direction*t)*32))
+                        item.scaleBy(x:1-t*0.30,y:1-t*0.30)
+                    default:
+                        item.translateBy(x:direction*t*base*0.19,y:t*base*0.30*direction)
+                        item.rotate(by:.degrees(Double(direction*t)*68))
+                        item.scaleBy(x:max(0.12,1-t*0.88),y:1-t*0.22)
+                    }
+                    item.scaleBy(x:fit,y:1)
+                    item.draw(glyphs[i],at:.zero)
+                }
+                cursor+=gw
+            }
+        default:
+            var item=ctx
+            item.opacity*=phase
+            item.translateBy(x:0,y:rest*min(14,measured.height*0.32))
+            item.draw(resolved,at:.zero)
+        }
+    }
+
+    private func face(_ words:[TimedLyricWord],line:Int,old:Bool,style:KineticTransition,face:Bool=false)->some View {
+        Canvas{ctx,size in
+            render(ctx,size:size,words:words,line:line,old:old,style:style,face:face)
+        }
+    }
+
+    private func cube(size:CGSize,vertical:Bool)->some View{
+        let p=frame.transition
+        let angle=p*Double.pi/2
+        let radius=(vertical ? size.height:size.width)/2
+        let oldOffset = -radius*CGFloat(sin(angle))
+        let newOffset = radius*CGFloat(cos(angle))
+        let axis:(x:CGFloat,y:CGFloat,z:CGFloat)=vertical ? (1,0,0):(0,1,0)
+        let direction:Double=vertical ? 1:-1
+        return ZStack {
+            if !frame.previous.isEmpty && p<1{
+                face(frame.previous,line:frame.line-1,old:true,style:.split,face:true)
+                    .rotation3DEffect(.degrees(direction*p*90),axis:axis,perspective:0.45)
+                    .opacity(0.72+0.28*cos(angle))
+                    .offset(x:vertical ? 0:oldOffset,y:vertical ? oldOffset:0)
+            }
+            face(frame.words,line:frame.line,old:false,style:.split,face:true)
+                .rotation3DEffect(.degrees(direction*(p-1)*90),axis:axis,perspective:0.45)
+                .opacity(0.72+0.28*sin(angle))
+                .offset(x:vertical ? 0:newOffset,y:vertical ? newOffset:0)
+        }
+    }
+    var body:some View{
+        GeometryReader{geo in
+            let style=effect
+            if !frame.reduced && !frame.previous.isEmpty && frame.transition<1 && (style == .cubeHorizontal || style == .cubeVertical){
+                cube(size:geo.size,vertical:style == .cubeVertical)
+            }else{
+                Canvas{ctx,size in
+                    if !frame.previous.isEmpty && frame.transition<1 && !frame.reduced{
+                        render(ctx,size:size,words:frame.previous,line:frame.line-1,old:true,style:style)
+                    }
+                    render(ctx,size:size,words:frame.words,line:frame.line,old:false,style:style)
+                }
+            }
         }.clipped().accessibilityHidden(true)
     }
 }

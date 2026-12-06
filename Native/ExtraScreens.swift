@@ -12,6 +12,7 @@ enum GamePreferences {
     static var floatingPoints:Bool { UserDefaults.standard.object(forKey:"MT.floatingPoints") as? Bool ?? true }
     static var lyricWave:Bool {UserDefaults.standard.object(forKey:"MT.lyricWave") as? Bool ?? false}
     static var lyricWords:Bool{UserDefaults.standard.object(forKey:"MT.lyricWords") as? Bool ?? true}
+    static var kineticTransition:String {UserDefaults.standard.string(forKey:"MT.kineticTransition") ?? "Auto"}
     static var lyricStyle:String {UserDefaults.standard.string(forKey:"MT.lyricStyle") ?? "Wave"}
     static var lyricOpacity:Double {min(0.22,max(0.05,UserDefaults.standard.object(forKey:"MT.lyricOpacity") as? Double ?? 0.12))}
     static var beatPulse:Bool {UserDefaults.standard.object(forKey:"MT.beatPulse") as? Bool ?? true}
@@ -33,6 +34,7 @@ struct GameSettings:View {
     @AppStorage("MT.lyricOpacity") var lyricOpacity=0.12
     @AppStorage("MT.lyricStyle") var lyricStyle="Wave"
     @AppStorage("MT.lyricWords") var lyricWords=true
+    @AppStorage("MT.kineticTransition") var kineticTransition="Auto"
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("MT.hitColor") var hitColor="White"
     @AppStorage("MT.rollingScore") var rollingScore=true
@@ -164,7 +166,10 @@ struct GameSettings:View {
                         }
                         if lyricStyle=="Kinetic"{
                             Toggle("Sync split-text reveal to words",isOn:$lyricWords)
-                            Text("Same typography in both modes. Words fade up in sequence; precise cues are used when available, otherwise estimated within the line.").font(.caption).foregroundStyle(.secondary)
+                            Picker("Kinetic transition",selection:$kineticTransition){
+                                ForEach(KineticTransition.choices,id:\.self){name in Text(name).tag(name)}
+                            }
+                            Text("Auto cycles through typography effects. Words follow the original audio timestamps; no decorative shapes obscure the lyrics.").font(.caption).foregroundStyle(.secondary)
                                 .transition(.opacity.combined(with:.move(edge:.top)))
                         }
                         Text("Current line is emphasized; surrounding lines stay dim.").font(.caption).foregroundStyle(.secondary)

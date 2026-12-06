@@ -608,3 +608,22 @@ extension TimedLyrics {
         return total==0 || Double(exact)/Double(total)<0.90
     }
 }
+
+
+// Deterministic cycling prevents transition changes during playback/re-render.
+enum KineticTransition:String,CaseIterable {
+    case split="Split Reveal"
+    case rise="Rise In"
+    case scatter="Scatter Assemble"
+    case scramble="Scramble Resolve"
+    case slice="Slice Reveal"
+    case cubeHorizontal="Cube Horizontal"
+    case cubeVertical="Cube Vertical"
+    static var choices:[String]{["Auto"]+allCases.map{$0.rawValue}}
+    static func resolve(_ selection:String,line:Int)->Self{
+        if let effect=Self(rawValue:selection){return effect}
+        let effects=allCases
+        let index=((line % effects.count)+effects.count)%effects.count
+        return effects[index]
+    }
+}
