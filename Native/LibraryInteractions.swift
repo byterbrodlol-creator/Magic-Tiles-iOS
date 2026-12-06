@@ -355,6 +355,13 @@ struct TrackResultsScreen:View {
     @State private var lookupBusy=false
     @State private var lookupStatus=""
     @State private var speechLanguage="Device"
+    @State private var coverSource="Auto"
+    @State private var lyricSource="Auto"
+    private func webSearch(_ suffix:String)->URL?{
+        var parts=URLComponents(string:"https://www.google.com/search")
+        parts?.queryItems=[URLQueryItem(name:"q",value:name+" "+artist+" "+suffix)]
+        return parts?.url
+    }
     private var editorBusy:Bool{readingCover || lookupBusy}
     private func query()->TrackLookup.Query?{
         guard let track=game.library.first(where:{$0.id==trackID}) else{return nil}
@@ -365,28 +372,30 @@ struct TrackResultsScreen:View {
     }
     private func findCover(){
         guard !editorBusy,let query=query() else{return}
-        lookupBusy=true;error="";lookupStatus="Searching cover…"
+        lookupBusy=true;error="";lookupStatus="Searching cover · "+coverSource+"…"
+        let source=coverSource
         metadataTask=Task{@MainActor in
             defer{lookupBusy=false;metadataTask=nil}
             do{
-                let match=try await TrackLookup.cover(query)
+                let match=try await TrackLookup.cover(query,source:source)
                 try Task.checkCancellation()
                 pendingCover=match.data;removeCover=false;artwork=nil
-                lookupStatus="Cover found · "+match.description+" (MusicBrainz / Cover Art Archive)"
+                lookupStatus="Cover found · "+match.description 
             }catch is CancellationError{}
             catch{self.error=error.localizedDescription;lookupStatus=""}
         }
     }
     private func findLyrics(){
         guard !editorBusy,let query=query() else{return}
-        lookupBusy=true;error="";lookupStatus="Searching lyrics…"
+        lookupBusy=true;error="";lookupStatus="Searching lyrics · "+lyricSource+"…"
+        let source=lyricSource
         metadataTask=Task{@MainActor in
             defer{lookupBusy=false;metadataTask=nil}
             do{
-                let match=try await TrackLookup.lyrics(query)
+                let match=try await TrackLookup.lyrics(query,source:source)
                 try Task.checkCancellation()
                 lyrics=match.text
-                lookupStatus=(match.synced ? "Synced lyrics found · ":"Plain lyrics only · ")+match.description+" (LRCLIB)"
+                lookupStatus=(match.synced ? "Synced lyrics found · ":"Plain lyrics only · ")+match.description 
             }catch is CancellationError{}
             catch{self.error=error.localizedDescription;lookupStatus=""}
         }
@@ -456,8 +465,16 @@ struct TrackResultsScreen:View {
                             Text("Background lyrics").font(.subheadline.bold()).padding(.top,12)
                             TextEditor(text:$lyrics).font(.subheadline).scrollContentBackground(.hidden).frame(minHeight:100,maxHeight:180)
                             Text(TimedLyrics.parse(lyrics).isEmpty ? "Plain lyrics · no exact synchronization. LRC timestamps are supported." : "Timed lyrics · line changes follow the original audio clock.").font(.caption).foregroundStyle(.secondary).padding(.bottom,8)
+                            Picker("Lyrics source",selection:$lyricSource){
+                                ForEach(TrackLookup.lyricSources,id:\.self){Text($0).tag($0)}
+                            }.tint(ThemeStyle.current.accent).disabled(editorBusy)
                             Button{findLyrics()}label:{Label("Find lyrics online",systemImage:"magnifyingglass").frame(maxWidth:.infinity,alignment:.leading).padding(.vertical,10)}
                                 .buttonStyle(RippleButtonStyle()).foregroundStyle(ThemeStyle.current.accent).disabled(editorBusy)
+                            Divider()
+                            if let search=webSearch("lyrics / текст песни"){
+                                Link(destination:search){Label("Search lyrics in browser",systemImage:"safari").frame(maxWidth:.infinity,alignment:.leading).padding(.vertical,10)}
+                                    .foregroundStyle(ThemeStyle.current.accent)
+                            }
                             Divider()
                             Picker("Recognition language",selection:$speechLanguage){
                                 Text("Device language").tag("Device")
@@ -477,8 +494,16 @@ struct TrackResultsScreen:View {
                                 Image(uiImage:image).resizable().scaledToFit().frame(maxHeight:160).frame(maxWidth:.infinity).padding(.vertical,12)
                                 Divider()
                             }
+                            Picker("Cover source",selection:$coverSource){
+                                ForEach(TrackLookup.coverSources,id:\.self){Text($0).tag($0)}
+                            }.tint(ThemeStyle.current.accent).disabled(editorBusy)
                             Button{findCover()}label:{Label("Find cover online",systemImage:"magnifyingglass").frame(maxWidth:.infinity,alignment:.leading).padding(.vertical,12)}
                                 .buttonStyle(RippleButtonStyle()).foregroundStyle(ThemeStyle.current.accent).disabled(editorBusy)
+                            Divider()
+                            if let search=webSearch("album cover"){
+                                Link(destination:search){Label("Search cover in browser",systemImage:"safari").frame(maxWidth:.infinity,alignment:.leading).padding(.vertical,10)}
+                                    .foregroundStyle(ThemeStyle.current.accent)
+                            }
                             Divider()
                             PhotosPicker(selection:$artwork,matching:.images){
                                 Label("Choose cover from Photos",systemImage:"photo").frame(maxWidth:.infinity,alignment:.leading).padding(.vertical,16)

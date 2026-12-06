@@ -5,6 +5,7 @@ import SwiftUI
 
 enum MetadataLookupError:LocalizedError {
     case missingTitle,noMatch,noCover,noLyrics,instrumental,invalidResponse,permission,unavailable,missingAudio,tooLong,noSpeech,timeout
+    case http(Int), sourcesFailed(String)
     var errorDescription:String? {
         switch self{
         case .missingTitle:return "Enter the song title first."
@@ -19,6 +20,8 @@ enum MetadataLookupError:LocalizedError {
         case .tooLong:return "Local transcription currently supports tracks up to 30 minutes."
         case .noSpeech:return "No reliable speech was recognized. Singing over instruments may not be recognized."
         case .timeout:return "On-device recognition timed out."
+        case .http(let code):return "HTTP \(code)"
+        case .sourcesFailed(let details):return details
         }
     }
 }
@@ -60,20 +63,62 @@ enum TrackLookup {
         enum CodingKeys:String,CodingKey{case id,title,length,releases;case credit="artist-credit"}
         var artist:String{(credit ?? []).compactMap{$0.name ?? $0.artist?.name}.joined(separator:" ")}
     }
-    private static let agent="MagicTiles-iOS/0.25.0 (local music library)"
+    private struct StoreResults:Decodable{let results:[StoreTrack]}
+    private struct StoreTrack:Decodable{
+        let trackName:String?
+        let artistName:String?
+        let collectionName:String?
+        let trackTimeMillis:Int?
+        let artworkUrl100:String?
+    }
+    private struct DeezerResults:Decodable{let data:[DeezerTrack]?}
+    private struct DeezerAlbum:Decodable{
+        let title:String?
+        let cover_big:String?
+        let cover_medium:String?
+        let cover:String?
+    }
+    private struct DeezerTrack:Decodable{
+        let title:String?
+        let duration:Int?
+        let artist:Artist?
+        let album:DeezerAlbum?
+    }
+    private struct PlainLyrics:Decodable{let lyrics:String?}
+    static let coverSources=["Auto","iTunes","Deezer","MusicBrainz"]
+    static let lyricSources=["Auto","LRCLIB","Lyrics.ovh"]
+    private static let agent="MagicTiles-iOS/0.27.0 (local music library)"
+    private static func artistAlias(_ value:String)->String{
+        // Stage-name prefix is often written with a mixture of Cyrillic and Latin.
+        value.replacingOccurrences(of:#"(?i)^[mм][cс]\.?\s+"#,with:"MC ",options:.regularExpression)
+    }
+    private static func aliases(_ value:String)->Set<String>{
+        let fixed=artistAlias(value)
+        let latin=fixed.applyingTransform(.toLatin,reverse:false) ?? fixed
+        return Set([canonical(value),canonical(fixed),canonical(latin)].filter{!$0.isEmpty})
+    }
+    private static func namesMatch(_ a:String,_ b:String)->Bool{
+        !aliases(a).isDisjoint(with:aliases(b))
+    }
+    private static func validDuration(_ value:Double?)->Double?{
+        guard let value=value,value.isFinite,value>0 else{return nil}
+        return value
+    }
     static func canonical(_ value:String)->String {
         value.folding(options:[.caseInsensitive,.diacriticInsensitive],locale:Locale(identifier:"en_US_POSIX"))
             .components(separatedBy:CharacterSet.alphanumerics.inverted).filter{!$0.isEmpty}.joined()
     }
     private static func clean(_ s:String)->String{s.trimmingCharacters(in:.whitespacesAndNewlines)}
     private static func artistMatches(_ actual:String,_ query:Query)->Bool {
-        !query.knownArtist || canonical(actual)==canonical(query.artist)
+        !query.knownArtist || namesMatch(actual,query.artist)
     }
     private static func sameTrack(_ title:String,_ artist:String,_ duration:Double?,_ query:Query,tolerance:Double)->Bool {
-        guard canonical(title)==canonical(query.title),artistMatches(artist,query),
-              let seconds=duration,seconds.isFinite,query.duration.isFinite,
-              abs(seconds-query.duration)<=tolerance else{return false}
-        return true
+        guard namesMatch(title,query.title),artistMatches(artist,query) else{return false}
+        if let seconds=validDuration(duration),let length=validDuration(query.duration){
+            return abs(seconds-length)<=tolerance
+        }
+        // Unknown duration can only be used with an explicit artist.
+        return query.knownArtist
     }
     private static func url(_ base:String,_ params:[URLQueryItem])throws->URL {
         guard var parts=URLComponents(string:base) else{throw MetadataLookupError.invalidResponse}
@@ -82,66 +127,204 @@ enum TrackLookup {
         return result
     }
     private static func data(_ url:URL,limit:Int=2_000_000)async throws->Data {
-        var request=URLRequest(url:url,timeoutInterval:18)
+        var request=URLRequest(url:url,timeoutInterval:9)
         request.setValue(agent,forHTTPHeaderField:"User-Agent")
         let (bytes,response)=try await URLSession.shared.data(for:request)
         try Task.checkCancellation()
-        guard let http=response as? HTTPURLResponse,(200..<300).contains(http.statusCode),!bytes.isEmpty,bytes.count<=limit else{throw MetadataLookupError.invalidResponse}
+        guard let http=response as? HTTPURLResponse else{throw MetadataLookupError.invalidResponse}
+        guard (200..<300).contains(http.statusCode) else{throw MetadataLookupError.http(http.statusCode)}
+        guard !bytes.isEmpty,bytes.count<=limit else{throw MetadataLookupError.invalidResponse}
         return bytes
     }
-    private static func lyricsMatch(_ records:[LyricsRecord],query:Query)throws->LyricsMatch {
-        let candidates=records.filter{sameTrack($0.trackName ?? "",$0.artistName ?? "",$0.duration,query,tolerance:3)}
+    private static func lyricsMatch(_ records:[LyricsRecord],query:Query)throws->LyricsMatch{
+        let candidates=records.filter{sameTrack($0.trackName ?? "",$0.artistName ?? "",$0.duration,query,tolerance:35)}
         guard !candidates.isEmpty else{throw MetadataLookupError.noMatch}
         if !query.knownArtist,Set(candidates.map{canonical($0.artistName ?? "")}).count>1{throw MetadataLookupError.noMatch}
+        func distance(_ record:LyricsRecord)->Double{
+            guard let duration=validDuration(record.duration),let length=validDuration(query.duration) else{return 100}
+            return abs(duration-length)
+        }
         let sorted=candidates.sorted{a,b in
             func score(_ r:LyricsRecord)->Double{
-                let synced = !(r.syncedLyrics ?? "").isEmpty
-                let album=(!query.album.isEmpty && canonical(r.albumName ?? "")==canonical(query.album)) ? 2.0:0
-                return (synced ? 5.0:0)+album-abs((r.duration ?? 0)-query.duration)
+                let synced = !(r.syncedLyrics ?? "").isEmpty && distance(r)<=3
+                let album=(!query.album.isEmpty && namesMatch(r.albumName ?? "",query.album)) ? 2.0:0
+                return (synced ? 200.0:0)+album-distance(r)
             }
             return score(a)>score(b)
         }
         for item in sorted where item.instrumental != true{
             let timed=clean(item.syncedLyrics ?? "")
+            let lines=TimedLyrics.parse(timed)
+            let hasTiming = !lines.isEmpty && distance(item)<=3
             let plain=clean(item.plainLyrics ?? "")
-            let hasTiming = !TimedLyrics.parse(timed).isEmpty
-            let text=hasTiming ? timed:plain
+            let text=hasTiming ? timed:(plain.isEmpty ? lines.map{$0.text}.joined(separator:"\n"):plain)
             if !text.isEmpty{
-                return LyricsMatch(text:String(text.prefix(12000)),description:(item.artistName ?? "")+" · "+(item.trackName ?? ""),synced:hasTiming)
+                let durationNote=hasTiming ? "":(lines.isEmpty ? "":" · different duration, timing removed")
+                return LyricsMatch(text:String(text.prefix(12000)),description:(item.artistName ?? "")+" · "+(item.trackName ?? "")+" (LRCLIB)"+durationNote,synced:hasTiming)
             }
         }
         if sorted.allSatisfy({$0.instrumental==true}){throw MetadataLookupError.instrumental}
         throw MetadataLookupError.noLyrics
     }
-    static func lyrics(_ query:Query)async throws->LyricsMatch{
-        guard !clean(query.title).isEmpty else{throw MetadataLookupError.missingTitle}
-        let search=[URLQueryItem(name:"track_name",value:clean(query.title))]+(query.knownArtist ? [URLQueryItem(name:"artist_name",value:clean(query.artist))]:[])
-        if query.knownArtist {
-            var params=search+[URLQueryItem(name:"duration",value:String(Int(query.duration.rounded())))]
+    private static func lrclib(_ query:Query)async throws->LyricsMatch{
+        let search=[URLQueryItem(name:"track_name",value:clean(query.title))]+(query.knownArtist ? [URLQueryItem(name:"artist_name",value:artistAlias(clean(query.artist)))]:[])
+        var fallback:LyricsMatch?
+        var last:Error=MetadataLookupError.noMatch
+        if query.knownArtist,let duration=validDuration(query.duration){
+            var params=search+[URLQueryItem(name:"duration",value:String(Int(duration.rounded())))]
             if !query.album.isEmpty{params.append(URLQueryItem(name:"album_name",value:query.album))}
             do{
                 let bytes=try await data(url("https://lrclib.net/api/get",params))
                 let record=try JSONDecoder().decode(LyricsRecord.self,from:bytes)
-                return try lyricsMatch([record],query:query)
-            }catch is CancellationError{throw CancellationError()}
-            catch MetadataLookupError.instrumental{throw MetadataLookupError.instrumental}
-            catch{}
+                let match=try lyricsMatch([record],query:query)
+                if match.synced{return match}
+                fallback=match
+            }catch{try Task.checkCancellation();last=error}
         }
-        let bytes=try await data(url("https://lrclib.net/api/search",search))
-        return try lyricsMatch(JSONDecoder().decode([LyricsRecord].self,from:bytes),query:query)
+        // Structured search, full keyword search, then title alone.
+        // Every returned record still passes local matching.
+        let broad=[URLQueryItem(name:"q",value:clean(query.title+" "+artistAlias(query.artist)))]
+        let title=[URLQueryItem(name:"q",value:clean(query.title))]
+        for params in [search,broad,title]{
+            try Task.checkCancellation()
+            do{
+                let bytes=try await data(url("https://lrclib.net/api/search",params))
+                let match=try lyricsMatch(JSONDecoder().decode([LyricsRecord].self,from:bytes),query:query)
+                if match.synced{return match}
+                if fallback==nil{fallback=match}
+            }catch{
+                try Task.checkCancellation();last=error
+                // No point making several requests to an unavailable service.
+                if error is URLError{break}
+                if case MetadataLookupError.http(let code)=error,code==429 || code>=500{break}
+            }
+        }
+        if let fallback=fallback{return fallback}
+        throw last
     }
-    static func cover(_ query:Query)async throws->CoverMatch{
+    private static func lyricsOVH(_ query:Query)async throws->LyricsMatch{
+        guard query.knownArtist else{throw MetadataLookupError.noMatch}
+        var allowed=CharacterSet.urlPathAllowed
+        allowed.remove(charactersIn:"/?#%")
+        var attempted=Set<String>()
+        var last:Error=MetadataLookupError.noLyrics
+        for artist in [clean(query.artist),artistAlias(clean(query.artist))] where attempted.insert(artist).inserted{
+            guard let a=artist.addingPercentEncoding(withAllowedCharacters:allowed),
+                  let t=clean(query.title).addingPercentEncoding(withAllowedCharacters:allowed),
+                  let endpoint=URL(string:"https://api.lyrics.ovh/v1/"+a+"/"+t) else{continue}
+            do{
+                let bytes=try await data(endpoint)
+                let record=try JSONDecoder().decode(PlainLyrics.self,from:bytes)
+                let text=clean(record.lyrics ?? "")
+                guard !text.isEmpty else{throw MetadataLookupError.noLyrics}
+                return LyricsMatch(text:String(text.prefix(12000)),description:artist+" · "+query.title+" (Lyrics.ovh · unverified recording)",synced:false)
+            }catch{try Task.checkCancellation();last=error;if error is URLError{break}}
+        }
+        throw last
+    }
+    static func lyrics(_ query:Query,source:String="Auto")async throws->LyricsMatch{
+        guard !clean(query.title).isEmpty else{throw MetadataLookupError.missingTitle}
+        var failures:[String]=[]
+        for provider in source=="Auto" ? ["LRCLIB","Lyrics.ovh"]:[source]{
+            do{
+                if provider=="Lyrics.ovh"{return try await lyricsOVH(query)}
+                return try await lrclib(query)
+            }catch{
+                try Task.checkCancellation()
+                failures.append(provider+": "+error.localizedDescription)
+            }
+        }
+        throw MetadataLookupError.sourcesFailed(failures.joined(separator:"\n"))
+    }
+
+    private struct ArtworkCandidate{
+        let title:String,artist:String,album:String
+        let duration:Double?
+        let image:String
+    }
+    private static func artwork(_ candidates:[ArtworkCandidate],query:Query,source:String)async throws->CoverMatch{
+        let matches=candidates.filter{sameTrack($0.title,$0.artist,$0.duration,query,tolerance:45)}
+        guard !matches.isEmpty else{throw MetadataLookupError.noMatch}
+        if !query.knownArtist,Set(matches.map{canonical($0.artist)}).count>1{throw MetadataLookupError.noMatch}
+        func rank(_ item:ArtworkCandidate)->Double{
+            let distance=abs((validDuration(item.duration) ?? (query.duration+60))-query.duration)
+            let album=(!query.album.isEmpty && namesMatch(item.album,query.album)) ? 4.0:0
+            return distance-album
+        }
+        for item in matches.sorted(by:{rank($0)<rank($1)}).prefix(3){
+            guard let endpoint=URL(string:item.image),endpoint.scheme=="https" else{continue}
+            do{
+                let bytes=try await data(endpoint,limit:8_000_000)
+                if let jpeg=CoverCache.jpeg(bytes){
+                    let difference=validDuration(item.duration).map{abs($0-query.duration)} ?? 100
+                    let note=difference>5 ? " · check version":""
+                    return CoverMatch(data:jpeg,description:item.artist+" · "+item.album+" ("+source+")"+note)
+                }
+            }catch{try Task.checkCancellation()}
+        }
+        throw MetadataLookupError.noCover
+    }
+    private static func itunes(_ query:Query)async throws->CoverMatch{
+        let terms=clean(query.title+" "+artistAlias(query.artist))
+        let local=Locale.current.regionCode?.lowercased() ?? "us"
+        let russian=query.artist.range(of:#"\p{Cyrillic}"#,options:.regularExpression) != nil
+        var attempted=Set<String>()
+        var last:Error=MetadataLookupError.noMatch
+        for country in (russian ? ["ru",local,"us"]:[local,"us"]) where attempted.insert(country).inserted{
+            let params=[URLQueryItem(name:"term",value:terms),URLQueryItem(name:"country",value:country),URLQueryItem(name:"media",value:"music"),URLQueryItem(name:"entity",value:"song"),URLQueryItem(name:"limit",value:"25")]
+            do{
+                let bytes=try await data(url("https://itunes.apple.com/search",params))
+                let result=try JSONDecoder().decode(StoreResults.self,from:bytes)
+                let items=result.results.compactMap{item->ArtworkCandidate? in
+                    guard let image=item.artworkUrl100 else{return nil}
+                    return ArtworkCandidate(title:item.trackName ?? "",artist:item.artistName ?? "",album:item.collectionName ?? "",duration:item.trackTimeMillis.map{Double($0)/1000},image:image.replacingOccurrences(of:"http://",with:"https://"))
+                }
+                return try await artwork(items,query:query,source:"iTunes")
+            }catch{try Task.checkCancellation();last=error;if error is URLError{break}}
+        }
+        throw last
+    }
+    private static func deezer(_ query:Query)async throws->CoverMatch{
+        let terms=clean(query.title+" "+artistAlias(query.artist))
+        let params=[URLQueryItem(name:"q",value:terms),URLQueryItem(name:"limit",value:"30")]
+        let bytes=try await data(url("https://api.deezer.com/search/track",params))
+        let result=try JSONDecoder().decode(DeezerResults.self,from:bytes)
+        guard let tracks=result.data else{throw MetadataLookupError.invalidResponse}
+        let items=tracks.compactMap{item->ArtworkCandidate? in
+            guard let album=item.album,let image=album.cover_big ?? album.cover_medium ?? album.cover else{return nil}
+            return ArtworkCandidate(title:item.title ?? "",artist:item.artist?.name ?? "",album:album.title ?? "",duration:item.duration.map{Double($0)},image:image)
+        }
+        return try await artwork(items,query:query,source:"Deezer")
+    }
+    static func cover(_ query:Query,source:String="Auto")async throws->CoverMatch{
+        guard !clean(query.title).isEmpty else{throw MetadataLookupError.missingTitle}
+        var failures:[String]=[]
+        for provider in source=="Auto" ? ["iTunes","Deezer","MusicBrainz"]:[source]{
+            do{
+                switch provider{
+                case "iTunes":return try await itunes(query)
+                case "Deezer":return try await deezer(query)
+                default:return try await musicbrainz(query)
+                }
+            }catch{
+                try Task.checkCancellation()
+                failures.append(provider+": "+error.localizedDescription)
+            }
+        }
+        throw MetadataLookupError.sourcesFailed(failures.joined(separator:"\n"))
+    }
+    private static func musicbrainz(_ query:Query)async throws->CoverMatch{
         guard !clean(query.title).isEmpty else{throw MetadataLookupError.missingTitle}
         func escaped(_ value:String)->String {
             value.replacingOccurrences(of:"\\",with:"\\\\").replacingOccurrences(of:"\"",with:"\\\"")
         }
         var search="recording:\""+escaped(clean(query.title))+"\""
-        if query.knownArtist{search+=" AND artist:\""+escaped(clean(query.artist))+"\""}
+        if query.knownArtist{search+=" AND artist:\""+escaped(artistAlias(clean(query.artist)))+"\""}
         let params=[URLQueryItem(name:"query",value:search),URLQueryItem(name:"fmt",value:"json"),URLQueryItem(name:"limit",value:"20")]
         let bytes=try await data(url("https://musicbrainz.org/ws/2/recording/",params))
         let items=try JSONDecoder().decode(MBResults.self,from:bytes).recordings
         let matches=items.filter{item in
-            sameTrack(item.title,item.artist,item.length.map{Double($0)/1000},query,tolerance:5)
+            sameTrack(item.title,item.artist,item.length.map{Double($0)/1000},query,tolerance:45)
         }.sorted{a,b in abs(Double(a.length ?? 0)/1000-query.duration)<abs(Double(b.length ?? 0)/1000-query.duration)}
         guard !matches.isEmpty else{throw MetadataLookupError.noMatch}
         if !query.knownArtist,Set(matches.map{canonical($0.artist)}).count>1{throw MetadataLookupError.noMatch}
@@ -160,7 +343,7 @@ enum TrackLookup {
                 do{
                     let bytes=try await data(coverURL,limit:8_000_000)
                     if let jpeg=CoverCache.jpeg(bytes){
-                        return CoverMatch(data:jpeg,description:item.artist+" · "+release.title)
+                        return CoverMatch(data:jpeg,description:item.artist+" · "+release.title+" (MusicBrainz / Cover Art Archive)")
                     }
                 }catch is CancellationError{throw CancellationError()}
                 catch{}
