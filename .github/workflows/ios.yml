@@ -4,7 +4,7 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [main, codex/accounts-profiles]
+    branches: [main]
     paths:
       - Native/**
       - Tests/**
@@ -17,7 +17,7 @@ jobs:
   multiplayer:
     uses: ./.github/workflows/multiplayer.yml
     with:
-      publish: ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/codex/accounts-profiles') && github.event_name != 'pull_request' }}
+      publish: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
     secrets: inherit
   ipa:
     needs: multiplayer
@@ -84,7 +84,7 @@ jobs:
           name: Magic-Tiles-IPA
           path: Magic-Tiles.ipa
       - name: Publish direct IPA download in private repository
-        if: (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/codex/accounts-profiles') && github.event_name != 'pull_request'
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
