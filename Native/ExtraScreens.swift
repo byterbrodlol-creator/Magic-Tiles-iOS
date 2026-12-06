@@ -9,6 +9,8 @@ enum GamePreferences {
     static var particles:Double { UserDefaults.standard.object(forKey:"MT.particles") as? Double ?? 1 }
     static var rollingScore:Bool { UserDefaults.standard.object(forKey:"MT.rollingScore") as? Bool ?? true }
     static var floatingPoints:Bool { UserDefaults.standard.object(forKey:"MT.floatingPoints") as? Bool ?? true }
+    static var lyricWave:Bool {UserDefaults.standard.object(forKey:"MT.lyricWave") as? Bool ?? false}
+    static var lyricOpacity:Double {min(0.22,max(0.05,UserDefaults.standard.object(forKey:"MT.lyricOpacity") as? Double ?? 0.12))}
     static var beatPulse:Bool {UserDefaults.standard.object(forKey:"MT.beatPulse") as? Bool ?? true}
     static var hitColor:String {UserDefaults.standard.string(forKey:"MT.hitColor") ?? "White"}
     static var flashes:Bool { UserDefaults.standard.object(forKey:"MT.flashes") as? Bool ?? true }
@@ -23,6 +25,8 @@ struct GameSettings:View {
     @AppStorage("MT.particles") var particles=1.0
     @AppStorage("MT.flashes") var flashes=true
     @AppStorage("MT.beatPulse") var beatPulse=true
+    @AppStorage("MT.lyricWave") var lyricWave=false
+    @AppStorage("MT.lyricOpacity") var lyricOpacity=0.12
     @AppStorage("MT.hitColor") var hitColor="White"
     @AppStorage("MT.rollingScore") var rollingScore=true
     @AppStorage("MT.floatingPoints") var floatingPoints=true
@@ -88,6 +92,12 @@ struct GameSettings:View {
                     }
                     Text("Tile flashes and particles are independent of score judgments.").font(.caption).foregroundStyle(.secondary)
                     Toggle("Beat-reactive background",isOn:$beatPulse)
+                    Toggle("Background lyrics · Wave",isOn:$lyricWave)
+                    if lyricWave{
+                        Text("Lyrics visibility").font(.caption)
+                        Slider(value:$lyricOpacity,in:0.05...0.22,step:0.01)
+                        Text(game.lyricTicker == nil ? "No embedded lyrics for this song. Add text in Edit song." : "Lyrics travel gently along a visible wave behind the tiles.").font(.caption).foregroundStyle(.secondary)
+                    }
                     Text("Adaptive uses the selected cover; contrast is protected even for monochrome artwork.").font(.caption).foregroundStyle(.secondary)
                     Toggle("Rolling score in gameplay",isOn:$rollingScore)
                     Toggle("Floating hit points",isOn:$floatingPoints)
@@ -150,7 +160,7 @@ struct ResultsDetail:View {
             HStack { ForEach(0..<6){i in MedalMark(crown:i>=3,earned:i<3 ? i<record.stars:i-3<record.crowns)} }
             HStack { metric("PERFECT",record.perfect,ThemeStyle.perfect);metricDivider;metric("GREAT",record.great,ThemeStyle.great);metricDivider;metric("COOL",record.cool,ThemeStyle.cool) }
             Divider()
-            HStack { metric("MISS",record.misses,ThemeStyle.miss);metricDivider;metric("SKIPPED",record.skipped,ThemeStyle.warning);metricDivider;metric("MAX COMBO",record.maxCombo,.white) }
+            HStack { metric("MISS",record.totalMisses,ThemeStyle.miss);metricDivider;metric("SKIPPED",record.skipped,ThemeStyle.warning);metricDivider;metric("MAX COMBO",record.maxCombo,.white) }
             Divider()
             Text(String(format:"%.2f× max speed · %.0f s",record.maxRate,record.seconds)).font(.caption)
             if record.timingCount>0 { Text(String(format:"Mean timing %+.0f ms",record.timingSum/Double(record.timingCount))).font(.caption).foregroundStyle(.secondary) }
@@ -184,7 +194,7 @@ struct StatsScreen:View {
                             PointMark(x:.value("Date",rec.date),y:.value("Accuracy",rec.accuracy)).foregroundStyle(.white)
                         }.chartYScale(domain:0...100).frame(height:150).padding(14).referenceCard()
                         Text("Judgments").font(.title3.bold())
-                        let totals=[("Perfect",records.reduce(0){$0+$1.perfect}),("Great",records.reduce(0){$0+$1.great}),("Cool",records.reduce(0){$0+$1.cool}),("Miss",records.reduce(0){$0+$1.misses})]
+                        let totals=[("Perfect",records.reduce(0){$0+$1.perfect}),("Great",records.reduce(0){$0+$1.great}),("Cool",records.reduce(0){$0+$1.cool}),("Miss",records.reduce(0){$0+$1.totalMisses})]
                         Chart {
                             ForEach(totals.indices,id:\.self){i in
                                 BarMark(x:.value("Rating",totals[i].0),y:.value("Count",totals[i].1)).foregroundStyle(by:.value("Rating",totals[i].0))

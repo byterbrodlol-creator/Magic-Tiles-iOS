@@ -334,6 +334,10 @@ struct FailurePanel:View {
                 metric("COOL",record?.cool ?? 0,ThemeStyle.cool);line
                 metric("MAX COMBO",record?.maxCombo ?? 0,.white)
             }
+            HStack(spacing:0){
+                metric("MISS",record?.totalMisses ?? 0,ThemeStyle.miss);line
+                metric("SHIELD SKIPS",record?.skipped ?? 0,ThemeStyle.warning)
+            }
             Divider()
             HStack(spacing:12){
                 VStack(alignment:.leading,spacing:7){
@@ -745,5 +749,77 @@ struct ResumeCountdown:View{
             }.frame(width:126,height:126)
             Text("GET READY").font(.system(size:13,weight:.heavy)).tracking(2).foregroundStyle(accent)
         }.foregroundStyle(.white).accessibilityElement(children:.ignore).accessibilityLabel("Resuming in \(max(1,Int(ceil(remaining)))) seconds")
+    }
+}
+
+
+struct LyricTicker {
+    let glyphs:[String]
+    let starts:[Double]
+    let widths:[Double]
+    let length:Double
+    static let fontSize:CGFloat=17
+    init?(_ lyrics:String){
+        let cleaned=lyrics.split(whereSeparator:{$0.isWhitespace}).joined(separator:" ")
+        guard !cleaned.isEmpty else{return nil}
+        let chars=Array((String(cleaned.prefix(6000))+" · ").map{String($0)})
+        let font=UIFont.systemFont(ofSize:Self.fontSize,weight:.semibold)
+        var cached:[String:Double]=[:],positions:[Double]=[],sizes:[Double]=[]
+        var length=0.0
+        for char in chars{
+            let width=cached[char] ?? max(2,Double((char as NSString).size(withAttributes:[.font:font]).width)+0.65)
+            cached[char]=width;positions.append(length);sizes.append(width);length+=width
+        }
+        guard length>0 else{return nil}
+        glyphs=chars;starts=positions;widths=sizes;self.length=length
+    }
+    func index(at position:Double)->Int{
+        var lo=0,hi=starts.count
+        while lo<hi{
+            let mid=(lo+hi)/2
+            if starts[mid]+widths[mid]<=position{lo=mid+1}else{hi=mid}
+        }
+        return min(glyphs.count-1,lo)
+    }
+}
+struct LyricsWave:View{
+    let ticker:LyricTicker
+    let clock:Double
+    let opacity:Double
+    let theme:String
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    var body:some View {
+        Canvas { ctx,size in
+            guard size.width>0,size.height>0 else{return}
+            let width=Double(size.width)
+            let base=Double(size.height)*0.43
+            let amplitude=min(18,width*0.045)
+            let period=max(280,width*1.12)
+            let k=2*Double.pi/period
+            func y(_ x:Double)->Double{base+amplitude*sin(x*k-0.8)}
+            let ink:Color=(theme=="Minimal" || theme=="Adaptive" || theme=="Glass") ? .black:.white
+            var path=Path()
+            path.move(to:CGPoint(x:0,y:y(0)))
+            for x in stride(from:0.0,through:width+4,by:4){path.addLine(to:CGPoint(x:x,y:y(x)))}
+            ctx.stroke(path,with:.color(ink.opacity(opacity*0.48)),lineWidth:0.8)
+            let position=reduced ? 0:(max(0,clock)*32).truncatingRemainder(dividingBy:ticker.length)
+            var index=ticker.index(at:position)
+            var x=ticker.starts[index]-position
+            // Only on-screen glyphs are rendered, even with full-length lyrics.
+            while x<width+25 {
+                let advance=ticker.widths[index]
+                let center=x+advance/2
+                let char=ticker.glyphs[index]
+                if center > -25,char != " "{
+                    let slope=amplitude*k*cos(center*k-0.8)
+                    var glyph=ctx
+                    glyph.translateBy(x:CGFloat(center),y:CGFloat(y(center)-10))
+                    glyph.rotate(by:.radians(atan(slope)))
+                    glyph.draw(Text(char).font(.system(size:LyricTicker.fontSize,weight:.semibold)).foregroundColor(ink.opacity(opacity)),at:.zero)
+                }
+                x+=advance
+                index=(index+1)%ticker.glyphs.count
+            }
+        }.accessibilityHidden(true)
     }
 }

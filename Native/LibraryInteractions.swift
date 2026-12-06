@@ -110,24 +110,24 @@ enum ThemeStyle {
         func c(_ h:Double,_ s:Double,_ b:Double)->Color{Color(hue:h,saturation:s,brightness:b)}
         // Fixed luminance bands: dark menu and tiles, light gameplay backdrop,
         // bright low-saturation accent for black text. Never use raw cover RGB.
-        let a=c(hue,min(0.42,max(0.18,saturation*0.48)),0.98)
-        let second=c(secondary,0.50,0.93),deep=c(secondary,0.72,0.57)
-        let card=c(hue,0.20,0.15),panel=c(hue,0.23,0.20),screen=c(hue,0.18,0.09)
+        let a=c(hue,min(0.46,max(0.29,saturation*0.64)),0.98)
+        let second=c(secondary,0.56,0.94),deep=c(secondary,0.76,0.56)
+        let card=c(hue,0.33,0.17),panel=c(hue,0.37,0.23),screen=c(hue,0.30,0.10)
         return Palette(accent:a,accentDeep:deep,card:card,panel:panel,screen:screen,
-            background:[c(hue,0.30,0.80),c(secondary,0.36,0.71),c(hue,0.20,0.85)],
-            menu:[c(hue,0.45,0.24),panel,screen],ring:[a,second,.white,a],
+            background:[c(hue,0.53,0.75),c(secondary,0.49,0.68),c(hue,0.34,0.83)],
+            menu:[c(hue,0.59,0.28),panel,screen],ring:[a,second,.white,a],
             hold:[a,second,deep],slide:[second,deep],slideFill:[a,second],
             tile:[c(hue,0.23,0.11),.black],longTile:[c(hue,0.52,0.28),c(hue,0.23,0.11),.black])
     }
     static let fallbackAdaptive=adaptive(0.58,0.67,0.45)
-    // Decode at most 40x40 pixels on the preparation queue. Ignore neutral
-    // and near-black pixels; a monochrome or absent cover uses a safe palette.
+    // Analyze a small thumbnail off-main. A neutral image gets a neutral
+    // palette rather than an unrelated blue fallback.
     static func coverPalette(_ url:URL?)->Palette {
         guard let url=url,let source=CGImageSourceCreateWithURL(url as CFURL,nil),
               let image=CGImageSourceCreateThumbnailAtIndex(source,0,[
                 kCGImageSourceCreateThumbnailFromImageAlways:true,
                 kCGImageSourceCreateThumbnailWithTransform:true,
-                kCGImageSourceThumbnailMaxPixelSize:40
+                kCGImageSourceThumbnailMaxPixelSize:64
               ] as CFDictionary) else{return fallbackAdaptive}
         let width=image.width,height=image.height
         guard width>0,height>0 else{return fallbackAdaptive}
@@ -138,28 +138,11 @@ enum ThemeStyle {
             return true
         }
         guard rendered else{return fallbackAdaptive}
-        var bins=[Double](repeating:0,count:24)
-        var sat=[Double](repeating:0,count:24)
-        for i in stride(from:0,to:bytes.count,by:4) where bytes[i+3]>180 {
-            let r=Double(bytes[i])/255,g=Double(bytes[i+1])/255,b=Double(bytes[i+2])/255
-            let high=max(r,g,b),low=min(r,g,b),delta=high-low
-            guard high>0.15,delta>0.09 else{continue}
-            let saturation=delta/high
-            guard saturation>0.20 else{continue}
-            var hue:Double
-            if high==r{hue=(g-b)/delta}
-            else if high==g{hue=2+(b-r)/delta}
-            else{hue=4+(r-g)/delta}
-            hue=hue/6;if hue<0{hue+=1}
-            let bin=min(23,Int(hue*24))
-            let weight=saturation*sqrt(high)
-            bins[bin]+=weight;sat[bin]+=saturation*weight
+        if let choice=CoverHueSelection.select(bytes){
+            return adaptive(choice.hue,choice.secondary,choice.saturation)
         }
-        guard let primary=bins.indices.max(by:{bins[$0]<bins[$1]}),bins[primary]>Double(width*height)*0.012 else{return fallbackAdaptive}
-        let hue=(Double(primary)+0.5)/24
-        let other=bins.indices.filter{let d=abs($0-primary);return min(d,24-d)>=4}.max(by:{bins[$0]<bins[$1]})
-        let secondary=other.flatMap{bins[$0]>=bins[primary]*0.22 ? (Double($0)+0.5)/24:nil} ?? ((hue+0.12).truncatingRemainder(dividingBy:1))
-        return adaptive(hue,secondary,sat[primary]/bins[primary])
+        // Truly monochrome covers should stay neutral.
+        return palette("Minimal")
     }
     static var current:Palette{palette(GamePreferences.theme)}
 }
@@ -362,6 +345,7 @@ struct TrackResultsScreen:View {
     @State private var editing=false
     @State private var name=""
     @State private var artist=""
+    @State private var lyrics=""
     @State private var artwork:PhotosPickerItem?
     @State private var pendingCover:Data?
     @State private var removeCover=false
@@ -377,7 +361,7 @@ struct TrackResultsScreen:View {
                             VStack(alignment:.leading,spacing:6){Text(track.displayTitle).font(.title2.bold());Text(track.artist).foregroundStyle(.secondary);Text(track.timeLabel).font(.caption)}
                             Spacer(minLength:0)
                         }
-                        Button{ name=track.displayTitle;artist=track.userArtist ?? track.metadata?.artist ?? "";pendingCover=nil;removeCover=false;artwork=nil;error="";editing=true }label:{Label("Edit song information",systemImage:"pencil").font(.subheadline.weight(.semibold)).frame(maxWidth:.infinity).padding(.vertical,13).foregroundStyle(ThemeStyle.accent(GamePreferences.theme)).referenceCard()}.buttonStyle(RippleButtonStyle())
+                        Button{ name=track.displayTitle;artist=track.userArtist ?? track.metadata?.artist ?? "";lyrics=track.displayLyrics;pendingCover=nil;removeCover=false;artwork=nil;error="";editing=true }label:{Label("Edit song information",systemImage:"pencil").font(.subheadline.weight(.semibold)).frame(maxWidth:.infinity).padding(.vertical,13).foregroundStyle(ThemeStyle.accent(GamePreferences.theme)).referenceCard()}.buttonStyle(RippleButtonStyle())
                         Text("Records · "+game.chartEngine.title).font(.headline)
                         if track.legacyBest>0 {Text("Legacy best: "+track.legacyBest.formatted()+" pts · before separate engine records").font(.caption).foregroundStyle(.secondary)}
                         VStack(spacing:0){
@@ -392,7 +376,7 @@ struct TrackResultsScreen:View {
                             }
                         }
                         let records=game.history.filter{$0.fingerprint==track.fingerprint}
-                        Text("\(records.count) sessions · \(records.reduce(0){$0+$1.misses}) misses").font(.headline)
+                        Text("\(records.count) sessions · \(records.reduce(0){$0+$1.totalMisses}) misses").font(.headline)
                         if let latest=records.first{ResultsDetail(record:latest).referenceCard(16)}
                         if records.count>1{
                             Chart(Array(records.prefix(30)).reversed()){rec in LineMark(x:.value("Date",rec.date),y:.value("Accuracy",rec.accuracy)).foregroundStyle(ThemeStyle.current.accent);PointMark(x:.value("Date",rec.date),y:.value("Accuracy",rec.accuracy)).foregroundStyle(ThemeStyle.current.accent)}.chartYScale(domain:0...100).frame(height:170).padding(12).referenceCard()
@@ -411,6 +395,10 @@ struct TrackResultsScreen:View {
                             TextField("Title",text:$name).font(.body).padding(.vertical,16)
                             Divider()
                             TextField("Artist",text:$artist).font(.body).padding(.vertical,16)
+                            Divider()
+                            Text("Background lyrics").font(.subheadline.bold()).padding(.top,12)
+                            TextEditor(text:$lyrics).font(.subheadline).scrollContentBackground(.hidden).frame(minHeight:100,maxHeight:180)
+                            Text("Paste lyrics if the audio has no embedded text. Leave empty to use embedded lyrics.").font(.caption).foregroundStyle(.secondary).padding(.bottom,12)
                             Divider()
                             if let pendingCover=pendingCover,let image=UIImage(data:pendingCover){
                                 Image(uiImage:image).resizable().scaledToFit().frame(maxHeight:160).frame(maxWidth:.infinity).padding(.vertical,12)
@@ -431,7 +419,7 @@ struct TrackResultsScreen:View {
                 }.background(ThemeStyle.current.screen.ignoresSafeArea()).navigationTitle("Edit song").navigationBarTitleDisplayMode(.large).toolbar{
                     ToolbarItem(placement:.cancellationAction){Button("Cancel"){editing=false}}
                     ToolbarItem(placement:.confirmationAction){Button("Save"){
-                        error=game.updateSongInfo(trackID,title:name,artist:artist,cover:pendingCover,restoreCover:removeCover)
+                        error=game.updateSongInfo(trackID,title:name,artist:artist,cover:pendingCover,restoreCover:removeCover,lyrics:lyrics)
                         if error.isEmpty{editing=false}
                     }.disabled(name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || readingCover)}
                 }

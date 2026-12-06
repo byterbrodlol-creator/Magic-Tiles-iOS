@@ -67,6 +67,8 @@ struct SavedTrack: Codable, Identifiable {
     var userTitle: String? = nil
     var userArtist: String? = nil
     var customCover: Bool? = nil
+    var userLyrics:String? = nil
+    var displayLyrics:String {userLyrics ?? metadata?.lyrics ?? ""}
     var displayTitle: String { if let value=userTitle, !value.isEmpty{return value};if let value=metadata?.title, !value.isEmpty { return value }; return title }
     var artist: String { if let value=userArtist{return value.isEmpty ? "Unknown artist":value};if let value=metadata?.artist, !value.isEmpty { return value }; return "Unknown artist" }
     func record(for mode: Difficulty,engine:ChartEngine=ChartEngine.saved) -> Int { RecordIdentity.best(modeBests ?? [:],engine:engine,mode:mode) }
@@ -149,6 +151,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
     }
     private func resetLap() {
         reachedEnd = false; nextMissIndex = 0; audioEndHost=nil
+        missLedger.beginLap()
         removed = []; successful = []; holds = [:]; fingers = [:]; suspendedHolds=[:]; releasedHolds = [:]
         hitEffect = nil; pairEffect = nil; tileEffects = []; failedNote = nil; missedTouch = nil
         preRoll = true
@@ -236,6 +239,12 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
     @Published private(set) var cloudStatus="Local progress is always saved."
     @Published private(set) var customActive=false
     private var session:PlayRecord?
+    private var missLedger=MissLedger()
+    var currentMisses:Int {session?.totalMisses ?? lastResult?.totalMisses ?? 0}
+    private func registerMiss(_ id:Int?,shielded:Bool=false){
+        guard var record=session else{return}
+        if missLedger.register(id,shielded:shielded,record:&record){session=record}
+    }
     private var recordThreshold=0
     @Published private(set) var newRecordOnFailure=false
     private var sessionHost:Double?
@@ -369,6 +378,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
     @Published private(set) var library: [SavedTrack] = Game.readLibrary()
     @Published private(set) var selectedTrackID: UUID?
     @Published private(set) var artworkRevision=0
+    @Published private(set) var lyricTicker:LyricTicker?
     private var artworkRequest=UUID()
     private func refreshAdaptiveCover(_ track:SavedTrack){
         let request=UUID();artworkRequest=request
@@ -403,9 +413,10 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
     }
     static func displayCoverURL(_ track:SavedTrack)->URL? {
         if track.customCover==true,let url=customCoverURL(track),FileManager.default.fileExists(atPath:url.path){return url}
-        return track.metadata?.artwork==true ? coverURL(track):nil
+        if let url=coverURL(track),FileManager.default.fileExists(atPath:url.path){return url}
+        return nil
     }
-    func updateSongInfo(_ id:UUID,title:String,artist:String,cover:Data?,restoreCover:Bool)->String {
+    func updateSongInfo(_ id:UUID,title:String,artist:String,cover:Data?,restoreCover:Bool,lyrics:String?=nil)->String {
         guard let i=library.firstIndex(where:{$0.id==id}) else{return "Song not found."}
         let clean=title.trimmingCharacters(in:.whitespacesAndNewlines)
         guard !clean.isEmpty else{return "Enter a title."}
@@ -417,7 +428,11 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
             library[i].customCover=false
         }
         library[i].userTitle=clean;library[i].userArtist=artist.trimmingCharacters(in:.whitespacesAndNewlines)
-        if selectedTrackID==id{self.title=library[i].displayTitle;refreshAdaptiveCover(library[i])}
+        if let lyrics=lyrics{
+            let clean=lyrics.trimmingCharacters(in:.whitespacesAndNewlines)
+            library[i].userLyrics=clean.isEmpty ? nil:String(clean.prefix(12000))
+        }
+        if selectedTrackID==id{self.title=library[i].displayTitle;self.lyricTicker=LyricTicker(library[i].displayLyrics);refreshAdaptiveCover(library[i])}
         persistLibrary();return ""
     }
     func deleteSong(_ track:SavedTrack)->String {
@@ -425,7 +440,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         do {
             let audio=try Self.trackFolder().appendingPathComponent(track.filename)
             if selectedTrackID==track.id {
-                player?.stop();player=nil;file=nil;selectedTrackID=nil;ThemeStyle.adaptivePalette=nil;notes=[];preparedCharts=[:];chartReports=[];detectedBPM=nil;detectedAttacks=0;duration=0;best=0;customActive=false;title="Choose your song";status="MP3, WAV, M4A"
+                player?.stop();player=nil;file=nil;selectedTrackID=nil;ThemeStyle.adaptivePalette=nil;lyricTicker=nil;notes=[];preparedCharts=[:];chartReports=[];detectedBPM=nil;detectedAttacks=0;duration=0;best=0;customActive=false;title="Choose your song";status="MP3, WAV, M4A"
             }
             if FileManager.default.fileExists(atPath:audio.path){try FileManager.default.removeItem(at:audio)}
             for url in [Self.coverURL(track),Self.customCoverURL(track)].compactMap({$0}) {try? FileManager.default.removeItem(at:url);CoverCache.shared.invalidate(url)}
@@ -462,7 +477,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
                     if let i=self.library.firstIndex(where:{$0.id==track.id}), self.library[i].metadata==nil {
                         self.library[i].metadata=info
                         self.persistLibrary()
-                        if self.selectedTrackID==track.id { self.title=self.library[i].displayTitle;self.refreshAdaptiveCover(self.library[i]) }
+                        if self.selectedTrackID==track.id { self.title=self.library[i].displayTitle;self.lyricTicker=LyricTicker(self.library[i].displayLyrics);self.refreshAdaptiveCover(self.library[i]) }
                     }
                 }
             }
@@ -567,6 +582,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         let previousDifficulty=difficulty
         let engine=chartEngine
         let cached=existing.flatMap{preparedCache[$0.fingerprint]}
+        let librarySnapshot=library
         DispatchQueue.global(qos: .userInitiated).async {
             do {
                 let fingerprint = try existing?.fingerprint ?? Self.fingerprint(url)
@@ -592,9 +608,11 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
                 preparedPlayer.enableRate=true;preparedPlayer.rate=1
                 if existing != nil{preparedPlayer.prepareToPlay()}
                 let tempCover=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString+".jpg")
-                let metadata=existing?.metadata ?? TrackMetadata.read(url,cover:tempCover)
+                var metadata=existing?.metadata ?? TrackMetadata.read(url,cover:tempCover)
+                if metadata.lyrics==nil{metadata.lyrics=TrackMetadata.readLyrics(url)}
                 let keys=cached?.keys ?? Dictionary(uniqueKeysWithValues:Difficulty.allCases.map{($0.rawValue,Self.recordKey(maps[$0.rawValue] ?? [],engine:engine,mode:$0))})
-                let coverURL=existing.flatMap{Self.displayCoverURL($0)} ?? tempCover
+                let artworkTrack=existing ?? librarySnapshot.first(where:{$0.fingerprint==fingerprint})
+                let coverURL=artworkTrack.flatMap{Self.displayCoverURL($0)} ?? tempCover
                 let coverPalette=ThemeStyle.coverPalette(coverURL)
                 DispatchQueue.main.async {
                     var newlyCopied: URL?
@@ -628,6 +646,8 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
                                 do { try bytes.write(to:cover,options:.atomic);CoverCache.shared.invalidate(cover) } catch { info.artwork=false }
                             } else { info.artwork=false }
                             track.metadata=info;changed=true
+                        }else if track.metadata?.lyrics==nil{
+                            track.metadata?.lyrics=metadata.lyrics;changed=true
                         }
                         if track.bpm != chart.bpm {track.bpm=chart.bpm;changed=true}
                         if existing==nil && duplicate==nil {track.addedAt=Date();changed=true}
@@ -638,8 +658,11 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
                         self.preparedOrder.removeAll{$0==fingerprint};self.preparedOrder.append(fingerprint)
                         if self.preparedOrder.count>4{let old=self.preparedOrder.removeFirst();self.preparedCache.removeValue(forKey:old)}
                         self.file = dst; self.player = p
+                        self.artworkRequest=UUID()
                         ThemeStyle.adaptivePalette=coverPalette
+                        self.lyricTicker=LyricTicker(track.displayLyrics)
                         self.selectedTrackID = id
+                        self.artworkRevision+=1
                         self.duration = p.duration
                         self.rawChart = chart
                         self.preparedCharts=maps;self.preparedKeys=keys;self.chartReports=reports; self.detectedAttacks=chart.events.count
@@ -901,10 +924,8 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         }
     }
 
-    private func skipNote(_ id: Int,alreadyMissed:Bool=false) {
-        if !successful.contains(id) && !alreadyMissed {
-            session?.countMiss(shielded:true)
-        }
+    private func skipNote(_ id: Int) {
+        if !successful.contains(id){registerMiss(id,shielded:true)}
         removed.insert(id); successful.insert(id)
         holds.removeValue(forKey:id);suspendedHolds.removeValue(forKey:id)
         fingers = fingers.filter { $0.value != id }
@@ -914,8 +935,8 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         guard playing, failed, let p = player else { return }
         // Continue resets points, not cumulative run statistics.
         score = 0; combo = 0; perfectChain = 0
-        sessionHost=nil;lastResult=nil;recordThreshold=best;newRecordOnFailure=false
-        if let id = failedNote { skipNote(id,alreadyMissed:true) }
+        sessionHost=nil;recordThreshold=best;newRecordOnFailure=false
+        if let id = failedNote { skipNote(id) }
         for note in notes where TileRules.expired(note,at:clock) && !successful.contains(note.id) {
             skipNote(note.id)
         }
@@ -927,9 +948,11 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         if GamePreferences.vibration>0 {UINotificationFeedbackGenerator().notificationOccurred(.success)}
         if reachedEnd {
             for note in notes where !successful.contains(note.id) { skipNote(note.id) }
+            saveSession(finalize:false)
             advanceLap()
             return
         }
+        saveSession(finalize:false)
         if preRoll {
             startAt = shieldLastHost-(clock+clockCorrection)/playbackRate
         } else if audioEndHost != nil {
@@ -949,7 +972,12 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         missedTouch = touch
         failed = true; failedNote = id
         combo = 0; perfectChain = 0; feedback = "MISS"
-        session?.countMiss(shielded:false)
+        registerMiss(id)
+        // If a simultaneous pair or several already-expired notes were
+        // missed together, count them now, not only after Continue.
+        for note in notes where !successful.contains(note.id) && holds[note.id]==nil && (reachedEnd || TileRules.expired(note,at:clock)){
+            registerMiss(note.id)
+        }
         newRecordOnFailure = !customActive && score>recordThreshold
         holds = [:]; fingers = [:]; suspendedHolds=[:]; recordResult(completed: false)
         saveSession(finalize:false)
@@ -1057,7 +1085,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         if !HoldRules.qualifies(quality) {
             removed.insert(id);successful.insert(id)
             score+=bonus;combo=0;perfectChain=0
-            session?.countMiss(shielded:false)
+            registerMiss(id)
             feedback="MISS"
             return
         }
@@ -1292,10 +1320,16 @@ struct ContentView: View {
             let width = geo.size.width
             let h = geo.size.height
             let w = width / 4
+            let safeTop=UIApplication.shared.connectedScenes.compactMap{$0 as? UIWindowScene}.flatMap{$0.windows}.first(where:{$0.isKeyWindow})?.safeAreaInsets.top ?? 0
+            let hudTop=max(h*0.055+6,max(safeTop,geo.safeAreaInsets.top)+4)
             ZStack(alignment: .topLeading) {
                 ZStack {
                 TileBackdrop(clock: game.clock, progress: max(0, min(1, game.clock / max(0.01,game.duration))), combo: game.combo, effect: game.hitEffect,beatPulse:game.beatPulse)
                     .frame(width: width, height: h)
+                if GamePreferences.lyricWave,let ticker=game.lyricTicker{
+                    LyricsWave(ticker:ticker,clock:game.clock,opacity:GamePreferences.lyricOpacity,theme:theme)
+                        .frame(width:width,height:h).allowsHitTesting(false)
+                }
                 TileBoard(notes: game.waitingForStart ? [] : game.notes, removed: game.removed,
                           successful: game.successful, clock: game.clock, duration: game.duration,
                           holds: game.displayHolds, releasedHolds:game.releasedHolds, failedNote: game.failedNote,
@@ -1318,6 +1352,9 @@ struct ContentView: View {
                         if game.lap==1{MedalMark(crown:true,earned:true,size:12)}else{Image(systemName:game.lap==0 ? "star.fill":"infinity")}
                         Text(game.stageLabel)
                         Text(String(format:"×%.2f",game.playbackRate)).monospacedDigit()
+                        if game.currentMisses>0{
+                            Text("· MISS \(game.currentMisses)").foregroundStyle(ThemeStyle.miss).monospacedDigit()
+                        }
                     }.font(.system(size:10,weight:.heavy)).tracking(1)
                         .foregroundStyle(.white)
                         .padding(.horizontal,10).padding(.vertical,4)
@@ -1328,7 +1365,7 @@ struct ContentView: View {
                     }
                 }
                 .padding(.horizontal, 15)
-                .padding(.top, h * 0.055)
+                .padding(.top,hudTop)
                 .allowsHitTesting(false)
                 if game.medalIndex > 0 && !game.waitingForStart && !game.failed {
                     let age = (game.clock-game.medalAt)/max(0.01,game.playbackRate)
@@ -1368,7 +1405,7 @@ struct ContentView: View {
                     Color.black.opacity(0.53).allowsHitTesting(false)
                     if let touch=game.missedTouch{MissTapMarker(touch:touch,boardSize:geo.size).blur(radius:7).opacity(0.5).allowsHitTesting(false)}
                     VStack(spacing:0){
-                        starTrack.padding(.top,max(24,h*0.015)).padding(.bottom,18)
+                        starTrack.padding(.top,hudTop).padding(.bottom,18)
                         ScrollView(showsIndicators:false){
                             FailurePanel(track:game.library.first(where:{$0.id==game.selectedTrackID}),title:game.title,mode:game.difficulty.rawValue,score:game.score,best:game.best,record:game.lastResult,newRecord:game.newRecordOnFailure,continueGame:{game.revive()},retry:{game.start()},quit:{game.stop()})
                                 .frame(maxWidth:510).frame(maxWidth:.infinity).padding(.horizontal,2).padding(.bottom,12)

@@ -27,6 +27,25 @@ import Foundation
         run.countMiss(shielded:true);run.updatedAt=Date(timeIntervalSince1970:2)
         snapshot.merge(ProgressBackup(history:[run]))
         check(snapshot.history.count==1 && snapshot.history[0].misses==3,"Continued run snapshot not replaced")
+        var actual=PlayRecord(title:"Continued",fingerprint:"song",mode:"Normal")
+        actual.skippedIncludedInMisses=true
+        var ledger=MissLedger()
+        check(ledger.register(7,shielded:false,record:&actual))
+        check(!ledger.register(7,shielded:true,record:&actual),"Continue counted failed note twice")
+        check(ledger.register(8,shielded:true,record:&actual))
+        check(ledger.register(9,shielded:true,record:&actual))
+        check(ledger.register(nil,shielded:false,record:&actual))
+        check(actual.totalMisses==4 && actual.skipped==2,"Shield or paired misses disappeared")
+        ledger.beginLap()
+        check(ledger.register(7,shielded:false,record:&actual) && actual.totalMisses==5,"Next lap reused a counted note")
+        let encoded=try! JSONEncoder().encode(actual)
+        check((try! JSONDecoder().decode(PlayRecord.self,from:encoded)).totalMisses==5,"Misses lost on serialization")
+        let pastel=Array(repeating:[UInt8(228),216,222,255],count:100).flatMap{$0}
+        let dark=Array(repeating:[UInt8(24),45,17,255],count:100).flatMap{$0}
+        let grey=Array(repeating:[UInt8(120),120,120,255],count:100).flatMap{$0}
+        check(CoverHueSelection.select(pastel) != nil,"Pastel cover ignored")
+        check(CoverHueSelection.select(dark) != nil,"Dark colored cover ignored")
+        check(CoverHueSelection.select(grey)==nil,"Neutral cover misclassified")
         var legacy=PlayRecord(title:"Legacy",fingerprint:"song",mode:"Normal")
         legacy.perfect=3;legacy.misses=1;legacy.skipped=1
         check(abs(legacy.accuracy-60)<0.001,"Legacy accuracy changed")

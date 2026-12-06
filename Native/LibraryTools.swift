@@ -8,6 +8,25 @@ struct TrackMetadata: Codable {
     var artist: String?
     var album: String?
     var artwork: Bool = false
+    var lyrics:String? = nil
+    static func readLyrics(_ url:URL)->String{lyrics(in:AVURLAsset(url:url))}
+    private static func lyrics(in asset:AVURLAsset)->String {
+        // AVFoundation's synchronous metadata access runs only on the
+        // existing song preparation queue, including legacy imports.
+        if let value=asset.lyrics {
+            let text=value.trimmingCharacters(in:.whitespacesAndNewlines)
+            if !text.isEmpty{return String(text.prefix(12000))}
+        }
+        for item in asset.metadata {
+            let key=(item.identifier?.rawValue ?? "").lowercased()
+            if key.contains("lyrics") || key.contains("lyric") || key.contains("uslt") || key.contains("sylt"){
+                if let text=item.stringValue?.trimmingCharacters(in:.whitespacesAndNewlines),!text.isEmpty{
+                    return String(text.prefix(12000))
+                }
+            }
+        }
+        return ""
+    }
     static func read(_ url: URL, cover: URL) -> TrackMetadata {
         let asset = AVURLAsset(url:url)
         let items = asset.commonMetadata
@@ -15,6 +34,7 @@ struct TrackMetadata: Codable {
             items.first(where:{$0.identifier==key})?.stringValue?.trimmingCharacters(in:.whitespacesAndNewlines)
         }
         var result = TrackMetadata(title:value(.commonIdentifierTitle),artist:value(.commonIdentifierArtist),album:value(.commonIdentifierAlbumName))
+        result.lyrics=lyrics(in:asset)
         if let data = items.first(where:{$0.identifier == .commonIdentifierArtwork})?.dataValue,
            let source = CGImageSourceCreateWithData(data as CFData,nil),
            let thumb = CGImageSourceCreateThumbnailAtIndex(source,0,[

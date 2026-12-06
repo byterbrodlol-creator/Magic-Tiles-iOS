@@ -18,8 +18,9 @@ struct PlayRecord: Codable, Identifiable {
     var engine:String? = nil
     var chartKey:String? = nil
     var hits:Int { perfect+great+cool }
+    var totalMisses:Int { misses+(skippedIncludedInMisses==true ? 0:skipped) }
     var accuracy:Double {
-        let errors=misses+(skippedIncludedInMisses==true ? 0:skipped)
+        let errors=totalMisses
         return 100*Double(perfect*3+great*2+cool)/Double(max(1,3*(hits+errors)))
     }
     mutating func countMiss(shielded:Bool) {
@@ -138,5 +139,71 @@ enum LocalProgressStore {
     private static func write(valueData:Data,key:String) {
         do {try valueData.write(to:url(key),options:.atomic);UserDefaults.standard.removeObject(forKey:key)}
         catch {UserDefaults.standard.set(valueData,forKey:key)}
+    }
+}
+
+
+struct MissLedger {
+    private var counted=Set<Int>()
+    mutating func beginLap(){counted.removeAll(keepingCapacity:true)}
+    mutating func register(_ id:Int?,shielded:Bool,record:inout PlayRecord)->Bool{
+        if let id=id,!counted.insert(id).inserted{return false}
+        record.countMiss(shielded:shielded)
+        return true
+    }
+}
+
+// Weighted circular histogram. Soft binning keeps pastel shades split
+// across neighboring hue buckets from being mistaken for monochrome.
+enum CoverHueSelection {
+    struct Choice {
+        let hue:Double
+        let secondary:Double
+        let saturation:Double
+    }
+    static func select(_ rgba:[UInt8])->Choice? {
+        let n=36
+        var bins=[Double](repeating:0,count:n)
+        var saturationSum=[Double](repeating:0,count:n)
+        var hueX=[Double](repeating:0,count:n),hueY=hueX
+        var visible=0
+        var colorful=0
+        guard rgba.count>=4,rgba.count%4==0 else{return nil}
+        for i in stride(from:0,to:rgba.count,by:4) where rgba[i+3]>=128 {
+            visible+=1
+            let alpha=Double(rgba[i+3])/255
+            let r=min(1,Double(rgba[i])/255/alpha),g=min(1,Double(rgba[i+1])/255/alpha),b=min(1,Double(rgba[i+2])/255/alpha)
+            let high=max(r,g,b),low=min(r,g,b),delta=high-low
+            guard high>0.045,delta>0.018 else{continue}
+            let saturation=delta/high
+            guard saturation>0.045 else{continue}
+            colorful+=1
+            var hue:Double
+            if high==r{hue=(g-b)/delta}
+            else if high==g{hue=2+(b-r)/delta}
+            else{hue=4+(r-g)/delta}
+            hue=hue/6;if hue<0{hue+=1}
+            let weight=max(0.06,saturation)*sqrt(max(0.05,high))*alpha
+            let center=hue*Double(n)
+            let base=Int(floor(center))
+            for shift in -1...1 {
+                let idx=(base+shift+n)%n
+                let d=abs(center-(Double(base+shift)+0.5))
+                let w=weight*max(0,1.35-d)
+                bins[idx]+=w;saturationSum[idx]+=saturation*w
+                hueX[idx]+=cos(hue*2*Double.pi)*w
+                hueY[idx]+=sin(hue*2*Double.pi)*w
+            }
+        }
+        guard visible>0,colorful>=max(2,visible/100),
+              let first=bins.indices.max(by:{bins[$0]<bins[$1]}),bins[first]>0 else{return nil}
+        func hue(_ index:Int)->Double{
+            let value=atan2(hueY[index],hueX[index])/(2*Double.pi)
+            return value<0 ? value+1:value
+        }
+        let primary=hue(first)
+        let other=bins.indices.filter{let d=abs($0-first);return min(d,n-d)>=5}.max(by:{bins[$0]<bins[$1]})
+        let secondary=other.flatMap{bins[$0]>=bins[first]*0.13 ? hue($0):nil} ?? ((primary+0.12).truncatingRemainder(dividingBy:1))
+        return Choice(hue:primary,secondary:secondary,saturation:saturationSum[first]/bins[first])
     }
 }
