@@ -756,15 +756,26 @@ struct ResumeCountdown:View{
 
 // Semantic color is a paint attribute, independent of the animation clock.
 private enum SemanticLyricPaint {
+    static var enabled:Bool{GamePreferences.semanticHighlighting || GamePreferences.colorWords}
+    static func emphasis(_ opacity:Double)->Double{LyricAccentVisibility.colored(opacity,enabled:enabled)}
+    static func normalInk(_ ink:Color,opacity:Double)->Color{
+        ink.opacity(LyricAccentVisibility.normalRatio(opacity,enabled:enabled))
+    }
+    static func vivid(_ color:Color,saturation:Double=0.82,value:Double=0.88)->Color{
+        var h:CGFloat=0,s:CGFloat=0,b:CGFloat=0,a:CGFloat=0
+        guard UIColor(color).getHue(&h,saturation:&s,brightness:&b,alpha:&a) else{return color}
+        if s<0.08{return color}
+        return Color(hue:Double(h),saturation:max(saturation,Double(s)),brightness:max(value,Double(b)))
+    }
     static func colors(theme:String,clock:Double=0)->[Color]{
         if theme=="Classic"{
             // Preserve substantially more of the backdrop hue, while
             // keeping it darker than the background itself.
-            return TileBackdrop.backgroundPalette(clock:clock,theme:theme,scale:0.66)
+            return TileBackdrop.backgroundPalette(clock:clock,theme:theme,scale:0.86).map{vivid($0,saturation:0.86,value:0.83)}
         }
         if theme=="Neon"{
-            return [Color(red:0.12,green:0.055,blue:0.24),
-                    Color(red:0.075,green:0.035,blue:0.15)]
+            return [Color(red:0.23,green:0.065,blue:0.40),
+                    Color(red:0.135,green:0.035,blue:0.29)]
         }
         let palette=ThemeStyle.palette(theme)
         // Do not discard the entire semantic palette because its two
@@ -782,8 +793,8 @@ private enum SemanticLyricPaint {
         }
         // Keep hue and the two theme-derived endpoints. No extra opacity,
         // shadow, mask animation, or new view around the word.
-        return [adjusted(palette.accent,amount:lightInk ? 0.06:0.22),
-                adjusted(palette.accentDeep,amount:lightInk ? 0.02:0.38)]
+        return [vivid(adjusted(palette.accent,amount:lightInk ? 0.06:0.10),saturation:0.70,value:0.79),
+                vivid(adjusted(palette.accentDeep,amount:lightInk ? 0.02:0.17),saturation:0.75,value:0.74)]
     }
     // A named color is painted from the first visible frame. It never
     // waits for a second timestamp, starts a new reveal, or flashes the screen.
@@ -805,25 +816,25 @@ private enum SemanticLyricPaint {
         var r:CGFloat=0,g:CGFloat=0,b:CGFloat=0,a:CGFloat=0
         guard UIColor(color).getRed(&r,green:&g,blue:&b,alpha:&a) else{return color}
         let rgb=CoverHarmony.RGB(r:Double(r),g:Double(g),b:Double(b))
-        let dark=CoverHarmony.bounded(rgb,maximum:0.012)
+        let dark=CoverHarmony.bounded(rgb,maximum:0.035)
         return Color(red:dark.r,green:dark.g,blue:dark.b)
     }
     static func literal(_ kind:LyricColorWord,semantic:[Color],clock:Double,reduced:Bool)->[Color]{
         let first=semantic.first ?? ThemeStyle.current.accent
         let last=semantic.last ?? first
         if kind == .rainbow{
-            let p=LyricColorWord.rainbowPhase(clock:clock,reduced:reduced)
-            // Three harmonious stops derived from the theme, with a
-            // slow phase-dependent exchange, not a seven-hue rainbow.
-            let middle=mix(first,last,0.5)
-            let neighbor=nearby(middle,offset:0.08)
-            return [mix(first,neighbor,p*0.75),mix(neighbor,last,p*0.60),mix(last,first,p*0.65)].map{fitNeon($0)}
+            // Three separated, saturated hues in a narrow arc centered
+            // on the theme. They drift together; no muddy cross-mixing.
+            let anchor=vivid(first,saturation:0.90,value:0.98)
+            return LyricAccentVisibility.rainbowOffsets(clock:clock,reduced:reduced).map{
+                fitNeon(nearby(anchor,offset:$0))
+            }
         }
         let hex=kind.hex
         let named=Color(red:Double((hex>>16)&255)/255,green:Double((hex>>8)&255)/255,blue:Double(hex&255)/255)
         // The named shade is recognizable, but its gradient still belongs
         // to the current theme. No opacity or reveal changes.
-        return [mix(first,named,0.48),mix(last,named,0.72)].map{fitNeon($0)}
+        return [mix(first,named,0.28),mix(last,named,0.84)].map{fitNeon(vivid($0,saturation:0.82,value:0.91))}
     }
     static func palette(semantic:[Color],selected:Bool,literal kind:LyricColorWord?,clock:Double,reduced:Bool)->[Color]{
         if GamePreferences.colorWords,let kind=kind{return literal(kind,semantic:semantic,clock:clock,reduced:reduced)}
@@ -865,10 +876,10 @@ struct SemanticHighlightPreview:View{
             let t=timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy:120)
             Canvas{context,size in
                 let colors=SemanticLyricPaint.colors(theme:theme,clock:t)
-                let ink:Color=theme=="Classic" || theme=="Minimal" || theme=="Adaptive" || theme=="Glass" ? .black:.white
+                let ink:Color=theme=="Minimal" || theme=="Adaptive" || theme=="Glass" ? .black:.white
                 let words=GamePreferences.colorWords ? ["LOVE","RED","RAINBOW"]:["I CAN","LOVE"]
                 let resolved=words.map{word in
-                    SemanticPaintedWord(word,context:context,base:19,ink:ink,selected:word=="LOVE" ? [0]:[],colors:colors,literal:LyricColorWord.plan(word),clock:t,reduced:reduced)
+                    SemanticPaintedWord(word,context:context,base:19,ink:SemanticLyricPaint.normalInk(ink,opacity:GamePreferences.lyricOpacity),selected:word=="LOVE" ? [0]:[],colors:colors,literal:LyricColorWord.plan(word),clock:t,reduced:reduced)
                 }
                 let gap:CGFloat=8
                 let total=resolved.reduce(CGFloat(0)){$0+$1.measured.width}+gap*CGFloat(max(0,resolved.count-1))
@@ -878,6 +889,7 @@ struct SemanticHighlightPreview:View{
                     var item=context
                     item.translateBy(x:x+word.measured.width*scale/2,y:size.height/2)
                     item.scaleBy(x:scale,y:scale)
+                    item.opacity*=SemanticLyricPaint.emphasis(GamePreferences.lyricOpacity)
                     word.draw(in:item)
                     x+=(word.measured.width+gap)*scale
                 }
@@ -1204,7 +1216,9 @@ private struct LyricsSlideUp:View {
             ForEach(display.slots){slot in
                 let named=GamePreferences.colorWords ? slot.literalColors:[:]
                 let semantic=slot.highlighted.subtracting(Set(named.keys))
-                styled(Text(slot.text)).foregroundStyle(ink)
+                let selected=Set(named.keys).union(GamePreferences.semanticHighlighting ? semantic:[])
+                styled(Text(slot.text)).foregroundStyle(SemanticLyricPaint.normalInk(ink,opacity:opacity))
+                    .mask(styled(SemanticLyricPaint.mask(slot.text,selected:Set(SemanticHighlighting.tokens(slot.text).indices).subtracting(selected))))
                     .overlay{
                         ZStack{
                             if GamePreferences.semanticHighlighting && !semanticColors.isEmpty && !semantic.isEmpty{
@@ -1222,7 +1236,7 @@ private struct LyricsSlideUp:View {
                         }
                     }
                     .compositingGroup()
-                    .opacity(opacity*slot.emphasis)
+                    .opacity(SemanticLyricPaint.emphasis(opacity)*slot.emphasis)
                     .offset(y:CGFloat(slot.position)*rowHeight)
                     .accessibilityHidden(true)
             }
@@ -1285,7 +1299,7 @@ private struct LyricsWave:View{
                             let local=ticker.starts[index]+advance/2
                             var painted=glyph.resolve(Text(char).font(.system(size:LyricTicker.fontSize,weight:.semibold)))
                             painted.shading=SemanticLyricPaint.shade(paint,from:CGPoint(x:span.lowerBound-local,y:-Double(LyricTicker.fontSize)/2),to:CGPoint(x:span.upperBound-local,y:Double(LyricTicker.fontSize)/2))
-                            glyph.opacity*=alpha
+                            glyph.opacity*=SemanticLyricPaint.emphasis(opacity)*slot.emphasis
                             glyph.draw(painted,at:.zero)
                         }else{
                             glyph.draw(Text(char).font(.system(size:LyricTicker.fontSize,weight:.semibold)).foregroundColor(ink.opacity(alpha)),at:.zero)
@@ -1416,7 +1430,7 @@ private struct KineticWordView:View {
         let highlights=old ? frame.previousHighlights:frame.currentHighlights
         let named=old ? frame.previousLiteralColors:frame.currentLiteralColors
         let resolved=words.enumerated().map{i,word in
-            SemanticPaintedWord(word.text.uppercased(),context:context,base:base,ink:ink,
+            SemanticPaintedWord(word.text.uppercased(),context:context,base:base,ink:SemanticLyricPaint.normalInk(ink,opacity:opacity),
                 selected:highlights.indices.contains(i) ? highlights[i]:[],colors:semanticColors,
                 literal:named.indices.contains(i) ? named[i]:[:],clock:frame.time,reduced:frame.reduced)
         }
@@ -1590,7 +1604,7 @@ private struct KineticWordView:View {
                     render(ctx,size:size,words:frame.words,line:frame.line,old:false,style:style)
                 }
             }
-        }.compositingGroup().opacity(opacity*frame.visibility).clipped().accessibilityHidden(true)
+        }.compositingGroup().opacity(SemanticLyricPaint.emphasis(opacity)*frame.visibility).clipped().accessibilityHidden(true)
     }
 }
 
@@ -1618,7 +1632,7 @@ private struct CinematicLyricView:View {
             let highlights=old ? frame.previousHighlights:frame.currentHighlights
             let named=old ? frame.previousLiteralColors:frame.currentLiteralColors
             let resolved=words.enumerated().map{i,word in
-                SemanticPaintedWord(word.text.uppercased(),context:context,base:base,ink:ink,
+                SemanticPaintedWord(word.text.uppercased(),context:context,base:base,ink:SemanticLyricPaint.normalInk(ink,opacity:opacity),
                     selected:highlights.indices.contains(i) ? highlights[i]:[],colors:semanticColors,
                     literal:named.indices.contains(i) ? named[i]:[:],clock:frame.time,reduced:frame.reduced)
             }
@@ -1690,7 +1704,7 @@ private struct CinematicLyricView:View {
                 .rotationEffect(.degrees(effect == .burst ? -5*r:effect == .perspective ? 4*r:0))
                 .offset(x:effect == .perspective ? 20*r:0,y:effect == .morph ? 8*r:0)
                 .blur(radius:effect == .morph ? 5*r:0)
-        }.opacity(opacity*frame.visibility).clipped().accessibilityHidden(true)
+        }.opacity(SemanticLyricPaint.emphasis(opacity)*frame.visibility).clipped().accessibilityHidden(true)
     }
 }
 

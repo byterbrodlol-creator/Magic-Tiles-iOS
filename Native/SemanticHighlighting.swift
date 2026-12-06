@@ -471,3 +471,18 @@ struct LyricColorWord:Hashable {
         return value-floor(value)
     }
 }
+
+
+enum LyricAccentVisibility {
+    static func colored(_ opacity:Double,enabled:Bool)->Double{
+        guard enabled else{return opacity}
+        return min(0.82,max(0.42,0.42+opacity*1.65))
+    }
+    static func normalRatio(_ opacity:Double,enabled:Bool)->Double{
+        opacity/max(0.001,colored(opacity,enabled:enabled))
+    }
+    static func rainbowOffsets(clock:Double,reduced:Bool=false)->[Double]{
+        let drift=(LyricColorWord.rainbowPhase(clock:clock,reduced:reduced)-0.5)*0.10
+        return [-0.15+drift,drift,0.15+drift]
+    }
+}

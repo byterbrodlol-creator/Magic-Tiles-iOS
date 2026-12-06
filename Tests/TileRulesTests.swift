@@ -278,6 +278,15 @@ import Foundation
         check(LyricColorWord.plan("a rose in the garden").isEmpty,"Flower interpreted as color")
         check(LyricColorWord.rainbowPhase(clock:0)==LyricColorWord.rainbowPhase(clock:8),"Three-stop cycle not seamless")
         check(LyricColorWord.rainbowPhase(clock:4,reduced:true)==0,"Rainbow ignores reduced motion")
+        for value in [0.05,0.12,0.22]{
+            let accent=LyricAccentVisibility.colored(value,enabled:true)
+            check(accent>=0.5 && accent<=0.82,"Accent opacity is too faint or strong")
+            check(abs(accent*LyricAccentVisibility.normalRatio(value,enabled:true)-value)<1e-8,"Normal lyric visibility changed")
+            check(LyricAccentVisibility.colored(value,enabled:false)==value,"Disabled accent changed lyric visibility")
+        }
+        let hues=LyricAccentVisibility.rainbowOffsets(clock:0)
+        check(hues.count==3 && abs(hues[2]-hues[0])>0.29,"Rainbow stops too similar")
+        check(LyricAccentVisibility.rainbowOffsets(clock:0)==LyricAccentVisibility.rainbowOffsets(clock:8),"Rainbow loop discontinuity")
         let design=KineticLayout.rows(["Design","beyond","the","obvious"])
         check(design.flatMap{$0.indices}==[0,1,2,3],"Kinetic layout changed word order")
         check(design.filter{$0.emphasis}.count==1,"Missing typographic hierarchy")

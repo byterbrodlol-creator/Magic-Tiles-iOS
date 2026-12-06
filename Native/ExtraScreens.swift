@@ -186,7 +186,7 @@ struct GameSettings:View {
                         Toggle("Semantic Highlighting",isOn:$semanticHighlighting)
                         Text("Meaningful words use the current theme's accent colors. English and Russian; offline.").font(.caption).foregroundStyle(.secondary)
                         Toggle("Color words",isOn:$colorWords)
-                        Text("Color names use their own color; rainbow words slowly shift through the spectrum.").font(.caption).foregroundStyle(.secondary)
+                        Text("Color names blend with the theme. Highlights are more vivid than ordinary lyrics; rainbow uses three slowly moving neighboring hues.").font(.caption).foregroundStyle(.secondary)
                         if semanticHighlighting || colorWords{
                             SemanticHighlightPreview(theme:theme)
                                 .frame(height:44)
