@@ -641,7 +641,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
                 let artworkTrack=existing ?? librarySnapshot.first(where:{$0.fingerprint==fingerprint})
                 let coverURL=artworkTrack.flatMap{Self.displayCoverURL($0)} ?? tempCover
                 let coverPalette=ThemeStyle.coverPalette(coverURL)
-                if let coverURL=coverURL as URL?{_ = CoverCache.shared.image(coverURL)}
+                _ = CoverCache.shared.image(coverURL)
                 let preparedLyrics=LyricTimeline(artworkTrack?.userLyrics ?? metadata.lyrics ?? "")
                 DispatchQueue.main.async {
                     var newlyCopied: URL?
@@ -1163,6 +1163,7 @@ struct ContentView: View {
     @State private var sort = "Recent"
     @Environment(\.displayScale) private var displayScale
     @Environment(\.scenePhase) private var phase
+    @Environment(\.accessibilityReduceMotion) private var reduced
 
     var body: some View {
         ZStack {
