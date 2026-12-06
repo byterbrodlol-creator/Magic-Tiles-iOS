@@ -19,6 +19,10 @@ struct AccountStats: Codable {
     let accuracy: Double
     let bestCombo: Int, seconds: Int
 }
+struct AccountPublicProfile:Decodable {
+    let profile:AccountProfile
+    let stats:AccountStats?
+}
 struct AccountMatch: Codable, Identifiable {
     let id: String
     let playedMs: Double
@@ -268,7 +272,7 @@ private final class AccountRedirectGuard: NSObject, URLSessionTaskDelegate {
     private func authenticated<B:Encodable,R:Decodable>(_ route:String,_ body:B)async throws->R {
         let access=try await refresh()
         do{return try await request(route,body,access:access)}
-        catch let e as AccountFailure where e.status==401 && route=="sync" {
+        catch let e as AccountFailure where e.status==401 && (route=="sync" || route=="public-profile") {
             let updated=try await refresh(true)
             return try await request(route,body,access:updated)
         }
@@ -304,10 +308,11 @@ private final class AccountRedirectGuard: NSObject, URLSessionTaskDelegate {
             }
         }
     }
-    func visitorProfile(_ id:String) async throws -> AccountProfile {
-        struct Result:Decodable {let profile:AccountProfile}
-        let result:Result=try await authenticated("public-profile",["id":id])
-        return result.profile
+    func visitorProfile(_ id:String) async throws -> AccountPublicProfile {
+        let current=epoch
+        let result:AccountPublicProfile=try await authenticated("public-profile",["id":id])
+        guard current==epoch else{throw CancellationError()}
+        return result
     }
     func secureAction(_ route:String,password:String,newPassword:String=""){
         operate {

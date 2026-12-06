@@ -98,6 +98,10 @@ test("D1 accounts, recovery, idempotent progress and authenticated rooms", {time
     assert.equal(visitor.profile.nickname,"Updated");
     assert.equal(visitor.profile.password_hash,undefined);
     assert.equal(visitor.profile.session,undefined);
+    assert.equal(visitor.stats.played,1);
+    assert.equal(visitor.records,undefined);
+    assert.equal(visitor.settings,undefined);
+    assert.equal(visitor.matches,undefined);
     const bRoom=await api(`/v2/rooms/${firstRoom.code}/join`,{v:1},b.session.access);
     const retry=await api(`/v2/rooms/${firstRoom.code}/join`,{v:1},second.session.access);
     assert.equal(firstRoom.id,retry.id);

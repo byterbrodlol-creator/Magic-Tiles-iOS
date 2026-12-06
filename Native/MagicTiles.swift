@@ -2077,6 +2077,7 @@ struct TileBackdrop: View {
     var previewTheme:String?=nil
     var profileDensity:Double?=nil
     var profileTint:Color?=nil
+    var profileSize:Double?=nil
     @Environment(\.accessibilityReduceMotion) private var reduced
 
     private static let palettes: [[SIMD3<Double>]] = [
@@ -2146,7 +2147,7 @@ struct TileBackdrop: View {
                 let life = unit(legacySeed(i,8)+t*speed)
                 let x = w*CGFloat(legacySeed(i,9))+CGFloat(sin(t*(0.6+legacySeed(i,10))+Double(i)*2.1))*w*0.042
                 let y = h*CGFloat(life*1.18-0.09)
-                let radius=w*CGFloat(0.007+legacySeed(i,11)*0.019)*CGFloat(1+(reduced ? 0:beatPulse*0.035))
+                let radius=w*CGFloat(0.007+legacySeed(i,11)*0.019)*CGFloat(profileSize ?? (1+(reduced ? 0:beatPulse*0.035)))
                 let spin = legacySeed(i,12)*6.28+t*(0.55+legacySeed(i,13)*1.1)*(i%2==0 ? 1 : -1)
                 let fade = min(1,life*12,(1-life)*12)
                 let shimmer = 0.6+0.4*sin(t*3.1+Double(i)*1.7)
@@ -2162,7 +2163,7 @@ struct TileBackdrop: View {
                 let pulse = pow(max(0,sin(cycle*Double.pi)),7)
                 let x = w*CGFloat(unit(legacySeed(i,17)+t*0.005))
                 let y = h*CGFloat(unit(legacySeed(i,18)+t*(0.012+legacySeed(i,19)*0.023)))
-                let r = CGFloat(1+legacySeed(i,20)*2.5)
+                let r = CGFloat(1+legacySeed(i,20)*2.5)*CGFloat(profileSize ?? 1)
                 let center = CGPoint(x:x,y:y)
                 let opacity = pulse*(0.28+legacySeed(i,21)*0.64)
                 let glint=profileTint ?? .white
@@ -2197,7 +2198,7 @@ struct TileBackdrop: View {
             let down=i%3==0
             let y=down ? -margin+(h+2*margin)*CGFloat(life):h+margin-(h+2*margin)*CGFloat(life)
             let center=CGPoint(x:x,y:y)
-            let r=CGFloat(1.0+seed(i,74)*(kind==0 ? 2.4:5.2))*CGFloat(1+(reduced ? 0:beatPulse*0.10))
+            let r=CGFloat(1.0+seed(i,74)*(kind==0 ? 2.4:5.2))*CGFloat(profileSize ?? (1+(reduced ? 0:beatPulse*0.10)))
             let fade=min(1,life*8,(1-life)*8)
             let pulse=0.68+0.32*sin(time*(0.9+seed(i,75)*2)+Double(i)*1.8)
             let alpha=(0.12+seed(i,76)*0.25)*fade*pulse

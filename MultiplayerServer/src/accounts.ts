@@ -329,7 +329,17 @@ export async function accountRoute(request:Request,env:Env,path:string):Promise<
         if(!(await env.AUTH_LIMIT.limit({key:"profile:"+who!.profile.id})).success)return fail("Too many requests.",429);
         const row=await db.prepare("SELECT id,username,nickname,avatar,avatar_jpeg,created_ms,profile_revision,appearance_json FROM accounts WHERE id=?")
             .bind(data.id).first<UserRow>();
-        return row?response({profile:profile(row)}):fail("Profile not found.",404);
+        if(!row)return fail("Profile not found.",404);
+        // Only aggregate counts are public; individual play records, settings and credentials stay private.
+        const stats=await db.prepare(`WITH rounds AS (
+            SELECT completed,combo,seconds,(3.0*perfect+2*great+cool)/MAX(1,3.0*(perfect+great+cool+miss)) AS accuracy,0 AS won
+            FROM account_play_records WHERE account_id=?
+            UNION ALL
+            SELECT completed,combo,seconds,accuracy,won FROM account_match_results WHERE account_id=?
+        ) SELECT COUNT(*) AS played,COALESCE(SUM(completed),0) AS completed,
+            COALESCE(AVG(accuracy),0) AS accuracy,COALESCE(MAX(combo),0) AS bestCombo,
+            COALESCE(SUM(seconds),0) AS seconds,COALESCE(SUM(won),0) AS wins FROM rounds`).bind(row.id,row.id).first();
+        return response({profile:profile(row),stats});
     }
     if(action==="profile"){
         if(data.appearance!==undefined&&!validAppearance(data.appearance))return fail("Invalid profile appearance.");
