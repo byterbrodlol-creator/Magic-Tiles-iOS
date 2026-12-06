@@ -1093,7 +1093,7 @@ struct ContentView: View {
                 }
                 HStack(spacing:8) {
                     libraryStat("TRACKS",value:"\(game.library.count)",symbol:"music.note.list",tint:ThemeStyle.accent(theme))
-                    libraryStat("COMPLETED",value:"\(game.library.filter { $0.completions > 0 }.count)",symbol:"checkmark.seal.fill",tint:.mint)
+                    libraryStat("COMPLETED",value:"\(game.library.filter { $0.completions > 0 }.count)",symbol:"checkmark.seal.fill",tint:ThemeStyle.complete)
                     Button{statsSheet=true}label:{
                         VStack(spacing:5){Image(systemName:"chart.bar.xaxis").font(.system(size:22,weight:.bold));Text("STATS").font(.system(size:9,weight:.bold))}
                             .foregroundStyle(ThemeStyle.accent(theme)).frame(width:56,height:65).background(ThemeStyle.accent(theme).opacity(0.10),in:RoundedRectangle(cornerRadius:16))
@@ -1101,13 +1101,13 @@ struct ContentView: View {
                 }
                 if game.finished {
                     HStack {
-                        Image(systemName:"trophy.fill").font(.system(size:30)).foregroundStyle(.yellow)
+                        Image(systemName:"trophy.fill").font(.system(size:30)).foregroundStyle(ThemeStyle.medal)
                         VStack(alignment:.leading,spacing:4) {
-                            Text("SONG COMPLETE").font(.caption.bold()).foregroundStyle(.mint)
+                            Text("SONG COMPLETE").font(.caption.bold()).foregroundStyle(ThemeStyle.complete)
                             HStack(spacing:4){RollingNumber(value:game.score,size:25,animateEntry:true);Text("points").font(.caption)}
                         }
                         Spacer()
-                        Text("BEST \(game.best)").font(.caption.bold()).foregroundStyle(.yellow)
+                        Text("BEST \(game.best)").font(.caption.bold()).foregroundStyle(ThemeStyle.medal)
                     }.padding(16).background(.white.opacity(0.09),in:RoundedRectangle(cornerRadius:20))
                 }
                 VStack(alignment:.leading,spacing:12) {
@@ -1132,7 +1132,7 @@ struct ContentView: View {
                         Button { editorSheet=true } label:{Label(game.customActive ? "Custom map":"Editor",systemImage:"pencil.and.outline")}
                         Button { statsTrack=game.library.first(where:{$0.id==game.selectedTrackID}) } label:{Label("Results",systemImage:"chart.bar")}
                     }.font(.caption.bold()).foregroundStyle(ThemeStyle.accent(theme)).buttonStyle(RippleButtonStyle(radius:6)).disabled(game.loading || game.selectedTrackID==nil).opacity(game.selectedTrackID==nil ? 0.4:1).frame(height:23)
-                    Text(!game.chartPlayable && !game.notes.isEmpty ? "Chart has structural issues. See analysis." : " ").font(.caption2).foregroundStyle(.orange).lineLimit(1).frame(height:13)
+                    Text(!game.chartPlayable && !game.notes.isEmpty ? "Chart has structural issues. See analysis." : " ").font(.caption2).foregroundStyle(ThemeStyle.warning).lineLimit(1).frame(height:13)
                     Text("DIFFICULTY").font(.caption.bold()).tracking(1.5).foregroundStyle(ThemeStyle.accent(theme))
                     HStack(spacing:6) {
                         ForEach(Difficulty.allCases) { mode in
@@ -1141,7 +1141,7 @@ struct ContentView: View {
                                     .frame(maxWidth:.infinity).padding(.vertical,11)
                                     .foregroundStyle(game.difficulty == mode ? Color.black : Color.white)
                                     .background(game.difficulty == mode ? ThemeStyle.accent(theme) : Color.white.opacity(0.09),in:RoundedRectangle(cornerRadius:10))
-                            }.buttonStyle(RippleButtonStyle()).disabled(game.loading)
+                            }.buttonStyle(RippleButtonStyle(radius:10,color:game.difficulty==mode ? .black:ThemeStyle.accent(theme))).disabled(game.loading)
                         }
                     }
                     Text("\(game.notes.count) tiles · \(Int((game.difficulty.scrollSpeed/TileRules.speed*100).rounded()))% scroll speed · Best \(game.best)")
@@ -1154,7 +1154,7 @@ struct ContentView: View {
                         Label("Import music",systemImage:"plus.circle").font(.headline).frame(maxWidth:.infinity).padding(12)
                             .foregroundStyle(ThemeStyle.accent(theme)).background(ThemeStyle.accent(theme).opacity(0.10),in:RoundedRectangle(cornerRadius:15))
                     }.buttonStyle(RippleButtonStyle()).disabled(game.loading)
-                }.padding(18).background(.white.opacity(0.08),in:RoundedRectangle(cornerRadius:22))
+                }.padding(18).background(ThemeStyle.panel(theme),in:RoundedRectangle(cornerRadius:22))
                     .overlay(RoundedRectangle(cornerRadius:22).strokeBorder(.white.opacity(0.13),lineWidth:1))
                 VStack(alignment:.leading,spacing:12) {
                     HStack {
@@ -1170,7 +1170,7 @@ struct ContentView: View {
                         Image(systemName:"magnifyingglass").foregroundStyle(.secondary)
                         TextField("Search songs, artists, albums",text:$query).autocorrectionDisabled()
                         if !query.isEmpty { Button { query="" } label: { Image(systemName:"xmark.circle.fill") }.foregroundStyle(.secondary).buttonStyle(RippleButtonStyle(radius:8)) }
-                    }.padding(12).background(.white.opacity(0.08),in:RoundedRectangle(cornerRadius:14))
+                    }.padding(12).background(ThemeStyle.card(theme),in:RoundedRectangle(cornerRadius:14))
                     ScrollView(.horizontal,showsIndicators:false) {
                         HStack(spacing:8) {
                             ForEach(["All","Completed","New","Favorites"],id:\.self) { item in
@@ -1178,14 +1178,14 @@ struct ContentView: View {
                                     Text(item).font(.caption.bold()).padding(.horizontal,14).padding(.vertical,9)
                                         .foregroundStyle(filter==item && playlistFilter==nil ? Color.black : Color.white)
                                         .background(filter==item && playlistFilter==nil ? ThemeStyle.accent(theme) : Color.white.opacity(0.09),in:Capsule())
-                                }.buttonStyle(RippleButtonStyle())
+                                }.buttonStyle(RippleButtonStyle(radius:18,color:filter==item && playlistFilter==nil ? .black:ThemeStyle.accent(theme)))
                             }
                             ForEach(game.playlists){list in
                                 Button{playlistFilter=list.id;filter="All"}label:{
                                     Label(list.name,systemImage:"music.note.list").font(.caption.bold()).padding(.horizontal,14).padding(.vertical,9)
                                         .foregroundStyle(playlistFilter==list.id ? Color.black:Color.white)
                                         .background(playlistFilter==list.id ? ThemeStyle.accent(theme):Color.white.opacity(0.09),in:Capsule())
-                                }.buttonStyle(RippleButtonStyle())
+                                }.buttonStyle(RippleButtonStyle(radius:18,color:playlistFilter==list.id ? .black:ThemeStyle.accent(theme)))
                             }
                         }
                     }
@@ -1205,7 +1205,7 @@ struct ContentView: View {
                 Text(label).font(.system(size:9,weight:.bold)).tracking(0.8).foregroundStyle(.secondary)
             }
             Spacer(minLength:0)
-        }.padding(13).frame(maxWidth:.infinity).background(.white.opacity(0.07),in:RoundedRectangle(cornerRadius:18))
+        }.padding(13).frame(maxWidth:.infinity).background(ThemeStyle.panel(theme),in:RoundedRectangle(cornerRadius:18))
     }
     func trackRow(_ track:SavedTrack)->some View {
         LibrarySongRow(track:track,selected:game.selectedTrackID==track.id,busy:game.loading,select:{game.select(track)},favorite:{game.toggleFavorite(track)},stats:{statsTrack=track},remove:{deleteTrack=track},addPlaylist:{playlistTrack=track})
@@ -1283,8 +1283,8 @@ struct ContentView: View {
                 }.foregroundStyle(.white).position(x:width-30,y:h*0.025+9)}
                 if game.shieldRemaining > 0 && !game.failed {
                     RoundedRectangle(cornerRadius:28)
-                        .strokeBorder(LinearGradient(colors:[.white,.cyan,.blue,.cyan,.white],startPoint:.topLeading,endPoint:.bottomTrailing),lineWidth:3)
-                        .shadow(color:.cyan.opacity(0.8),radius:12)
+                        .strokeBorder(LinearGradient(colors:[.white,ThemeStyle.current.accent,ThemeStyle.current.accentDeep,ThemeStyle.current.accent,.white],startPoint:.topLeading,endPoint:.bottomTrailing),lineWidth:3)
+                        .shadow(color:ThemeStyle.current.accent.opacity(0.8),radius:12)
                         .padding(3).allowsHitTesting(false)
                 }
                 if game.failed {
@@ -1431,7 +1431,7 @@ struct TileBoard: View {
                     let fade = pow(1-t,2)
                     let x = fx.x.map { CGFloat($0)*size.width } ?? (edge(fx.lane)+edge(fx.lane+1))/2
                     let y = h*CGFloat(fx.y)
-                    let tint = fx.perfect ? Color(red:1,green:0.78,blue:0.45) : Color(red:0.55,green:0.96,blue:1)
+                    let tint=ThemeStyle.judgment(fx.label)
                     let flash = CGRect(x:edge(fx.lane),y:y-h*0.16,width:edge(fx.lane+1)-edge(fx.lane),height:h*0.32)
                     if GamePreferences.flashes {context.fill(Path(flash),with:.linearGradient(Gradient(colors:[.clear,tint.opacity(fade*0.25),.white.opacity(fade*0.42),tint.opacity(fade*0.25),.clear]),startPoint:CGPoint(x:x,y:flash.minY),endPoint:CGPoint(x:x,y:flash.maxY)))}
                     if GamePreferences.particles>0 {RhythmPolish.burst(context:context,center:CGPoint(x:x,y:y),progress:t,tint:tint,fade:fade)
@@ -1563,12 +1563,12 @@ struct ShieldBanner: View {
             GeometryReader { geo in
                 Capsule().fill(.white.opacity(0.22))
                     .overlay(alignment:.leading) {
-                        Capsule().fill(LinearGradient(colors:[.white,.cyan],startPoint:.leading,endPoint:.trailing))
+                        Capsule().fill(LinearGradient(colors:[.white,ThemeStyle.current.accent],startPoint:.leading,endPoint:.trailing))
                             .frame(width:geo.size.width*CGFloat(remaining/ShieldRules.duration))
                     }
             }.frame(width:112,height:4)
-        }.padding(9).background(.blue.opacity(0.6),in:RoundedRectangle(cornerRadius:12))
-            .shadow(color:.cyan.opacity(0.8),radius:7)
+        }.padding(9).background(ThemeStyle.current.accentDeep.opacity(0.75),in:RoundedRectangle(cornerRadius:12))
+            .shadow(color:ThemeStyle.current.accent.opacity(0.8),radius:7)
     }
 }
 
@@ -1585,7 +1585,7 @@ struct ScoreHUD: View {
         let live = age < 0.75
         let pulse = live ? exp(-age*10) : 0
         let perfect = effect?.perfect == true
-        let tint: Color = perfect ? Color(red:1,green:0.72,blue:0.31) : .cyan
+        let tint=ThemeStyle.judgment(effect?.label ?? "")
         ZStack(alignment:.top) {
             // Small, single-canvas impact flourish directly behind the judgment.
             Canvas { ctx,size in
@@ -1603,7 +1603,7 @@ struct ScoreHUD: View {
                     let r = CGFloat(3+Double(i%3)*1.8)*CGFloat(fade)
                     var shard=Path()
                     let kind=i%5
-                    let shapeTint:Color=perfect ? .yellow:(effect?.label=="GREAT" ? ThemeStyle.accent(GamePreferences.theme):.mint)
+                    let shapeTint=ThemeStyle.judgment(effect?.label ?? "")
                     switch kind{
                     case 0:
                         // Four-point sparkle.
@@ -1650,14 +1650,14 @@ struct ScoreHUD: View {
                     let label=TimingRules.label(ms)
                     Text("\(label) · \(String(format:"%+.0f ms",ms))")
                         .font(.system(size:11,weight:.heavy,design:.monospaced))
-                        .foregroundStyle(label=="ON BEAT" ? Color.mint : label=="EARLY" ? Color.cyan : Color.orange)
+                        .foregroundStyle(label=="ON BEAT" ? ThemeStyle.complete : label=="EARLY" ? ThemeStyle.current.accent : ThemeStyle.warning)
                         .padding(.horizontal,8).padding(.vertical,3)
                         .background(.black.opacity(0.48),in:Capsule())
                         .opacity(min(1,max(0,(0.75-age)*6)))
                 }
                 if chain > 1 {
                     HStack(spacing:4) {
-                        Image(systemName:"bolt.fill").foregroundStyle(.yellow)
+                        Image(systemName:"bolt.fill").foregroundStyle(ThemeStyle.medal)
                         Text("×\(chain)").monospacedDigit()
                         Text("COMBO").font(.system(size:9,weight:.heavy)).tracking(1)
                     }.font(.custom("AvenirNext-HeavyItalic",size:17))
@@ -1677,11 +1677,10 @@ struct JudgmentBanner: View {
     var body: some View {
         let fade = min(1,max(0,(0.75-age)*6))
         let punch = 1+0.32*exp(-age*11)*cos(age*24)
-        let isGreat = label == "GREAT"
-        let colors: [Color] = label == "PERFECT" ? [Color(red:1,green:0.86,blue:0.99),Color(red:0.98,green:0.32,blue:0.68),Color(red:1,green:0.78,blue:0.32)] : isGreat ? [.white,.mint,Color(red:0.03,green:0.65,blue:0.58)] : [.white,.cyan,Color(red:0.24,green:0.45,blue:1)]
+        let colors=ThemeStyle.judgmentGradient(label)
         ZStack {
             Text(label).font(.custom("AvenirNext-HeavyItalic",size:35)).tracking(0.6)
-                .foregroundStyle(.indigo.opacity(0.6)).offset(x:2,y:4)
+                .foregroundStyle(ThemeStyle.current.accentDeep.opacity(0.6)).offset(x:2,y:4)
             Text(label).font(.custom("AvenirNext-HeavyItalic",size:35)).tracking(0.6)
                 .foregroundStyle(LinearGradient(colors:colors,startPoint:.topLeading,endPoint:.bottomTrailing))
                 .shadow(color:.white,radius:0,x:1,y:0)
@@ -1804,7 +1803,7 @@ struct TileBackdrop: View {
                 let shimmer = 0.6+0.4*sin(t*3.1+Double(i)*1.7)
                 let alpha = (0.12+seed(i,14)*0.24)*fade*shimmer
                 let p = polygon(CGPoint(x:x,y:y),radius,i%5==0 ? 3:4,spin)
-                let tint = i%4==0 ? Color(red:0.72,green:1,blue:0.98) : .white
+                let tint = i%4==0 ? ThemeStyle.current.accent : .white
                 ctx.fill(p,with:.color(tint.opacity(alpha)))
             }
             // A second independent layer of tiny moving glints and soft halos.
@@ -1832,7 +1831,7 @@ struct TileBackdrop: View {
                     let fade = pow(1-age/0.55,2)
                     let center = CGPoint(x:w*(CGFloat(fx.lane)+0.5)/4,y:h*CGFloat(fx.y))
                     let r = w*CGFloat(0.12+age*0.56)
-                    let tint = fx.perfect ? Color(red:1,green:0.87,blue:0.77) : Color(red:0.65,green:0.97,blue:1)
+                    let tint=ThemeStyle.judgment(fx.label)
                     ctx.fill(Path(ellipseIn:CGRect(x:center.x-r,y:center.y-r,width:r*2,height:r*2)),with:.radialGradient(Gradient(colors:[.white.opacity(fade*0.35),tint.opacity(fade*0.17),.clear]),center:center,startRadius:0,endRadius:r))
                 }
             }

@@ -1,6 +1,7 @@
 import SwiftUI
 import UIKit
 import QuartzCore
+import UIKit.UIGestureRecognizerSubclass
 
 struct CrownMark:Shape {
     func path(in r:CGRect)->Path {
@@ -19,8 +20,8 @@ struct MedalMark:View {
     var size:CGFloat=23
     var body:some View {
         Group {
-            if crown {CrownMark().stroke(earned ? Color.yellow:Color.white.opacity(0.85),style:StrokeStyle(lineWidth:max(1.3,size*0.075),lineCap:.square,lineJoin:.miter,miterLimit:8))}
-            else{Image(systemName:"star.fill").resizable().scaledToFit().foregroundStyle(earned ? Color.yellow:Color.white.opacity(0.85))}
+            if crown {CrownMark().stroke(earned ? ThemeStyle.medal:Color.white.opacity(0.85),style:StrokeStyle(lineWidth:max(1.3,size*0.075),lineCap:.square,lineJoin:.miter,miterLimit:8))}
+            else{Image(systemName:"star.fill").resizable().scaledToFit().foregroundStyle(earned ? ThemeStyle.medal:Color.white.opacity(0.85))}
         }.frame(width:size,height:size).accessibilityLabel(crown ? "Crown":"Star")
     }
 }
@@ -91,9 +92,9 @@ struct RippleLayer:View {
             TimelineView(.animation(minimumInterval:1.0/60)){timeline in
                 Canvas{ctx,size in
                     for wave in waves{
-                        let t=max(0,min(1,timeline.date.timeIntervalSince(wave.time)/0.48))
+                        let t=max(0,min(1,timeline.date.timeIntervalSince(wave.time)/RippleSpec.duration))
                         if t<1{
-                            let a=0.44*pow(1-t,1.1)
+                            let a=RippleSpec.strength*pow(1-t,1.1)
                             if reduced{ctx.fill(Path(CGRect(origin:.zero,size:size)),with:.color(color.opacity(a)))}
                             else{
                                 let radius=max(1,CGFloat(1-pow(1-t,2))*hypot(size.width,size.height))
@@ -105,6 +106,125 @@ struct RippleLayer:View {
                 }
             }.allowsHitTesting(false)
         }
+    }
+}
+enum RippleSpec {
+    static let duration=0.48
+    static let strength=0.44
+}
+private enum RipplePainter {
+    static func play(on parent:CALayer,bounds:CGRect,at location:CGPoint,color:UIColor,radius:CGFloat,reduced:Bool){
+        guard bounds.width>0,bounds.height>0 else{return}
+        parent.cornerRadius=radius
+        parent.masksToBounds=true
+        let point=CGPoint(x:min(bounds.maxX,max(bounds.minX,location.x)),y:min(bounds.maxY,max(bounds.minY,location.y)))
+        let distance=max(hypot(point.x,point.y),hypot(bounds.width-point.x,point.y),
+                         hypot(point.x,bounds.height-point.y),hypot(bounds.width-point.x,bounds.height-point.y))
+        let diameter=max(2,distance*2)
+        let ripple=CALayer()
+        ripple.bounds=reduced ? bounds:CGRect(x:0,y:0,width:diameter,height:diameter)
+        ripple.position=reduced ? CGPoint(x:bounds.midX,y:bounds.midY):point
+        ripple.cornerRadius=reduced ? radius:diameter/2
+        ripple.backgroundColor=color.cgColor
+        ripple.opacity=0
+        ripple.name="MT.ripple"
+        let old=(parent.sublayers ?? []).filter{$0.name=="MT.ripple"}
+        if old.count>=6{old.prefix(old.count-5).forEach{$0.removeFromSuperlayer()}}
+        parent.addSublayer(ripple)
+        let fade=CABasicAnimation(keyPath:"opacity")
+        fade.fromValue=RippleSpec.strength;fade.toValue=0.0;fade.duration=RippleSpec.duration
+        var animations:[CAAnimation]=[fade]
+        if !reduced{
+            let expand=CABasicAnimation(keyPath:"transform.scale")
+            expand.fromValue=0.04;expand.toValue=1.0;expand.duration=RippleSpec.duration
+            animations.append(expand)
+        }
+        let group=CAAnimationGroup()
+        group.animations=animations;group.duration=RippleSpec.duration
+        group.timingFunction=CAMediaTimingFunction(name:.easeOut)
+        ripple.add(group,forKey:"touchRipple")
+        DispatchQueue.main.asyncAfter(deadline:.now()+RippleSpec.duration+0.04){[weak ripple] in ripple?.removeFromSuperlayer()}
+    }
+}
+
+// One passive recognizer per window. It never recognizes a competing
+// gesture, delays touches, cancels touches, or activates a button.
+private final class RippleTouchObserver:UIGestureRecognizer {
+    let probes=NSHashTable<RippleProbeView>.weakObjects()
+    override func canPrevent(_ preventedGestureRecognizer:UIGestureRecognizer)->Bool{false}
+    override func canBePrevented(by preventingGestureRecognizer:UIGestureRecognizer)->Bool{false}
+    override func touchesBegan(_ touches:Set<UITouch>,with event:UIEvent){
+        guard let window=view as? UIWindow else{state = .failed;return}
+        for touch in touches{
+            let point=touch.location(in:window)
+            for probe in probes.allObjects where probe.contains(windowPoint:point,in:window){
+                probe.pulse(at:probe.convert(point,from:window))
+            }
+        }
+        state = .failed
+    }
+    override func touchesCancelled(_ touches:Set<UITouch>,with event:UIEvent){state = .failed}
+    override func touchesEnded(_ touches:Set<UITouch>,with event:UIEvent){state = .failed}
+}
+
+private final class RippleProbeView:UIView {
+    weak var observer:RippleTouchObserver?
+    var rippleColor:UIColor = .white
+    var radius:CGFloat=12
+    var reduced=false
+    var enabled=true
+    var wasPressed=false
+    var lastPulse:CFTimeInterval = -100
+    override func didMoveToWindow(){
+        super.didMoveToWindow()
+        observer?.probes.remove(self);observer=nil
+        guard let window=window else{return}
+        let existing=window.gestureRecognizers?.compactMap{$0 as? RippleTouchObserver}.first
+        let tracker=existing ?? RippleTouchObserver(target:nil,action:nil)
+        if existing==nil{
+            tracker.cancelsTouchesInView=false
+            tracker.delaysTouchesBegan=false
+            tracker.delaysTouchesEnded=false
+            window.addGestureRecognizer(tracker)
+        }
+        tracker.probes.add(self);observer=tracker
+    }
+    func contains(windowPoint:CGPoint,in window:UIWindow)->Bool{
+        guard enabled,self.window===window,bounds.contains(convert(windowPoint,from:window)) else{return false}
+        var current:UIView?=self
+        while let item=current {
+            if item.isHidden || item.alpha<0.01{return false}
+            if item.clipsToBounds && !item.bounds.contains(item.convert(windowPoint,from:window)){return false}
+            current=item.superview
+        }
+        return true
+    }
+    func pulse(at point:CGPoint){
+        guard enabled else{return}
+        lastPulse=CACurrentMediaTime()
+        RipplePainter.play(on:layer,bounds:bounds,at:point,color:rippleColor,radius:radius,reduced:reduced)
+    }
+}
+private struct RippleProbe:UIViewRepresentable {
+    let color:Color
+    let radius:CGFloat
+    let reduced:Bool
+    let enabled:Bool
+    let pressed:Bool
+    func makeUIView(context:Context)->RippleProbeView{
+        let v=RippleProbeView(frame:.zero)
+        v.backgroundColor = .clear
+        v.isUserInteractionEnabled=false
+        v.isAccessibilityElement=false
+        return v
+    }
+    func updateUIView(_ uiView:RippleProbeView,context:Context){
+        uiView.rippleColor=UIColor(color);uiView.radius=radius;uiView.reduced=reduced;uiView.enabled=enabled
+        if pressed && !uiView.wasPressed && CACurrentMediaTime()-uiView.lastPulse>0.15{
+            // Keyboard/VoiceOver has no physical touch coordinate.
+            uiView.pulse(at:CGPoint(x:uiView.bounds.midX,y:uiView.bounds.midY))
+        }
+        uiView.wasPressed=pressed
     }
 }
 struct RippleButtonStyle:ButtonStyle {
@@ -119,54 +239,41 @@ private struct RippleButtonBody:View {
     let radius:CGFloat
     let color:Color
     @Environment(\.accessibilityReduceMotion) var reduced
-    @State private var progress:CGFloat=1
-    @State private var generation=0
+    @Environment(\.isEnabled) var enabled
     var body:some View {
         configuration.label
-            .scaleEffect(configuration.isPressed && !reduced ? 0.95:1)
+            .scaleEffect(configuration.isPressed && !reduced ? 0.96:1)
             .animation(.easeOut(duration:0.12),value:configuration.isPressed)
             .contentShape(Rectangle())
             .overlay {
-                GeometryReader{geo in
-                    ZStack {
-                        RoundedRectangle(cornerRadius:radius).fill(color.opacity(configuration.isPressed ? 0.23:0))
-                        if reduced{
-                            RoundedRectangle(cornerRadius:radius).fill(color.opacity(Double(1-progress)*0.32))
-                        }else{
-                            Circle().fill(color.opacity(0.48))
-                                .frame(width:max(1,hypot(geo.size.width,geo.size.height)*2),height:max(1,hypot(geo.size.width,geo.size.height)*2))
-                                .scaleEffect(max(0.04,progress))
-                                .opacity(Double(1-progress))
-                                .position(x:geo.size.width/2,y:geo.size.height/2)
-                        }
-                    }
+                ZStack{
+                    RoundedRectangle(cornerRadius:radius).fill(color.opacity(configuration.isPressed ? 0.17:0))
+                    RippleProbe(color:color,radius:radius,reduced:reduced,enabled:enabled,pressed:configuration.isPressed)
                 }.clipShape(RoundedRectangle(cornerRadius:radius))
                     .allowsHitTesting(false).accessibilityHidden(true)
-            }
-            .onChange(of:configuration.isPressed){pressed in
-                if pressed {
-                    generation+=1
-                    let token=generation
-                    var tx=Transaction();tx.disablesAnimations=true
-                    withTransaction(tx){progress=0.07}
-                    DispatchQueue.main.async {
-                        guard token==generation else{return}
-                        withAnimation(.easeOut(duration:0.46)){progress=1}
-                    }
-                }
             }
     }
 }
 struct SelectedSongOutline:View {
     let theme:String
     @Environment(\.accessibilityReduceMotion) var reduced
+    @State private var entered=false
     var body:some View{
         TimelineView(.animation(minimumInterval:1.0/30,paused:reduced)){timeline in
             let angle=reduced ? 0:timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy:7)/7*360
             RoundedRectangle(cornerRadius:21).stroke(AngularGradient(colors:ThemeStyle.ring(theme),center:.center,angle:.degrees(angle)),lineWidth:1.8).padding(-4)
-        }.allowsHitTesting(false)
+        }
+        .scaleEffect(reduced || entered ? 1:0.94)
+        .opacity(reduced || entered ? 1:0)
+        .onAppear{
+            if reduced{entered=true}
+            else{withAnimation(.easeOut(duration:0.22)){entered=true}}
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
+
 struct AddSongPlaylist:View {
     @ObservedObject var game:Game
     let track:SavedTrack
@@ -201,7 +308,7 @@ struct FailurePanel:View {
     @State private var appeared=false
     @State private var leaving=false
     private var accent:Color{ThemeStyle.accent(GamePreferences.theme)}
-    private var muted:Color{Color.white.opacity(0.68)}
+    private var muted:Color{ThemeStyle.muted}
     var body:some View{
         VStack(spacing:13){
             HStack(alignment:.top,spacing:15){
@@ -216,15 +323,15 @@ struct FailurePanel:View {
                 Text("SCORE").font(.system(size:13,weight:.heavy)).tracking(1).foregroundStyle(muted)
                 RollingNumber(value:score,size:57,grouped:true,animateEntry:true)
                     .overlay{if newRecord && !reduced{RecordConfetti().allowsHitTesting(false).accessibilityHidden(true)}}
-                if newRecord{Text("NEW BEST").font(.caption.bold()).tracking(1).foregroundStyle(.yellow)}
+                if newRecord{Text("NEW BEST").font(.caption.bold()).tracking(1).foregroundStyle(ThemeStyle.medal)}
                 Text(String(format:"%.1f%% ACCURACY",record?.accuracy ?? 0)).font(.system(size:17,weight:.bold)).foregroundStyle(muted)
             }
             HStack(spacing:13){ForEach(0..<6){i in MedalMark(crown:i>=3,earned:i<3 ? i<(record?.stars ?? 0):i-3<(record?.crowns ?? 0),size:24)}}
             Divider()
             HStack(spacing:0){
-                metric("PERFECT",record?.perfect ?? 0,.yellow);line
-                metric("GREAT",record?.great ?? 0,Color(red:0.31,green:0.89,blue:0.47));line
-                metric("COOL",record?.cool ?? 0,Color(red:0.52,green:0.86,blue:1));line
+                metric("PERFECT",record?.perfect ?? 0,ThemeStyle.perfect);line
+                metric("GREAT",record?.great ?? 0,ThemeStyle.great);line
+                metric("COOL",record?.cool ?? 0,ThemeStyle.cool);line
                 metric("MAX COMBO",record?.maxCombo ?? 0,.white)
             }
             Divider()
@@ -248,14 +355,14 @@ struct FailurePanel:View {
                     VStack(spacing:4){
                         Label("CONTINUE",systemImage:"play.fill").font(.system(size:21,weight:.heavy))
                         Text("2s shield · Score resets to 0").font(.caption.bold()).foregroundStyle(.black.opacity(0.66))
-                    }.frame(maxWidth:.infinity).padding(.vertical,15).foregroundStyle(.black).background(Color(red:0.93,green:0.94,blue:0.97),in:RoundedRectangle(cornerRadius:8))
+                    }.frame(maxWidth:.infinity).padding(.vertical,15).foregroundStyle(.black).background(ThemeStyle.current.accent,in:RoundedRectangle(cornerRadius:8))
                 }
-                FailureRippleButton("Retry",color:.white,action:{if !leaving{leaving=true;retry()}}){
+                FailureRippleButton("Retry",color:accent,action:{if !leaving{leaving=true;retry()}}){
                     Label("RETRY",systemImage:"arrow.clockwise").font(.system(size:18,weight:.heavy)).frame(maxWidth:.infinity).padding(.vertical,13).overlay(RoundedRectangle(cornerRadius:8).strokeBorder(.white.opacity(0.38),lineWidth:1))
                 }
-                FailureRippleButton("Quit",color:.white,action:{if !leaving{leaving=true;quit()}}){Text("QUIT").font(.system(size:15,weight:.heavy)).tracking(1).foregroundStyle(muted).frame(maxWidth:.infinity).padding(.vertical,5)}
+                FailureRippleButton("Quit",color:accent,action:{if !leaving{leaving=true;quit()}}){Text("QUIT").font(.system(size:15,weight:.heavy)).tracking(1).foregroundStyle(muted).frame(maxWidth:.infinity).padding(.vertical,5)}
             }
-        }.padding(17).foregroundStyle(.white).background(Color(red:0.065,green:0.065,blue:0.09).opacity(0.94),in:RoundedRectangle(cornerRadius:13))
+        }.padding(17).foregroundStyle(.white).background(ThemeStyle.current.screen.opacity(0.96),in:RoundedRectangle(cornerRadius:13))
         .overlay{RoundedRectangle(cornerRadius:13).strokeBorder(.white.opacity(0.38),lineWidth:1).allowsHitTesting(false)}
         .offset(y:appeared || reduced ? 0:-38)
         .opacity(appeared || reduced ? 1:0)
@@ -267,16 +374,6 @@ struct FailurePanel:View {
     }
 }
 
-extension ThemeStyle {
-    static func card(_ theme:String)->Color {
-        switch theme {
-        case "Glass":return Color(red:0.105,green:0.12,blue:0.16)
-        case "Neon":return Color(red:0.065,green:0.10,blue:0.12)
-        case "Minimal":return Color(white:0.17)
-        default:return Color(red:0.09,green:0.105,blue:0.13)
-        }
-    }
-}
 struct ReferenceCard:ViewModifier {
     @AppStorage("MT.theme") private var theme="Classic"
     var radius:CGFloat=13
@@ -398,35 +495,10 @@ private final class NativeRippleControl:UIButton {
     func playRipple(at point:CGPoint){
         guard bounds.width>0,bounds.height>0 else{return}
         lastPulse=CACurrentMediaTime()
-        let ripple=CAShapeLayer()
-        let distance=max(hypot(point.x,point.y),hypot(bounds.width-point.x,point.y),
-                         hypot(point.x,bounds.height-point.y),hypot(bounds.width-point.x,bounds.height-point.y))
-        let diameter=max(2,distance*2)
-        ripple.bounds=reducedMotion ? bounds:CGRect(x:0,y:0,width:diameter,height:diameter)
-        ripple.position=reducedMotion ? CGPoint(x:bounds.midX,y:bounds.midY):point
-        ripple.path=reducedMotion ? UIBezierPath(roundedRect:ripple.bounds,cornerRadius:rippleRadius).cgPath:UIBezierPath(ovalIn:ripple.bounds).cgPath
-        ripple.fillColor=rippleColor.cgColor
-        ripple.opacity=0
-        layer.addSublayer(ripple)
-        let fade=CABasicAnimation(keyPath:"opacity")
-        fade.fromValue=0.46;fade.toValue=0.0
-        fade.duration=0.48
-        var animations:[CAAnimation]=[fade]
-        if !reducedMotion{
-            let expand=CABasicAnimation(keyPath:"transform.scale")
-            expand.fromValue=0.035;expand.toValue=1.0;expand.duration=0.48
-            animations.append(expand)
-        }
-        let group=CAAnimationGroup()
-        group.animations=animations;group.duration=0.48
-        group.timingFunction=CAMediaTimingFunction(name:.easeOut)
-        CATransaction.begin()
-        CATransaction.setCompletionBlock{[weak ripple] in ripple?.removeFromSuperlayer()}
-        ripple.add(group,forKey:"touchRipple")
-        CATransaction.commit()
+        RipplePainter.play(on:layer,bounds:bounds,at:point,color:rippleColor,radius:rippleRadius,reduced:reducedMotion)
     }
     func ensureReleaseRipple(){
-        if CACurrentMediaTime()-lastPulse>0.15{
+        if CACurrentMediaTime()-lastPulse>0.65{
             playRipple(at:CGPoint(x:bounds.midX,y:bounds.midY))
         }
     }

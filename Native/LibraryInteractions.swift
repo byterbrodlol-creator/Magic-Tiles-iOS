@@ -4,40 +4,98 @@ import PhotosUI
 import ImageIO
 import Charts
 
+// Single source of truth for theme-dependent colors. Semantic judgment
+// colors remain constant across themes, including charts and results.
 enum ThemeStyle {
-    static func background(_ name:String)->[Color] {
+    struct Palette {
+        let accent:Color
+        let accentDeep:Color
+        let card:Color
+        let panel:Color
+        let screen:Color
+        let background:[Color]
+        let menu:[Color]
+        let ring:[Color]
+        let hold:[Color]
+        let slide:[Color]
+        let slideFill:[Color]
+        let tile:[Color]
+        let longTile:[Color]
+    }
+    private static func rgb(_ r:Double,_ g:Double,_ b:Double)->Color{Color(red:r,green:g,blue:b)}
+    static func palette(_ name:String)->Palette {
         switch name {
-        case "Neon":return [Color(red:0.06,green:0.09,blue:0.23),Color(red:0.16,green:0.09,blue:0.32),Color(red:0.05,green:0.25,blue:0.36)]
-        case "Glass":return [Color(red:0.63,green:0.72,blue:0.90),Color(red:0.57,green:0.54,blue:0.80),Color(red:0.48,green:0.68,blue:0.83)]
-        case "Minimal":return [Color(red:0.84,green:0.84,blue:0.86),Color(red:0.72,green:0.74,blue:0.77),Color(red:0.82,green:0.82,blue:0.83)]
-        default:return [Color(red:0.57,green:0.43,blue:0.73),Color(red:0.60,green:0.40,blue:0.80)]
+        case "Glass":
+            let accent=rgb(0.73,0.73,1), deep=rgb(0.47,0.19,0.96)
+            let sky=rgb(0.50,0.80,1), indigo=rgb(0.40,0.45,0.94)
+            return Palette(accent:accent,accentDeep:deep,card:rgb(0.105,0.12,0.16),panel:rgb(0.13,0.14,0.21),screen:rgb(0.07,0.08,0.14),
+                background:[rgb(0.63,0.72,0.90),rgb(0.57,0.54,0.80),rgb(0.48,0.68,0.83)],
+                menu:[rgb(0.19,0.19,0.32),rgb(0.12,0.16,0.26),rgb(0.07,0.08,0.14)],
+                ring:[indigo,sky,.white,accent,indigo],hold:[sky,accent,deep],
+                slide:[rgb(0.75,0.88,1),rgb(0.44,0.50,0.78)],slideFill:[rgb(0.16,0.46,1),deep],
+                tile:[.white.opacity(0.72),sky.opacity(0.5),.black.opacity(0.55)],longTile:[.white.opacity(0.72),sky.opacity(0.5),.black.opacity(0.55)])
+        case "Neon":
+            let accent=rgb(0.35,0.93,0.96),deep=rgb(0.13,0.36,0.88)
+            return Palette(accent:accent,accentDeep:deep,card:rgb(0.065,0.10,0.12),panel:rgb(0.09,0.14,0.18),screen:rgb(0.05,0.075,0.12),
+                background:[rgb(0.06,0.09,0.23),rgb(0.16,0.09,0.32),rgb(0.05,0.25,0.36)],
+                menu:[rgb(0.06,0.09,0.23),rgb(0.09,0.14,0.23),rgb(0.05,0.075,0.12)],
+                ring:[accent,deep,.white,accent],hold:[accent,accent,deep],slide:[accent,deep],slideFill:[accent,deep],
+                tile:[rgb(0.06,0.13,0.26),.black],longTile:[.indigo,.black])
+        case "Minimal":
+            let accent=rgb(0.83,0.85,0.89),deep=Color(white:0.48)
+            return Palette(accent:accent,accentDeep:deep,card:Color(white:0.17),panel:Color(white:0.21),screen:Color(white:0.12),
+                background:[rgb(0.84,0.84,0.86),rgb(0.72,0.74,0.77),rgb(0.82,0.82,0.83)],
+                menu:[Color(white:0.25),Color(white:0.12)],ring:[Color(white:0.60),.white,Color(white:0.75),Color(white:0.60)],
+                hold:[accent,accent,deep],slide:[Color(white:0.34),Color(white:0.17)],slideFill:[accent,deep],
+                tile:[Color(white:0.22),Color(white:0.13)],longTile:[Color(white:0.22),Color(white:0.13)])
+        default:
+            let accent=Color.cyan,deep=rgb(0.07,0.42,0.98)
+            return Palette(accent:accent,accentDeep:deep,card:rgb(0.09,0.105,0.13),panel:rgb(0.115,0.13,0.18),screen:rgb(0.055,0.06,0.09),
+                background:[rgb(0.57,0.43,0.73),rgb(0.60,0.40,0.80)],menu:[rgb(0.11,0.07,0.27),.black],
+                ring:[accent,deep,.white,accent],hold:[rgb(0.10,0.96,1),rgb(0.09,0.75,1),deep],
+                slide:[rgb(0.98,0.06,0.62),rgb(0.37,0.07,0.79)],slideFill:[.pink,rgb(0.55,0.06,0.84)],
+                tile:[.black,.black],longTile:[rgb(0.02,0.36,0.66),rgb(0.01,0.12,0.22),.black])
         }
     }
-    static func accent(_ name:String)->Color {
-        switch name{
-        case "Glass":return Color(red:0.73,green:0.73,blue:1)
-        case "Neon":return Color(red:0.35,green:0.93,blue:0.96)
-        case "Minimal":return Color(red:0.83,green:0.85,blue:0.89)
-        default:return .cyan
+    static func accent(_ name:String)->Color{palette(name).accent}
+    static func deep(_ name:String)->Color{palette(name).accentDeep}
+    static func card(_ name:String)->Color{palette(name).card}
+    static func panel(_ name:String)->Color{palette(name).panel}
+    static func screen(_ name:String)->Color{palette(name).screen}
+    static func ring(_ name:String)->[Color]{palette(name).ring}
+    static func menu(_ name:String)->[Color]{palette(name).menu}
+    static func background(_ name:String)->[Color]{palette(name).background}
+    static let text=Color.white
+    static let muted=Color.white.opacity(0.68)
+    static let border=Color.white.opacity(0.13)
+    static let onAccent=Color.black
+    static let perfect=Color.yellow
+    static let great=rgb(0.31,0.89,0.47)
+    static let cool=rgb(0.52,0.86,1)
+    static let miss=rgb(1,0.18,0.28)
+    static let warning=Color.orange
+    static let complete=Color.mint
+    static let medal=Color.yellow
+    static func judgment(_ label:String,theme:String=GamePreferences.theme)->Color {
+        switch label {
+        case "PERFECT":return perfect
+        case "GREAT":return great
+        case "COOL":return cool
+        case "MISS":return miss
+        default:return accent(theme)
         }
     }
-    static func ring(_ name:String)->[Color] {
-        switch name{
-        case "Glass":return [Color(red:0.40,green:0.45,blue:0.94),Color(red:0.50,green:0.80,blue:1),.white,Color(red:0.60,green:0.62,blue:1),Color(red:0.40,green:0.45,blue:0.94)]
-        case "Neon":return [.cyan,.blue,.mint,.cyan]
-        case "Minimal":return [Color(white:0.6),.white,Color(white:0.75),Color(white:0.6)]
-        default:return [.cyan,.blue,.white,.cyan]
+    static func judgmentGradient(_ label:String,theme:String=GamePreferences.theme)->[Color] {
+        switch label{
+        case "PERFECT":return [.white,perfect,rgb(1,0.65,0.25)]
+        case "GREAT":return [.white,great,rgb(0.03,0.65,0.38)]
+        case "COOL":return [.white,cool,rgb(0.24,0.45,1)]
+        default:return [.white,accent(theme),deep(theme)]
         }
     }
-    static func menu(_ name:String)->[Color] {
-        switch name{
-        case "Classic":return [Color(red:0.11,green:0.07,blue:0.27),.black]
-        case "Minimal":return [Color(white:0.25),Color(white:0.12)]
-        case "Glass":return [Color(red:0.19,green:0.19,blue:0.32),Color(red:0.12,green:0.16,blue:0.26),Color(red:0.07,green:0.08,blue:0.14)]
-        default:return background(name)+[Color(red:0.07,green:0.08,blue:0.14)]
-        }
-    }
+    static var current:Palette{palette(GamePreferences.theme)}
 }
+
 final class CoverCache {
     static let shared=CoverCache()
     private let cache=NSCache<NSString,UIImage>()
@@ -180,16 +238,16 @@ struct LibrarySongRow:View {
     @State private var offset:CGFloat=0
     var body:some View {
         ZStack(alignment:.trailing) {
-            if offset != 0 {RoundedRectangle(cornerRadius:17).fill(offset<0 ? Color.red.opacity(0.85):ThemeStyle.accent(theme).opacity(0.32));HStack{if offset>0{Image(systemName:"music.note.list").padding(.leading,24);Spacer()}else{Spacer();Image(systemName:"trash.fill").padding(.trailing,24)}}}
+            if offset != 0 {RoundedRectangle(cornerRadius:17).fill(offset<0 ? ThemeStyle.miss.opacity(0.85):ThemeStyle.accent(theme).opacity(0.32));HStack{if offset>0{Image(systemName:"music.note.list").padding(.leading,24);Spacer()}else{Spacer();Image(systemName:"trash.fill").padding(.trailing,24)}}}
             HStack(spacing:12){
                 HStack(spacing:12){
                     SongArtwork(track:track,size:56)
                     VStack(alignment:.leading,spacing:4){
                         WavySongTitle(title:track.displayTitle,selected:selected).foregroundStyle(.white)
                         Text(track.artist).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                        HStack(spacing:5){Text(track.timeLabel);if let bpm=track.bpm{Text("· \(Int(bpm.rounded())) BPM")};if track.completions>0{Image(systemName:"checkmark.seal.fill").foregroundStyle(.mint)}}
+                        HStack(spacing:5){Text(track.timeLabel);if let bpm=track.bpm{Text("· \(Int(bpm.rounded())) BPM")};if track.completions>0{Image(systemName:"checkmark.seal.fill").foregroundStyle(ThemeStyle.complete)}}
                             .font(.caption2).foregroundStyle(.secondary)
-                        Text("Best \(track.best)").font(.caption2.bold()).foregroundStyle(.yellow)
+                        Text("Best \(track.best)").font(.caption2.bold()).foregroundStyle(ThemeStyle.medal)
                     }.frame(maxWidth:.infinity,alignment:.leading).layoutPriority(1)
                 }.frame(maxWidth:.infinity,alignment:.leading).contentShape(Rectangle())
                 .overlay {
@@ -251,7 +309,7 @@ struct TrackResultsScreen:View {
                             VStack(alignment:.leading,spacing:6){Text(track.displayTitle).font(.title2.bold());Text(track.artist).foregroundStyle(.secondary);Text(track.timeLabel).font(.caption)}
                             Spacer(minLength:0)
                         }
-                        Button{ name=track.displayTitle;artist=track.userArtist ?? track.metadata?.artist ?? "";pendingCover=nil;removeCover=false;artwork=nil;error="";editing=true }label:{Label("Edit song information",systemImage:"pencil").font(.subheadline.weight(.semibold)).frame(maxWidth:.infinity).padding(.vertical,13).foregroundStyle(ThemeStyle.accent(GamePreferences.theme)).referenceCard()}.buttonStyle(.plain)
+                        Button{ name=track.displayTitle;artist=track.userArtist ?? track.metadata?.artist ?? "";pendingCover=nil;removeCover=false;artwork=nil;error="";editing=true }label:{Label("Edit song information",systemImage:"pencil").font(.subheadline.weight(.semibold)).frame(maxWidth:.infinity).padding(.vertical,13).foregroundStyle(ThemeStyle.accent(GamePreferences.theme)).referenceCard()}.buttonStyle(RippleButtonStyle())
                         Text("Records · "+game.chartEngine.title).font(.headline)
                         if track.legacyBest>0 {Text("Legacy best: "+track.legacyBest.formatted()+" pts · before separate engine records").font(.caption).foregroundStyle(.secondary)}
                         VStack(spacing:0){
@@ -259,7 +317,7 @@ struct TrackResultsScreen:View {
                                 HStack{
                                     Text(mode.rawValue)
                                     Spacer()
-                                    Text("\(track.record(for:mode,engine:game.chartEngine).formatted()) pts").foregroundStyle(.yellow).monospacedDigit()
+                                    Text("\(track.record(for:mode,engine:game.chartEngine).formatted()) pts").foregroundStyle(ThemeStyle.medal).monospacedDigit()
                                     Text("\(track.clears(for:mode,engine:game.chartEngine)) clears").foregroundStyle(.secondary).frame(width:76,alignment:.trailing)
                                 }.font(.subheadline).padding(.vertical,10)
                                 Divider()
@@ -269,13 +327,13 @@ struct TrackResultsScreen:View {
                         Text("\(records.count) sessions · \(records.reduce(0){$0+$1.misses}) misses").font(.headline)
                         if let latest=records.first{ResultsDetail(record:latest).referenceCard(16)}
                         if records.count>1{
-                            Chart(Array(records.prefix(30)).reversed()){rec in LineMark(x:.value("Date",rec.date),y:.value("Accuracy",rec.accuracy)).foregroundStyle(.cyan);PointMark(x:.value("Date",rec.date),y:.value("Accuracy",rec.accuracy)).foregroundStyle(.cyan)}.chartYScale(domain:0...100).frame(height:170).padding(12).referenceCard()
+                            Chart(Array(records.prefix(30)).reversed()){rec in LineMark(x:.value("Date",rec.date),y:.value("Accuracy",rec.accuracy)).foregroundStyle(ThemeStyle.current.accent);PointMark(x:.value("Date",rec.date),y:.value("Accuracy",rec.accuracy)).foregroundStyle(ThemeStyle.current.accent)}.chartYScale(domain:0...100).frame(height:170).padding(12).referenceCard()
                         }
-                        ForEach(records.prefix(50)){rec in NavigationLink{ScrollView{ResultsDetail(record:rec)}.navigationTitle("Session results")}label:{HStack{Text(rec.date.formatted(date:.abbreviated,time:.shortened));Spacer();Text(rec.mode);Text(String(format:"%.1f%%",rec.accuracy)).foregroundStyle(.mint)}}.font(.caption)}
+                        ForEach(records.prefix(50)){rec in NavigationLink{ScrollView{ResultsDetail(record:rec)}.navigationTitle("Session results")}label:{HStack{Text(rec.date.formatted(date:.abbreviated,time:.shortened));Spacer();Text(rec.mode);Text(String(format:"%.1f%%",rec.accuracy)).foregroundStyle(ThemeStyle.complete)}}.font(.caption)}
                         if records.isEmpty{Text("Detailed results will appear after playing this song. Existing best scores are preserved.").font(.caption).foregroundStyle(.secondary)}
                     }.padding(20)
                 }else{Text("Song removed").padding()}
-            }.background(Color(red:0.055,green:0.055,blue:0.07).ignoresSafeArea()).navigationTitle("Song statistics").navigationBarTitleDisplayMode(.inline).toolbar{ToolbarItem(placement:.confirmationAction){Button("Done"){dismiss()}}}
+            }.background(ThemeStyle.current.screen.ignoresSafeArea()).navigationTitle("Song statistics").navigationBarTitleDisplayMode(.inline).toolbar{ToolbarItem(placement:.confirmationAction){Button("Done"){dismiss()}}}
         }.sheet(isPresented:$editing){
             NavigationStack{
                 ScrollView {
@@ -292,17 +350,17 @@ struct TrackResultsScreen:View {
                             }
                             PhotosPicker(selection:$artwork,matching:.images){
                                 Label("Choose cover from Photos",systemImage:"photo").frame(maxWidth:.infinity,alignment:.leading).padding(.vertical,16)
-                            }.buttonStyle(.plain).foregroundStyle(ThemeStyle.accent(GamePreferences.theme))
+                            }.buttonStyle(RippleButtonStyle()).foregroundStyle(ThemeStyle.accent(GamePreferences.theme))
                             Divider()
                             Button("Restore embedded cover"){pendingCover=nil;removeCover=true;artwork=nil}
-                                .buttonStyle(.plain).foregroundStyle(ThemeStyle.accent(GamePreferences.theme)).padding(.vertical,16)
+                                .buttonStyle(RippleButtonStyle()).foregroundStyle(ThemeStyle.accent(GamePreferences.theme)).padding(.vertical,16)
                             Divider()
                             if readingCover{ProgressView().padding(.top,10)}
                             if !error.isEmpty{Text(error).foregroundStyle(.orange).font(.caption).padding(.top,10)}
                             Text("Only this app's local library is changed. The original audio file and iCloud progress are unchanged.").font(.footnote).foregroundStyle(.secondary).padding(.vertical,15)
                         }.padding(.horizontal,17).referenceCard(16)
                     }.padding(17)
-                }.background(Color(red:0.055,green:0.055,blue:0.07).ignoresSafeArea()).navigationTitle("Edit song").navigationBarTitleDisplayMode(.large).toolbar{
+                }.background(ThemeStyle.current.screen.ignoresSafeArea()).navigationTitle("Edit song").navigationBarTitleDisplayMode(.large).toolbar{
                     ToolbarItem(placement:.cancellationAction){Button("Cancel"){editing=false}}
                     ToolbarItem(placement:.confirmationAction){Button("Save"){
                         error=game.updateSongInfo(trackID,title:name,artist:artist,cover:pendingCover,restoreCover:removeCover)

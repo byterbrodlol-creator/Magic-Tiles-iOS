@@ -51,7 +51,7 @@ struct GameSettings:View {
                                                 .allowsHitTesting(false)
                                         }
                                         .frame(maxWidth:.infinity)
-                                }.buttonStyle(.plain)
+                                }.buttonStyle(RippleButtonStyle())
                                     .disabled(game.loading || game.playing)
                                     .accessibilityLabel(engine.title)
                                     .accessibilityAddTraits(game.chartEngine==engine ? .isSelected:[])
@@ -125,7 +125,7 @@ struct PlaylistScreen:View {
                         }
                     }
                 }
-            }.navigationTitle("Playlists").toolbar{ToolbarItem(placement:.confirmationAction){Button("Done"){dismiss()}}}
+            }.tint(ThemeStyle.current.accent).navigationTitle("Playlists").toolbar{ToolbarItem(placement:.confirmationAction){Button("Done"){dismiss()}}}
         }
     }
 }
@@ -135,12 +135,12 @@ struct ResultsDetail:View {
         VStack(spacing:8) {
             Text(record.title).font(.headline).lineLimit(2).multilineTextAlignment(.center)
             Text(record.mode.uppercased()+" · "+(record.engine.flatMap{ChartEngine(rawValue:$0)}?.title ?? "LEGACY")+(record.custom ? " · CUSTOM":"")).font(.caption.bold()).foregroundStyle(ThemeStyle.accent(GamePreferences.theme)).padding(.horizontal,12).padding(.vertical,5).background(ThemeStyle.accent(GamePreferences.theme).opacity(0.15),in:RoundedRectangle(cornerRadius:6))
-            RollingNumber(value:record.score,size:36,grouped:true,animateEntry:true).foregroundStyle(.yellow)
-            Text(String(format:"%.1f%% ACCURACY",record.accuracy)).font(.headline).foregroundStyle(.mint)
+            RollingNumber(value:record.score,size:36,grouped:true,animateEntry:true).foregroundStyle(ThemeStyle.medal)
+            Text(String(format:"%.1f%% ACCURACY",record.accuracy)).font(.headline).foregroundStyle(ThemeStyle.complete)
             HStack { ForEach(0..<6){i in MedalMark(crown:i>=3,earned:i<3 ? i<record.stars:i-3<record.crowns)} }
-            HStack { metric("PERFECT",record.perfect,.yellow);metricDivider;metric("GREAT",record.great,.green);metricDivider;metric("COOL",record.cool,.mint) }
+            HStack { metric("PERFECT",record.perfect,ThemeStyle.perfect);metricDivider;metric("GREAT",record.great,ThemeStyle.great);metricDivider;metric("COOL",record.cool,ThemeStyle.cool) }
             Divider()
-            HStack { metric("MISS",record.misses,.red);metricDivider;metric("SKIPPED",record.skipped,.orange);metricDivider;metric("MAX COMBO",record.maxCombo,.white) }
+            HStack { metric("MISS",record.misses,ThemeStyle.miss);metricDivider;metric("SKIPPED",record.skipped,ThemeStyle.warning);metricDivider;metric("MAX COMBO",record.maxCombo,.white) }
             Divider()
             Text(String(format:"%.2f× max speed · %.0f s",record.maxRate,record.seconds)).font(.caption)
             if record.timingCount>0 { Text(String(format:"Mean timing %+.0f ms",record.timingSum/Double(record.timingCount))).font(.caption).foregroundStyle(.secondary) }
@@ -179,7 +179,7 @@ struct StatsScreen:View {
                             ForEach(totals.indices,id:\.self){i in
                                 BarMark(x:.value("Rating",totals[i].0),y:.value("Count",totals[i].1)).foregroundStyle(by:.value("Rating",totals[i].0))
                             }
-                        }.chartForegroundStyleScale(["Perfect":Color.yellow,"Great":Color.green,"Cool":Color.mint,"Miss":Color.red])
+                        }.chartForegroundStyleScale(["Perfect":ThemeStyle.perfect,"Great":ThemeStyle.great,"Cool":ThemeStyle.cool,"Miss":ThemeStyle.miss])
                             .chartLegend(position:.bottom,alignment:.leading)
                             .frame(height:170).padding(14).referenceCard()
                         VStack(spacing:8){
@@ -200,14 +200,14 @@ struct StatsScreen:View {
                                         Spacer(minLength:3)
                                         Text(String(format:"%.1f%%",rec.accuracy)).font(.subheadline.bold()).monospacedDigit().foregroundStyle(ThemeStyle.accent(GamePreferences.theme))
                                         Rectangle().fill(.white.opacity(0.15)).frame(width:1,height:25)
-                                        Text(rec.score.formatted()).font(.subheadline.bold()).monospacedDigit().foregroundStyle(.yellow)
+                                        Text(rec.score.formatted()).font(.subheadline.bold()).monospacedDigit().foregroundStyle(ThemeStyle.medal)
                                     }.padding(10).referenceCard()
-                                }.buttonStyle(.plain)
+                                }.buttonStyle(RippleButtonStyle())
                             }
                         }.padding(.top,3)
                     }
                 }.padding(16)
-            }.background(Color(red:0.045,green:0.045,blue:0.055).ignoresSafeArea())
+            }.background(ThemeStyle.current.screen.ignoresSafeArea())
             .navigationTitle("Statistics").navigationBarTitleDisplayMode(.large)
             .toolbar{ToolbarItem(placement:.confirmationAction){Button("Done"){dismiss()}.font(.subheadline.bold())}}
         }.tint(ThemeStyle.accent(GamePreferences.theme))
@@ -266,8 +266,8 @@ struct MapEditor:View {
                             if n.isSlide {RhythmPolish.slide(context:ctx,rect:rect,note:n,done:false,hold:nil,screenHeight:size.height)}
                             else {RhythmPolish.tile(context:ctx,rect:rect,done:false,long:n.hold>0)}
                         }
-                        ctx.fill(Path(CGRect(x:0,y:size.height*0.75,width:size.width,height:2)),with:.color(.cyan))
-                    }.frame(height:235).background(.purple.opacity(0.35),in:RoundedRectangle(cornerRadius:12)).clipped()
+                        ctx.fill(Path(CGRect(x:0,y:size.height*0.75,width:size.width,height:2)),with:.color(ThemeStyle.current.accent))
+                    }.frame(height:235).background(ThemeStyle.current.panel,in:RoundedRectangle(cornerRadius:12)).clipped()
                     Picker("Lane",selection:$lane){ForEach(0..<4){Text("\($0+1)").tag($0)}}.pickerStyle(.segmented)
                     Picker("Pattern",selection:$kind){ForEach(["Tap","Hold","Diagonal","Zigzag","Double tap","Double hold","Double zigzag"],id:\.self){Text($0).tag($0)}}
                     if kind != "Tap" && kind != "Double tap" { HStack{Text(String(format:"Length %.2f s",length));Slider(value:$length,in:0.32...2.4,step:0.04)} }
@@ -281,15 +281,15 @@ struct MapEditor:View {
                         HStack{
                             Button(String(format:"%.3fs · lane %d",n.time,n.lane+1)){time=n.time;lane=n.lane;length=max(0.32,n.hold)}.font(.caption)
                             Spacer()
-                            Button{checkpoint();draft.removeAll{abs($0.time-n.time)<0.000001 && $0.lane==n.lane}}label:{Image(systemName:"trash").foregroundStyle(.red)}
+                            Button{checkpoint();draft.removeAll{abs($0.time-n.time)<0.000001 && $0.lane==n.lane}}label:{Image(systemName:"trash").foregroundStyle(ThemeStyle.miss)}
                         }
                     }
                     HStack {Button("Import"){importing=true};Spacer();Button("Export"){do{document=MapFile(data:try JSONEncoder().encode(map));exporting=true}catch{message=error.localizedDescription}};Spacer();Button("Original"){checkpoint();draft=game.originalMap}}
                     Button("Save custom chart"){message=game.saveCustomMap(map);if message=="Saved"{dismiss()}}.buttonStyle(.borderedProminent).disabled(!report.valid)
-                    Button("Use original chart"){game.resetCustomMap();dismiss()}.foregroundStyle(.orange)
+                    Button("Use original chart"){game.resetCustomMap();dismiss()}.foregroundStyle(ThemeStyle.warning)
                     Text(message).font(.caption).foregroundStyle(.secondary)
                 }.padding(20)
-            }.navigationTitle("Chart editor").toolbar{ToolbarItem(placement:.cancellationAction){Button("Close"){dismiss()}}}
+            }.tint(ThemeStyle.current.accent).navigationTitle("Chart editor").toolbar{ToolbarItem(placement:.cancellationAction){Button("Close"){dismiss()}}}
         }.onDisappear{preview?.stop()}
         .fileImporter(isPresented:$importing,allowedContentTypes:[.json,.data]){ result in
             do{let url=try result.get();let access=url.startAccessingSecurityScopedResource();defer{if access{url.stopAccessingSecurityScopedResource()}}

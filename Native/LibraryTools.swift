@@ -95,7 +95,7 @@ struct TimingCalibrationView: View {
                         Text(running ? "TAP · \(samples.count)/16" : "START METRONOME").font(.title3.bold())
                             .frame(maxWidth:.infinity).frame(height:105).foregroundStyle(.black)
                             .background(LinearGradient(colors:[.white,ThemeStyle.accent(GamePreferences.theme)],startPoint:.topLeading,endPoint:.bottomTrailing),in:RoundedRectangle(cornerRadius:22))
-                    }.buttonStyle(.plain)
+                    }.buttonStyle(RippleButtonStyle(radius:22,color:.black))
                     if running { Button("Cancel test") { stop(); message="Test cancelled." } }
                     Button("Reset to 0 ms") { offset=0 }.disabled(running)
                     Button { AudioTiming.save(offset,for:key); dismiss() } label: {
@@ -162,13 +162,13 @@ struct ChartReportView: View {
                         VStack(alignment:.leading) { Text(bpm.map{String(format:"%.0f BPM",$0)} ?? "BPM unknown").font(.largeTitle.bold()); Text("\(attacks) detected attacks").foregroundStyle(.secondary) }
                         Spacer()
                         Image(systemName:"waveform.path").font(.largeTitle).foregroundStyle(ThemeStyle.accent(GamePreferences.theme))
-                    }.padding(16).background(.white.opacity(0.08),in:RoundedRectangle(cornerRadius:18))
+                    }.padding(16).background(ThemeStyle.current.panel,in:RoundedRectangle(cornerRadius:18))
                     ForEach(reports) { report in
                         VStack(alignment:.leading,spacing:10) {
                             HStack {
                                 Text(report.mode).font(.title2.bold())
                                 Spacer()
-                                Label(report.valid ? "Valid" : "Issues",systemImage:report.valid ? "checkmark.shield.fill" : "exclamationmark.triangle.fill").foregroundStyle(report.valid ? .mint : .orange).font(.caption.bold())
+                                Label(report.valid ? "Valid" : "Issues",systemImage:report.valid ? "checkmark.shield.fill" : "exclamationmark.triangle.fill").foregroundStyle(report.valid ? ThemeStyle.complete : ThemeStyle.warning).font(.caption.bold())
                             }
                             Text("\(report.notes) tiles · \(String(format:"%.2f",report.averageNPS)) NPS · peak \(report.peakNPS)/s").font(.subheadline).foregroundStyle(ThemeStyle.accent(GamePreferences.theme))
                             ProgressView(value:Double(report.notes),total:Double(max(1,reports.map{$0.notes}.max() ?? 1))).tint(ThemeStyle.accent(GamePreferences.theme))
@@ -187,12 +187,12 @@ struct ChartReportView: View {
                                 }
                             }
                             Text("Left \(report.laneCounts.prefix(2).reduce(0,+)) · Right \(report.laneCounts.suffix(2).reduce(0,+))").foregroundStyle(.secondary)
-                            ForEach(report.issues,id:\.self) { Text($0).foregroundStyle(.red) }
-                            ForEach(report.warnings,id:\.self) { Text($0).foregroundStyle(.orange) }
-                        }.font(.caption).padding(16).background(.white.opacity(0.07),in:RoundedRectangle(cornerRadius:18))
+                            ForEach(report.issues,id:\.self) { Text($0).foregroundStyle(ThemeStyle.miss) }
+                            ForEach(report.warnings,id:\.self) { Text($0).foregroundStyle(ThemeStyle.warning) }
+                        }.font(.caption).padding(16).background(ThemeStyle.current.panel,in:RoundedRectangle(cornerRadius:18))
                     }
                     if let first=reports.first,let last=reports.last,last.notes<=first.notes {
-                        Text("Difficulty density is similar for this track. A sparse song may not contain enough distinct attacks.").font(.caption).foregroundStyle(.orange)
+                        Text("Difficulty density is similar for this track. A sparse song may not contain enough distinct attacks.").font(.caption).foregroundStyle(ThemeStyle.warning)
                     }
                     Text("Structural checks validate spacing, lane bounds and pair rules. They cannot guarantee musical accuracy. Hold counts include slides; pair counts count rows.").font(.caption).foregroundStyle(.secondary)
                 }.padding(20)
