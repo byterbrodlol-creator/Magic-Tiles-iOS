@@ -397,6 +397,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
     @Published private(set) var library: [SavedTrack] = Game.readLibrary()
     @Published private(set) var selectedTrackID: UUID?
     @Published private(set) var artworkRevision=0
+    @Published private(set) var backgroundSeed=0
     @Published private(set) var lyricTicker:LyricTimeline?
     private var artworkRequest=UUID()
     private func refreshAdaptiveCover(_ track:SavedTrack){
@@ -685,6 +686,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
                         self.artworkRequest=UUID()
                         ThemeStyle.adaptivePalette=coverPalette
                         self.lyricTicker=LyricTimeline(track.displayLyrics)
+                        self.backgroundSeed=BackdropVariation.seed(fingerprint)
                         self.selectedTrackID = id
                         self.artworkRevision+=1
                         self.duration = p.duration
@@ -1358,7 +1360,7 @@ struct ContentView: View {
             let hudTop=max(h*0.055+6,max(safeTop,geo.safeAreaInsets.top)+4)
             ZStack(alignment: .topLeading) {
                 ZStack {
-                TileBackdrop(clock: game.clock, progress: max(0, min(1, game.clock / max(0.01,game.duration))), combo: game.combo, effect: game.hitEffect,beatPulse:game.beatPulse)
+                TileBackdrop(clock: game.clock, progress: max(0, min(1, game.clock / max(0.01,game.duration))), combo: game.combo, effect: game.hitEffect,beatPulse:game.beatPulse,particleSeed:game.backgroundSeed)
                     .frame(width: width, height: h)
                 if GamePreferences.lyricWave,let timeline=game.lyricTicker{
                     BackgroundLyrics(timeline:timeline,clock:game.lyricTime,rate:game.playbackRate,opacity:GamePreferences.lyricOpacity,theme:theme,style:GamePreferences.lyricStyle)
@@ -1848,6 +1850,7 @@ struct TileBackdrop: View {
     let combo: Int
     let effect: HitEffect?
     let beatPulse:Double
+    let particleSeed:Int
     @Environment(\.accessibilityReduceMotion) private var reduced
 
     private static let palettes: [[SIMD3<Double>]] = [
@@ -1860,7 +1863,7 @@ struct TileBackdrop: View {
     private func color(_ v: SIMD3<Double>) -> Color { Color(red:v.x,green:v.y,blue:v.z) }
     private func unit(_ x: Double) -> Double { x-floor(x) }
     private func seed(_ i: Int, _ salt: Int) -> Double {
-        unit(sin(Double(i*137+salt*271+19)*12.9898)*43758.5453)
+        unit(sin(Double(i*137+salt*271+19+particleSeed)*12.9898)*43758.5453)
     }
     private func polygon(_ center: CGPoint, _ radius: CGFloat, _ sides: Int, _ angle: Double) -> Path {
         var p = Path()
@@ -1880,6 +1883,44 @@ struct TileBackdrop: View {
             if k == 0 { p.move(to:q) } else { p.addLine(to:q) }
         }
         p.closeSubpath(); return p
+    }
+    private func drawParticles(_ ctx:GraphicsContext,size:CGSize,time:Double,theme:String){
+        let w=size.width,h=size.height
+        let density=min(1,max(0,GamePreferences.particles))
+        let preset=BackdropVariation.preset(GamePreferences.particlePreset,seed:particleSeed)
+        let count=Int((preset=="Dust" ? 52.0:preset=="Confetti" ? 25.0:38.0)*density)
+        let ink:Color=theme=="Minimal" ? .black:.white
+        let accent=ThemeStyle.accent(theme)
+        for i in 0..<count{
+            let kind=BackdropVariation.shape(preset,index:i,seed:particleSeed)
+            let speed=0.018+seed(i,70)*0.055
+            let life=unit(seed(i,71)+time*speed)
+            let drift=sin(time*(0.15+seed(i,72)*0.45)+Double(i)*1.6)
+            let x=w*CGFloat(seed(i,73))+CGFloat(drift)*w*0.035
+            let margin=w*0.06
+            let down=i%3==0
+            let y=down ? -margin+(h+2*margin)*CGFloat(life):h+margin-(h+2*margin)*CGFloat(life)
+            let center=CGPoint(x:x,y:y)
+            let r=CGFloat(1.0+seed(i,74)*(kind==0 ? 2.4:5.2))*CGFloat(1+(reduced ? 0:beatPulse*0.10))
+            let fade=min(1,life*8,(1-life)*8)
+            let pulse=0.68+0.32*sin(time*(0.9+seed(i,75)*2)+Double(i)*1.8)
+            let alpha=(0.12+seed(i,76)*0.25)*fade*pulse
+            let tint=theme=="Minimal" ? ink:(i%4==0 ? accent:ink)
+            let spin=seed(i,77)*2*Double.pi+time*(0.18+seed(i,78)*0.7)*(i%2==0 ? 1:-1)
+            switch kind{
+            case 0:
+                ctx.fill(Path(ellipseIn:CGRect(x:x-r,y:y-r,width:r*2,height:r*2)),with:.color(tint.opacity(alpha*0.78)))
+            case 1:
+                let halo=r*2.7
+                ctx.fill(Path(ellipseIn:CGRect(x:x-halo,y:y-halo,width:2*halo,height:2*halo)),with:.radialGradient(Gradient(colors:[tint.opacity(alpha*0.55),.clear]),center:center,startRadius:0,endRadius:halo))
+                ctx.fill(sparkle(center,r*1.65),with:.color(tint.opacity(alpha)))
+            case 2,3,4:
+                let sides=kind==2 ? 3:kind==3 ? 4:6
+                ctx.fill(polygon(center,r,sides,spin),with:.color(tint.opacity(alpha)))
+            default:
+                ctx.stroke(Path(ellipseIn:CGRect(x:x-r,y:y-r,width:r*2,height:r*2)),with:.color(tint.opacity(alpha)),lineWidth:1)
+            }
+        }
     }
     var body: some View {
         Canvas(opaque:true,colorMode:.nonLinear) { ctx,size in
@@ -1903,13 +1944,7 @@ struct TileBackdrop: View {
                     let r=CGRect(x:center.x-radius,y:center.y-radius,width:2*radius,height:2*radius)
                     ctx.fill(Path(ellipseIn:r),with:.radialGradient(Gradient(colors:[.gray.opacity(0.16*sin(life*Double.pi)),.clear]),center:center,startRadius:0,endRadius:radius))
                 }
-                for i in 0..<Int(36*GamePreferences.particles){
-                    let life=unit(seed(i,23)+t*(0.024+seed(i,24)*0.035))
-                    let x=w*CGFloat(seed(i,25))+CGFloat(sin(t*0.35+Double(i)))*w*0.05
-                    let y=h*CGFloat(1.12-life*1.24)
-                    let r=CGFloat(0.6+seed(i,26)*2)
-                    ctx.fill(Path(ellipseIn:CGRect(x:x,y:y,width:r*2,height:r*2)),with:.color(.black.opacity(0.19*sin(life*Double.pi))))
-                }
+                drawParticles(ctx,size:size,time:reduced ? 0:t,theme:theme)
                 return
             }
             // Oversized glass-like facets, with very slow parallax.
@@ -1942,39 +1977,7 @@ struct TileBackdrop: View {
                 let symbol = Text(["◇","♪","☆"][i]).font(.system(size:w*0.13,weight:.light)).foregroundColor(.white.opacity(0.085))
                 ctx.draw(symbol,at:CGPoint(x:x,y:y))
             }
-            // Confetti has distinct downward speeds, lifetimes and rotation.
-            for i in 0..<Int(18*GamePreferences.particles) {
-                let speed = 0.075+seed(i,7)*0.12
-                let life = unit(seed(i,8)+t*speed)
-                let x = w*CGFloat(seed(i,9))+CGFloat(sin(t*(0.6+seed(i,10))+Double(i)*2.1))*w*0.042
-                let y = h*CGFloat(life*1.18-0.09)
-                let radius=w*CGFloat(0.007+seed(i,11)*0.019)*CGFloat(1+(reduced ? 0:beatPulse*0.035))
-                let spin = seed(i,12)*6.28+t*(0.55+seed(i,13)*1.1)*(i%2==0 ? 1 : -1)
-                let fade = min(1,life*12,(1-life)*12)
-                let shimmer = 0.6+0.4*sin(t*3.1+Double(i)*1.7)
-                let alpha = (0.12+seed(i,14)*0.24)*fade*shimmer
-                let p = polygon(CGPoint(x:x,y:y),radius,i%5==0 ? 3:4,spin)
-                let tint = i%4==0 ? ThemeStyle.current.accent : .white
-                ctx.fill(p,with:.color(tint.opacity(alpha)))
-            }
-            // A second independent layer of tiny moving glints and soft halos.
-            for i in 0..<Int(26*GamePreferences.particles) {
-                let rate = 0.28+seed(i,15)*0.62
-                let cycle = unit(t*rate+seed(i,16))
-                let pulse = pow(max(0,sin(cycle*Double.pi)),7)
-                let x = w*CGFloat(unit(seed(i,17)+t*0.005))
-                let y = h*CGFloat(unit(seed(i,18)+t*(0.012+seed(i,19)*0.023)))
-                let r = CGFloat(1+seed(i,20)*2.5)
-                let center = CGPoint(x:x,y:y)
-                let opacity = pulse*(0.28+seed(i,21)*0.64)
-                if i%4==0 {
-                    let halo = r*4
-                    ctx.fill(Path(ellipseIn:CGRect(x:x-halo,y:y-halo,width:2*halo,height:2*halo)),with:.radialGradient(Gradient(colors:[.white.opacity(opacity*0.7),.white.opacity(opacity*0.16),.clear]),center:center,startRadius:0,endRadius:halo))
-                    ctx.fill(sparkle(center,r*2),with:.color(.white.opacity(opacity)))
-                } else {
-                    ctx.fill(Path(ellipseIn:CGRect(x:x-r,y:y-r,width:r*2,height:r*2)),with:.color(.white.opacity(opacity)))
-                }
-            }
+            drawParticles(ctx,size:size,time:reduced ? 0:t,theme:theme)
             // Short, local colored bloom following a successful touch.
             if GamePreferences.flashes, let fx = effect {
                 let age = clock-fx.time

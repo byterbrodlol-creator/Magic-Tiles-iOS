@@ -6,6 +6,7 @@ import Charts
 
 enum GamePreferences {
     static var theme:String { UserDefaults.standard.string(forKey:"MT.theme") ?? "Classic" }
+    static var particlePreset:String {UserDefaults.standard.string(forKey:"MT.particlePreset") ?? "Auto"}
     static var particles:Double { UserDefaults.standard.object(forKey:"MT.particles") as? Double ?? 1 }
     static var rollingScore:Bool { UserDefaults.standard.object(forKey:"MT.rollingScore") as? Bool ?? true }
     static var floatingPoints:Bool { UserDefaults.standard.object(forKey:"MT.floatingPoints") as? Bool ?? true }
@@ -24,6 +25,7 @@ struct GameSettings:View {
     @Environment(\.dismiss) var dismiss
     @AppStorage("MT.theme") var theme="Classic"
     @AppStorage("MT.particles") var particles=1.0
+    @AppStorage("MT.particlePreset") var particlePreset="Auto"
     @AppStorage("MT.flashes") var flashes=true
     @AppStorage("MT.beatPulse") var beatPulse=true
     @AppStorage("MT.lyricWave") var lyricWave=false
@@ -88,6 +90,10 @@ struct GameSettings:View {
                     Text("Actual refresh rate depends on display and iOS.").font(.caption).foregroundStyle(.secondary)
                     Text("Particle density \(Int(particles*100))%")
                     Slider(value:$particles,in:0...1,step:0.1)
+                    Picker("Background particles",selection:$particlePreset){
+                        ForEach(["Auto"]+BackdropVariation.presets,id:\.self){Text($0).tag($0)}
+                    }
+                    Text("Auto chooses a stable particle style for each song.").font(.caption).foregroundStyle(.secondary)
                     Toggle("Impact flashes",isOn:$flashes)
                     Picker("Tile hit color",selection:$hitColor){
                         ForEach(["White","Theme","Blue","Green","Violet","Gold","Judgment"],id:\.self){name in Text(name).tag(name)}

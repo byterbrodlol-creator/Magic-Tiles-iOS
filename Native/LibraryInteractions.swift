@@ -106,22 +106,31 @@ enum ThemeStyle {
         default:return .white
         }
     }
-    private static func adaptive(_ hue:Double,_ secondary:Double,_ saturation:Double)->Palette{
-        func c(_ h:Double,_ s:Double,_ b:Double)->Color{Color(hue:h,saturation:s,brightness:b)}
-        // Fixed luminance bands: dark menu and tiles, light gameplay backdrop,
-        // bright low-saturation accent for black text. Never use raw cover RGB.
-        let a=c(hue,min(0.46,max(0.29,saturation*0.64)),0.98)
-        let second=c(secondary,0.56,0.94),deep=c(secondary,0.76,0.56)
-        let card=c(hue,0.33,0.17),panel=c(hue,0.37,0.23),screen=c(hue,0.30,0.10)
+    private static func adaptive(_ hue:Double,_ secondary:Double,_ saturation:Double,brightness:Double=0.72,neutral:Bool=false)->Palette{
+        func c(_ h:Double,_ s:Double,_ b:Double,minimum:Double=0,maximum:Double=1)->Color{
+            let value=CoverHarmony.bounded(CoverHarmony.hsv(h,s,b),minimum:minimum,maximum:maximum)
+            return rgb(value.r,value.g,value.b)
+        }
+        let sat=min(0.94,max(0.30,saturation))
+        let surface=neutral ? 0.055:min(0.75,sat*0.86)
+        let light=min(0.98,max(0.60,brightness))
+        let a=c(hue,sat,max(0.83,light),minimum:0.24)
+        let second=c(secondary,min(0.90,sat*0.82+0.14),max(0.78,light),minimum:0.20)
+        let deep=c(secondary,min(0.96,sat+0.16),0.66)
+        let card=c(hue,surface,0.22,maximum:0.055)
+        let panel=c(hue,surface,0.29,maximum:0.075)
+        let screen=c(hue,surface,0.13,maximum:0.025)
+        let bgSat=neutral ? 0.10:min(0.92,sat*0.96+0.08)
         return Palette(accent:a,accentDeep:deep,card:card,panel:panel,screen:screen,
-            background:[c(hue,0.53,0.75),c(secondary,0.49,0.68),c(hue,0.34,0.83)],
-            menu:[c(hue,0.59,0.28),panel,screen],ring:[a,second,.white,a],
+            background:[c(hue,bgSat,light,minimum:0.23,maximum:0.64),
+                        c(secondary,neutral ? 0.16:min(0.85,sat*0.86),light*0.89,minimum:0.23,maximum:0.64),
+                        c(hue,bgSat*0.80,min(1,light+0.12),minimum:0.23,maximum:0.64)],
+            menu:[c(hue,surface,0.35,maximum:0.08),panel,screen],ring:[a,second,.white,a],
             hold:[a,second,deep],slide:[second,deep],slideFill:[a,second],
-            tile:[c(hue,0.23,0.11),.black],longTile:[c(hue,0.52,0.28),c(hue,0.23,0.11),.black])
+            tile:[c(hue,surface,0.16,maximum:0.035),.black],
+            longTile:[c(hue,neutral ? 0.16:sat,0.27,maximum:0.035),c(hue,surface,0.16,maximum:0.035),.black])
     }
     static let fallbackAdaptive=adaptive(0.58,0.67,0.45)
-    // Analyze a small thumbnail off-main. A neutral image gets a neutral
-    // palette rather than an unrelated blue fallback.
     static func coverPalette(_ url:URL?)->Palette {
         guard let url=url,let source=CGImageSourceCreateWithURL(url as CFURL,nil),
               let image=CGImageSourceCreateThumbnailAtIndex(source,0,[
@@ -139,10 +148,10 @@ enum ThemeStyle {
         }
         guard rendered else{return fallbackAdaptive}
         if let choice=CoverHueSelection.select(bytes){
-            return adaptive(choice.hue,choice.secondary,choice.saturation)
+            return adaptive(choice.hue,choice.secondary,choice.saturation,brightness:choice.brightness)
         }
-        // Truly monochrome covers should stay neutral.
-        return palette("Minimal")
+        let hue=CoverHarmony.neutralHue(bytes)
+        return adaptive(hue,CoverHarmony.secondary(primary:hue,candidate:nil),0.68,brightness:0.78,neutral:true)
     }
     static var current:Palette{palette(GamePreferences.theme)}
 }
@@ -287,12 +296,21 @@ struct LibrarySongRow:View {
     @State private var waves:[PressWave]=[]
     @State private var fill:CGFloat=0
     @State private var offset:CGFloat=0
+    @State private var holdingArtwork=false
+    @State private var holdStarted=Date()
     var body:some View {
         ZStack(alignment:.trailing) {
             if offset != 0 {RoundedRectangle(cornerRadius:17).fill(offset<0 ? ThemeStyle.miss.opacity(0.85):ThemeStyle.accent(theme).opacity(0.32));HStack{if offset>0{Image(systemName:"music.note.list").padding(.leading,24);Spacer()}else{Spacer();Image(systemName:"trash.fill").padding(.trailing,24)}}}
             HStack(spacing:12){
                 HStack(spacing:12){
-                    SongArtwork(track:track,size:56)
+                    TimelineView(.animation(minimumInterval:1.0/30,paused:!holdingArtwork || reduced)){timeline in
+                        let elapsed=max(0,timeline.date.timeIntervalSince(holdStarted))
+                        let angle=holdingArtwork && !reduced ? sin(elapsed*2*Double.pi*4.2)*2.1:0
+                        SongArtwork(track:track,size:56)
+                            .rotationEffect(.degrees(angle))
+                            .scaleEffect(holdingArtwork && !reduced ? 1.035:1)
+                            .animation(.easeOut(duration:0.12),value:holdingArtwork)
+                    }
                     VStack(alignment:.leading,spacing:4){
                         WavySongTitle(title:track.displayTitle,selected:selected).foregroundStyle(.white)
                         Text(track.artist).font(.caption).foregroundStyle(.secondary).lineLimit(1)
@@ -310,12 +328,23 @@ struct LibrarySongRow:View {
                         }
                     },holding:{active in
                         if active && !busy {
+                            holdStarted=Date()
+                            holdingArtwork=true
+                            if GamePreferences.vibration>0{
+                                UIImpactFeedbackGenerator(style:.light).impactOccurred(intensity:CGFloat(min(1,GamePreferences.vibration)*0.65))
+                            }
                             fill=0
                             withAnimation(.linear(duration:2.55)){fill=1}
                         }else{
+                            holdingArtwork=false
                             withAnimation(.easeOut(duration:0.12)){fill=0}
                         }
-                    },held:{if !busy{stats()}},drag:{value in if !busy{offset=value}},swiped:{left in if !busy{if left{remove()}else{addPlaylist()}}})
+                    },held:{if !busy{
+                        if GamePreferences.vibration>0{
+                            UIImpactFeedbackGenerator(style:.medium).impactOccurred(intensity:CGFloat(min(1,GamePreferences.vibration)))
+                        }
+                        stats()
+                    }},drag:{value in if !busy{offset=value}},swiped:{left in if !busy{if left{remove()}else{addPlaylist()}}})
                 }
                 Button(action:favorite){Image(systemName:track.favorite==true ? "heart.fill":"heart").foregroundStyle(track.favorite==true ? ThemeStyle.accent(theme):Color.secondary).font(.system(size:20))}.buttonStyle(RippleButtonStyle(radius:10))
             }.padding(12).frame(height:104)
@@ -330,6 +359,8 @@ struct LibrarySongRow:View {
             .overlay{Group{if selected && offset==0{SelectedSongOutline(theme:theme)}}.allowsHitTesting(false).accessibilityHidden(true)}
             .offset(x:offset).animation(.easeOut(duration:0.38),value:offset==0)
         }.clipShape(RoundedRectangle(cornerRadius:17).inset(by:-6)).accessibilityElement(children:.combine)
+        .onChange(of:busy){value in if value{holdingArtwork=false;withAnimation(.easeOut(duration:0.12)){fill=0}}}
+        .onDisappear{holdingArtwork=false;fill=0}
         .accessibilityAddTraits(.isButton)
         .accessibilityAction{if !busy{select()}}
         .accessibilityAction(named:Text("Song statistics")){stats()}

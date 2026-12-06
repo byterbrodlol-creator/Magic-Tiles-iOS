@@ -160,11 +160,13 @@ enum CoverHueSelection {
         let hue:Double
         let secondary:Double
         let saturation:Double
+        let brightness:Double
     }
     static func select(_ rgba:[UInt8])->Choice? {
         let n=36
         var bins=[Double](repeating:0,count:n)
         var saturationSum=[Double](repeating:0,count:n)
+        var brightnessSum=[Double](repeating:0,count:n)
         var hueX=[Double](repeating:0,count:n),hueY=hueX
         var visible=0
         var colorful=0
@@ -190,7 +192,7 @@ enum CoverHueSelection {
                 let idx=(base+shift+n)%n
                 let d=abs(center-(Double(base+shift)+0.5))
                 let w=weight*max(0,1.35-d)
-                bins[idx]+=w;saturationSum[idx]+=saturation*w
+                bins[idx]+=w;saturationSum[idx]+=saturation*w;brightnessSum[idx]+=high*w
                 hueX[idx]+=cos(hue*2*Double.pi)*w
                 hueY[idx]+=sin(hue*2*Double.pi)*w
             }
@@ -203,8 +205,9 @@ enum CoverHueSelection {
         }
         let primary=hue(first)
         let other=bins.indices.filter{let d=abs($0-first);return min(d,n-d)>=5}.max(by:{bins[$0]<bins[$1]})
-        let secondary=other.flatMap{bins[$0]>=bins[first]*0.13 ? hue($0):nil} ?? ((primary+0.12).truncatingRemainder(dividingBy:1))
-        return Choice(hue:primary,secondary:secondary,saturation:saturationSum[first]/bins[first])
+        let actual=other.flatMap{bins[$0]>=bins[first]*0.13 ? hue($0):nil}
+        let secondary=CoverHarmony.secondary(primary:primary,candidate:actual)
+        return Choice(hue:primary,secondary:secondary,saturation:saturationSum[first]/bins[first],brightness:brightnessSum[first]/bins[first])
     }
 }
 
@@ -317,5 +320,84 @@ extension TimedLyrics {
         let end=displayEnd(index,in:lines)
         let fade=min(0.35*max(0.01,rate),max(0.001,(end-lines[index].time)/2))
         return LyricMotion.eased(min(1,max(0,(end-time)/fade)))
+    }
+}
+
+
+enum CoverHarmony {
+    static func wrap(_ hue:Double)->Double{hue-floor(hue)}
+    static func distance(_ a:Double,_ b:Double)->Double{
+        let d=abs(wrap(a)-wrap(b))
+        return min(d,1-d)
+    }
+    static func secondary(primary:Double,candidate:Double?)->Double{
+        if let candidate=candidate,distance(primary,candidate)>=0.16{return wrap(candidate)}
+        return wrap(primary+5.0/12.0)
+    }
+    struct RGB {
+        let r:Double,g:Double,b:Double
+        var luminance:Double{
+            func linear(_ v:Double)->Double{v<=0.04045 ? v/12.92:pow((v+0.055)/1.055,2.4)}
+            return 0.2126*linear(r)+0.7152*linear(g)+0.0722*linear(b)
+        }
+        func mix(_ other:RGB,_ fraction:Double)->RGB{
+            RGB(r:r+(other.r-r)*fraction,g:g+(other.g-g)*fraction,b:b+(other.b-b)*fraction)
+        }
+    }
+    static func hsv(_ h:Double,_ s:Double,_ v:Double)->RGB{
+        let hue=wrap(h)*6
+        let saturation=max(0,min(1,s)),value=max(0,min(1,v))
+        let c=value*saturation,x=c*(1-abs(hue.truncatingRemainder(dividingBy:2)-1)),m=value-c
+        switch Int(hue){
+        case 0:return RGB(r:c+m,g:x+m,b:m)
+        case 1:return RGB(r:x+m,g:c+m,b:m)
+        case 2:return RGB(r:m,g:c+m,b:x+m)
+        case 3:return RGB(r:m,g:x+m,b:c+m)
+        case 4:return RGB(r:x+m,g:m,b:c+m)
+        default:return RGB(r:c+m,g:m,b:x+m)
+        }
+    }
+    static func bounded(_ color:RGB,minimum:Double=0,maximum:Double=1)->RGB{
+        let level=color.luminance
+        guard level<minimum || level>maximum else{return color}
+        let towardWhite=level<minimum
+        let target=towardWhite ? RGB(r:1,g:1,b:1):RGB(r:0,g:0,b:0)
+        var lo=0.0,hi=1.0
+        for _ in 0..<18{
+            let mid=(lo+hi)/2
+            let l=color.mix(target,mid).luminance
+            if (towardWhite ? l<minimum:l>maximum){lo=mid}else{hi=mid}
+        }
+        return color.mix(target,hi)
+    }
+    static func neutralHue(_ rgba:[UInt8])->Double{
+        var sum=0.0,count=0.0
+        guard rgba.count%4==0 else{return 0.57}
+        for i in stride(from:0,to:rgba.count,by:4) where rgba[i+3]>=128{
+            sum+=(Double(rgba[i])+Double(rgba[i+1])+Double(rgba[i+2]))/765
+            count+=1
+        }
+        return count>0 && sum/count<0.5 ? 0.105:0.51
+    }
+}
+enum BackdropVariation {
+    static let presets=["Mixed","Sparkles","Dust","Confetti","Orbits"]
+    static func seed(_ key:String)->Int{
+        var hash:UInt32=2166136261
+        for byte in key.utf8{hash=(hash ^ UInt32(byte)) &* 16777619}
+        return Int(hash % 100003)
+    }
+    static func preset(_ requested:String,seed:Int)->String{
+        if requested=="Auto"{return presets[abs(seed % presets.count)]}
+        return presets.contains(requested) ? requested:"Mixed"
+    }
+    static func shape(_ preset:String,index:Int,seed:Int)->Int{
+        switch preset{
+        case "Sparkles":return index%3==0 ? 1:0
+        case "Dust":return 0
+        case "Confetti":return [2,3,4][index%3]
+        case "Orbits":return index%3==0 ? 0:5
+        default:return abs((seed%97+index*17)%6)
+        }
     }
 }
