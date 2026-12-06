@@ -3,7 +3,7 @@ import Foundation
 // Stable source-token IDs are (line index, whitespace-token index).
 // The engine has no reference to audio, animations, theme, or game state.
 enum SemanticHighlighting {
-    static let algorithmVersion="1"
+    static let algorithmVersion="2-color"
     static let targetDensity=0.22
     static let maxDensity=0.30
     static let windowSize=12
@@ -156,6 +156,7 @@ enum SemanticHighlighting {
         for (line,text) in lines.enumerated(){
             let words=tokens(text)
             let keys=words.map(normalize)
+            let colors=LyricColorWord.plan(text)
             var lexicalCount=0
             var row:[Token]=[]
             var i=0
@@ -168,7 +169,10 @@ enum SemanticHighlighting {
                     i+=1;source.append(i);positions.append(position);value=merged
                     position+=1;lexicalCount+=1
                 }
-                let entry=index.entries[value]
+                var entry=index.entries[value]
+                if colors[source[0]] != nil && (entry?.weight ?? 0)<8 {
+                    entry=Candidate(lemma:value,language:value.unicodeScalars.contains{(0x0400...0x052F).contains(Int($0.value))} ? "ru":"en",weight:8,category:"color")
+                }
                 row.append(Token(line:line,source:source,positions:positions,key:value,lemma:entry?.lemma ?? value,entry:entry))
                 i+=1
             }
@@ -283,9 +287,10 @@ enum SemanticHighlighting {
 
 // Direct color meanings have priority over ordinary semantic accents.
 // Explicit token matching avoids coloring "red" inside "tired", etc.
-enum LyricColorWord:String,CaseIterable,Hashable {
-    case red,orange,yellow,green,lime,cyan,blue,navy,violet,pink,magenta
-    case black,white,gray,silver,gold,brown,beige,crimson,lavender,teal,rainbow
+struct LyricColorWord:Hashable {
+    let hex:UInt32
+    static let red=Self(hex:0xE7243E),orange=Self(hex:0xFF8128),yellow=Self(hex:0xE6CA19),green=Self(hex:0x19B65B),lime=Self(hex:0x9CCB28),cyan=Self(hex:0x12CADF),blue=Self(hex:0x2875F0),navy=Self(hex:0x172D72),violet=Self(hex:0x974CEB),pink=Self(hex:0xF45DAB),magenta=Self(hex:0xE326BC)
+    static let black=Self(hex:0x08090D),white=Self(hex:0xFFFFFF),gray=Self(hex:0x82858D),silver=Self(hex:0xB9C1D0),gold=Self(hex:0xD9AA24),brown=Self(hex:0x80502D),beige=Self(hex:0xE3D0AC),crimson=Self(hex:0xA71942),lavender=Self(hex:0xB39AF0),teal=Self(hex:0x149C9B),rainbow=Self(hex:0x1000000)
 
     private static let index:[String:LyricColorWord]={
         var result:[String:LyricColorWord]=[:]
@@ -329,13 +334,92 @@ enum LyricColorWord:String,CaseIterable,Hashable {
         adj(.rainbow,"радужн");adj(.rainbow,"разноцветн");adj(.rainbow,"многоцветн");adj(.rainbow,"переливчат")
         return result
     }()
-    static func match(_ token:String)->LyricColorWord?{index[SemanticHighlighting.normalize(token)]}
-    static func plan(_ line:String)->[Int:LyricColorWord]{
-        var result:[Int:LyricColorWord]=[:]
-        for (i,word) in SemanticHighlighting.tokens(line).enumerated(){
-            if let kind=match(word){result[i]=kind}
+
+    private struct Named:Decodable {
+        let term:String
+        let hex:UInt32
+        let weight:Int
+        let forms:[String]
+        var parts:[[String]]?=nil
+    }
+    private struct Lexicon {
+        var singles:[String:Named]=[:]
+        var phrases:[String:[Named]]=[:]
+        var phraseCount=0
+    }
+    private static let named:Lexicon={
+        let override=ProcessInfo.processInfo.environment["MT_COLOR_LEXICON"]
+        let urls=[override.map{URL(fileURLWithPath:$0)},Bundle.main.url(forResource:"SemanticColors",withExtension:"json"),URL(fileURLWithPath:"Native/SemanticColors.json")].compactMap{$0}
+        var entries:[Named]=[]
+        for url in urls{
+            if let data=try? Data(contentsOf:url),let decoded=try? JSONDecoder().decode([Named].self,from:data){entries=decoded;break}
+        }
+        var result=Lexicon()
+        for item in entries{
+            let parts=item.parts ?? SemanticHighlighting.tokens(item.term).map{[$0]}
+            if parts.count>1{
+                result.phraseCount+=1
+                for first in parts[0]{
+                    result.phrases[SemanticHighlighting.normalize(first),default:[]].append(item)
+                }
+            }else{
+                for form in item.forms+[item.term]+(parts.first ?? []){
+                    let key=SemanticHighlighting.normalize(form)
+                    if key.isEmpty{continue}
+                    if let prior=result.singles[key],prior.term==key && item.term != key{continue}
+                    result.singles[key]=item
+                }
+            }
+        }
+        for key in Array(result.phrases.keys){
+            result.phrases[key]?.sort{
+                let a=SemanticHighlighting.tokens($0.term).count,b=SemanticHighlighting.tokens($1.term).count
+                return a==b ? $0.term<$1.term:a>b
+            }
         }
         return result
+    }()
+    static var namedFormCount:Int{named.singles.count}
+    static var namedPhraseCount:Int{named.phraseCount}
+    static func match(_ token:String)->LyricColorWord?{
+        let key=SemanticHighlighting.normalize(token)
+        if let item=named.singles[key]{return Self(hex:item.hex)}
+        return index[key]
+    }
+    static func plan(_ line:String)->[Int:LyricColorWord]{
+        let words=SemanticHighlighting.tokens(line).map(SemanticHighlighting.normalize)
+        var result:[Int:LyricColorWord]=[:]
+        let markers:Set<String>=["color","colour","shade","tint","hue","painted","dressed","eyes","hair","dress","sky","skies","light","lights","dark","bright","цвет","цвета","цвете","оттенок","оттенка","глаза","глазами","волосы","платье","платьем","небо","небом","закат","свет","окрашен","окрашена"]
+        var i=0
+        while i<words.count{
+            let key=words[i]
+            if let phrase=named.phrases[key]?.first(where:{item in
+                let parts=item.parts ?? SemanticHighlighting.tokens(item.term).map{[$0]}
+                guard i+parts.count<=words.count else{return false}
+                return parts.indices.allSatisfy{parts[$0].contains(words[i+$0])}
+            }){
+                let count=SemanticHighlighting.tokens(phrase.term).count
+                for j in i..<i+count{result[j]=Self(hex:phrase.hex)}
+                i+=count;continue
+            }
+            if let item=named.singles[key]{
+                let neighbors=words[max(0,i-2)..<min(words.count,i+3)]
+                let contextual=neighbors.contains{markers.contains($0)}
+                let basic:Set<String>=["red","blue","black","white","green","yellow","синий","черный","белый","красный","зеленый","желтый"]
+                // Basic colors retain their direct visual meaning; ambiguous
+                // material/food/plant terms need a nearby color cue.
+                if item.weight>=6 || (item.weight>=4 && (contextual || basic.contains(key) || neighbors.contains(where:{other in other != key && (named.singles[other]?.weight ?? 0)>=8}))){
+                    result[i]=Self(hex:item.hex)
+                }
+            }else if let kind=index[key]{result[i]=kind}
+            i+=1
+        }
+        return result
+    }
+    // A continuous three-color loop. No traversal of the whole hue wheel.
+    static func rainbowPhase(clock:Double,reduced:Bool=false)->Double{
+        guard !reduced,clock.isFinite else{return 0}
+        return (1-cos(max(0,clock)*2*Double.pi/8))/2
     }
     static func cuePlan(_ source:[Int:LyricColorWord],words:[String])->[[Int:LyricColorWord]]{
         var offset=0

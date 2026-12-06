@@ -1,0 +1,8161 @@
+[
+  {
+    "term": "red",
+    "hex": 15148094,
+    "weight": 8,
+    "forms": [
+      "redder",
+      "reddest",
+      "redden",
+      "reddened",
+      "reddening",
+      "reds"
+    ]
+  },
+  {
+    "term": "reddish",
+    "hex": 15148094,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "crimson",
+    "hex": 10950978,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "scarlet",
+    "hex": 16720896,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "vermilion",
+    "hex": 14893620,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "carmine",
+    "hex": 10813473,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "ruby",
+    "hex": 10162462,
+    "weight": 4,
+    "forms": []
+  },
+  {
+    "term": "ruby red",
+    "hex": 10162462,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "cherry",
+    "hex": 9830424,
+    "weight": 4,
+    "forms": []
+  },
+  {
+    "term": "cherry red",
+    "hex": 9830424,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "burgundy",
+    "hex": 10950978,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "maroon",
+    "hex": 10950978,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "wine red",
+    "hex": 7483191,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "wine",
+    "hex": 7483191,
+    "weight": 4,
+    "forms": []
+  },
+  {
+    "term": "claret",
+    "hex": 7483191,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "oxblood",
+    "hex": 8388640,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "blood red",
+    "hex": 8061731,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "bloodred",
+    "hex": 8061731,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "brick red",
+    "hex": 11883065,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "brick",
+    "hex": 11883065,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "rust red",
+    "hex": 12009742,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "rusty red",
+    "hex": 12009742,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "rusty",
+    "hex": 12009742,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "rose red",
+    "hex": 15669077,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "fire red",
+    "hex": 15148094,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "flame red",
+    "hex": 15148094,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "tomato red",
+    "hex": 15289141,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "tomato",
+    "hex": 15289141,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "strawberry red",
+    "hex": 16538253,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "strawberry",
+    "hex": 16538253,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "raspberry red",
+    "hex": 14883668,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "raspberry",
+    "hex": 14883668,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "cranberry",
+    "hex": 10361650,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "garnet",
+    "hex": 13972294,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "cardinal red",
+    "hex": 12852794,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "cardinal",
+    "hex": 12852794,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "candy apple red",
+    "hex": 13763629,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "apple red",
+    "hex": 13763629,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "coral red",
+    "hex": 16744272,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "sangria",
+    "hex": 13972294,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "merlot",
+    "hex": 13972294,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "brickish red",
+    "hex": 15148094,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "indian red",
+    "hex": 15148094,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "cinnabar",
+    "hex": 14893620,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "cochineal",
+    "hex": 13972294,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "madder red",
+    "hex": 15148094,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "alizarin crimson",
+    "hex": 10950978,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "cordovan",
+    "hex": 13972294,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "cerise",
+    "hex": 13972294,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "poppy red",
+    "hex": 14235678,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "currant red",
+    "hex": 15148094,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "pomegranate red.",
+    "hex": 13972294,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "pink",
+    "hex": 16014763,
+    "weight": 8,
+    "forms": [
+      "pinker",
+      "pinkest",
+      "pinks"
+    ]
+  },
+  {
+    "term": "pinkish",
+    "hex": 16014763,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "rosy",
+    "hex": 16711807,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "rose",
+    "hex": 16711807,
+    "weight": 4,
+    "forms": []
+  },
+  {
+    "term": "rose pink",
+    "hex": 16711807,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "rosewood",
+    "hex": 11099240,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "blush",
+    "hex": 15247022,
+    "weight": 8,
+    "forms": [
+      "blushed",
+      "blushing"
+    ]
+  },
+  {
+    "term": "blush pink",
+    "hex": 15247022,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "powder pink",
+    "hex": 15250616,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "baby pink",
+    "hex": 16758725,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "pale pink",
+    "hex": 15250616,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "dusty pink",
+    "hex": 13935017,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "dusty rose",
+    "hex": 13935017,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "old rose",
+    "hex": 12615809,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "hot pink",
+    "hex": 16738740,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "shocking pink",
+    "hex": 16716947,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "neon pink",
+    "hex": 16716947,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "bubblegum pink",
+    "hex": 16014763,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "bubblegum",
+    "hex": 14580380,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "fuchsia",
+    "hex": 14886588,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "magenta",
+    "hex": 14886588,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "rose quartz",
+    "hex": 16239305,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "salmon pink",
+    "hex": 16416882,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "salmon",
+    "hex": 16416882,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "flamingo pink",
+    "hex": 16742313,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "flamingo",
+    "hex": 16742313,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "peach pink",
+    "hex": 16288176,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "ballet pink",
+    "hex": 16758725,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "cotton candy pink",
+    "hex": 16014763,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "candy pink",
+    "hex": 16014763,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "carnation pink",
+    "hex": 16014763,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "watermelon pink",
+    "hex": 16014763,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "watermelon",
+    "hex": 14580380,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "coral pink",
+    "hex": 16744272,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "puce",
+    "hex": 14580380,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "mauve pink",
+    "hex": 14512835,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "millennial pink.",
+    "hex": 14580380,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "orange",
+    "hex": 16744744,
+    "weight": 4,
+    "forms": [
+      "oranges"
+    ]
+  },
+  {
+    "term": "orangish",
+    "hex": 16744744,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "reddish orange",
+    "hex": 16212016,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "yellowish orange",
+    "hex": 16161571,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "tangerine",
+    "hex": 15893760,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "mandarin orange",
+    "hex": 15893760,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "mandarin",
+    "hex": 15893760,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "apricot",
+    "hex": 16502449,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "apricot orange",
+    "hex": 16502449,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "peach",
+    "hex": 16767673,
+    "weight": 4,
+    "forms": []
+  },
+  {
+    "term": "peachy",
+    "hex": 16767673,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "pumpkin",
+    "hex": 16741656,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "pumpkin orange",
+    "hex": 16741656,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "carrot orange",
+    "hex": 15569185,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "carrot",
+    "hex": 15569185,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "persimmon",
+    "hex": 15170870,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "amber",
+    "hex": 16760576,
+    "weight": 4,
+    "forms": []
+  },
+  {
+    "term": "burnt orange",
+    "hex": 13391104,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "blood orange",
+    "hex": 16744744,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "rust",
+    "hex": 12009742,
+    "weight": 4,
+    "forms": []
+  },
+  {
+    "term": "copper orange",
+    "hex": 15105068,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "terracotta",
+    "hex": 14840411,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "terra cotta",
+    "hex": 14840411,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "coral",
+    "hex": 16744272,
+    "weight": 4,
+    "forms": []
+  },
+  {
+    "term": "sunset orange",
+    "hex": 16744744,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "sunrise orange",
+    "hex": 16744744,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "marigold orange",
+    "hex": 16744744,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "mango",
+    "hex": 16761636,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "mango orange",
+    "hex": 16761636,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "papaya",
+    "hex": 15170870,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "papaya orange",
+    "hex": 16744744,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "safety orange",
+    "hex": 16744744,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "fire orange",
+    "hex": 16744744,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "flame orange",
+    "hex": 16744744,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "bittersweet",
+    "hex": 15170870,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "peach orange",
+    "hex": 16767673,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "melon",
+    "hex": 15170870,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "cantaloupe",
+    "hex": 15170870,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "ochre orange",
+    "hex": 15564326,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "saffron orange",
+    "hex": 16488491,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "coppery.",
+    "hex": 15170870,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "yellow",
+    "hex": 15125017,
+    "weight": 8,
+    "forms": [
+      "yellower",
+      "yellowest",
+      "yellows"
+    ]
+  },
+  {
+    "term": "yellowish",
+    "hex": 15125017,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "golden",
+    "hex": 14264868,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "gold",
+    "hex": 14264868,
+    "weight": 4,
+    "forms": [
+      "gilded"
+    ]
+  },
+  {
+    "term": "golden yellow",
+    "hex": 14264868,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "lemon",
+    "hex": 16774223,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "lemon yellow",
+    "hex": 16774223,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "canary",
+    "hex": 16772864,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "canary yellow",
+    "hex": 16772864,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "butter yellow",
+    "hex": 15125017,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "buttercup",
+    "hex": 14203201,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "buttercup yellow",
+    "hex": 15125017,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "mustard",
+    "hex": 16767832,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "mustard yellow",
+    "hex": 16767832,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "honey",
+    "hex": 15317321,
+    "weight": 4,
+    "forms": []
+  },
+  {
+    "term": "honey yellow",
+    "hex": 15317321,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "honey gold",
+    "hex": 15317321,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "amber yellow",
+    "hex": 15713808,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "sunflower",
+    "hex": 16762130,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "sunflower yellow",
+    "hex": 16762130,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "saffron",
+    "hex": 16041008,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "marigold",
+    "hex": 14203201,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "dandelion",
+    "hex": 14203201,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "daffodil",
+    "hex": 14203201,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "banana yellow",
+    "hex": 15125017,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "banana",
+    "hex": 14203201,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "straw",
+    "hex": 14795118,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "straw yellow",
+    "hex": 14795118,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "ochre",
+    "hex": 13399842,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "yellow ochre",
+    "hex": 13399842,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "maize",
+    "hex": 14203201,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "corn yellow",
+    "hex": 15125017,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "wheat",
+    "hex": 14203201,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "wheat yellow",
+    "hex": 15125017,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "champagne",
+    "hex": 16246734,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "champagne gold",
+    "hex": 16246734,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "old gold",
+    "hex": 13612347,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "pale gold",
+    "hex": 15058282,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "antique gold",
+    "hex": 13612347,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "metallic gold",
+    "hex": 13742159,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "brass",
+    "hex": 11904578,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "brass yellow",
+    "hex": 14007591,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "bronze gold",
+    "hex": 13998889,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "citrine",
+    "hex": 14995466,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "flaxen",
+    "hex": 14203201,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "sand yellow",
+    "hex": 14271037,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "vanilla yellow",
+    "hex": 15125017,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "neon yellow",
+    "hex": 15125017,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "acid yellow",
+    "hex": 15125017,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "chartreuse yellow",
+    "hex": 12770576,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "goldenrod",
+    "hex": 14203201,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "school bus yellow",
+    "hex": 15125017,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "custard yellow",
+    "hex": 15125017,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "mellow yellow.",
+    "hex": 14203201,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "green",
+    "hex": 1685083,
+    "weight": 8,
+    "forms": [
+      "greener",
+      "greenest",
+      "greens"
+    ]
+  },
+  {
+    "term": "greenish",
+    "hex": 1685083,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "emerald",
+    "hex": 5294200,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "emerald green",
+    "hex": 5294200,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "jade",
+    "hex": 43115,
+    "weight": 4,
+    "forms": []
+  },
+  {
+    "term": "jade green",
+    "hex": 43115,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "lime",
+    "hex": 10275624,
+    "weight": 4,
+    "forms": []
+  },
+  {
+    "term": "lime green",
+    "hex": 10275624,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "mint",
+    "hex": 10026904,
+    "weight": 4,
+    "forms": []
+  },
+  {
+    "term": "mint green",
+    "hex": 10026904,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "seafoam",
+    "hex": 9693630,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "sea foam",
+    "hex": 9693630,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "seafoam green",
+    "hex": 9693630,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "sea green",
+    "hex": 1685083,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "aquamarine green",
+    "hex": 4051077,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "olive",
+    "hex": 8421376,
+    "weight": 4,
+    "forms": []
+  },
+  {
+    "term": "olive green",
+    "hex": 8421376,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "olive drab",
+    "hex": 7048739,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "khaki green",
+    "hex": 5420641,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "forest green",
+    "hex": 2263842,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "pine green",
+    "hex": 96623,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "moss",
+    "hex": 9083483,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "moss green",
+    "hex": 9083483,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "sage",
+    "hex": 10268552,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "sage green",
+    "hex": 10268552,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "grass green",
+    "hex": 8190976,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "grassy green",
+    "hex": 8190976,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "leaf green",
+    "hex": 1685083,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "apple green",
+    "hex": 1685083,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "bottle green",
+    "hex": 27214,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "hunter green",
+    "hex": 3497531,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "army green",
+    "hex": 4936480,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "military green",
+    "hex": 4936480,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "jungle green",
+    "hex": 1685083,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "fern green",
+    "hex": 1685083,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "fern",
+    "hex": 5741401,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "shamrock",
+    "hex": 5741401,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "clover green",
+    "hex": 1685083,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "kelly green",
+    "hex": 1685083,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "chartreuse",
+    "hex": 8388352,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "spring green",
+    "hex": 1685083,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "spring leaf",
+    "hex": 5741401,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "pistachio",
+    "hex": 9684338,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "pistachio green",
+    "hex": 9684338,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "avocado",
+    "hex": 5669379,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "avocado green",
+    "hex": 5669379,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "pea green",
+    "hex": 1685083,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "asparagus green",
+    "hex": 1685083,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "malachite",
+    "hex": 776785,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "malachite green",
+    "hex": 776785,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "viridian",
+    "hex": 4227693,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "celadon",
+    "hex": 11329967,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "celadon green",
+    "hex": 11329967,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "peridot",
+    "hex": 5741401,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "beryl green",
+    "hex": 1685083,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "basil green",
+    "hex": 1685083,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "eucalyptus green",
+    "hex": 1685083,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "bamboo green",
+    "hex": 1685083,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "juniper green",
+    "hex": 1685083,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "absinthe green",
+    "hex": 1685083,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "wasabi green",
+    "hex": 1685083,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "acid green",
+    "hex": 1685083,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "neon green",
+    "hex": 1685083,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "fluorescent green",
+    "hex": 1685083,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "electric green",
+    "hex": 1685083,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "british racing green",
+    "hex": 1685083,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "laurel green",
+    "hex": 1685083,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "tea green",
+    "hex": 1685083,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "lichen green",
+    "hex": 1685083,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "dark green",
+    "hex": 1276224,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "light green",
+    "hex": 6540687,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "pastel green.",
+    "hex": 9288590,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "blue",
+    "hex": 2651632,
+    "weight": 4,
+    "forms": [
+      "bluer",
+      "bluest",
+      "blues"
+    ]
+  },
+  {
+    "term": "bluish",
+    "hex": 2651632,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "baby blue",
+    "hex": 9031664,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "sky blue",
+    "hex": 8900331,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "sky-blue",
+    "hex": 8900331,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "azure",
+    "hex": 32767,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "cerulean",
+    "hex": 2773694,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "cyan",
+    "hex": 1231583,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "aqua",
+    "hex": 1231583,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "turquoise",
+    "hex": 4251856,
+    "weight": 8,
+    "forms": [
+      "turquoises"
+    ]
+  },
+  {
+    "term": "teal",
+    "hex": 1350811,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "aquamarine",
+    "hex": 8388564,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "ocean blue",
+    "hex": 2651632,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "sea blue",
+    "hex": 2651632,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "ocean green",
+    "hex": 1685083,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "lagoon blue",
+    "hex": 2651632,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "lagoon",
+    "hex": 4427711,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "ice blue",
+    "hex": 7184885,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "icy blue",
+    "hex": 2651632,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "glacier blue",
+    "hex": 2651632,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "powder blue",
+    "hex": 11591910,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "pale blue",
+    "hex": 7184885,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "pastel blue",
+    "hex": 7184885,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "light blue",
+    "hex": 11393254,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "dark blue",
+    "hex": 1518962,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "deep blue",
+    "hex": 1920929,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "royal blue",
+    "hex": 4286945,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "navy",
+    "hex": 1518962,
+    "weight": 4,
+    "forms": []
+  },
+  {
+    "term": "navy blue",
+    "hex": 1518962,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "midnight blue",
+    "hex": 1644912,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "cobalt",
+    "hex": 18347,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "cobalt blue",
+    "hex": 18347,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "sapphire",
+    "hex": 1004218,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "sapphire blue",
+    "hex": 1004218,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "ultramarine",
+    "hex": 1182351,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "indigo",
+    "hex": 4915330,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "electric blue",
+    "hex": 2651632,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "neon blue",
+    "hex": 2651632,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "steel blue",
+    "hex": 4620980,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "slate blue",
+    "hex": 6970061,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "denim",
+    "hex": 1401021,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "denim blue",
+    "hex": 1401021,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "jeans blue",
+    "hex": 1401021,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "ink blue",
+    "hex": 2651632,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "inky blue",
+    "hex": 2651632,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "petrol blue",
+    "hex": 2651632,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "peacock blue",
+    "hex": 2651632,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "prussian blue",
+    "hex": 12627,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "cornflower blue",
+    "hex": 6591981,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "cornflower",
+    "hex": 6591981,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "periwinkle",
+    "hex": 13421823,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "dodger blue",
+    "hex": 2651632,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "arctic blue",
+    "hex": 2651632,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "baby cyan",
+    "hex": 6216681,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "robin's egg blue",
+    "hex": 2651632,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "tiffany blue",
+    "hex": 703157,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "duck egg blue",
+    "hex": 2651632,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "blue-green",
+    "hex": 1350811,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "green-blue",
+    "hex": 2329788,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "blue-gray",
+    "hex": 6520752,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "blue-grey",
+    "hex": 6520752,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "petrol green",
+    "hex": 1685083,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "caribbean blue",
+    "hex": 2651632,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "pacific blue",
+    "hex": 2651632,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "capri blue",
+    "hex": 2651632,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "capri",
+    "hex": 4427711,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "lapis",
+    "hex": 4427711,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "lapis lazuli",
+    "hex": 4427711,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "egyptian blue",
+    "hex": 2651632,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "maya blue",
+    "hex": 2651632,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "french blue",
+    "hex": 2651632,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "oxford blue",
+    "hex": 2651632,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "cambridge blue",
+    "hex": 2651632,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "alice blue",
+    "hex": 7184885,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "cadet blue",
+    "hex": 2651632,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "mineral blue",
+    "hex": 2651632,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "smalt",
+    "hex": 4427711,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "celeste",
+    "hex": 4427711,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "turquoise blue",
+    "hex": 4251856,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "teal blue",
+    "hex": 2196434,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "deep teal",
+    "hex": 1075561,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "turquoise green",
+    "hex": 2606468,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "ice turquoise",
+    "hex": 8252127,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "peacock green",
+    "hex": 1685083,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "peacock teal",
+    "hex": 1350811,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "bondi blue",
+    "hex": 2651632,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "petrol",
+    "hex": 4427711,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "aegean blue",
+    "hex": 2651632,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "lagoon green",
+    "hex": 1685083,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "pine blue.",
+    "hex": 4427711,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "purple",
+    "hex": 9915627,
+    "weight": 8,
+    "forms": [
+      "purples"
+    ]
+  },
+  {
+    "term": "purplish",
+    "hex": 9915627,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "violet",
+    "hex": 9915627,
+    "weight": 4,
+    "forms": [
+      "violets"
+    ]
+  },
+  {
+    "term": "violet blue",
+    "hex": 5203950,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "lilac",
+    "hex": 11770608,
+    "weight": 8,
+    "forms": [
+      "lilacs"
+    ]
+  },
+  {
+    "term": "lilac pink",
+    "hex": 14512835,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "lavender",
+    "hex": 11770608,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "lavender blue",
+    "hex": 5866224,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "lavender gray",
+    "hex": 9669808,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "lavender grey",
+    "hex": 9669808,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "mauve",
+    "hex": 11770608,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "plum",
+    "hex": 9526403,
+    "weight": 4,
+    "forms": []
+  },
+  {
+    "term": "plum purple",
+    "hex": 9526403,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "orchid",
+    "hex": 14315734,
+    "weight": 4,
+    "forms": []
+  },
+  {
+    "term": "orchid purple",
+    "hex": 14315734,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "amethyst",
+    "hex": 10053324,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "amethyst purple",
+    "hex": 10053324,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "wisteria",
+    "hex": 13213916,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "heliotrope",
+    "hex": 9463734,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "periwinkle purple",
+    "hex": 11172338,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "eggplant",
+    "hex": 6373457,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "aubergine",
+    "hex": 6373457,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "grape",
+    "hex": 7286184,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "grape purple",
+    "hex": 7286184,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "mulberry",
+    "hex": 7346493,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "mulberry purple",
+    "hex": 7346493,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "blackberry",
+    "hex": 9463734,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "blackberry purple",
+    "hex": 9915627,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "boysenberry",
+    "hex": 9463734,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "fig purple",
+    "hex": 9915627,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "iris",
+    "hex": 9463734,
+    "weight": 4,
+    "forms": []
+  },
+  {
+    "term": "iris purple",
+    "hex": 9915627,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "royal purple",
+    "hex": 8388736,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "imperial purple",
+    "hex": 9915627,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "tyrian purple",
+    "hex": 6685244,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "byzantium",
+    "hex": 9463734,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "byzantine purple",
+    "hex": 9915627,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "electric purple",
+    "hex": 9915627,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "neon purple",
+    "hex": 9915627,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "deep purple",
+    "hex": 6632861,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "pale violet",
+    "hex": 12092913,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "blue violet",
+    "hex": 7363309,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "red violet",
+    "hex": 11746990,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "reddish purple",
+    "hex": 11746990,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "bluish purple",
+    "hex": 7363309,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "dark violet",
+    "hex": 6632861,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "pastel purple",
+    "hex": 12092913,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "smoky purple",
+    "hex": 9334455,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "dusty lavender",
+    "hex": 11311320,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "thistle",
+    "hex": 9463734,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "heather",
+    "hex": 9463734,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "heather purple",
+    "hex": 9915627,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "pansy purple",
+    "hex": 9915627,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "ultraviolet",
+    "hex": 9463734,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "purple haze",
+    "hex": 9915627,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "purple wine.",
+    "hex": 9915627,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "brown",
+    "hex": 8409133,
+    "weight": 8,
+    "forms": [
+      "browner",
+      "brownest",
+      "browns"
+    ]
+  },
+  {
+    "term": "brownish",
+    "hex": 8409133,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "beige",
+    "hex": 14930092,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "tan",
+    "hex": 13808780,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "taupe",
+    "hex": 4734002,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "camel",
+    "hex": 12687979,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "camel brown",
+    "hex": 12687979,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "sand",
+    "hex": 12759680,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "sandy",
+    "hex": 12759680,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "sandy brown",
+    "hex": 9925194,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "desert sand",
+    "hex": 12759680,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "ecru",
+    "hex": 12759680,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "buff",
+    "hex": 10648408,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "khaki",
+    "hex": 12433259,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "cream",
+    "hex": 16776656,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "creamy",
+    "hex": 10648408,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "cream beige",
+    "hex": 15589561,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "ivory beige",
+    "hex": 15589572,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "nude",
+    "hex": 13215885,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "nude beige",
+    "hex": 14336673,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "oatmeal",
+    "hex": 10648408,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "biscuit",
+    "hex": 10648408,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "biscuit beige",
+    "hex": 14930092,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "latte",
+    "hex": 10910555,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "coffee",
+    "hex": 7294519,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "coffee brown",
+    "hex": 7294519,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "espresso",
+    "hex": 4929057,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "mocha",
+    "hex": 9861481,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "cappuccino",
+    "hex": 10648408,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "chocolate",
+    "hex": 8077056,
+    "weight": 4,
+    "forms": []
+  },
+  {
+    "term": "chocolate brown",
+    "hex": 8077056,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "cocoa",
+    "hex": 13789470,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "cacao",
+    "hex": 13789470,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "caramel",
+    "hex": 13012565,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "toffee",
+    "hex": 10648408,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "butterscotch",
+    "hex": 10648408,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "cinnamon",
+    "hex": 13789470,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "cinnamon brown",
+    "hex": 13789470,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "chestnut",
+    "hex": 9782581,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "chestnut brown",
+    "hex": 9782581,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "hazel",
+    "hex": 9336344,
+    "weight": 4,
+    "forms": []
+  },
+  {
+    "term": "hazelnut",
+    "hex": 10648408,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "walnut",
+    "hex": 7814938,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "walnut brown",
+    "hex": 7814938,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "mahogany",
+    "hex": 12599296,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "rosewood brown",
+    "hex": 9327682,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "teak",
+    "hex": 10648408,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "oak brown",
+    "hex": 8409133,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "cedar brown",
+    "hex": 8409133,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "umber",
+    "hex": 6508871,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "burnt umber",
+    "hex": 9057060,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "raw umber",
+    "hex": 6508871,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "sienna",
+    "hex": 10506797,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "burnt sienna",
+    "hex": 10506797,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "raw sienna",
+    "hex": 10506797,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "sepia",
+    "hex": 7356948,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "russet",
+    "hex": 8406555,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "tawny",
+    "hex": 10648408,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "auburn",
+    "hex": 10648408,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "copper brown",
+    "hex": 12088115,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "bronze brown",
+    "hex": 13467442,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "clay",
+    "hex": 10648408,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "clay brown",
+    "hex": 8409133,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "earthy brown",
+    "hex": 8409133,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "earth brown",
+    "hex": 8409133,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "dirt brown",
+    "hex": 8409133,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "tobacco",
+    "hex": 10648408,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "tobacco brown",
+    "hex": 8409133,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "cognac",
+    "hex": 10648408,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "saddle brown",
+    "hex": 8409133,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "leather brown",
+    "hex": 8409133,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "fawn",
+    "hex": 10648408,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "mushroom brown",
+    "hex": 8409133,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "mushroom taupe",
+    "hex": 4734002,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "almond",
+    "hex": 10648408,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "almond beige",
+    "hex": 14930092,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "sandstone",
+    "hex": 10648408,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "stone beige",
+    "hex": 14930092,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "greige",
+    "hex": 10648408,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "warm beige",
+    "hex": 14930092,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "cool beige",
+    "hex": 14930092,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "neutral beige",
+    "hex": 14930092,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "truffle",
+    "hex": 10648408,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "praline",
+    "hex": 10648408,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "ginger",
+    "hex": 10648408,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "ginger brown",
+    "hex": 8409133,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "gingerbread",
+    "hex": 10648408,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "cinnamon beige",
+    "hex": 14527610,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "peanut brown",
+    "hex": 8409133,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "biscuit brown.",
+    "hex": 10648408,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "white",
+    "hex": 16777215,
+    "weight": 8,
+    "forms": [
+      "whiter",
+      "whitest",
+      "whiten",
+      "whitened",
+      "whitening",
+      "whites"
+    ]
+  },
+  {
+    "term": "whitish",
+    "hex": 16777215,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "snow white",
+    "hex": 16775930,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "snow-white",
+    "hex": 16775930,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "pure white",
+    "hex": 16777215,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "off-white",
+    "hex": 16447990,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "off white",
+    "hex": 16447990,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "ivory",
+    "hex": 16777200,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "pearl white",
+    "hex": 15788758,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "pearl",
+    "hex": 15788758,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "porcelain",
+    "hex": 15854820,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "porcelain white",
+    "hex": 16777215,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "milky white",
+    "hex": 16777215,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "milk white",
+    "hex": 16777215,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "milky",
+    "hex": 15854820,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "cream white",
+    "hex": 16776943,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "eggshell",
+    "hex": 15788758,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "chalk white",
+    "hex": 16777215,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "chalky white",
+    "hex": 16777215,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "bone white",
+    "hex": 16777215,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "alabaster",
+    "hex": 15854820,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "alabaster white",
+    "hex": 16777215,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "linen",
+    "hex": 16445670,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "linen white",
+    "hex": 16445670,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "cotton white",
+    "hex": 16777215,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "frost white",
+    "hex": 16777215,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "frosty white",
+    "hex": 16777215,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "ice white",
+    "hex": 16777215,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "paper white",
+    "hex": 16777215,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "marble white",
+    "hex": 16777215,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "antique white",
+    "hex": 16444375,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "ghost white",
+    "hex": 16316671,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "vanilla",
+    "hex": 15854820,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "vanilla white",
+    "hex": 16777215,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "coconut white",
+    "hex": 16777215,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "oyster white",
+    "hex": 16777215,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "seashell white",
+    "hex": 16777215,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "magnolia white",
+    "hex": 16777215,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "opal white",
+    "hex": 16777215,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "opalescent white",
+    "hex": 16777216,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "nacre",
+    "hex": 15854820,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "nacreous white.",
+    "hex": 15854820,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "gray",
+    "hex": 8553869,
+    "weight": 8,
+    "forms": [
+      "grayer",
+      "grayest",
+      "grays"
+    ]
+  },
+  {
+    "term": "grey",
+    "hex": 8553869,
+    "weight": 8,
+    "forms": [
+      "greyer",
+      "greyest",
+      "greys"
+    ]
+  },
+  {
+    "term": "grayish",
+    "hex": 8553869,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "greyish",
+    "hex": 8553869,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "silver",
+    "hex": 12173776,
+    "weight": 4,
+    "forms": []
+  },
+  {
+    "term": "silvery",
+    "hex": 12173776,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "silver gray",
+    "hex": 10396847,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "silver grey",
+    "hex": 10396847,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "ash gray",
+    "hex": 11714229,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "ash grey",
+    "hex": 11714229,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "ashen",
+    "hex": 8751504,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "ash",
+    "hex": 11714229,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "charcoal",
+    "hex": 3556687,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "charcoal gray",
+    "hex": 3556687,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "charcoal grey",
+    "hex": 3556687,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "graphite",
+    "hex": 4276812,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "graphite gray",
+    "hex": 4276812,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "graphite grey",
+    "hex": 4276812,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "slate",
+    "hex": 7372944,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "slate gray",
+    "hex": 7372944,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "slate grey",
+    "hex": 7372944,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "smoke gray",
+    "hex": 7571064,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "smoke grey",
+    "hex": 8751499,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "smoky gray",
+    "hex": 8751499,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "smoky grey",
+    "hex": 8751499,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "smoke",
+    "hex": 7571064,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "smoky",
+    "hex": 7571064,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "steel gray",
+    "hex": 7436670,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "steel grey",
+    "hex": 7436670,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "steel",
+    "hex": 7436670,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "lead gray",
+    "hex": 8553869,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "lead grey",
+    "hex": 8553869,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "pewter",
+    "hex": 8751504,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "gunmetal",
+    "hex": 2765881,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "gunmetal gray",
+    "hex": 7962504,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "gunmetal grey",
+    "hex": 7962504,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "concrete gray",
+    "hex": 8553869,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "concrete grey",
+    "hex": 8553869,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "cement gray",
+    "hex": 8553869,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "cement grey",
+    "hex": 8553869,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "stone gray",
+    "hex": 8553869,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "stone grey",
+    "hex": 8553869,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "dove gray",
+    "hex": 8553869,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "dove grey",
+    "hex": 8553869,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "mouse gray",
+    "hex": 8553869,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "mouse grey",
+    "hex": 8553869,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "cool gray",
+    "hex": 8553869,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "cool grey",
+    "hex": 8553869,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "warm gray",
+    "hex": 8553869,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "warm grey",
+    "hex": 8553869,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "pearl gray",
+    "hex": 11118759,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "pearl grey",
+    "hex": 11118759,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "platinum",
+    "hex": 15066338,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "black",
+    "hex": 526605,
+    "weight": 4,
+    "forms": [
+      "blacker",
+      "blackest",
+      "blacken",
+      "blackened",
+      "blackening",
+      "blacks"
+    ]
+  },
+  {
+    "term": "blackish",
+    "hex": 526605,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "jet black",
+    "hex": 328969,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "pitch black",
+    "hex": 328969,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "pitch-black",
+    "hex": 328969,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "coal black",
+    "hex": 2105638,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "carbon black",
+    "hex": 2105638,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "ebony",
+    "hex": 5594448,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "onyx",
+    "hex": 3487801,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "obsidian",
+    "hex": 1776411,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "raven black",
+    "hex": 2105638,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "ink black",
+    "hex": 2105638,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "inky black",
+    "hex": 2105638,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "midnight black",
+    "hex": 1579293,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "matte black",
+    "hex": 2105638,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "glossy black",
+    "hex": 2105638,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "soft black",
+    "hex": 2105638,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "blue black",
+    "hex": 2105638,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "blue-black",
+    "hex": 2105638,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "soot black",
+    "hex": 2105638,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "soot",
+    "hex": 2105638,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "black as night",
+    "hex": 2105638,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "near black",
+    "hex": 2105638,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "off-black.",
+    "hex": 2105638,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "metallic",
+    "hex": 11909827,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "metal gray",
+    "hex": 9475230,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "metal grey",
+    "hex": 9475230,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "chrome",
+    "hex": 12632256,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "chromed",
+    "hex": 12632256,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "chrome silver",
+    "hex": 12304844,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "chrome gold",
+    "hex": 13284984,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "rose gold",
+    "hex": 12021369,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "pink gold",
+    "hex": 12021369,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "white gold",
+    "hex": 15131352,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "sterling silver",
+    "hex": 12173776,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "bronze",
+    "hex": 13467442,
+    "weight": 8,
+    "forms": [
+      "bronzed"
+    ]
+  },
+  {
+    "term": "copper",
+    "hex": 12088115,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "titanium gray",
+    "hex": 8553869,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "titanium grey",
+    "hex": 8553869,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "iridescent",
+    "hex": 16777216,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "pearlescent",
+    "hex": 16777216,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "opalescent",
+    "hex": 16777216,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "holographic",
+    "hex": 16777216,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "rainbow",
+    "hex": 16777216,
+    "weight": 8,
+    "forms": [
+      "rainbows",
+      "радуга",
+      "радуги",
+      "радуге",
+      "радугу",
+      "радугой",
+      "радугою",
+      "радуг",
+      "радугам",
+      "радугами",
+      "радугах"
+    ]
+  },
+  {
+    "term": "rainbow-colored",
+    "hex": 16777216,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "rainbow-coloured",
+    "hex": 16777216,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "multicolored",
+    "hex": 16777216,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "multicoloured",
+    "hex": 16777216,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "colorful",
+    "hex": 16777216,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "colourful",
+    "hex": 16777216,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "colorless",
+    "hex": 11777983,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "colourless",
+    "hex": 11777983,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "monochrome",
+    "hex": 11909827,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "monochromatic",
+    "hex": 11777983,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "duochrome",
+    "hex": 16777216,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "two-tone",
+    "hex": 16777216,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "tricolor",
+    "hex": 16777216,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "tricolour",
+    "hex": 16777216,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "neon",
+    "hex": 11777983,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "fluorescent",
+    "hex": 11777983,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "phosphorescent",
+    "hex": 11777983,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "luminescent",
+    "hex": 11777983,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "pastel",
+    "hex": 13356755,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "pastel-colored",
+    "hex": 13356755,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "pastel-coloured",
+    "hex": 13356755,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "metallic blue",
+    "hex": 5015784,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "metallic green",
+    "hex": 4307320,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "metallic purple",
+    "hex": 10512868,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "metallic pink",
+    "hex": 15038132,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "transparent",
+    "hex": 11777983,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "translucent",
+    "hex": 11777983,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "opaque.",
+    "hex": 11777983,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "красный",
+    "hex": 15148094,
+    "weight": 8,
+    "forms": [
+      "красная",
+      "красное",
+      "красные",
+      "красного",
+      "красной",
+      "красному",
+      "красным",
+      "красную",
+      "красном",
+      "красных",
+      "красными",
+      "красен",
+      "красна",
+      "красно",
+      "красны",
+      "краснее",
+      "красней",
+      "краснейший",
+      "красноватая",
+      "красненький",
+      "красненькая",
+      "краснеть",
+      "краснею",
+      "краснеешь",
+      "краснеет",
+      "краснеют",
+      "краснел",
+      "краснела",
+      "покраснеть",
+      "покраснел",
+      "покраснела",
+      "покрасневший."
+    ]
+  },
+  {
+    "term": "красноватый",
+    "hex": 15148094,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "алый",
+    "hex": 16720896,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "багровый",
+    "hex": 13972294,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "багряный",
+    "hex": 10950978,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "пунцовый",
+    "hex": 16720896,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "кроваво-красный",
+    "hex": 8061731,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "кровавый",
+    "hex": 8061731,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "рубиновый",
+    "hex": 10162462,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "гранатовый",
+    "hex": 12330801,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "карминный",
+    "hex": 10813473,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "карминовый",
+    "hex": 10813473,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "кармин",
+    "hex": 10813473,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "киноварный",
+    "hex": 14893620,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "киноварь",
+    "hex": 14893620,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "червленый",
+    "hex": 13972294,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "червонный",
+    "hex": 13972294,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "вишневый",
+    "hex": 9830424,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "бордовый",
+    "hex": 10950978,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "бордо",
+    "hex": 8388640,
+    "weight": 4,
+    "forms": []
+  },
+  {
+    "term": "винный",
+    "hex": 7483191,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "винно-красный",
+    "hex": 7483191,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "бургундский",
+    "hex": 13972294,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "марун",
+    "hex": 8388608,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "марсала",
+    "hex": 13972294,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "кирпичный",
+    "hex": 11883065,
+    "weight": 4,
+    "forms": []
+  },
+  {
+    "term": "кирпично-красный",
+    "hex": 11883065,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "ржаво-красный",
+    "hex": 12009742,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "ржавый",
+    "hex": 12009742,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "томатный",
+    "hex": 15289141,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "помидорный",
+    "hex": 15289141,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "клубничный",
+    "hex": 16538253,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "малиновый",
+    "hex": 14883668,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "клюквенный",
+    "hex": 10361650,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "брусничный",
+    "hex": 10361650,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "смородиновый",
+    "hex": 13972294,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "маковый",
+    "hex": 14235678,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "кораллово-красный",
+    "hex": 15148094,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "огненно-красный",
+    "hex": 15148094,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "пламенно-красный",
+    "hex": 15148094,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "медно-красный",
+    "hex": 15148094,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "пурпурно-красный",
+    "hex": 15148094,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "яблочно-красный",
+    "hex": 13763629,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "цвет красного вина",
+    "hex": 13972294,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "цвет бычьей крови",
+    "hex": 13972294,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "сангрия.",
+    "hex": 13972294,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "розовый",
+    "hex": 16014763,
+    "weight": 8,
+    "forms": [
+      "розовая",
+      "розовое",
+      "розовые",
+      "розового",
+      "розовой",
+      "розовому",
+      "розовым",
+      "розовую",
+      "розовом",
+      "розовых",
+      "розовыми",
+      "розовее",
+      "розоватый",
+      "розовенький",
+      "розоветь",
+      "розовеет",
+      "порозоветь."
+    ]
+  },
+  {
+    "term": "розоватый",
+    "hex": 16014763,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "розовенький",
+    "hex": 14580380,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "розово-красный",
+    "hex": 15148094,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "нежно-розовый",
+    "hex": 16290246,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "светло-розовый",
+    "hex": 16290246,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "темно-розовый",
+    "hex": 10567796,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "ярко-розовый",
+    "hex": 16738740,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "бледно-розовый",
+    "hex": 15250616,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "пыльно-розовый",
+    "hex": 13935017,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "грязно-розовый",
+    "hex": 16014763,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "неоново-розовый",
+    "hex": 16716947,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "фуксия",
+    "hex": 14886588,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "фуксиевый",
+    "hex": 14886588,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "маджента",
+    "hex": 14886588,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "магента",
+    "hex": 14580380,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "цвет фуксии",
+    "hex": 14580380,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "цвет пыльной розы",
+    "hex": 13935017,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "пыльная роза",
+    "hex": 15247022,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "чайная роза",
+    "hex": 16711807,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "цвет чайной розы",
+    "hex": 14580380,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "цвет розового кварца",
+    "hex": 16239305,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "розовый кварц",
+    "hex": 16239305,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "персиково-розовый",
+    "hex": 16014763,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "лососевый",
+    "hex": 16416882,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "лососево-розовый",
+    "hex": 16014763,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "кораллово-розовый",
+    "hex": 16014763,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "цвет фламинго",
+    "hex": 14580380,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "фламинговый",
+    "hex": 16742313,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "жвачечно-розовый",
+    "hex": 16014763,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "цвет жвачки",
+    "hex": 14580380,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "цвет сахарной ваты",
+    "hex": 14580380,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "конфетно-розовый",
+    "hex": 16014763,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "кукольно-розовый",
+    "hex": 16014763,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "барби-розовый",
+    "hex": 16014763,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "арбузно-розовый",
+    "hex": 16014763,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "арбузный",
+    "hex": 14580380,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "гвоздично-розовый",
+    "hex": 16014763,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "телесно-розовый",
+    "hex": 16014763,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "лилово-розовый",
+    "hex": 16014763,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "розовое золото.",
+    "hex": 14580380,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "оранжевый",
+    "hex": 16744744,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "оранжеватый",
+    "hex": 16744744,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "рыжий",
+    "hex": 13391104,
+    "weight": 4,
+    "forms": [
+      "рыжая",
+      "рыжее",
+      "рыжие",
+      "рыжего",
+      "рыжей",
+      "рыжему",
+      "рыжим",
+      "рыжую",
+      "рыжем",
+      "рыжих",
+      "рыжими",
+      "рыжеватый",
+      "рыженький",
+      "рыжина."
+    ]
+  },
+  {
+    "term": "рыжеватый",
+    "hex": 13391104,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "рыже-красный",
+    "hex": 15148094,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "красно-оранжевый",
+    "hex": 16744744,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "желто-оранжевый",
+    "hex": 16744744,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "апельсиновый",
+    "hex": 15893760,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "мандариновый",
+    "hex": 15893760,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "абрикосовый",
+    "hex": 16502449,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "персиковый",
+    "hex": 16767673,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "тыквенный",
+    "hex": 16741656,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "морковный",
+    "hex": 15569185,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "янтарный",
+    "hex": 16760576,
+    "weight": 4,
+    "forms": []
+  },
+  {
+    "term": "янтарно-оранжевый",
+    "hex": 16760576,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "терракотовый",
+    "hex": 14840411,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "терракота",
+    "hex": 14840411,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "коралловый",
+    "hex": 16744272,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "цвет заката",
+    "hex": 15170870,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "огненно-оранжевый",
+    "hex": 16744744,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "медно-оранжевый",
+    "hex": 16744744,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "ржаво-оранжевый",
+    "hex": 16744744,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "цвет ржавчины",
+    "hex": 12009742,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "манговый",
+    "hex": 16761636,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "цвет манго",
+    "hex": 16761636,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "папайя",
+    "hex": 15170870,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "цвет папайи",
+    "hex": 15170870,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "цвет хурмы",
+    "hex": 15170870,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "дынный",
+    "hex": 15170870,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "дынно-оранжевый",
+    "hex": 16744744,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "лососево-оранжевый",
+    "hex": 16744744,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "неоново-оранжевый",
+    "hex": 16744744,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "шафраново-оранжевый.",
+    "hex": 15170870,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "желтый",
+    "hex": 15125017,
+    "weight": 8,
+    "forms": [
+      "желтая",
+      "желтое",
+      "желтые",
+      "желтого",
+      "желтой",
+      "желтому",
+      "желтым",
+      "желтую",
+      "желтом",
+      "желтых",
+      "желтыми",
+      "желт",
+      "желта",
+      "желто",
+      "желты",
+      "желтее",
+      "желтей",
+      "желтеть",
+      "желтеет",
+      "пожелтеть",
+      "пожелтел",
+      "желтизна",
+      "желтоватый",
+      "желтенький."
+    ]
+  },
+  {
+    "term": "желтоватый",
+    "hex": 15125017,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "желтенький",
+    "hex": 14203201,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "золотой",
+    "hex": 14264868,
+    "weight": 8,
+    "forms": [
+      "золотая",
+      "золотое",
+      "золотые",
+      "золотого",
+      "золотой",
+      "золотому",
+      "золотым",
+      "золотую",
+      "золотом",
+      "золотых",
+      "золотыми",
+      "золотистый",
+      "золотистая",
+      "золотистое",
+      "золотистые",
+      "золотиться",
+      "золотится",
+      "позолоченный",
+      "золото",
+      "золотом."
+    ]
+  },
+  {
+    "term": "золотистый",
+    "hex": 14264868,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "золотисто-желтый",
+    "hex": 15125017,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "лимонный",
+    "hex": 16774223,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "лимонно-желтый",
+    "hex": 16774223,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "канареечный",
+    "hex": 16772864,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "канареечно-желтый",
+    "hex": 15125017,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "медовый",
+    "hex": 15317321,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "медово-желтый",
+    "hex": 15125017,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "горчичный",
+    "hex": 16767832,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "горчично-желтый",
+    "hex": 15125017,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "янтарно-желтый",
+    "hex": 15125017,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "шафрановый",
+    "hex": 16041008,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "шафранно-желтый",
+    "hex": 15125017,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "цвет одуванчика",
+    "hex": 14203201,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "одуванчиковый",
+    "hex": 14203201,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "цвет подсолнуха",
+    "hex": 16762130,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "подсолнечный желтый",
+    "hex": 15125017,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "банановый",
+    "hex": 14203201,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "соломенный",
+    "hex": 14795118,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "соломенно-желтый",
+    "hex": 15125017,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "охра",
+    "hex": 13399842,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "охристый",
+    "hex": 13399842,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "желтая охра",
+    "hex": 13399842,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "кукурузный",
+    "hex": 14203201,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "пшеничный",
+    "hex": 14203201,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "сливочно-желтый",
+    "hex": 15125017,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "масляно-желтый",
+    "hex": 15125017,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "ванильно-желтый",
+    "hex": 15125017,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "шампань",
+    "hex": 16246734,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "цвет шампанского",
+    "hex": 16246734,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "цвет старого золота",
+    "hex": 13612347,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "латунно-желтый",
+    "hex": 15125017,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "цитриновый",
+    "hex": 14995466,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "цитрин",
+    "hex": 14995466,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "песочно-желтый",
+    "hex": 15125017,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "льняно-желтый",
+    "hex": 15125017,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "неоново-желтый",
+    "hex": 15125017,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "кислотно-желтый",
+    "hex": 15125017,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "солнечно-желтый",
+    "hex": 15125017,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "цвет нарцисса",
+    "hex": 14203201,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "цвет золотарника.",
+    "hex": 14203201,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "зеленый",
+    "hex": 1685083,
+    "weight": 8,
+    "forms": [
+      "зеленая",
+      "зеленое",
+      "зеленые",
+      "зеленого",
+      "зеленой",
+      "зеленому",
+      "зеленым",
+      "зеленую",
+      "зеленом",
+      "зеленых",
+      "зелеными",
+      "зелен",
+      "зелена",
+      "зелено",
+      "зелены",
+      "зеленее",
+      "зеленей",
+      "зеленеть",
+      "зеленеет",
+      "позеленеть",
+      "позеленел",
+      "зелень",
+      "зеленоватый",
+      "зелененький."
+    ]
+  },
+  {
+    "term": "зеленоватый",
+    "hex": 1685083,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "зелененький",
+    "hex": 5741401,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "изумрудный",
+    "hex": 5294200,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "малахитовый",
+    "hex": 776785,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "нефритовый",
+    "hex": 43115,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "салатовый",
+    "hex": 10275624,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "салатный",
+    "hex": 10275624,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "лаймовый",
+    "hex": 10275624,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "лайм",
+    "hex": 10275624,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "мятный",
+    "hex": 10026904,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "мятно-зеленый",
+    "hex": 10026904,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "морская пена",
+    "hex": 9693630,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "цвет морской пены",
+    "hex": 9693630,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "цвет морской волны",
+    "hex": 1350811,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "оливковый",
+    "hex": 8421376,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "оливково-зеленый",
+    "hex": 8421376,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "болотный",
+    "hex": 7048739,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "болотисто-зеленый",
+    "hex": 1685083,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "хаки",
+    "hex": 12433259,
+    "weight": 4,
+    "forms": []
+  },
+  {
+    "term": "травяной",
+    "hex": 8190976,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "травянисто-зеленый",
+    "hex": 1685083,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "травяно-зеленый",
+    "hex": 1685083,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "лесной зеленый",
+    "hex": 2263842,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "хвойный",
+    "hex": 96623,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "сосновый",
+    "hex": 96623,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "еловый",
+    "hex": 5741401,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "пихтовый",
+    "hex": 5741401,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "мшистый",
+    "hex": 9083483,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "цвет мха",
+    "hex": 9083483,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "шалфейный",
+    "hex": 10268552,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "цвет шалфея",
+    "hex": 10268552,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "яблочно-зеленый",
+    "hex": 1685083,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "бутылочный",
+    "hex": 27214,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "бутылочно-зеленый",
+    "hex": 1685083,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "армейский зеленый",
+    "hex": 4936480,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "военный зеленый",
+    "hex": 4936480,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "папоротниковый",
+    "hex": 5741401,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "клеверный",
+    "hex": 5741401,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "шартрез",
+    "hex": 8388352,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "фисташковый",
+    "hex": 9684338,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "цвет фисташки",
+    "hex": 9684338,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "авокадовый",
+    "hex": 5669379,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "цвет авокадо",
+    "hex": 5669379,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "гороховый",
+    "hex": 5741401,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "горохово-зеленый",
+    "hex": 1685083,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "цвет спаржи",
+    "hex": 5741401,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "виридиан",
+    "hex": 4227693,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "селадон",
+    "hex": 11329967,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "перидотовый",
+    "hex": 5741401,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "берилловый",
+    "hex": 5741401,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "базиликовый",
+    "hex": 5741401,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "эвкалиптовый",
+    "hex": 5741401,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "бамбуковый",
+    "hex": 5741401,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "можжевеловый",
+    "hex": 5741401,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "абсентный",
+    "hex": 5741401,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "цвет абсента",
+    "hex": 5741401,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "цвет васаби",
+    "hex": 5741401,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "кислотно-зеленый",
+    "hex": 1685083,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "неоново-зеленый",
+    "hex": 1685083,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "флуоресцентно-зеленый",
+    "hex": 1685083,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "электрический зеленый",
+    "hex": 1685083,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "лавровый",
+    "hex": 5741401,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "чайно-зеленый",
+    "hex": 1685083,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "цвет лишайника",
+    "hex": 5741401,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "весенне-зеленый",
+    "hex": 1685083,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "желтовато-зеленый",
+    "hex": 1685083,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "серо-зеленый",
+    "hex": 1685083,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "голубовато-зеленый.",
+    "hex": 5741401,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "синий",
+    "hex": 2651632,
+    "weight": 8,
+    "forms": [
+      "синяя",
+      "синее",
+      "синие",
+      "синего",
+      "синей",
+      "синему",
+      "синим",
+      "синюю",
+      "синем",
+      "синих",
+      "синими",
+      "синь",
+      "синева",
+      "синеть",
+      "синеет",
+      "синел",
+      "посинеть",
+      "посинел",
+      "посинела",
+      "синеватый",
+      "синенький",
+      "синейший."
+    ]
+  },
+  {
+    "term": "синеватый",
+    "hex": 2651632,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "синенький",
+    "hex": 4427711,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "голубой",
+    "hex": 1231583,
+    "weight": 8,
+    "forms": [
+      "голубая",
+      "голубое",
+      "голубые",
+      "голубого",
+      "голубой",
+      "голубому",
+      "голубым",
+      "голубую",
+      "голубом",
+      "голубых",
+      "голубыми",
+      "голубее",
+      "голубей",
+      "голубизна",
+      "голубоватый",
+      "голубенький."
+    ]
+  },
+  {
+    "term": "голубоватый",
+    "hex": 4427711,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "голубенький",
+    "hex": 4427711,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "лазурный",
+    "hex": 32767,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "лазурь",
+    "hex": 32767,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "небесный",
+    "hex": 8900331,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "небесно-голубой",
+    "hex": 8900331,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "небесно-синий",
+    "hex": 2651632,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "циан",
+    "hex": 1231583,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "циановый",
+    "hex": 1231583,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "аква",
+    "hex": 1231583,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "аквамарин",
+    "hex": 8388564,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "аквамариновый",
+    "hex": 8388564,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "бирюза",
+    "hex": 1231583,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "бирюзовый",
+    "hex": 1231583,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "темно-бирюзовый",
+    "hex": 1017494,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "светло-бирюзовый",
+    "hex": 6216681,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "сине-зеленый",
+    "hex": 1350811,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "зелено-синий",
+    "hex": 2651632,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "сине-голубой",
+    "hex": 1231583,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "лазурно-голубой",
+    "hex": 1231583,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "морской синий",
+    "hex": 2651632,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "океанический синий",
+    "hex": 2651632,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "цвет океана",
+    "hex": 4427711,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "цвет лагуны",
+    "hex": 4427711,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "ледяной голубой",
+    "hex": 6216681,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "морозно-голубой",
+    "hex": 6216681,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "цвет льда",
+    "hex": 4427711,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "пудрово-голубой",
+    "hex": 11591910,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "васильковый",
+    "hex": 6591981,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "сапфировый",
+    "hex": 1004218,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "кобальтовый",
+    "hex": 18347,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "кобальт",
+    "hex": 18347,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "ультрамарин",
+    "hex": 1182351,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "ультрамариновый",
+    "hex": 1182351,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "индиго",
+    "hex": 4915330,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "электрик",
+    "hex": 4427711,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "синий электрик",
+    "hex": 2651632,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "электрический синий",
+    "hex": 2651632,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "неоново-синий",
+    "hex": 2651632,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "неоново-голубой",
+    "hex": 1231583,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "королевский синий",
+    "hex": 4286945,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "полуночно-синий",
+    "hex": 1644912,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "полночный синий",
+    "hex": 1644912,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "чернильный",
+    "hex": 4427711,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "иссиня-черный",
+    "hex": 526605,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "чернильно-синий",
+    "hex": 2651632,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "стальной голубой",
+    "hex": 4620980,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "стальной синий",
+    "hex": 4620980,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "серо-голубой",
+    "hex": 1231583,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "сизый",
+    "hex": 4427711,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "сизо-голубой",
+    "hex": 1231583,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "сизо-синий",
+    "hex": 2651632,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "джинсовый",
+    "hex": 1401021,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "деним",
+    "hex": 1401021,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "петроль",
+    "hex": 4427711,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "петрольный",
+    "hex": 4427711,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "прусский синий",
+    "hex": 12627,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "берлинская лазурь",
+    "hex": 12627,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "цвет берлинской лазури",
+    "hex": 4427711,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "барвинковый",
+    "hex": 13421823,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "цвет барвинка",
+    "hex": 13421823,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "лазурит",
+    "hex": 4427711,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "лазуритовый",
+    "hex": 4427711,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "египетский синий",
+    "hex": 2651632,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "французский синий",
+    "hex": 2651632,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "оксфордский синий",
+    "hex": 2651632,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "кембриджский голубой",
+    "hex": 1231583,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "цвет яйца малиновки",
+    "hex": 4427711,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "цвет тиффани",
+    "hex": 703157,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "тиффани",
+    "hex": 703157,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "утино-голубой",
+    "hex": 1231583,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "павлиний синий",
+    "hex": 2651632,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "павлиний зеленый",
+    "hex": 1685083,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "цвет павлиньего пера",
+    "hex": 4427711,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "эгейский синий",
+    "hex": 2651632,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "синий майя",
+    "hex": 2651632,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "синий капри",
+    "hex": 2651632,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "капри",
+    "hex": 4427711,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "смальтовый",
+    "hex": 4427711,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "смальта",
+    "hex": 4427711,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "целестовый",
+    "hex": 4427711,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "голубая сталь",
+    "hex": 4427711,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "серо-синий",
+    "hex": 2651632,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "синевато-серый.",
+    "hex": 4427711,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "фиолетовый",
+    "hex": 9915627,
+    "weight": 8,
+    "forms": [
+      "фиолетовая",
+      "фиолетовое",
+      "фиолетовые",
+      "фиолетового",
+      "фиолетовой",
+      "фиолетовому",
+      "фиолетовым",
+      "фиолетовую",
+      "фиолетовом",
+      "фиолетовых",
+      "фиолетовыми",
+      "фиолетоватый."
+    ]
+  },
+  {
+    "term": "фиолетоватый",
+    "hex": 9915627,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "лиловый",
+    "hex": 9463734,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "лиловатый",
+    "hex": 9463734,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "сиреневый",
+    "hex": 13148872,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "сиреневатый",
+    "hex": 11770608,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "лавандовый",
+    "hex": 15132410,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "лаванда",
+    "hex": 15132410,
+    "weight": 4,
+    "forms": []
+  },
+  {
+    "term": "бледно-сиреневый",
+    "hex": 14336218,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "нежно-сиреневый",
+    "hex": 14336218,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "пыльно-сиреневый",
+    "hex": 12361403,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "пыльно-лавандовый",
+    "hex": 13750240,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "серо-лавандовый",
+    "hex": 15132410,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "дымчато-фиолетовый",
+    "hex": 9986005,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "аметистовый",
+    "hex": 10053324,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "аметист",
+    "hex": 10053324,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "сливовый",
+    "hex": 9526403,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "баклажановый",
+    "hex": 6373457,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "виноградный",
+    "hex": 7286184,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "ежевичный",
+    "hex": 9463734,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "шелковичный",
+    "hex": 7346493,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "черничный",
+    "hex": 9463734,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "цвет инжира",
+    "hex": 9463734,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "ирисовый",
+    "hex": 9463734,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "цвет орхидеи",
+    "hex": 14315734,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "орхидейный",
+    "hex": 14315734,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "цвет глицинии",
+    "hex": 13213916,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "глициниевый",
+    "hex": 13213916,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "гелиотроповый",
+    "hex": 9463734,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "гелиотроп",
+    "hex": 9463734,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "пурпурный",
+    "hex": 8388736,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "пурпур",
+    "hex": 8388736,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "пурпуровый",
+    "hex": 9463734,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "королевский пурпур",
+    "hex": 8388736,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "тирский пурпур",
+    "hex": 6685244,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "византийский пурпур",
+    "hex": 8388736,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "императорский пурпур",
+    "hex": 8388736,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "красно-фиолетовый",
+    "hex": 9915627,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "сине-фиолетовый",
+    "hex": 9915627,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "фиолетово-синий",
+    "hex": 2651632,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "фиолетово-розовый",
+    "hex": 16014763,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "фиолетово-красный",
+    "hex": 15148094,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "фиолетовый электрик",
+    "hex": 9915627,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "неоново-фиолетовый",
+    "hex": 9915627,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "ультрафиолетовый",
+    "hex": 9463734,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "ультрафиолет",
+    "hex": 9463734,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "вересковый",
+    "hex": 9463734,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "цвет вереска",
+    "hex": 9463734,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "цвет чертополоха",
+    "hex": 9463734,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "цвет анютиных глазок",
+    "hex": 9463734,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "фиалковый.",
+    "hex": 9463734,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "коричневый",
+    "hex": 8409133,
+    "weight": 8,
+    "forms": [
+      "коричневая",
+      "коричневое",
+      "коричневые",
+      "коричневого",
+      "коричневой",
+      "коричневому",
+      "коричневым",
+      "коричневую",
+      "коричневом",
+      "коричневых",
+      "коричневыми",
+      "коричневатый."
+    ]
+  },
+  {
+    "term": "коричневатый",
+    "hex": 8409133,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "бурый",
+    "hex": 8409133,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "буроватый",
+    "hex": 10648408,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "бежевый",
+    "hex": 14930092,
+    "weight": 8,
+    "forms": [
+      "бежевая",
+      "бежевое",
+      "бежевые",
+      "бежевого",
+      "бежевой",
+      "бежевому",
+      "бежевым",
+      "бежевую",
+      "бежевом",
+      "бежевых",
+      "бежевыми",
+      "бежеватый."
+    ]
+  },
+  {
+    "term": "бежеватый",
+    "hex": 10648408,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "беж",
+    "hex": 14930092,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "песочный",
+    "hex": 12759680,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "песчаный",
+    "hex": 10648408,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "песочно-бежевый",
+    "hex": 14930092,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "цвет пустыни",
+    "hex": 10648408,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "цвет песка",
+    "hex": 12759680,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "верблюжий",
+    "hex": 12687979,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "кэмел",
+    "hex": 12687979,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "кемел",
+    "hex": 12687979,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "тауп",
+    "hex": 4734002,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "серо-бежевый",
+    "hex": 14930092,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "грейдж",
+    "hex": 10648408,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "греж",
+    "hex": 10648408,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "экрю",
+    "hex": 12759680,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "кремовый",
+    "hex": 16776656,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "кремово-бежевый",
+    "hex": 14930092,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "сливочный",
+    "hex": 16776656,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "телесный",
+    "hex": 13215885,
+    "weight": 4,
+    "forms": []
+  },
+  {
+    "term": "нюд",
+    "hex": 13215885,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "нюдовый",
+    "hex": 13215885,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "цвет кожи",
+    "hex": 10648408,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "овсяный",
+    "hex": 10648408,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "цвет овсянки",
+    "hex": 10648408,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "бисквитный",
+    "hex": 10648408,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "цвет бисквита",
+    "hex": 10648408,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "кофейный",
+    "hex": 7294519,
+    "weight": 4,
+    "forms": []
+  },
+  {
+    "term": "цвет кофе",
+    "hex": 7294519,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "кофе с молоком",
+    "hex": 10910555,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "латте",
+    "hex": 10910555,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "капучино",
+    "hex": 10648408,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "эспрессо",
+    "hex": 4929057,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "мокко",
+    "hex": 9861481,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "шоколадный",
+    "hex": 8077056,
+    "weight": 4,
+    "forms": []
+  },
+  {
+    "term": "цвет шоколада",
+    "hex": 8077056,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "какао",
+    "hex": 13789470,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "карамельный",
+    "hex": 13012565,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "цвет карамели",
+    "hex": 13012565,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "ириска",
+    "hex": 10648408,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "цвет ириски",
+    "hex": 10648408,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "коричный",
+    "hex": 13789470,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "цвет корицы",
+    "hex": 13789470,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "каштановый",
+    "hex": 9782581,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "ореховый",
+    "hex": 10648408,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "цвет лесного ореха",
+    "hex": 10648408,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "цвет грецкого ореха",
+    "hex": 10648408,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "карий",
+    "hex": 9336344,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "кареватый",
+    "hex": 10648408,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "махагон",
+    "hex": 12599296,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "цвет красного дерева",
+    "hex": 12599296,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "цвет махагона",
+    "hex": 10648408,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "тиковый",
+    "hex": 10648408,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "дубовый",
+    "hex": 10648408,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "кедровый",
+    "hex": 10648408,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "умбра",
+    "hex": 6508871,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "умбровый",
+    "hex": 6508871,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "жженая умбра",
+    "hex": 9057060,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "натуральная умбра",
+    "hex": 6508871,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "сиена",
+    "hex": 10506797,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "жженая сиена",
+    "hex": 10506797,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "натуральная сиена",
+    "hex": 10506797,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "сепия",
+    "hex": 7356948,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "рыже-коричневый",
+    "hex": 8409133,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "красно-коричневый",
+    "hex": 8409133,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "желтовато-коричневый",
+    "hex": 8409133,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "медно-коричневый",
+    "hex": 8409133,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "бронзово-коричневый",
+    "hex": 8409133,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "глинистый",
+    "hex": 10648408,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "цвет глины",
+    "hex": 10648408,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "землистый",
+    "hex": 10648408,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "табачный",
+    "hex": 10648408,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "цвет табака",
+    "hex": 10648408,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "коньячный",
+    "hex": 10648408,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "цвет коньяка",
+    "hex": 10648408,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "кожаный коричневый",
+    "hex": 8409133,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "цвет кожи коньячный",
+    "hex": 10648408,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "палевый",
+    "hex": 10648408,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "миндальный",
+    "hex": 10648408,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "цвет миндаля",
+    "hex": 10648408,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "цвет песчаника",
+    "hex": 10648408,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "грибной бежевый",
+    "hex": 14930092,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "трюфельный",
+    "hex": 10648408,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "пралине",
+    "hex": 10648408,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "имбирный",
+    "hex": 10648408,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "пряничный",
+    "hex": 10648408,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "арахисовый",
+    "hex": 10648408,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "цвет арахиса",
+    "hex": 10648408,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "шоколадно-бежевый",
+    "hex": 14930092,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "молочно-бежевый.",
+    "hex": 10648408,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "белый",
+    "hex": 16777215,
+    "weight": 8,
+    "forms": [
+      "белая",
+      "белое",
+      "белые",
+      "белого",
+      "белой",
+      "белому",
+      "белым",
+      "белую",
+      "белом",
+      "белых",
+      "белыми",
+      "бел",
+      "бела",
+      "бело",
+      "белы",
+      "белее",
+      "белей",
+      "белейший",
+      "белизна",
+      "белеть",
+      "белеет",
+      "побелеть",
+      "побелел",
+      "побелела",
+      "беловатый",
+      "беленький."
+    ]
+  },
+  {
+    "term": "беловатый",
+    "hex": 16777215,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "беленький",
+    "hex": 15854820,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "белесый",
+    "hex": 15854820,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "белоснежный",
+    "hex": 16775930,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "снежно-белый",
+    "hex": 16775930,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "кипенно-белый",
+    "hex": 16777215,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "кипельный белый",
+    "hex": 16777215,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "молочно-белый",
+    "hex": 16777215,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "молочный",
+    "hex": 15854820,
+    "weight": 4,
+    "forms": []
+  },
+  {
+    "term": "цвет молока",
+    "hex": 15854820,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "слоновая кость",
+    "hex": 16777200,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "цвет слоновой кости",
+    "hex": 16777200,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "айвори",
+    "hex": 16777200,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "жемчужный",
+    "hex": 15788758,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "жемчужно-белый",
+    "hex": 15788758,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "перламутрово-белый",
+    "hex": 16777216,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "фарфоровый",
+    "hex": 15854820,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "фарфорово-белый",
+    "hex": 16777215,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "меловой",
+    "hex": 15854820,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "мелово-белый",
+    "hex": 16777215,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "костяной белый",
+    "hex": 16777215,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "цвет кости",
+    "hex": 15854820,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "алебастровый",
+    "hex": 15854820,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "льняной",
+    "hex": 16445670,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "хлопковый белый",
+    "hex": 16777215,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "морозно-белый",
+    "hex": 16777215,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "ледяной белый",
+    "hex": 16777215,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "бумажно-белый",
+    "hex": 16777215,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "мраморно-белый",
+    "hex": 16777215,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "мраморный",
+    "hex": 15854820,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "античный белый",
+    "hex": 16444375,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "дымчато-белый",
+    "hex": 15000291,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "ванильный",
+    "hex": 15854820,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "кокосовый белый",
+    "hex": 16777215,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "устричный",
+    "hex": 15854820,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "цвет устричной раковины",
+    "hex": 15854820,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "цвет яичной скорлупы",
+    "hex": 15788758,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "яичная скорлупа",
+    "hex": 15788758,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "цвет магнолии",
+    "hex": 15854820,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "опаловый белый",
+    "hex": 16777215,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "опаловый",
+    "hex": 15854820,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "цвет морской ракушки",
+    "hex": 15854820,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "грязно-белый",
+    "hex": 16447990,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "серовато-белый.",
+    "hex": 14341327,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "серый",
+    "hex": 8553869,
+    "weight": 8,
+    "forms": [
+      "серая",
+      "серое",
+      "серые",
+      "серого",
+      "серой",
+      "серому",
+      "серым",
+      "серую",
+      "сером",
+      "серых",
+      "серыми",
+      "сер",
+      "сера",
+      "серо",
+      "серы",
+      "серее",
+      "сероватый",
+      "серенький",
+      "серость",
+      "сереть."
+    ]
+  },
+  {
+    "term": "сероватый",
+    "hex": 8553869,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "серенький",
+    "hex": 8751504,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "серебряный",
+    "hex": 12173776,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "серебристый",
+    "hex": 12173776,
+    "weight": 8,
+    "forms": [
+      "серебристая",
+      "серебристое",
+      "серебристые",
+      "серебристого",
+      "серебристой",
+      "серебристому",
+      "серебристым",
+      "серебристую",
+      "серебристом",
+      "серебристых",
+      "серебристыми",
+      "серебриться",
+      "серебрится",
+      "серебристее."
+    ]
+  },
+  {
+    "term": "серебристо-серый",
+    "hex": 9475230,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "пепельный",
+    "hex": 11714229,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "пепельно-серый",
+    "hex": 11714229,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "пепельно-белый",
+    "hex": 16777215,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "графит",
+    "hex": 4276812,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "графитовый",
+    "hex": 4276812,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "угольно-серый",
+    "hex": 3556687,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "угольный",
+    "hex": 3556687,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "сланцевый",
+    "hex": 7372944,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "грифельный",
+    "hex": 8751504,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "дымчатый",
+    "hex": 7571064,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "дымно-серый",
+    "hex": 7571064,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "дымчато-серый",
+    "hex": 8948112,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "стальной",
+    "hex": 7436670,
+    "weight": 4,
+    "forms": []
+  },
+  {
+    "term": "стально-серый",
+    "hex": 7436670,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "свинцовый",
+    "hex": 8751504,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "свинцово-серый",
+    "hex": 8553869,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "оловянный",
+    "hex": 8751504,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "оловянно-серый",
+    "hex": 8553869,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "оружейный серый",
+    "hex": 2765881,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "ганметал",
+    "hex": 2765881,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "цвет оружейного металла",
+    "hex": 9607072,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "бетонный серый",
+    "hex": 8553869,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "цементный серый",
+    "hex": 8553869,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "каменно-серый",
+    "hex": 8553869,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "голубино-серый",
+    "hex": 8553869,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "мышиный",
+    "hex": 8751504,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "мышино-серый",
+    "hex": 8553869,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "жемчужно-серый",
+    "hex": 8553869,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "платиновый",
+    "hex": 15066338,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "антрацит",
+    "hex": 8751504,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "антрацитовый",
+    "hex": 8751504,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "черный",
+    "hex": 526605,
+    "weight": 8,
+    "forms": [
+      "черная",
+      "черное",
+      "черные",
+      "черного",
+      "черной",
+      "черному",
+      "черным",
+      "черную",
+      "черном",
+      "черных",
+      "черными",
+      "черен",
+      "черна",
+      "черно",
+      "черны",
+      "чернее",
+      "черней",
+      "чернейший",
+      "чернота",
+      "чернеть",
+      "чернеет",
+      "почернеть",
+      "почернел",
+      "черноватый",
+      "черненький."
+    ]
+  },
+  {
+    "term": "черноватый",
+    "hex": 526605,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "черненький",
+    "hex": 2105638,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "угольно-черный",
+    "hex": 328969,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "сажисто-черный",
+    "hex": 2105638,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "смоляной",
+    "hex": 2105638,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "смоляно-черный",
+    "hex": 2105638,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "вороной",
+    "hex": 8751504,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "цвет воронова крыла",
+    "hex": 8751504,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "эбеновый",
+    "hex": 5594448,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "эбен",
+    "hex": 5594448,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "ониксовый",
+    "hex": 3487801,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "оникс",
+    "hex": 3487801,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "обсидиановый",
+    "hex": 1776411,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "обсидиан",
+    "hex": 1776411,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "сине-черный",
+    "hex": 2105638,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "чернильно-черный",
+    "hex": 2105638,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "матово-черный",
+    "hex": 2105638,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "глянцево-черный",
+    "hex": 2105638,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "полуночно-черный",
+    "hex": 1579293,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "почти черный",
+    "hex": 2105638,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "черный как ночь",
+    "hex": 328969,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "черный как уголь",
+    "hex": 2105638,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "черный как смоль",
+    "hex": 2105638,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "чернее ночи.",
+    "hex": 2105638,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "металлик",
+    "hex": 11909827,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "металлический",
+    "hex": 11909827,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "хром",
+    "hex": 12632256,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "хромовый",
+    "hex": 12632256,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "хромированный",
+    "hex": 12632256,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "хромово-серебряный",
+    "hex": 12173776,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "хромово-золотой",
+    "hex": 13742159,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "розовое золото",
+    "hex": 12021369,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "белое золото",
+    "hex": 15131352,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "красное золото",
+    "hex": 14264868,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "желтое золото",
+    "hex": 14264868,
+    "weight": 9,
+    "forms": []
+  },
+  {
+    "term": "серебро",
+    "hex": 12173776,
+    "weight": 4,
+    "forms": []
+  },
+  {
+    "term": "бронза",
+    "hex": 13467442,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "бронзовый",
+    "hex": 13467442,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "медь",
+    "hex": 12088115,
+    "weight": 4,
+    "forms": []
+  },
+  {
+    "term": "медный",
+    "hex": 12088115,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "латунь",
+    "hex": 11904578,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "латунный",
+    "hex": 11904578,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "платина",
+    "hex": 15066338,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "титановый",
+    "hex": 11777983,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "титаново-серый",
+    "hex": 8553869,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "перламутр",
+    "hex": 16777216,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "перламутровый",
+    "hex": 16777216,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "опалесцентный",
+    "hex": 16777216,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "опалесцирующий",
+    "hex": 11777983,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "переливчатый",
+    "hex": 16777216,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "радужный",
+    "hex": 16777216,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "многоцветный",
+    "hex": 16777216,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "разноцветный",
+    "hex": 16777216,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "многоцветье",
+    "hex": 16777216,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "разноцветье",
+    "hex": 16777216,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "цветной",
+    "hex": 11777983,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "бесцветный",
+    "hex": 11777983,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "монохромный",
+    "hex": 11909827,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "монохром",
+    "hex": 11909827,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "двухцветный",
+    "hex": 16777216,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "трехцветный",
+    "hex": 16777216,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "неон",
+    "hex": 11777983,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "неоновый",
+    "hex": 11777983,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "флуоресцентный",
+    "hex": 11777983,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "люминесцентный",
+    "hex": 11777983,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "фосфоресцентный",
+    "hex": 11777983,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "пастельный",
+    "hex": 11777983,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "прозрачный",
+    "hex": 11777983,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "полупрозрачный",
+    "hex": 11777983,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "непрозрачный",
+    "hex": 11777983,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "матовый",
+    "hex": 11777983,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "глянцевый",
+    "hex": 11777983,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "мерцающий",
+    "hex": 11777983,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "голографический.",
+    "hex": 16777216,
+    "weight": 8,
+    "forms": []
+  },
+  {
+    "term": "darken",
+    "hex": 4276812,
+    "weight": 3,
+    "forms": []
+  },
+  {
+    "term": "darkened",
+    "hex": 4276812,
+    "weight": 3,
+    "forms": []
+  },
+  {
+    "term": "darkening",
+    "hex": 4276812,
+    "weight": 3,
+    "forms": []
+  },
+  {
+    "term": "darker",
+    "hex": 4276812,
+    "weight": 3,
+    "forms": []
+  },
+  {
+    "term": "darkest",
+    "hex": 2105638,
+    "weight": 3,
+    "forms": []
+  },
+  {
+    "term": "lighter",
+    "hex": 14277600,
+    "weight": 3,
+    "forms": []
+  },
+  {
+    "term": "lightest",
+    "hex": 15790322,
+    "weight": 3,
+    "forms": []
+  },
+  {
+    "term": "paler",
+    "hex": 14342104,
+    "weight": 3,
+    "forms": []
+  },
+  {
+    "term": "palest",
+    "hex": 15789551,
+    "weight": 3,
+    "forms": []
+  },
+  {
+    "term": "color",
+    "hex": 16777216,
+    "weight": 3,
+    "forms": []
+  },
+  {
+    "term": "colour",
+    "hex": 16777216,
+    "weight": 3,
+    "forms": []
+  },
+  {
+    "term": "colored",
+    "hex": 16777216,
+    "weight": 3,
+    "forms": []
+  },
+  {
+    "term": "coloured",
+    "hex": 16777216,
+    "weight": 3,
+    "forms": []
+  }
+]

@@ -757,13 +757,14 @@ struct ResumeCountdown:View{
 // Semantic color is a paint attribute, independent of the animation clock.
 private enum SemanticLyricPaint {
     static func colors(theme:String,clock:Double=0)->[Color]{
-        guard GamePreferences.semanticHighlighting else{return []}
         if theme=="Classic"{
-            return TileBackdrop.backgroundPalette(clock:clock,theme:theme,scale:0.36)
+            // Preserve substantially more of the backdrop hue, while
+            // keeping it darker than the background itself.
+            return TileBackdrop.backgroundPalette(clock:clock,theme:theme,scale:0.66)
         }
         if theme=="Neon"{
-            return [Color(red:0.74,green:0.46,blue:0.99),
-                    Color(red:0.36,green:0.17,blue:0.69)]
+            return [Color(red:0.12,green:0.055,blue:0.24),
+                    Color(red:0.075,green:0.035,blue:0.15)]
         }
         let palette=ThemeStyle.palette(theme)
         // Do not discard the entire semantic palette because its two
@@ -786,45 +787,33 @@ private enum SemanticLyricPaint {
     }
     // A named color is painted from the first visible frame. It never
     // waits for a second timestamp, starts a new reveal, or flashes the screen.
-    static func literal(_ kind:LyricColorWord,clock:Double,reduced:Bool)->[Color]{
-        func rgb(_ hex:UInt32)->Color{
-            Color(red:Double((hex>>16)&255)/255,green:Double((hex>>8)&255)/255,blue:Double(hex&255)/255)
-        }
+    private static func mix(_ a:Color,_ b:Color,_ amount:Double)->Color{
+        var ar:CGFloat=0,ag:CGFloat=0,ab:CGFloat=0,aa:CGFloat=0
+        var br:CGFloat=0,bg:CGFloat=0,bb:CGFloat=0,ba:CGFloat=0
+        guard UIColor(a).getRed(&ar,green:&ag,blue:&ab,alpha:&aa),UIColor(b).getRed(&br,green:&bg,blue:&bb,alpha:&ba) else{return a}
+        let f=CGFloat(min(1,max(0,amount)))
+        return Color(red:Double(ar+(br-ar)*f),green:Double(ag+(bg-ag)*f),blue:Double(ab+(bb-ab)*f))
+    }
+    static func literal(_ kind:LyricColorWord,semantic:[Color],clock:Double,reduced:Bool)->[Color]{
+        let first=semantic.first ?? ThemeStyle.current.accent
+        let last=semantic.last ?? first
         if kind == .rainbow{
-            return (0...6).map{i in
-                Color(hue:LyricColorWord.rainbowHue(clock:clock,offset:Double(i)/6,reduced:reduced),saturation:0.83,brightness:0.91)
-            }
+            let p=LyricColorWord.rainbowPhase(clock:clock,reduced:reduced)
+            // Three harmonious stops derived from the theme, with a
+            // slow phase-dependent exchange, not a seven-hue rainbow.
+            let middle=mix(first,last,0.5)
+            let neighbor=mix(middle,Color(red:0.67,green:0.36,blue:0.81),0.23)
+            return [mix(first,neighbor,p*0.75),mix(neighbor,last,p*0.60),mix(last,first,p*0.65)]
         }
-        let hex:UInt32
-        switch kind{
-        case .red:hex=0xE7243E
-        case .orange:hex=0xFF8128
-        case .yellow:hex=0xE6CA19
-        case .green:hex=0x19B65B
-        case .lime:hex=0x9CCB28
-        case .cyan:hex=0x12CADF
-        case .blue:hex=0x2875F0
-        case .navy:hex=0x172D72
-        case .violet:hex=0x974CEB
-        case .pink:hex=0xF45DAB
-        case .magenta:hex=0xE326BC
-        case .black:hex=0x08090D
-        case .white:hex=0xFFFFFF
-        case .gray:hex=0x82858D
-        case .silver:hex=0xB9C1D0
-        case .gold:hex=0xD9AA24
-        case .brown:hex=0x80502D
-        case .beige:hex=0xE3D0AC
-        case .crimson:hex=0xA71942
-        case .lavender:hex=0xB39AF0
-        case .teal:hex=0x149C9B
-        case .rainbow:hex=0xFFFFFF
-        }
-        return [rgb(hex)]
+        let hex=kind.hex
+        let named=Color(red:Double((hex>>16)&255)/255,green:Double((hex>>8)&255)/255,blue:Double(hex&255)/255)
+        // The named shade is recognizable, but its gradient still belongs
+        // to the current theme. No opacity or reveal changes.
+        return [mix(first,named,0.48),mix(last,named,0.72)]
     }
     static func palette(semantic:[Color],selected:Bool,literal kind:LyricColorWord?,clock:Double,reduced:Bool)->[Color]{
-        if GamePreferences.colorWords,let kind=kind{return literal(kind,clock:clock,reduced:reduced)}
-        return selected ? semantic:[]
+        if GamePreferences.colorWords,let kind=kind{return literal(kind,semantic:semantic,clock:clock,reduced:reduced)}
+        return selected && GamePreferences.semanticHighlighting ? semantic:[]
     }
     static func shade(_ colors:[Color],from:CGPoint,to:CGPoint)->GraphicsContext.Shading{
         if colors.count==1{return .color(colors[0])}
@@ -1064,7 +1053,7 @@ struct LyricTimeline {
         // Wave/Slide Up show entire rows, including previews. Their
         // color plan must already be present when the row first appears.
         lineHighlights=plan.highlights
-        let literalPlan=parsed.map{LyricColorWord.plan($0.text)}
+        let literalPlan=parsed.indices.map{i in LyricColorWord.plan(parsed[i].text).filter{plan.highlights[i].contains($0.key)}}
         lineLiteralColors=literalPlan
         wordLiteralColors=parsed.indices.map{i in
             LyricColorWord.cuePlan(literalPlan[i],words:schedules[i].map{$0.text})
@@ -1204,15 +1193,15 @@ private struct LyricsSlideUp:View {
                 styled(Text(slot.text)).foregroundStyle(ink)
                     .overlay{
                         ZStack{
-                            if !semanticColors.isEmpty && !semantic.isEmpty{
+                            if GamePreferences.semanticHighlighting && !semanticColors.isEmpty && !semantic.isEmpty{
                                 LinearGradient(colors:semanticColors.count==1 ? [semanticColors[0],semanticColors[0]]:semanticColors,startPoint:.topLeading,endPoint:.bottomTrailing)
                                     .mask(styled(SemanticLyricPaint.mask(slot.text,selected:semantic)))
                             }
                             // Every literal word uses its own named color
                             // from the first visible row frame.
-                            ForEach(LyricColorWord.allCases.filter{named.values.contains($0)},id:\.self){kind in
+                            ForEach(Array(Set(named.values)).sorted{$0.hex<$1.hex},id:\.self){kind in
                                 let tokens=Set(named.compactMap{$0.value==kind ? $0.key:nil})
-                                let colors=SemanticLyricPaint.literal(kind,clock:clock,reduced:reduced)
+                                let colors=SemanticLyricPaint.literal(kind,semantic:semanticColors,clock:clock,reduced:reduced)
                                 LinearGradient(colors:colors.count==1 ? [colors[0],colors[0]]:colors,startPoint:.topLeading,endPoint:.bottomTrailing)
                                     .mask(styled(SemanticLyricPaint.mask(slot.text,selected:tokens)))
                             }
