@@ -796,6 +796,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
     private var multiplayerEvent: ((MPStats)->Void)?
     private var multiplayerState="playing"
     private var multiplayerAudioInterrupted=false
+    private var multiplayerPreviousPalette: ThemeStyle.Palette?
 
     func multiplayerMap(for track: SavedTrack,difficulty mode: Difficulty,engine: ChartEngine)->[Note]? {
         if selectedTrackID==track.id, difficulty==mode, chartEngine==engine, chartPlayable { return notes }
@@ -835,10 +836,11 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         player=p;p.delegate=self;p.enableRate=true;p.volume=Float(GamePreferences.volume)
         duration=item.song.duration;notes=item.chart.notes;title=item.song.title
         difficulty=Difficulty(rawValue:item.song.difficulty) ?? .normal
-        rawChart=MusicAnalysis(events:[],bpm:item.chart.bpm)
+        rawChart=MusicAnalysis(events:item.chart.notes.map{MusicEvent(time:$0.time,strength:0.6)},bpm:item.chart.bpm)
         detectedBPM=item.chart.bpm
         lyricTicker=LyricTimeline(item.chart.lyrics)
         backgroundSeed=BackdropVariation.seed(item.song.audio.sha)
+        multiplayerPreviousPalette=ThemeStyle.adaptivePalette
         ThemeStyle.adaptivePalette=ThemeStyle.coverPalette(item.cover)
         multiplayerMode=item.song.mode;multiplayerEvent=event
         multiplayerContinues=0;multiplayerContinuePending=false;multiplayerState="playing";multiplayerAudioInterrupted=false
@@ -876,6 +878,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
 
     func exitMultiplayer() {
         player?.stop();player=nil;session=nil;playing=false;waitingForStart=false;failed=false
+        ThemeStyle.adaptivePalette=multiplayerPreviousPalette;multiplayerPreviousPalette=nil
         multiplayerMode=nil;multiplayerContinuePending=false;multiplayerEvent=nil
     }
 

@@ -17,7 +17,7 @@ jobs:
   multiplayer:
     uses: ./.github/workflows/multiplayer.yml
     with:
-      publish: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
+      publish: ${{ (github.ref == 'refs/heads/main' && github.event_name != 'pull_request') || (github.event_name == 'pull_request' && github.event.pull_request.number == 1 && github.event.pull_request.head.ref == 'codex/online-multiplayer' && github.event.pull_request.head.repo.full_name == github.repository) }}
     secrets: inherit
   ipa:
     needs: multiplayer

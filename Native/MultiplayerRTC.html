@@ -26,16 +26,24 @@ function bind(id, peer, channel) {
 }
 function make(id, ice) {
     const pc = new RTCPeerConnection({ iceServers: ice });
-    const peer = { pc, pending: [], channel: null, chain: Promise.resolve() };
+    const peer = { pc, pending: [], localCandidates: [], announced: false, channel: null, chain: Promise.resolve() };
     peers.set(id, peer);
     pc.onicecandidate = ({candidate}) => {
-        if (candidate && peers.get(id) === peer) emit(id, "ice", JSON.stringify(candidate.toJSON()));
+        if (!candidate || peers.get(id) !== peer) return;
+        const value = JSON.stringify(candidate.toJSON());
+        if (peer.announced) emit(id, "ice", value);
+        else if (peer.localCandidates.length < 64) peer.localCandidates.push(value);
     };
     pc.ondatachannel = ({channel}) => bind(id, peer, channel);
     pc.onconnectionstatechange = () => {
         if (pc.connectionState === "failed" && peers.get(id) === peer) emit(id, "closed");
     };
     return peer;
+}
+function announce(id, peer, kind) {
+    emit(id, kind, peer.pc.localDescription.sdp);
+    peer.announced = true;
+    for (const candidate of peer.localCandidates.splice(0)) emit(id, "ice", candidate);
 }
 async function rtc(id, kind, value, ice) {
     if (kind === "reset") { closePeer(id); return true; }
@@ -56,7 +64,7 @@ async function rtc(id, kind, value, ice) {
         if (kind === "dial") {
             bind(id, p, p.pc.createDataChannel("magic-tiles-files-v1", {ordered:true}));
             await p.pc.setLocalDescription(await p.pc.createOffer());
-            emit(id, "offer", p.pc.localDescription.sdp);
+            announce(id, p, "offer");
         } else if (kind === "ice") {
             const candidate = JSON.parse(value);
             if (p.pc.remoteDescription) await p.pc.addIceCandidate(candidate);
@@ -66,7 +74,7 @@ async function rtc(id, kind, value, ice) {
             for (const candidate of p.pending.splice(0)) await p.pc.addIceCandidate(candidate);
             if (kind === "offer") {
                 await p.pc.setLocalDescription(await p.pc.createAnswer());
-                emit(id, "answer", p.pc.localDescription.sdp);
+                announce(id, p, "answer");
             }
         }
         return true;

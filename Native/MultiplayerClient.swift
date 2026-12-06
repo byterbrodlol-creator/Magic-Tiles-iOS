@@ -81,6 +81,7 @@ private struct MPServerError: LocalizedError {
     private var sequence = 0
     private var clockSamples: [(offset:Double,rtt:Double)] = []
     private var lastRound = 0
+    private var lastPong = 0.0
     private var latestStats: MPStats?
     private var selection: String?
     private var material: MPMaterial?
@@ -157,7 +158,7 @@ private struct MPServerError: LocalizedError {
                     let message=try await ws.receive()
                     guard self.session?.id==session.id, socket===ws else { return }
                     if !connected {
-                        connected=true;status="";clockSamples=[];delay=0.6
+                        connected=true;status="";clockSamples=[];delay=0.6;lastPong=CACurrentMediaTime()
                         if !iceReady { send("turn") }
                         beginPings()
                         if receiving && iceReady { dial() }
@@ -185,7 +186,12 @@ private struct MPServerError: LocalizedError {
         pings=Task {
             for index in 0..<Int.max {
                 if Task.isCancelled { return }
-                send("ping",["sent":CACurrentMediaTime()*1000,"rtt":rtt ?? 0])
+                let now=CACurrentMediaTime()
+                if now-lastPong>12 {
+                    socket?.cancel(with:.goingAway,reason:nil)
+                    return
+                }
+                send("ping",["sent":now*1000,"rtt":rtt ?? 0])
                 try? await Task.sleep(nanoseconds:index<4 ? 350_000_000:3_000_000_000)
             }
         }
@@ -238,7 +244,7 @@ private struct MPServerError: LocalizedError {
             guard let sent=x["sent"] as? Double, let time=x["server"] as? Double else { return }
             let now=CACurrentMediaTime()*1000, elapsed=now-sent
             guard (0...60_000).contains(elapsed) else { return }
-            rtt=Int(elapsed)
+            lastPong=CACurrentMediaTime();rtt=Int(elapsed)
             clockSamples.append((time-(now+sent)/2,elapsed))
             if clockSamples.count>12 { clockSamples.removeFirst() }
             startIfPossible()
@@ -336,7 +342,7 @@ private struct MPServerError: LocalizedError {
     }
 
     func publish(_ track: SavedTrack, difficulty: Difficulty, engine: ChartEngine, mode: MPMode) {
-        guard host, !busy, let game, let audio=game.audioURL(for:track.id) else { return }
+        guard host, connected, !busy, let game, let audio=game.audioURL(for:track.id) else { return }
         let map=game.multiplayerMap(for:track,difficulty:difficulty,engine:engine)
         busy=true;status="Preparing shared song…"
         preparation=Task {
@@ -344,7 +350,7 @@ private struct MPServerError: LocalizedError {
             do {
                 let item=try await files.host(track:track,audio:audio,artwork:Game.displayCoverURL(track),
                                               difficulty:difficulty,engine:engine,mode:mode,selectedNotes:map)
-                guard active, !Task.isCancelled else { return }
+                guard active, connected, !Task.isCancelled else { return }
                 guard let payload=try JSONSerialization.jsonObject(with:JSONEncoder().encode(item.song)) as? [String:Any] else { return }
                 queueRTC("","closeAll","");selection=item.song.id;material=item;verified=true;exportURL=nil
                 status="";send("song",["song":payload])
