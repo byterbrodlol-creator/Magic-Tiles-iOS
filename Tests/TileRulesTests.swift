@@ -40,9 +40,9 @@ import Foundation
         check(ledger.register(7,shielded:false,record:&actual) && actual.totalMisses==5,"Next lap reused a counted note")
         let encoded=try! JSONEncoder().encode(actual)
         check((try! JSONDecoder().decode(PlayRecord.self,from:encoded)).totalMisses==5,"Misses lost on serialization")
-        let pastel=Array(repeating:[UInt8(228),216,222,255],count:100).flatMap{$0}
-        let dark=Array(repeating:[UInt8(24),45,17,255],count:100).flatMap{$0}
-        let grey=Array(repeating:[UInt8(120),120,120,255],count:100).flatMap{$0}
+        let pastel:[UInt8]=Array(repeating:[UInt8]( [228,216,222,255] ),count:100).flatMap{$0}
+        let dark:[UInt8]=Array(repeating:[UInt8]( [24,45,17,255] ),count:100).flatMap{$0}
+        let grey:[UInt8]=Array(repeating:[UInt8]( [120,120,120,255] ),count:100).flatMap{$0}
         check(CoverHueSelection.select(pastel) != nil,"Pastel cover ignored")
         check(CoverHueSelection.select(dark) != nil,"Dark colored cover ignored")
         check(CoverHueSelection.select(grey)==nil,"Neutral cover misclassified")
