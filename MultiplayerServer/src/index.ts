@@ -1,0 +1,326 @@
+import { DurableObject } from "cloudflare:workers";
+import { version, avatarNames, initialStats, compare, integer, number, str, record, terminal, songValid, statsValid } from "./protocol";
+import type { Song, Stats } from "./protocol";
+
+interface Env { ROOM: DurableObjectNamespace<Room>; ENTRY_LIMIT: RateLimit; TURN_KEY_ID?: string; TURN_API_TOKEN?: string }
+type Member = { id: string; token: string; name: string; avatar: string; ready: boolean; loaded: boolean;
+    download: number; ping: number; seq: number; last: number; stats: Stats };
+type State = { code: string; host: string; members: Member[]; expires: number; song?: Song;
+    round: number; start: number; end: number; phase: "lobby" | "match" | "results" };
+type Attachment = { id: string; window: number; requests: number; stats: number; turn: number };
+
+const lifetime = 20 * 60_000;
+const grace = 45_000;
+const json = (v: unknown, status = 200) => Response.json(v, { status, headers: { "Cache-Control":"no-store" } });
+const uid = () => crypto.randomUUID();
+async function hash(value: string) {
+    return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value))),
+        byte => byte.toString(16).padStart(2, "0")).join("");
+}
+async function smallBody(request: Request) {
+    const reader = request.body?.getReader();
+    if (!reader) return null;
+    const bytes = new Uint8Array(1024);
+    let at = 0;
+    for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (at + value.length > bytes.length) { await reader.cancel(); return null; }
+        bytes.set(value, at);
+        at += value.length;
+    }
+    try { return JSON.parse(new TextDecoder().decode(bytes.subarray(0, at))); }
+    catch { return null; }
+}
+function roomCode() {
+    const random = new Uint32Array(1);
+    do { crypto.getRandomValues(random); } while (random[0] >= 4_294_000_000);
+    return String(random[0] % 1_000_000).padStart(6, "0");
+}
+
+export default {
+    async fetch(request: Request, env: Env) {
+        const path = new URL(request.url).pathname;
+        if (path === "/health" && request.method === "GET") return json({ v: version, ok: true });
+        const route = /^\/v1\/rooms\/(\d{6})\/(join|connect)$/.exec(path);
+        const create = path === "/v1/rooms" && request.method === "POST";
+        if (!create && (!route || (route[2] === "join" ? request.method !== "POST" : request.method !== "GET"))) {
+            return json({ error: "Unknown endpoint" }, 404);
+        }
+        const { success } = await env.ENTRY_LIMIT.limit({ key: request.headers.get("CF-Connecting-IP") ?? "local" });
+        if (!success) return json({ error: "Too many requests. Try again in a minute." }, 429);
+        if (route?.[2] === "connect") {
+            if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket") return json({ error: "WebSocket required" }, 426);
+            return env.ROOM.getByName(route[1]).fetch(request);
+        }
+        const input = await smallBody(request);
+        if (!record(input) || input.v !== version || !str(input.name, 24) || !input.name.trim() ||
+            /[\u0000-\u001f\u007f]/.test(input.name) || !avatarNames.includes(String(input.avatar))) {
+            return json({ error: "Invalid profile or protocol version" }, 400);
+        }
+        const name = input.name.trim(), avatar = String(input.avatar);
+        for (let attempt = 0; attempt < (create ? 8 : 1); attempt++) {
+            const code = route?.[1] ?? roomCode();
+            const result = await env.ROOM.getByName(code).enter(code, name, avatar, create);
+            if (!create || result.status !== 409) return json(result.value, result.status);
+        }
+        return json({ error: "Room allocation failed. Try again." }, 503);
+    },
+} satisfies ExportedHandler<Env>;
+
+export class Room extends DurableObject<Env> {
+    private room?: State;
+    private sql: SqlStorage;
+    private alarmAt = 0;
+
+    constructor(ctx: DurableObjectState, env: Env) {
+        super(ctx, env);
+        this.sql = ctx.storage.sql;
+        this.sql.exec("CREATE TABLE IF NOT EXISTS room (id INTEGER PRIMARY KEY, payload TEXT NOT NULL)");
+        const saved = this.sql.exec<{ payload: string }>("SELECT payload FROM room WHERE id=1").toArray()[0];
+        if (saved) this.room = JSON.parse(saved.payload);
+    }
+    private save() {
+        this.sql.exec("INSERT OR REPLACE INTO room VALUES (1, ?)", JSON.stringify(this.room));
+    }
+    private connected(id: string) { return this.ctx.getWebSockets(id).some(s => s.readyState === WebSocket.OPEN); }
+    private send(ws: WebSocket, type: string, fields = {}) {
+        if (ws.readyState === WebSocket.OPEN) {
+            try { ws.send(JSON.stringify({ v: version, type, ...fields })); }
+            catch { ws.close(1011, "Connection interrupted"); }
+        }
+    }
+    private broadcast(type: string, fields = {}) {
+        for (const ws of this.ctx.getWebSockets()) this.send(ws, type, fields);
+    }
+    private snapshot(ws?: WebSocket) {
+        const room = this.room!;
+        const sorted = room.phase === "results" && room.song
+            ? [...room.members].sort((a,b) => compare(a.stats,b.stats,room.song!)) : room.members;
+        let rank = 1;
+        const members = sorted.map(({ token, seq, last, ...m }, i) => {
+            if (i && room.song && compare(sorted[i-1].stats, m.stats, room.song) !== 0) rank = i + 1;
+            return { ...m, online: this.connected(m.id), rank: room.phase === "results" ? rank : 0 };
+        });
+        const fields = { code:room.code, host:room.host, song:room.song, round:room.round,
+            phase:room.phase, start:room.start, members };
+        if (ws) this.send(ws,"room",fields);
+        else this.broadcast("room",fields);
+    }
+    private async schedule() {
+        const r = this.room;
+        if (!r) return;
+        const deadlines = [r.expires, ...(r.phase === "match" ? [r.end] : []),
+            ...r.members.filter(m => !this.connected(m.id) && (r.phase !== "match" || !terminal(m.stats)))
+                .map(m => m.last + grace)];
+        const next = Math.max(Date.now() + 10, Math.min(...deadlines));
+        if (next !== this.alarmAt) {
+            this.alarmAt = next;
+            await this.ctx.storage.setAlarm(next);
+        }
+    }
+
+    async enter(code: string, name: string, avatar: string, create: boolean) {
+        const token = uid() + uid();
+        const digest = await hash(token);
+        await this.expire();
+        if (create && this.room) return { status: 409, value: { error: "Room exists" } };
+        if (!create && !this.room) return { status: 404, value: { error: "Room not found" } };
+        const id = uid();
+        const now = Date.now();
+        this.room ??= { code, host:id, members:[], expires:now+lifetime, round:0, start:0, end:0, phase:"lobby" };
+        const r = this.room;
+        if (r.phase !== "lobby" || r.members.length >= 4) return { status: 409, value: { error: "Room full or match in progress" } };
+        r.members.push({ id, token:digest, name, avatar, ready:false, loaded:false, download:0,
+            ping:0, seq:0, last:now, stats:initialStats() });
+        r.expires = now+lifetime;
+        this.save();
+        this.snapshot();
+        await this.schedule();
+        return { status: 200, value: { code, id, token, v:version } };
+    }
+
+    async fetch(req: Request) {
+        const secret = req.headers.get("Authorization")?.match(/^Bearer ([a-f0-9-]{72})$/i)?.[1];
+        if (!secret) return json({ error: "Invalid session" }, 401);
+        const digest = await hash(secret);
+        await this.expire();
+        const member = this.room?.members.find(m => m.token === digest);
+        if (!member || member.stats.state === "left") return json({ error: "Session expired" }, 401);
+        for (const old of this.ctx.getWebSockets(member.id)) old.close(4001, "Reconnected");
+        const pair = new WebSocketPair();
+        this.ctx.acceptWebSocket(pair[1], [member.id]);
+        pair[1].serializeAttachment({ id:member.id, window:0, requests:0, stats:0, turn:0 } satisfies Attachment);
+        member.last = Date.now();
+        this.save();
+        this.snapshot();
+        await this.schedule();
+        return new Response(null, { status:101, webSocket:pair[0] });
+    }
+
+    async webSocketMessage(ws: WebSocket, payload: string | ArrayBuffer) {
+        if (typeof payload !== "string" || payload.length > 20_000) { ws.close(1009, "Invalid message size"); return; }
+        const meta = ws.deserializeAttachment() as Attachment;
+        const r = this.room;
+        const m = r?.members.find(p => p.id === meta.id);
+        if (!r || !m || m.stats.state === "left" || ws.readyState !== WebSocket.OPEN) return;
+        const now = Date.now();
+        if (meta.window + 1000 <= now) Object.assign(meta,{window:now,requests:0});
+        meta.requests++;
+        ws.serializeAttachment(meta);
+        if (meta.requests > 35) { ws.close(1008, "Message rate exceeded"); return; }
+        let x: unknown;
+        try { x = JSON.parse(payload); } catch { return; }
+        if (!record(x) || x.v !== version || !integer(x.seq, m.seq+1, Number.MAX_SAFE_INTEGER)) return;
+        m.seq = x.seq;
+        if (now + lifetime - r.expires >= 60_000) { r.expires=now+lifetime; this.save(); await this.schedule(); }
+        const host = r.host === m.id;
+        switch (x.type) {
+        case "ping":
+            if (!number(x.sent,0,1e15)) return;
+            if (integer(x.rtt,0,60_000)) m.ping=x.rtt;
+            this.send(ws,"pong",{sent:x.sent,server:Date.now()});
+            if (r.phase !== "match") this.snapshot();
+            return;
+        case "turn":
+            if (meta.turn+30_000 > now) return;
+            meta.turn=now; ws.serializeAttachment(meta);
+            await this.turn(ws);
+            return;
+        case "signal": {
+            if (r.phase !== "lobby" || !r.song || x.song !== r.song.id || !str(x.to,36) ||
+                !(host || x.to === r.host) || x.to === m.id || !r.members.some(p => p.id === x.to) ||
+                !record(x.data) || !["offer","answer","ice"].includes(String(x.data.kind)) || !str(x.data.value,16_000)) return;
+            for (const target of this.ctx.getWebSockets(x.to)) this.send(target,"signal",{from:m.id,song:x.song,data:x.data});
+            return;
+        }
+        case "song":
+            if (!host || r.phase !== "lobby" || !songValid(x.song)) return;
+            r.song = x.song;
+            for (const p of r.members) { p.loaded=p.id===m.id; p.download=0; p.ready=false; }
+            break;
+        case "loaded":
+        case "download":
+        case "ready":
+            if (r.phase !== "lobby" || !r.song || x.song !== r.song.id) return;
+            if (x.type === "loaded" && x.audio === r.song.audio.sha && x.map === r.song.map.sha && x.cover === r.song.cover?.sha) {
+                m.loaded=true; m.download=0;
+            } else if (x.type === "download" && number(x.progress,0,1)) { m.download=x.progress; m.ready=false; }
+            else if (x.type === "ready" && m.loaded && typeof x.ready === "boolean") m.ready=x.ready;
+            else return;
+            break;
+        case "start":
+            if (!host || !r.song || r.phase !== "lobby" || r.members.length < 2 ||
+                !r.members.every(p => p.loaded && p.ready && this.connected(p.id))) {
+                this.send(ws,"error",{message:"All players must be connected, verified and ready."}); return;
+            }
+            r.round++; r.start=now+5000; r.end=r.start+Math.ceil(r.song.duration*1000)+15_000; r.phase="match";
+            for (const p of r.members) p.stats=initialStats();
+            break;
+        case "stats":
+            if (r.phase !== "match" || !r.song || x.round !== r.round || now < r.start-1000 ||
+                !statsValid(x.stats,m.stats,r.song,(now-r.start)/1000)) return;
+            if (x.stats.state === m.stats.state && x.stats.continues === m.stats.continues && now-meta.stats<180) return;
+            meta.stats=now; ws.serializeAttachment(meta);
+            m.stats=x.stats;
+            if (!this.finishIfNeeded(now)) {
+                if (terminal(m.stats) || m.stats.state !== "playing" || m.stats.continues > 0 && m.stats.combo === 0) this.save();
+                this.broadcast("stats",{id:m.id,stats:m.stats,round:r.round});
+                return;
+            }
+            break;
+        case "rematch":
+            if (!host || r.phase !== "results") return;
+            r.phase="lobby"; r.start=0;
+            r.members=r.members.filter(p => p.stats.state!=="left" && this.connected(p.id));
+            for (const p of r.members) { p.ready=false; p.stats=initialStats(); }
+            break;
+        case "kick":
+            if (!host || r.phase !== "lobby" || !str(x.id,36) || x.id===m.id) return;
+            this.remove(x.id,"Removed by host");
+            break;
+        case "leave":
+            this.remove(m.id,"Left room");
+            break;
+        default: return;
+        }
+        if (this.room) { this.save(); this.snapshot(); await this.schedule(); }
+    }
+
+    private finishIfNeeded(now: number) {
+        const r = this.room!;
+        if (r.phase !== "match") return false;
+        if (r.song?.mode === "Survival" && r.members.length > 1 &&
+            r.members.filter(p => !terminal(p.stats)).length <= 1 &&
+            r.members.some(p => p.stats.state === "eliminated" || p.stats.state === "left")) {
+            r.end=Math.min(r.end,now+900);
+            if (r.members.some(p => !terminal(p.stats))) void this.schedule();
+        }
+        if (now >= r.end || r.members.every(p => terminal(p.stats))) {
+            for (const p of r.members) if (!terminal(p.stats)) {
+                p.stats.state = r.song?.mode === "Survival" && this.connected(p.id) ? "finished" : "left";
+            }
+            r.phase="results"; return true;
+        }
+        return false;
+    }
+    private remove(id: string, reason: string) {
+        const r = this.room!;
+        const member = r.members.find(p => p.id===id);
+        if (!member) return;
+        for (const ws of this.ctx.getWebSockets(id)) { this.send(ws,"closed",{message:reason}); ws.close(4003,reason); }
+        if (r.host === id) {
+            for (const ws of this.ctx.getWebSockets()) {
+                this.send(ws,"closed",{message:"Host left the room"}); ws.close(4003,"Host left");
+            }
+            this.clear();
+        } else if (r.phase === "match") {
+            if (!terminal(member.stats)) member.stats.state="left";
+            member.token="";
+            this.finishIfNeeded(Date.now());
+        } else r.members=r.members.filter(p => p.id!==id);
+    }
+    private clear() { this.room=undefined; this.sql.exec("DELETE FROM room"); }
+    private async expire() {
+        const r=this.room;
+        if (!r) return;
+        const now=Date.now();
+        if (now>=r.expires) {
+            for (const ws of this.ctx.getWebSockets()) ws.close(4003,"Room expired");
+            this.clear(); return;
+        }
+        let changed=false;
+        for (const p of [...r.members]) {
+            if (p.stats.state === "left" || !this.connected(p.id) && p.last+grace<=now) {
+                if (p.stats.state === "left" && r.phase === "match") continue;
+                this.remove(p.id,"Reconnect window expired"); changed=true;
+                if (!this.room) return;
+            }
+        }
+        if (this.finishIfNeeded(now) || changed) { this.save(); this.snapshot(); }
+    }
+    async alarm() { this.alarmAt=0; await this.expire(); await this.schedule(); }
+    async webSocketClose(ws: WebSocket) {
+        const id = (ws.deserializeAttachment() as Attachment).id;
+        const m = this.room?.members.find(p => p.id===id);
+        if (!m || this.connected(id)) return;
+        m.last=Date.now(); this.save(); this.snapshot(); await this.schedule();
+    }
+    async webSocketError(ws: WebSocket) { ws.close(1011,"Socket error"); await this.webSocketClose(ws); }
+
+    private async turn(ws: WebSocket) {
+        const { TURN_KEY_ID, TURN_API_TOKEN } = this.env;
+        const fallback = [{ urls:["stun:stun.cloudflare.com:3478"] }];
+        let ice: unknown = fallback;
+        if (TURN_KEY_ID && TURN_API_TOKEN) {
+            try {
+                const response = await fetch("https://rtc.live.cloudflare.com/v1/turn/keys/"+encodeURIComponent(TURN_KEY_ID)+"/credentials/generate-ice-servers", {
+                    method:"POST", headers:{ Authorization:"Bearer "+TURN_API_TOKEN,"Content-Type":"application/json" },
+                    body:JSON.stringify({ttl:600}), signal:AbortSignal.timeout(5000),
+                });
+                if (response.ok) ice = (await response.json<{ iceServers: unknown }>()).iceServers ?? fallback;
+            } catch { /* STUN remains available. */ }
+        }
+        this.send(ws,"turn",{ice});
+    }
+}

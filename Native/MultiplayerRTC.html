@@ -1,0 +1,77 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'">
+<script>
+"use strict";
+const peers = new Map();
+const emit = (peer, kind, value = "") =>
+    webkit.messageHandlers.multiplayer.postMessage({peer, kind, value});
+function closePeer(id) {
+    const peer = peers.get(id);
+    peers.delete(id);
+    if (peer) peer.pc.close();
+}
+function bind(id, peer, channel) {
+    peer.channel = channel;
+    channel.binaryType = "arraybuffer";
+    channel.onopen = () => { if (peers.get(id) === peer) emit(id, "open"); };
+    channel.onclose = () => { if (peers.get(id) === peer) emit(id, "closed"); };
+    channel.onmessage = ({ data }) => {
+        if (peers.get(id) !== peer) return;
+        if (typeof data === "string" && data.length <= 2048) emit(id, "control", data);
+        else if (data instanceof ArrayBuffer && data.byteLength <= 16424) {
+            emit(id, "binary", btoa(String.fromCharCode(...new Uint8Array(data))));
+        }
+    };
+}
+function make(id, ice) {
+    const pc = new RTCPeerConnection({ iceServers: ice });
+    const peer = { pc, pending: [], channel: null, chain: Promise.resolve() };
+    peers.set(id, peer);
+    pc.onicecandidate = ({candidate}) => {
+        if (candidate && peers.get(id) === peer) emit(id, "ice", JSON.stringify(candidate.toJSON()));
+    };
+    pc.ondatachannel = ({channel}) => bind(id, peer, channel);
+    pc.onconnectionstatechange = () => {
+        if (pc.connectionState === "failed" && peers.get(id) === peer) emit(id, "closed");
+    };
+    return peer;
+}
+async function rtc(id, kind, value, ice) {
+    if (kind === "reset") { closePeer(id); return true; }
+    if (kind === "closeAll") { for (const key of peers.keys()) closePeer(key); return true; }
+    const p = peers.get(id) ?? make(id, ice);
+    if (kind === "control" || kind === "binary") {
+        const c = p.channel;
+        if (!c || c.readyState !== "open") return false;
+        while (c.bufferedAmount > 192 * 1024) {
+            await new Promise(resolve => setTimeout(resolve, 20));
+            if (peers.get(id) !== p || c.readyState !== "open") return false;
+        }
+        c.send(kind === "control" ? value : Uint8Array.from(atob(value), x => x.charCodeAt(0)));
+        return true;
+    }
+    const operation = p.chain.then(async () => {
+        if (peers.get(id) !== p) return false;
+        if (kind === "dial") {
+            bind(id, p, p.pc.createDataChannel("magic-tiles-files-v1", {ordered:true}));
+            await p.pc.setLocalDescription(await p.pc.createOffer());
+            emit(id, "offer", p.pc.localDescription.sdp);
+        } else if (kind === "ice") {
+            const candidate = JSON.parse(value);
+            if (p.pc.remoteDescription) await p.pc.addIceCandidate(candidate);
+            else if (p.pending.length < 64) p.pending.push(candidate);
+        } else if (kind === "offer" || kind === "answer") {
+            await p.pc.setRemoteDescription({type: kind, sdp: value});
+            for (const candidate of p.pending.splice(0)) await p.pc.addIceCandidate(candidate);
+            if (kind === "offer") {
+                await p.pc.setLocalDescription(await p.pc.createAnswer());
+                emit(id, "answer", p.pc.localDescription.sdp);
+            }
+        }
+        return true;
+    });
+    p.chain = operation.catch(() => {});
+    return await operation;
+}
+</script>

@@ -783,10 +783,100 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
                 self.audioEndHost = CACurrentMediaTime()
                 if self.clockCorrection<=0 { self.completeAudioEnd() }
             } else {
+                if self.multiplayerMode != nil { self.multiplayerAudioInterrupted=true;return }
                 self.pauseAt=CACurrentMediaTime();self.suspendHolds();self.paused = true
                 self.feedback = "Playback interrupted"
             }
         }
+    }
+
+    @Published private(set) var multiplayerMode: MPMode?
+    @Published private(set) var multiplayerContinuePending=false
+    private var multiplayerContinues=0
+    private var multiplayerEvent: ((MPStats)->Void)?
+    private var multiplayerState="playing"
+    private var multiplayerAudioInterrupted=false
+
+    func multiplayerMap(for track: SavedTrack,difficulty mode: Difficulty,engine: ChartEngine)->[Note]? {
+        if selectedTrackID==track.id, difficulty==mode, chartEngine==engine, chartPlayable { return notes }
+        guard chartEngine==engine else { return nil }
+        return preparedCache[track.fingerprint]?.maps[mode.rawValue]
+    }
+
+    @MainActor func saveMultiplayerSong(_ item: MPMaterial) async throws {
+        guard !library.contains(where:{$0.fingerprint==item.song.audio.sha}) else { return }
+        let id=UUID(), filename=id.uuidString+"."+item.song.ext
+        let folder=try Self.trackFolder()
+        let audio=folder.appendingPathComponent(filename)
+        let cover=folder.appendingPathComponent(id.uuidString+".jpg")
+        try await Task.detached(priority:.utility) {
+            do {
+                try FileManager.default.copyItem(at:item.audio,to:audio)
+                if let artwork=item.cover { try FileManager.default.copyItem(at:artwork,to:cover) }
+            } catch {
+                try? FileManager.default.removeItem(at:audio)
+                try? FileManager.default.removeItem(at:cover)
+                throw error
+            }
+        }.value
+        if library.contains(where:{$0.fingerprint==item.song.audio.sha}) {
+            try? FileManager.default.removeItem(at:audio);try? FileManager.default.removeItem(at:cover)
+            return
+        }
+        var track=SavedTrack(id:id,title:item.song.title,filename:filename,fingerprint:item.song.audio.sha,duration:item.song.duration)
+        track.userArtist=item.song.artist;track.userLyrics=item.chart.lyrics;track.bpm=item.chart.bpm;track.addedAt=Date()
+        library.insert(track,at:0);persistLibrary()
+    }
+
+    func startMultiplayer(_ item: MPMaterial,at start: Double,event:@escaping (MPStats)->Void) throws {
+        let p=try AVAudioPlayer(contentsOf:item.audio)
+        try AVAudioSession.sharedInstance().setCategory(.playback,mode:.default)
+        try AVAudioSession.sharedInstance().setActive(true)
+        player=p;p.delegate=self;p.enableRate=true;p.volume=Float(GamePreferences.volume)
+        duration=item.song.duration;notes=item.chart.notes;title=item.song.title
+        difficulty=Difficulty(rawValue:item.song.difficulty) ?? .normal
+        rawChart=MusicAnalysis(events:[],bpm:item.chart.bpm)
+        detectedBPM=item.chart.bpm
+        lyricTicker=LyricTimeline(item.chart.lyrics)
+        backgroundSeed=BackdropVariation.seed(item.song.audio.sha)
+        ThemeStyle.adaptivePalette=ThemeStyle.coverPalette(item.cover)
+        multiplayerMode=item.song.mode;multiplayerEvent=event
+        multiplayerContinues=0;multiplayerContinuePending=false;multiplayerState="playing";multiplayerAudioInterrupted=false
+        score=0;combo=0;perfectChain=0;best=0
+        lap=0;lastMedal=0;medalIndex=0;shieldRemaining=0
+        runOffsetMS=AudioTiming.offset(for:AudioTiming.routeKey)
+        applyRate(1);resetLap()
+        startAt=start;clock=min(0,CACurrentMediaTime()-start)-clockCorrection
+        waitingForStart=false;paused=false;failed=false;finished=false;playing=true
+        beginSession()
+    }
+
+    func multiplayerStats()->MPStats {
+        MPStats(score:score,combo:combo,perfect:session?.perfect ?? 0,great:session?.great ?? 0,
+                cool:session?.cool ?? 0,miss:session?.totalMisses ?? 0,
+                progress:min(1,max(0,clock/max(duration,0.01))),state:multiplayerState,continues:multiplayerContinues)
+    }
+
+    func continueMultiplayer() {
+        guard playing,multiplayerContinuePending,multiplayerMode != .survival else { return }
+        multiplayerContinuePending=false;multiplayerContinues+=1
+        score=max(0,score-50);combo=0;perfectChain=0
+        shieldRemaining=2;shieldLastHost=CACurrentMediaTime()
+        failedNote=nil;missedTouch=nil;feedback="SHIELD";multiplayerState="playing"
+        multiplayerEvent?(multiplayerStats())
+    }
+
+    private func endMultiplayer(_ state:String) {
+        guard playing,multiplayerMode != nil else { return }
+        multiplayerState=state;multiplayerContinuePending=false
+        player?.stop();playing=false;waitingForStart=false
+        holds=[:];fingers=[:]
+        multiplayerEvent?(multiplayerStats())
+    }
+
+    func exitMultiplayer() {
+        player?.stop();player=nil;session=nil;playing=false;waitingForStart=false;failed=false
+        multiplayerMode=nil;multiplayerContinuePending=false;multiplayerEvent=nil
     }
 
     private func completeAudioEnd() {
@@ -796,6 +886,13 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
             guard let hold=holds[id],notes.indices.contains(id) else{continue}
             let valid=TileRules.holdContact(notes[id],at:min(clock,hold.end),x:hold.x,y:hold.y)
             completeHold(id,partial:!valid || clock<hold.end)
+        }
+        if multiplayerMode != nil {
+            if multiplayerMode == .survival && notes.contains(where:{!successful.contains($0.id)}) {
+                fail(notes.first(where:{!successful.contains($0.id)})?.id);return
+            }
+            for note in notes where !successful.contains(note.id) { skipNote(note.id) }
+            endMultiplayer("finished");return
         }
         if shieldRemaining>0 { for note in notes where !successful.contains(note.id) { skipNote(note.id) } }
         if let missed=notes.first(where:{!successful.contains($0.id)}) { fail(missed.id) }
@@ -837,11 +934,15 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         resumeDeadline=nil;resumeRemaining=0
     }
     func pauseForInterruption(){
+        if multiplayerMode != nil {
+            if playing && !preRoll { multiplayerAudioInterrupted=true }
+            return
+        }
         cancelResumeCountdown()
         if playing && !paused && !failed{togglePause()}
     }
     func togglePause() {
-        guard playing, !failed else { return }
+        guard playing, !failed, multiplayerMode==nil else { return }
         if paused {
             guard resumeDeadline==nil else{return}
             resumeDeadline=CACurrentMediaTime()+2
@@ -898,19 +999,31 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
             let raw = (frameHost-startAt)*playbackRate
             clock = raw-clockCorrection
             if raw >= 0 {
-                p.currentTime = 0
+                let position=multiplayerMode == nil ? 0:max(0,frameHost-startAt)
+                if multiplayerMode != nil && position>=duration { completeAudioEnd();return }
+                p.currentTime = position
                 preRoll = false
-                clock = -clockCorrection
+                clock = position-clockCorrection
                 p.rate = Float(playbackRate)
                 if !p.play() {
+                    if multiplayerMode != nil { multiplayerAudioInterrupted=true;return }
                     pauseAt=frameHost;suspendHolds();paused=true
                     feedback="Tap to resume audio"
                     return
                 }
-                smoothClock.reset(audio:0,host:CACurrentMediaTime())
+                smoothClock.reset(audio:position,host:CACurrentMediaTime())
             }
         } else {
             if reachedEnd { return }
+            if multiplayerMode != nil && (multiplayerAudioInterrupted || !p.isPlaying) && audioEndHost==nil {
+                let position=max(0,frameHost-startAt)
+                if position>=duration { completeAudioEnd();return }
+                try? AVAudioSession.sharedInstance().setActive(true)
+                p.currentTime=position
+                guard p.play() else { return }
+                multiplayerAudioInterrupted=false
+                smoothClock.reset(audio:position,host:frameHost)
+            }
             // isPlaying can also be false after an interruption. Only the
             // successful completion delegate ends the song.
             if let end=audioEndHost {
@@ -972,7 +1085,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
             if successful.contains(note.id) { nextMissIndex += 1; continue }
             if !TileRules.expired(note,at:clock) { break }
             if holds[note.id] != nil { break }
-            if protectedThisFrame { skipNote(note.id); nextMissIndex += 1; continue }
+            if protectedThisFrame || multiplayerContinuePending { skipNote(note.id); nextMissIndex += 1; continue }
             fail(note.id); return
         }
     }
@@ -1022,6 +1135,21 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
 
     func fail(_ id: Int?, touch: CGPoint? = nil) {
         guard playing, !failed else { return }
+        if let mode=multiplayerMode {
+            guard !multiplayerContinuePending else { return }
+            combo=0;perfectChain=0;feedback="MISS"
+            registerMiss(id)
+            if let id { skipNote(id) }
+            for held in Array(holds.keys) { skipNote(held) }
+            fingers=[:];suspendedHolds=[:]
+            if GamePreferences.vibration>0 { UINotificationFeedbackGenerator().notificationOccurred(.error) }
+            if mode == .survival { endMultiplayer("eliminated") }
+            else {
+                multiplayerContinuePending=true;multiplayerState="continue"
+                multiplayerEvent?(multiplayerStats())
+            }
+            return
+        }
         player?.pause()
         missedTouch = touch
         failed = true; failedNote = id
@@ -1065,7 +1193,8 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
     }
 
     func hit(_ touchX: Double, at touchY: Double, finger: ObjectIdentifier, timestamp: Double) {
-        guard playing, !paused, !failed, !waitingForStart,stageRemaining<=0 else { return }
+        guard playing, !paused, !failed, !waitingForStart,!multiplayerContinuePending,stageRemaining<=0,
+              multiplayerMode==nil || !preRoll else { return }
         // The touch and renderer use the same normalized rectangles.
         // There is no lower-screen-only timing gate.
         let visible = TileRules.visible(notes, at: clock).filter {
@@ -1171,7 +1300,11 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
 }
 
 struct ContentView: View {
-    @StateObject private var game = Game()
+    @StateObject private var soloGame = Game()
+    @StateObject private var onlineGame = Game()
+    @StateObject private var multiplayer = MultiplayerClient()
+    @State private var multiplayerOpen=false
+    private var game: Game { onlineGame.playing ? onlineGame:soloGame }
     @State private var importing = false
     @State private var reportSheet = false
     @State private var settingsSheet=false
@@ -1193,7 +1326,12 @@ struct ContentView: View {
     var body: some View {
         ZStack {
             LinearGradient(colors:ThemeStyle.menu(theme),startPoint:.topLeading,endPoint:.bottomTrailing).ignoresSafeArea().allowsHitTesting(false)
-            if game.playing { playScreen.frame(maxWidth:UIDevice.current.userInterfaceIdiom == .pad ? 650:.infinity) } else { menu.frame(maxWidth:UIDevice.current.userInterfaceIdiom == .pad ? 850:.infinity) }
+            if multiplayerOpen && !onlineGame.playing {
+                MultiplayerLobby(client:multiplayer,game:soloGame,close:{multiplayerOpen=false})
+            } else if game.playing { playScreen.frame(maxWidth:UIDevice.current.userInterfaceIdiom == .pad ? 650:.infinity) } else { menu.frame(maxWidth:UIDevice.current.userInterfaceIdiom == .pad ? 850:.infinity) }
+        }
+        .background {
+            if multiplayer.active { MPBridge(client:multiplayer).frame(width:1,height:1).allowsHitTesting(false).accessibilityHidden(true) }
         }
         .preferredColorScheme(.dark)
         .tint(ThemeStyle.accent(theme))
@@ -1224,7 +1362,7 @@ struct ContentView: View {
         .alert("Could not delete",isPresented:Binding(get:{!deleteError.isEmpty},set:{if !$0{deleteError=""}})){Button("OK",role:.cancel){deleteError=""}}message:{Text(deleteError)}
         .onChange(of:game.playlists.map{$0.id}){ids in if let id=playlistFilter,!ids.contains(id){playlistFilter=nil;filter="All"}}
         .sheet(isPresented:$editorSheet){MapEditor(game:game)}
-        .onAppear { game.refreshMetadata();game.syncProgress() }
+        .onAppear { multiplayer.game=soloGame;multiplayer.matchGame=onlineGame;soloGame.refreshMetadata();soloGame.syncProgress() }
         .onReceive(NotificationCenter.default.publisher(for:NSUbiquitousKeyValueStore.didChangeExternallyNotification)){_ in if !game.playing{game.syncProgress()}}
     }
     var filteredTracks: [SavedTrack] {
@@ -1247,6 +1385,19 @@ struct ContentView: View {
         }
     }
     var menu: some View {
+        VStack(spacing:0) {
+            Button {
+                multiplayerOpen=true
+            } label: {
+                Label("Multiplayer",systemImage:"person.2.fill").font(.headline)
+                    .frame(maxWidth:.infinity).padding(.vertical,12)
+                    .background(ThemeStyle.panel(theme),in:RoundedRectangle(cornerRadius:12))
+            }.buttonStyle(.plain).padding(.horizontal,18).padding(.top,8)
+            libraryMenu
+        }
+    }
+
+    var libraryMenu: some View {
         ScrollView(showsIndicators:false) {
             VStack(alignment:.leading,spacing:22) {
                 HStack(alignment:.center) {
@@ -1446,7 +1597,7 @@ struct ContentView: View {
                     }
                     .position(x: width * 0.375, y: h * 0.66)
                 }
-                if !game.failed && !game.paused {Button { game.togglePause() } label: {
+                if game.multiplayerMode==nil && !game.failed && !game.paused {Button { game.togglePause() } label: {
                     Image(systemName:"pause.fill").font(.system(size:14,weight:.bold))
                         .frame(width:32,height:32).background(.black.opacity(0.13),in:Circle())
                 }.foregroundStyle(.white).position(x:30,y:h*0.025+9)
@@ -1476,6 +1627,12 @@ struct ContentView: View {
                     }
                 }
             }.frame(width: width, height: h, alignment: .topLeading).clipped()
+            .overlay(alignment:.top) {
+                if game.multiplayerMode != nil {
+                    MultiplayerHUD(client:multiplayer,game:game)
+                        .padding(.horizontal,14).padding(.top,hudTop+100)
+                }
+            }
             .overlay {
                 if game.failed {
                     FailureForeground(topInset:max(safeTop,geo.safeAreaInsets.top),bottomInset:max(geo.safeAreaInsets.bottom,12)){

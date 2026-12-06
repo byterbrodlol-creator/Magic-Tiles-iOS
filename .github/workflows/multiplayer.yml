@@ -1,0 +1,50 @@
+name: Multiplayer Worker
+on:
+  workflow_call:
+    inputs:
+      publish:
+        type: boolean
+        required: true
+    secrets:
+      CLOUDFLARE_API_TOKEN:
+        required: false
+      CLOUDFLARE_ACCOUNT_ID:
+        required: false
+    outputs:
+      server:
+        value: ${{ jobs.worker.outputs.server }}
+permissions:
+  contents: read
+jobs:
+  worker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: MultiplayerServer
+    outputs:
+      server: ${{ steps.deploy.outputs.server }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: MultiplayerServer/package-lock.json
+      - run: npm ci
+      - run: npm run check
+      - run: npm test
+      - name: Deploy and verify workers.dev endpoint
+        id: deploy
+        if: inputs.publish
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -euo pipefail
+          npx wrangler deploy | tee "$RUNNER_TEMP/worker-deploy.log"
+          server=$(rg -o 'https://magic-tiles-multiplayer\.[a-z0-9-]+\.workers\.dev' "$RUNNER_TEMP/worker-deploy.log" | head -n 1)
+          curl --retry 5 --retry-all-errors --fail --silent --show-error "$server/health" |
+            jq -e '.v == 1 and .ok == true'
+          echo "server=$server" >> "$GITHUB_OUTPUT"
+          echo "Multiplayer server: $server" >> "$GITHUB_STEP_SUMMARY"
