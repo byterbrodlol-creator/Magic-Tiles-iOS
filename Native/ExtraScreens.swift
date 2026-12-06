@@ -163,8 +163,8 @@ struct GameSettings:View {
                             }
                         }
                         if lyricStyle=="Kinetic"{
-                            Toggle("Word-by-word reveal",isOn:$lyricWords)
-                            Text("Uses word timestamps when available; otherwise estimates word timing within each LRC line.").font(.caption).foregroundStyle(.secondary)
+                            Toggle("Build phrases word by word",isOn:$lyricWords)
+                            Text("Words accumulate into a composition. Exact word cues are preferred; otherwise timing is estimated inside each LRC line.").font(.caption).foregroundStyle(.secondary)
                                 .transition(.opacity.combined(with:.move(edge:.top)))
                         }
                         Text("Current line is emphasized; surrounding lines stay dim.").font(.caption).foregroundStyle(.secondary)

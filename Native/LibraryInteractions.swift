@@ -470,10 +470,11 @@ struct TrackResultsScreen:View {
             catch{self.error=error.localizedDescription;lookupStatus=""}
         }
     }
-    private func transcribe(){
+    private func transcribe(alignExisting:Bool=false){
         guard !editorBusy,let url=game.audioURL(for:trackID) else{return}
         lookupBusy=true;error="";lookupStatus="Preparing local recognition…"
         let language=speechLanguage
+        let reference=lyrics
         metadataTask=Task{@MainActor in
             defer{lookupBusy=false;metadataTask=nil}
             do{
@@ -481,8 +482,19 @@ struct TrackResultsScreen:View {
                     lookupStatus="Recognizing segment \(part)/\(total)…"
                 }
                 try Task.checkCancellation()
-                lyrics=result.lrc;alternateLyrics=nil
-                lookupStatus="Local recognition: \(result.recognized)/\(result.total) segments. Review words and timestamps."
+                if alignExisting{
+                    let aligned=await Task.detached(priority:.utility){LyricAlignment.align(reference:reference,recognized:result.lrc)}.value
+                    try Task.checkCancellation()
+                    guard let aligned=aligned else{
+                        lookupStatus="Alignment not reliable enough. Original lyrics kept. Try the correct recognition language or another recording."
+                        return
+                    }
+                    lyrics=aligned.lrc;alternateLyrics=nil
+                    lookupStatus="Aligned \(aligned.matched)/\(aligned.total) words. Unmatched words use estimated timing. Review before saving."
+                }else{
+                    lyrics=result.lrc;alternateLyrics=nil
+                    lookupStatus="Local recognition: \(result.recognized)/\(result.total) segments. Review words and timestamps."
+                }
             }catch is CancellationError{}
             catch{self.error=error.localizedDescription;lookupStatus=""}
         }
@@ -565,7 +577,11 @@ struct TrackResultsScreen:View {
                             }.disabled(editorBusy)
                             Button{transcribe()}label:{Label("Recognize audio locally · Beta",systemImage:"waveform").frame(maxWidth:.infinity,alignment:.leading).padding(.vertical,10)}
                                 .buttonStyle(RippleButtonStyle()).foregroundStyle(ThemeStyle.current.accent).disabled(editorBusy)
-                            Text("On-device speech recognition, not a dedicated singing model. Results may be incomplete. Audio is not uploaded.").font(.caption).foregroundStyle(.secondary).padding(.bottom,12)
+                            if !lyrics.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty{
+                                Button{transcribe(alignExisting:true)}label:{Label("Align existing lyrics to audio · Beta",systemImage:"waveform.path").frame(maxWidth:.infinity,alignment:.leading).padding(.vertical,10)}
+                                    .buttonStyle(RippleButtonStyle()).foregroundStyle(ThemeStyle.current.accent).disabled(editorBusy)
+                            }
+                            Text("On-device speech recognition, not a dedicated singing model. Alignment preserves existing words and refuses weak matches. Audio is not uploaded.").font(.caption).foregroundStyle(.secondary).padding(.bottom,12)
                             Divider()
                             if let pendingCover=pendingCover,let image=UIImage(data:pendingCover){
                                 Image(uiImage:image).resizable().scaledToFit().frame(maxHeight:160).frame(maxWidth:.infinity).padding(.vertical,12)

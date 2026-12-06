@@ -461,3 +461,111 @@ enum LyricWords {
         }.joined(separator:" ")
     }
 }
+
+
+enum LyricAlignment {
+    struct Result {
+        let lrc:String
+        let matched:Int
+        let total:Int
+    }
+    private struct Token {
+        let text:String
+        let key:String
+        let line:Int
+    }
+    private static func key(_ value:String)->String{
+        value.folding(options:[.caseInsensitive,.diacriticInsensitive],locale:Locale(identifier:"en_US_POSIX"))
+            .replacingOccurrences(of:"ё",with:"е")
+            .components(separatedBy:CharacterSet.alphanumerics.inverted).joined()
+    }
+    static func align(reference:String,recognized:String)->Result?{
+        let original=TimedLyrics.parse(reference)
+        let timed=TimedLyrics.hasWords(original)
+        let source=timed ? original:reference.components(separatedBy:.newlines).map{TimedLyricLine(time:0,text:$0.trimmingCharacters(in:.whitespacesAndNewlines))}
+        let observed=TimedLyrics.parse(recognized).flatMap{line in line.words}.flatMap{word in
+            word.text.split(whereSeparator:{$0.isWhitespace}).map{TimedLyricWord(time:word.time,text:String($0))}
+        }.filter{!key($0.text).isEmpty}
+        let tokens=source.enumerated().flatMap{index,line in
+            line.text.split(whereSeparator:{$0.isWhitespace}).map{word in Token(text:String(word),key:key(String(word)),line:index)}
+        }.filter{!$0.key.isEmpty}
+        let n=tokens.count,m=observed.count
+        guard n>0,m>0,n<=2200,m<=2200 else{return nil}
+        let observedKeys=observed.map{key($0.text)}
+        let columns=m+1
+        var dp=[UInt16](repeating:0,count:(n+1)*columns)
+        func matches(_ i:Int,_ j:Int)->Bool{
+            guard tokens[i].key==observedKeys[j] else{return false}
+            if timed{
+                let line=tokens[i].line
+                return observed[j].time>=source[line].time-1.5 && observed[j].time<TimedLyrics.displayEnd(line,in:source)+1.5
+            }
+            return true
+        }
+        for i in 1...n{
+            for j in 1...m{
+                let at=i*columns+j
+                if matches(i-1,j-1){dp[at]=dp[(i-1)*columns+j-1]+1}
+                else{dp[at]=max(dp[(i-1)*columns+j],dp[i*columns+j-1])}
+            }
+        }
+        let count=Int(dp[n*columns+m])
+        guard count>=min(4,n),Double(count)/Double(n)>=0.72 else{return nil}
+        var anchors=[Int:Double](),i=n,j=m
+        while i>0 && j>0{
+            if matches(i-1,j-1),dp[i*columns+j]==dp[(i-1)*columns+j-1]+1{
+                anchors[i-1]=observed[j-1].time;i-=1;j-=1
+            }else if dp[(i-1)*columns+j]>=dp[i*columns+j-1]{i-=1}
+            else{j-=1}
+        }
+        var result:[TimedLyricLine]=[]
+        var cursor=0
+        for (lineIndex,line) in source.enumerated(){
+            let start=cursor
+            while cursor<n && tokens[cursor].line==lineIndex{cursor+=1}
+            if start==cursor{if timed && line.text.isEmpty{result.append(line)};continue}
+            let indices=Array(start..<cursor)
+            let known=indices.filter{anchors[$0] != nil}
+            // Keep a trusted existing timed line if local recognition is weak.
+            guard let first=known.first,let last=known.last,Double(known.count)/Double(indices.count)>=0.6 else{
+                if timed{result.append(line);continue}
+                return nil
+            }
+            let firstTime=anchors[first]!,lastTime=anchors[last]!
+            if lastTime-firstTime>max(5,Double(indices.count)*1.3){
+                if timed{result.append(line);continue};return nil
+            }
+            let begin=timed ? line.time:max(0,firstTime-Double(first-start)*0.24)
+            let end=timed ? TimedLyrics.displayEnd(lineIndex,in:source):lastTime+Double(cursor-last)*0.24+0.15
+            guard end>begin else{return nil}
+            var cues:[TimedLyricWord]=[]
+            for k in indices{
+                var value:Double
+                if let exact=anchors[k]{value=exact}
+                else{
+                    let left=known.last(where:{$0<k}),right=known.first(where:{$0>k})
+                    if let a=left,let b=right{
+                        value=anchors[a]!+(anchors[b]!-anchors[a]!)*Double(k-a)/Double(b-a)
+                    }else if let b=right{value=anchors[b]!-Double(b-k)*0.24}
+                    else if let a=left{value=anchors[a]!+Double(k-a)*0.24}
+                    else{value=begin}
+                }
+                value=max(begin,min(end-0.001,value))
+                if let prior=cues.last{value=max(prior.time,value)}
+                cues.append(TimedLyricWord(time:value,text:tokens[k].text))
+            }
+            let actualBegin=timed ? begin:(cues.first?.time ?? begin)
+            if let prior=result.last,actualBegin<prior.time{return nil}
+            result.append(TimedLyricLine(time:actualBegin,text:line.text,words:cues))
+            if !timed{result.append(TimedLyricLine(time:end,text:""))}
+        }
+        // Plain references have no authoritative pauses. Remove blank cues
+        // that overlap the next line, but keep genuine gaps.
+        let ordered=result.enumerated().filter{idx,line in
+            !line.text.isEmpty || timed || idx+1>=result.count || result[idx+1].time>line.time
+        }.map{$0.element}.sorted{$0.time<$1.time}
+        let lrc=ordered.map{TimedLyrics.stamp($0.time)+" "+LyricWords.enhancedText($0)}.joined(separator:"\n")
+        guard TimedLyrics.hasWords(lrc),lrc.count<=12000 else{return nil}
+        return Result(lrc:lrc,matched:count,total:n)
+    }
+}

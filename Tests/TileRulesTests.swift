@@ -88,6 +88,12 @@ import Foundation
         let estimated=LyricWords.schedule(TimedLyricLine(time:10,text:"I follow light"),end:13)
         check(estimated.count==3 && estimated[0].time==10 && estimated[2].time<13,"Estimated word timing exceeds line")
         check(LyricWords.index(at:9,in:estimated)==nil,"Word displayed before vocal cue")
+        let reference="[00:05.00] Hello bright world\n[00:08.00]\n[00:12.00] We keep moving\n[00:15.00]"
+        let recognized="[00:05.10]<00:05.10>Hello <00:05.60>bright <00:06.20>world\n[00:12.10]<00:12.10>We <00:12.60>keep <00:13.10>moving"
+        let aligned=LyricAlignment.align(reference:reference,recognized:recognized)
+        check(aligned?.matched==6,"Local alignment lost matching words")
+        check(TimedLyrics.parse(aligned?.lrc ?? "").first?.text=="Hello bright world","Alignment changed reference text")
+        check(LyricAlignment.align(reference:"Completely unrelated words",recognized:recognized)==nil,"Bad alignment accepted")
         var legacy=PlayRecord(title:"Legacy",fingerprint:"song",mode:"Normal")
         legacy.perfect=3;legacy.misses=1;legacy.skipped=1
         check(abs(legacy.accuracy-60)<0.001,"Legacy accuracy changed")
