@@ -1,0 +1,36 @@
+name: Publish verified 0.39.1 IPA
+on:
+  pull_request:
+    types: [synchronize]
+    branches: [main]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    if: github.event.pull_request.number == 1 && github.event.pull_request.head.ref == 'codex/online-multiplayer' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: Magic-Tiles-IPA
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: 47687419542
+      - name: Verify and publish the existing IPA
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          printf '%s\n' '4e603e2ddd4f086433df60add5b27a3d704958e0239ed48bcec60eb542bbaaa5  Magic-Tiles.ipa' | sha256sum --check
+          if gh release view native-v0.39.1 >/dev/null 2>&1; then
+            gh release download native-v0.39.1 --pattern Magic-Tiles.ipa --dir "$RUNNER_TEMP"
+            cmp Magic-Tiles.ipa "$RUNNER_TEMP/Magic-Tiles.ipa"
+          else
+            gh release create native-v0.39.1 Magic-Tiles.ipa \
+              --target 8ad0d8bdcdc12586464fc0acbeafb94cf4ba6a64 \
+              --title "Magic Tiles iOS 0.39.1" \
+              --notes "Мультиплеер с обновлённым адресом сервера. IPA требует подписи перед установкой."
+          fi
