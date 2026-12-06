@@ -97,6 +97,19 @@ import Foundation
         check(Set((0..<7).map{KineticTransition.resolve("Auto",line:$0).rawValue}).count==7,"Auto kinetic transitions repeat too early")
         check(KineticTransition.resolve("Cube Horizontal",line:4) == .cubeHorizontal,"Manual cube selection ignored")
         check(KineticTransition.resolve("Auto",line:-1) == KineticTransition.resolve("Auto",line:6),"Negative line transition index")
+        check(KineticMotion.curve(0)==0 && KineticMotion.curve(1)==1,"Kinetic endpoint mismatch")
+        check(KineticMotion.curve(0.01)<0.00002 && 1-KineticMotion.curve(0.99)<0.00002,"Kinetic endpoint velocity too high")
+        for i in 0..<24{
+            var last=0.0
+            for tick in 0...120{
+                let next=KineticMotion.stagger(Double(tick)/120,index:i,count:24,spread:0.22)
+                check(next>=last && next>=0 && next<=1,"Glyph animation is not monotonic")
+                last=next
+            }
+            check(last==1,"Glyph never reaches final layout")
+        }
+        check(KineticMotion.duration(window:0.18,rate:1,preferred:0.64)==0.18,"Reveal overruns short audio cue")
+        check(KineticMotion.duration(window:2,rate:2,preferred:0.64)==1.28,"Reveal ignores playback rate")
         let design=KineticLayout.rows(["Design","beyond","the","obvious"])
         check(design.flatMap{$0.indices}==[0,1,2,3],"Kinetic layout changed word order")
         check(design.filter{$0.emphasis}.count==1,"Missing typographic hierarchy")

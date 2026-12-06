@@ -627,3 +627,20 @@ enum KineticTransition:String,CaseIterable {
         return effects[index]
     }
 }
+
+
+// Shared audio-clock motion curves: C2-continuous at both endpoints,
+// with a bounded stagger that reaches the exact same resting state.
+enum KineticMotion {
+    static func curve(_ progress:Double)->Double{
+        let t=min(1,max(0,progress))
+        return t*t*t*(t*(t*6-15)+10)
+    }
+    static func stagger(_ progress:Double,index:Int,count:Int,spread:Double)->Double{
+        let delay=min(0.45,max(0,spread))*Double(max(0,index))/Double(max(1,count-1))
+        return curve((progress-delay)/max(0.001,1-delay))
+    }
+    static func duration(window:Double,rate:Double,preferred:Double)->Double{
+        max(0.001,min(max(0.001,window),preferred*max(0.01,rate)))
+    }
+}
