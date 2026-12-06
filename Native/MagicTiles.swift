@@ -25,6 +25,13 @@ struct ActiveHold {
     var y: Double
     var x: Double
     var tracked: Double = 0
+    var initialFill:Double=0
+    var fillFraction:Double=0
+    mutating func updateFill(at clock:Double){
+        let elapsed=max(0,clock-start)
+        let fraction=min(1,elapsed/max(0.01,end-start))
+        fillFraction=max(fillFraction,initialFill+(1-initialFill)*fraction)
+    }
     var arrowCount: Int = 0
     var timingMS: Double? = nil
 }
@@ -81,6 +88,8 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
     @Published var loading = false
     @Published var playing = false
     @Published var paused = false
+    @Published private(set) var resumeRemaining:Double=0
+    private var resumeDeadline:Double?
     @Published var finished = false
     @Published var clock = -2.0
     @Published var score = 0
@@ -109,6 +118,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
     @Published private(set) var missedTouch: CGPoint?
     private var fingers: [ObjectIdentifier: Int] = [:]
     private var suspendedHolds:[Int:(hold:ActiveHold,clock:Double)]=[:]
+    var displayHolds:[Int:ActiveHold]{if suspendedHolds.isEmpty{return holds};return holds.merging(suspendedHolds.mapValues{$0.hold},uniquingKeysWith:{a,_ in a})}
     private func suspendHolds() {
         for (id,hold) in holds {suspendedHolds[id]=(hold,clock)}
         holds=[:];fingers=[:]
@@ -174,7 +184,8 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         guard abs(hold.x-target) <= 0.125,
               TileRules.contains(note,at:clock,y:hold.y) else { return }
         let span = max(0.001,TileRules.bottom(note,at:clock)-TileRules.top(note,at:clock))
-        let progress = min(1,max(0,(TileRules.bottom(note,at:clock)-hold.y)/span))
+        let physical = min(1,max(0,(TileRules.bottom(note,at:clock)-hold.y)/span))
+        let progress=min(physical,hold.fillFraction)
         hold.tracked = max(hold.tracked,progress)
         let crossed = SlideCheckpoints.passed(progress,count:note.arrowCount)
         // Each printed arrow emits exactly one pulse, never one per frame.
@@ -186,6 +197,22 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
     }
     @Published private(set) var difficulty: Difficulty = .normal
     private var rawChart = MusicAnalysis(events:[],bpm:nil)
+    var beatPulse:Double{
+        guard GamePreferences.beatPulse,clock>=0,!rawChart.events.isEmpty else{return 0}
+        let events=rawChart.events
+        var lo=0,hi=events.count
+        while lo<hi {let mid=(lo+hi)/2;if events[mid].time<=clock{lo=mid+1}else{hi=mid}}
+        var peak=0.0
+        for index in max(0,lo-8)..<lo{
+            let event=events[index]
+            let age=(clock-event.time)/max(0.01,playbackRate)
+            if age<0.24 && event.strength>=0.35 {
+                let weight=min(1,event.strength*0.50+event.bass*0.32+event.beatWeight*0.18)
+                peak=max(peak,weight*exp(-age*14))
+            }
+        }
+        return peak
+    }
     @Published private(set) var chartEngine=ChartEngine.saved
     private var preparedCharts: [String:[Note]] = [:]
     @Published private(set) var chartReports: [ChartReport] = []
@@ -198,7 +225,9 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         let analysis:MusicAnalysis
         let maps:[String:[Note]]
         let reports:[ChartReport]
+        let keys:[String:String]
     }
+    private var preparedKeys:[String:String]=[:]
     private var preparedCache:[String:PreparedSong]=[:]
     private var preparedOrder:[String]=[]
     @Published private(set) var history:[PlayRecord] = Game.decode("MT.history",fallback:[])
@@ -228,10 +257,13 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         guard !customActive,let track=library.first(where:{$0.id==selectedTrackID}) else{best=0;return}
         best=track.modeBests?[activeRecordKey] ?? 0
     }
-    private func updateRecordIdentity() {
+    private static func recordKey(_ map:[Note],engine:ChartEngine,mode:Difficulty)->String{
         let encoder=JSONEncoder();encoder.outputFormatting=[.sortedKeys]
-        let hash=(try? encoder.encode(notes)).map{SHA256.hash(data:$0).map{String(format:"%02x",Int($0))}.joined()} ?? "unavailable"
-        activeRecordKey=RecordIdentity.key(chartEngine,difficulty,hash:hash)
+        let hash=(try? encoder.encode(map)).map{SHA256.hash(data:$0).map{String(format:"%02x",Int($0))}.joined()} ?? "unavailable"
+        return RecordIdentity.key(engine,mode,hash:hash)
+    }
+    private func updateRecordIdentity(){
+        activeRecordKey=customActive ? Self.recordKey(notes,engine:chartEngine,mode:difficulty) : (preparedKeys[difficulty.rawValue] ?? Self.recordKey(notes,engine:chartEngine,mode:difficulty))
         refreshBest()
     }
     var currentFingerprint:String {library.first(where:{$0.id==selectedTrackID})?.fingerprint ?? ""}
@@ -336,6 +368,19 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
 
     @Published private(set) var library: [SavedTrack] = Game.readLibrary()
     @Published private(set) var selectedTrackID: UUID?
+    @Published private(set) var artworkRevision=0
+    private var artworkRequest=UUID()
+    private func refreshAdaptiveCover(_ track:SavedTrack){
+        let request=UUID();artworkRequest=request
+        let url=Self.displayCoverURL(track)
+        DispatchQueue.global(qos:.utility).async{
+            let palette=ThemeStyle.coverPalette(url)
+            DispatchQueue.main.async{
+                guard self.artworkRequest==request,self.selectedTrackID==track.id else{return}
+                ThemeStyle.adaptivePalette=palette;self.artworkRevision+=1
+            }
+        }
+    }
     private static let libraryKey = "MagicTiles.SavedTracks.v1"
 
     private static func readLibrary() -> [SavedTrack] {
@@ -372,7 +417,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
             library[i].customCover=false
         }
         library[i].userTitle=clean;library[i].userArtist=artist.trimmingCharacters(in:.whitespacesAndNewlines)
-        if selectedTrackID==id{self.title=library[i].displayTitle}
+        if selectedTrackID==id{self.title=library[i].displayTitle;refreshAdaptiveCover(library[i])}
         persistLibrary();return ""
     }
     func deleteSong(_ track:SavedTrack)->String {
@@ -380,7 +425,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         do {
             let audio=try Self.trackFolder().appendingPathComponent(track.filename)
             if selectedTrackID==track.id {
-                player?.stop();player=nil;file=nil;selectedTrackID=nil;notes=[];preparedCharts=[:];chartReports=[];detectedBPM=nil;detectedAttacks=0;duration=0;best=0;customActive=false;title="Choose your song";status="MP3, WAV, M4A"
+                player?.stop();player=nil;file=nil;selectedTrackID=nil;ThemeStyle.adaptivePalette=nil;notes=[];preparedCharts=[:];chartReports=[];detectedBPM=nil;detectedAttacks=0;duration=0;best=0;customActive=false;title="Choose your song";status="MP3, WAV, M4A"
             }
             if FileManager.default.fileExists(atPath:audio.path){try FileManager.default.removeItem(at:audio)}
             for url in [Self.coverURL(track),Self.customCoverURL(track)].compactMap({$0}) {try? FileManager.default.removeItem(at:url);CoverCache.shared.invalidate(url)}
@@ -417,7 +462,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
                     if let i=self.library.firstIndex(where:{$0.id==track.id}), self.library[i].metadata==nil {
                         self.library[i].metadata=info
                         self.persistLibrary()
-                        if self.selectedTrackID==track.id { self.title=self.library[i].displayTitle }
+                        if self.selectedTrackID==track.id { self.title=self.library[i].displayTitle;self.refreshAdaptiveCover(self.library[i]) }
                     }
                 }
             }
@@ -464,9 +509,10 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
             maps[mode.rawValue]=map
             reports.append(ChartReport.inspect(map,duration:duration,mode:mode,analysis:rawChart))
         }
+        preparedKeys=Dictionary(uniqueKeysWithValues:Difficulty.allCases.map{($0.rawValue,Self.recordKey(maps[$0.rawValue] ?? [],engine:engine,mode:$0))})
         preparedCharts=maps;chartReports=reports
         let fingerprint=currentFingerprint
-        preparedCache[fingerprint]=PreparedSong(analysis:rawChart,maps:maps,reports:reports)
+        preparedCache[fingerprint]=PreparedSong(analysis:rawChart,maps:maps,reports:reports,keys:preparedKeys)
         preparedOrder=[fingerprint]
         applyCustomMap()
     }
@@ -514,7 +560,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         if !pendingImports.isEmpty { nextImport() }
     }
     private func prepare(_ url: URL, existing: SavedTrack?, importedTitle: String? = nil) {
-        stop()
+        if playing{stop()}else{finished=false;player?.stop()}
         loading = true
         status = "Analyzing rhythm and frequencies…"
         analysisProgress = 0
@@ -547,6 +593,9 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
                 if existing != nil{preparedPlayer.prepareToPlay()}
                 let tempCover=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString+".jpg")
                 let metadata=existing?.metadata ?? TrackMetadata.read(url,cover:tempCover)
+                let keys=cached?.keys ?? Dictionary(uniqueKeysWithValues:Difficulty.allCases.map{($0.rawValue,Self.recordKey(maps[$0.rawValue] ?? [],engine:engine,mode:$0))})
+                let coverURL=existing.flatMap{Self.displayCoverURL($0)} ?? tempCover
+                let coverPalette=ThemeStyle.coverPalette(coverURL)
                 DispatchQueue.main.async {
                     var newlyCopied: URL?
                     defer { try? FileManager.default.removeItem(at:tempCover) }
@@ -585,17 +634,17 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
                         if let i=self.library.firstIndex(where:{$0.id==id}) {if changed{self.library[i]=track}}
                         else{self.library.append(track);changed=true}
                         if changed{self.persistLibrary()}
-                        self.preparedCache[fingerprint]=PreparedSong(analysis:chart,maps:maps,reports:reports)
+                        self.preparedCache[fingerprint]=PreparedSong(analysis:chart,maps:maps,reports:reports,keys:keys)
                         self.preparedOrder.removeAll{$0==fingerprint};self.preparedOrder.append(fingerprint)
                         if self.preparedOrder.count>4{let old=self.preparedOrder.removeFirst();self.preparedCache.removeValue(forKey:old)}
                         self.file = dst; self.player = p
+                        ThemeStyle.adaptivePalette=coverPalette
                         self.selectedTrackID = id
                         self.duration = p.duration
                         self.rawChart = chart
-                        self.preparedCharts=maps; self.chartReports=reports; self.detectedAttacks=chart.events.count
+                        self.preparedCharts=maps;self.preparedKeys=keys;self.chartReports=reports; self.detectedAttacks=chart.events.count
                         self.detectedBPM = chart.bpm
                         self.difficulty = mode
-                        self.notes = notes
                         self.title = track.displayTitle
                         self.status = "\(track.timeLabel) · \(notes.count) tiles"
                         self.applyCustomMap()
@@ -697,6 +746,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
     }
     func start() {
         guard !loading, player != nil, chartPlayable else { return }
+        cancelResumeCountdown()
         if playing {saveSession()}
         try? AVAudioSession.sharedInstance().setCategory(.playback,mode:.default)
         try? AVAudioSession.sharedInstance().setActive(true)
@@ -719,14 +769,39 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         waitingForStart = false; startAt = CACurrentMediaTime() + 1.3
     }
     func stop() {
+        let wasPlaying=playing
+        cancelResumeCountdown()
         if playing { if !failed && score>0{recordResult(completed:false)};saveSession() }
         player?.stop(); playing = false; paused = false; waitingForStart = false
         finished = false; failed = false; holds = [:]; fingers = [:]; suspendedHolds=[:]; releasedHolds = [:]; shieldRemaining = 0; missedTouch = nil
-        syncProgress()
+        if wasPlaying{syncProgress()}
+    }
+    func cancelResumeCountdown(){
+        resumeDeadline=nil;resumeRemaining=0
+    }
+    func pauseForInterruption(){
+        cancelResumeCountdown()
+        if playing && !paused && !failed{togglePause()}
     }
     func togglePause() {
         guard playing, !failed else { return }
         if paused {
+            guard resumeDeadline==nil else{return}
+            resumeDeadline=CACurrentMediaTime()+2
+            resumeRemaining=2
+        }else{
+            cancelResumeCountdown()
+            pauseAt=CACurrentMediaTime();player?.pause();paused=true
+            suspendHolds()
+        }
+    }
+    private func resumeAfterCountdown(){
+        cancelResumeCountdown()
+        guard playing,paused,!failed else{return}
+        if waitingForStart {
+            paused=false;return
+        }
+        do {
             if preRoll { startAt += CACurrentMediaTime() - pauseAt }
             else if let end=audioEndHost { audioEndHost=end+CACurrentMediaTime()-pauseAt }
             else {
@@ -737,12 +812,15 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
             shieldLastHost = CACurrentMediaTime()
             sessionHost=nil
             paused = false
-        } else {
-            pauseAt = CACurrentMediaTime(); player?.pause(); paused = true
-            suspendHolds()
         }
     }
     func tick() {
+        if paused,let deadline=resumeDeadline {
+            let left=max(0,deadline-CACurrentMediaTime())
+            if left<=0 {resumeAfterCountdown()}
+            else{resumeRemaining=left}
+            return
+        }
         guard playing, !paused, !failed, !waitingForStart, let p = player else { return }
         let frameHost = CACurrentMediaTime()
         if let previous=sessionHost, !preRoll {session?.seconds += min(0.2,max(0,frameHost-previous))}
@@ -806,13 +884,10 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         for id in Array(holds.keys) {
             guard var hold = holds[id], notes.indices.contains(id) else { continue }
             let note = notes[id]
-            if note.isSlide {
-                updateSlide(note,&hold)
-                holds[id] = hold
-            }
-            if clock >= hold.end || TileRules.top(note,at:clock) >= hold.y {
-                completeHold(id)
-            }
+            hold.updateFill(at:clock)
+            if note.isSlide {updateSlide(note,&hold)}
+            holds[id]=hold
+            if clock>=hold.end {completeHold(id)}
         }
         // Missing a tile means it actually left the screen, not that it
         // passed an arbitrary timing line. Holding a long tile protects it.
@@ -930,15 +1005,16 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
             if let saved=suspendedHolds.removeValue(forKey:note.id) {
                 hold=saved.hold
                 hold.start += max(0,clock-saved.clock)
-                hold.end=min(duration,tailTime)
+                // Keep the original tail deadline: dragging/regrabbing cannot shorten the tile.
                 hold.y=touchY;hold.x=touchX
                 holds[note.id]=hold;fingers[finger]=note.id
                 feedback=note.isSlide ? "SLIDE":"HOLD"
                 return
             }
+            let span=max(0.001,TileRules.bottom(note,at:clock)-TileRules.top(note,at:clock))
+            let fraction=min(1,max(0,(TileRules.bottom(note,at:clock)-touchY)/span))
+            hold.initialFill=fraction;hold.fillFraction=fraction
             if note.isSlide {
-                let span = max(0.001,TileRules.bottom(note,at:clock)-TileRules.top(note,at:clock))
-                let fraction = min(1,max(0,(TileRules.bottom(note,at:clock)-touchY)/span))
                 // Do not replay vibration for arrows already below the initial touch.
                 hold.arrowCount = SlideCheckpoints.passed(fraction,count:note.arrowCount)
                 hold.tracked = fraction
@@ -971,8 +1047,9 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         let fraction = partial ? min(1,max(0,(clock-hold.start)/max(0.01,hold.end-hold.start))) : 1
         let accuracy = !notes[id].isSlide ? 1.0 : hold.tracked
         let note = notes[id]
-        let span = max(0.001,TileRules.bottom(note,at:clock)-TileRules.top(note,at:clock))
-        let fill = partial ? min(1,max(0,(TileRules.bottom(note,at:clock)-hold.y)/span)) : 1.0
+        var snapshot=hold
+        snapshot.updateFill(at:clock)
+        let fill=partial ? snapshot.fillFraction:1.0
         releasedHolds[id] = ReleasedHold(hold:hold,fraction:fill,time:clock,rate:playbackRate)
         let held=HoldRules.fraction(elapsed:clock-hold.start,required:note.hold)
         let quality=min(held,accuracy)
@@ -1026,13 +1103,13 @@ struct ContentView: View {
         }
         .preferredColorScheme(.dark)
         .tint(ThemeStyle.accent(theme))
-        .background(FrameClock(running: game.playing && !game.paused && !game.failed && !game.waitingForStart, tick: { game.tick() }).frame(width: 0, height: 0).allowsHitTesting(false))
-        .onChange(of: phase) { value in if value != .active && game.playing && !game.paused { game.togglePause() } }
+        .background(FrameClock(running: game.playing && !game.failed && ((!game.paused && !game.waitingForStart) || game.resumeRemaining>0), tick: { game.tick() }).frame(width: 0, height: 0).allowsHitTesting(false))
+        .onChange(of: phase) { value in if value != .active {game.pauseForInterruption()} }
         .onReceive(NotificationCenter.default.publisher(for:AVAudioSession.interruptionNotification).receive(on:RunLoop.main)){notification in
-            if (notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt)==AVAudioSession.InterruptionType.began.rawValue,game.playing,!game.paused,!game.failed {game.togglePause()}
+            if (notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt)==AVAudioSession.InterruptionType.began.rawValue,game.playing,!game.failed {game.pauseForInterruption()}
         }
         .onReceive(NotificationCenter.default.publisher(for:AVAudioSession.routeChangeNotification).receive(on:RunLoop.main)){notification in
-            if (notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt)==AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue,game.playing,!game.paused,!game.failed {game.togglePause()}
+            if (notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt)==AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue,game.playing,!game.failed {game.pauseForInterruption()}
         }
         .sheet(isPresented: $importing) {
             SongDocumentPicker(onPick: { urls in
@@ -1217,18 +1294,18 @@ struct ContentView: View {
             let w = width / 4
             ZStack(alignment: .topLeading) {
                 ZStack {
-                TileBackdrop(clock: game.clock, progress: max(0, min(1, game.clock / max(0.01,game.duration))), combo: game.combo, effect: game.hitEffect)
+                TileBackdrop(clock: game.clock, progress: max(0, min(1, game.clock / max(0.01,game.duration))), combo: game.combo, effect: game.hitEffect,beatPulse:game.beatPulse)
                     .frame(width: width, height: h)
                 TileBoard(notes: game.waitingForStart ? [] : game.notes, removed: game.removed,
                           successful: game.successful, clock: game.clock, duration: game.duration,
-                          holds: game.holds, releasedHolds:game.releasedHolds, failedNote: game.failedNote,
+                          holds: game.displayHolds, releasedHolds:game.releasedHolds, failedNote: game.failedNote,
                           effects:game.tileEffects, scale: displayScale)
                     .frame(width: width, height: h)
                     .allowsHitTesting(false)
                 }
                 .frame(width:width,height:h)
                 .compositingGroup()
-                .blur(radius:game.failed ? 9:0,opaque:true)
+                .blur(radius:game.failed || game.paused ? 9:0,opaque:true)
                 .clipped()
                 .allowsHitTesting(false)
                 TouchBoard(onDown: { x,y,finger,timestamp in game.hit(x,at:y,finger:finger,timestamp:timestamp) },
@@ -1260,7 +1337,7 @@ struct ContentView: View {
                             .position(x:width/2,y:h*0.34).allowsHitTesting(false)
                     }
                 }
-                if game.waitingForStart {
+                if game.waitingForStart && !game.paused {
                     VStack(spacing: 10) {
                         Text(game.title).font(.headline).foregroundStyle(.white).lineLimit(2)
                         StartRippleButton(label:"Start",radius:2,enabled:true,accent:ThemeStyle.accent(theme),onLight:false,action:{game.beginRound()}) {
@@ -1273,7 +1350,7 @@ struct ContentView: View {
                     }
                     .position(x: width * 0.375, y: h * 0.66)
                 }
-                if !game.failed {Button { game.togglePause() } label: {
+                if !game.failed && !game.paused {Button { game.togglePause() } label: {
                     Image(systemName:"pause.fill").font(.system(size:14,weight:.bold))
                         .frame(width:32,height:32).background(.black.opacity(0.13),in:Circle())
                 }.foregroundStyle(.white).position(x:30,y:h*0.025+9)
@@ -1298,16 +1375,14 @@ struct ContentView: View {
                         }
                     }.padding(.horizontal,17).padding(.top,max(27,h*0.045)).padding(.bottom,max(20,h*0.035)).foregroundStyle(.white).frame(width:width,height:h)
                 } else if game.paused {
-                    Color.black.opacity(0.65)
-                    VStack(spacing: 20) {
-                        Text("PAUSED").font(.largeTitle.bold())
-                        if !game.feedback.isEmpty {
-                            Text(game.feedback).font(.caption)
-                        }
-                        Button("Resume") { game.togglePause() }.buttonStyle(.borderedProminent)
-                        Button("Restart") { game.start() }.buttonStyle(.bordered)
-                        Button("Quit") { game.stop() }.buttonStyle(.bordered)
-                    }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                    Color.black.opacity(0.55)
+                    if game.resumeRemaining>0 {
+                        ResumeCountdown(remaining:game.resumeRemaining)
+                            .frame(maxWidth:.infinity,maxHeight:.infinity)
+                    }else{
+                        PausePanel(track:game.library.first(where:{$0.id==game.selectedTrackID}),title:game.title,score:game.score,mode:game.difficulty.rawValue,progress:max(0,min(1,game.clock/max(0.01,game.duration))),resume:{game.togglePause()},restart:{game.start()},quit:{game.stop()})
+                            .frame(maxWidth:430).padding(24).frame(maxWidth:.infinity,maxHeight:.infinity)
+                    }
                 }
             }.frame(width: width, height: h, alignment: .topLeading).clipped()
         }.ignoresSafeArea().statusBarHidden(true)
@@ -1391,7 +1466,7 @@ struct TileBoard: View {
                         var old = context
                         old.opacity = fade
                         var snapshot = release.hold
-                        snapshot.y = Double((r.maxY-r.height*CGFloat(release.fraction))/max(1,h))
+                        snapshot.fillFraction=release.fraction
                         old.drawLayer { layer in
                             RhythmPolish.slide(context:layer,rect:r,note:note,done:false,hold:snapshot,screenHeight:h)
                         }
@@ -1410,7 +1485,7 @@ struct TileBoard: View {
                     let ring = CGRect(x:center-15,y:bottom-15,width:30,height:30)
                     context.stroke(Path(ellipseIn:ring),with:.color(idle),lineWidth:2)
                     if let hold = holds[note.id] {
-                        RhythmPolish.hold(context:context,rect:r,fingerY:h*CGFloat(hold.y),clock:clock)
+                        RhythmPolish.hold(context:context,rect:r,fingerY:r.maxY-r.height*CGFloat(hold.fillFraction),clock:clock)
                     }
                     if let release = release, fade > 0 {
                         let y = r.maxY-r.height*CGFloat(release.fraction)
@@ -1431,7 +1506,7 @@ struct TileBoard: View {
                     let fade = pow(1-t,2)
                     let x = fx.x.map { CGFloat($0)*size.width } ?? (edge(fx.lane)+edge(fx.lane+1))/2
                     let y = h*CGFloat(fx.y)
-                    let tint=ThemeStyle.judgment(fx.label)
+                    let tint=ThemeStyle.hitColor(fx.label)
                     let flash = CGRect(x:edge(fx.lane),y:y-h*0.16,width:edge(fx.lane+1)-edge(fx.lane),height:h*0.32)
                     if GamePreferences.flashes {context.fill(Path(flash),with:.linearGradient(Gradient(colors:[.clear,tint.opacity(fade*0.25),.white.opacity(fade*0.42),tint.opacity(fade*0.25),.clear]),startPoint:CGPoint(x:x,y:flash.minY),endPoint:CGPoint(x:x,y:flash.maxY)))}
                     if GamePreferences.particles>0 {RhythmPolish.burst(context:context,center:CGPoint(x:x,y:y),progress:t,tint:tint,fade:fade)
@@ -1701,6 +1776,8 @@ struct TileBackdrop: View {
     let progress: Double
     let combo: Int
     let effect: HitEffect?
+    let beatPulse:Double
+    @Environment(\.accessibilityReduceMotion) private var reduced
 
     private static let palettes: [[SIMD3<Double>]] = [
         [SIMD3(0.35,0.78,0.98), SIMD3(0.46,0.91,1.0), SIMD3(0.25,0.40,0.86)],
@@ -1778,7 +1855,7 @@ struct TileBackdrop: View {
             for i in 0..<5 {
                 let x = w*CGFloat(seed(i,2))
                 let y = h*CGFloat(1.24-unit(seed(i,3)+t*(0.012+seed(i,4)*0.012))*1.48)
-                let radius = w*CGFloat(0.13+seed(i,5)*0.22)
+                let radius=w*CGFloat(0.13+seed(i,5)*0.22)*CGFloat(1+(reduced ? 0:beatPulse*0.055))
                 let sides = index == 1 ? 6 : index == 3 ? 5 : 4
                 let p = polygon(CGPoint(x:x,y:y),radius,sides,Double.pi/4+t*0.035+Double(i))
                 ctx.fill(p,with:.color(.white.opacity(0.027)))
@@ -1797,7 +1874,7 @@ struct TileBackdrop: View {
                 let life = unit(seed(i,8)+t*speed)
                 let x = w*CGFloat(seed(i,9))+CGFloat(sin(t*(0.6+seed(i,10))+Double(i)*2.1))*w*0.042
                 let y = h*CGFloat(life*1.18-0.09)
-                let radius = w*CGFloat(0.007+seed(i,11)*0.019)
+                let radius=w*CGFloat(0.007+seed(i,11)*0.019)*CGFloat(1+(reduced ? 0:beatPulse*0.035))
                 let spin = seed(i,12)*6.28+t*(0.55+seed(i,13)*1.1)*(i%2==0 ? 1 : -1)
                 let fade = min(1,life*12,(1-life)*12)
                 let shimmer = 0.6+0.4*sin(t*3.1+Double(i)*1.7)
@@ -1831,7 +1908,7 @@ struct TileBackdrop: View {
                     let fade = pow(1-age/0.55,2)
                     let center = CGPoint(x:w*(CGFloat(fx.lane)+0.5)/4,y:h*CGFloat(fx.y))
                     let r = w*CGFloat(0.12+age*0.56)
-                    let tint=ThemeStyle.judgment(fx.label)
+                    let tint=ThemeStyle.hitColor(fx.label)
                     ctx.fill(Path(ellipseIn:CGRect(x:center.x-r,y:center.y-r,width:r*2,height:r*2)),with:.radialGradient(Gradient(colors:[.white.opacity(fade*0.35),tint.opacity(fade*0.17),.clear]),center:center,startRadius:0,endRadius:r))
                 }
             }

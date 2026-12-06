@@ -50,8 +50,7 @@ enum RhythmPolish {
         let radius = min(rect.width*0.52,42)
         let glow = CGRect(x:rect.midX-radius,y:y-radius,width:radius*2,height:radius*2)
         ctx.fill(Path(ellipseIn:glow),with:.radialGradient(Gradient(colors:[.white.opacity(0.95),aqua.opacity(0.65),.clear]),center:CGPoint(x:rect.midX,y:y),startRadius:0,endRadius:radius))
-        let wave = CGRect(x:rect.minX,y:y+CGFloat(8+5*sin(clock*12)),width:rect.width,height:3)
-        ctx.fill(Path(wave),with:.color(.white.opacity(0.30)))
+        // A single leading edge: no extra independently moving white line.
         let shine = CGRect(x:rect.minX,y:y,width:rect.width*0.12,height:fill.height)
         ctx.fill(Path(shine),with:.color(.white.opacity(0.16)))
     }
@@ -77,7 +76,7 @@ enum RhythmPolish {
         let colors:[Color]=done ? [.gray.opacity(0.45),.gray.opacity(0.25)]:[pink,purple,pink,purple]
         ctx.fill(Path(bounds),with:.linearGradient(Gradient(colors:colors),startPoint:CGPoint(x:bounds.midX,y:rect.minY),endPoint:CGPoint(x:bounds.midX,y:rect.maxY)))
         if let hold = hold {
-            let y = min(rect.maxY,max(rect.minY,screenHeight*CGFloat(hold.y)))
+            let y = rect.maxY-rect.height*CGFloat(min(1,max(0,hold.fillFraction)))
             let f = Double((rect.maxY-y)/max(1,rect.height))
             let q = point(f)
             let fill = CGRect(x:bounds.minX,y:y,width:bounds.width,height:max(0,rect.maxY-y))
@@ -121,7 +120,7 @@ enum RhythmPolish {
             p.addLine(to:CGPoint(x:x+r,y:y-r))
             p.addLine(to:CGPoint(x:x+r*0.5,y:y+r*1.3))
             p.closeSubpath()
-            context.fill(p,with:.color(ThemeStyle.current.accent.opacity(fade*0.85)))
+            context.fill(p,with:.color(ThemeStyle.hitColor(quality).opacity(fade*0.85)))
             context.stroke(p,with:.color(.white.opacity(fade)),lineWidth:0.8)
         }
     }

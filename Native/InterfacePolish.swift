@@ -673,3 +673,77 @@ struct StartRippleButton<Label:View>:View {
             }
     }
 }
+
+
+struct PausePanel:View{
+    let track:SavedTrack?
+    let title:String
+    let score:Int
+    let mode:String
+    let progress:Double
+    let resume:()->Void
+    let restart:()->Void
+    let quit:()->Void
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @State private var entered=false
+    @State private var leaving=false
+    var body:some View{
+        let palette=ThemeStyle.current
+        VStack(alignment:.leading,spacing:17){
+            HStack(spacing:13){
+                if let track=track{SongArtwork(track:track,size:60)}
+                VStack(alignment:.leading,spacing:5){
+                    Text("PAUSED").font(.system(size:12,weight:.heavy)).tracking(2).foregroundStyle(palette.accent)
+                    Text(title).font(.title3.bold()).lineLimit(2)
+                    Text(mode.uppercased()).font(.caption2.bold()).foregroundStyle(.secondary)
+                }
+                Spacer(minLength:0)
+                Image(systemName:"pause.fill").font(.title2.bold()).foregroundStyle(palette.accent)
+            }
+            Divider()
+            HStack{
+                VStack(alignment:.leading,spacing:2){
+                    Text("SCORE").font(.caption.bold()).foregroundStyle(.secondary)
+                    RollingNumber(value:score,size:34,grouped:true)
+                }
+                Spacer()
+                Text("\(Int(progress*100))%").font(.headline.monospacedDigit()).foregroundStyle(palette.accent)
+            }
+            GeometryReader{geo in
+                Capsule().fill(.white.opacity(0.12)).overlay(alignment:.leading){
+                    Capsule().fill(LinearGradient(colors:[palette.accent,palette.accentDeep],startPoint:.leading,endPoint:.trailing)).frame(width:geo.size.width*CGFloat(progress))
+                }
+            }.frame(height:5)
+            FailureRippleButton("Resume",color:.black,action:{if !leaving{leaving=true;resume()}}){
+                Label("RESUME",systemImage:"play.fill").font(.system(size:20,weight:.heavy)).frame(maxWidth:.infinity).padding(.vertical,15)
+                    .foregroundStyle(.black).background(palette.accent,in:RoundedRectangle(cornerRadius:8))
+            }
+            FailureRippleButton("Restart",color:palette.accent,action:{if !leaving{leaving=true;restart()}}){
+                Label("RESTART",systemImage:"arrow.clockwise").font(.system(size:17,weight:.heavy)).frame(maxWidth:.infinity).padding(.vertical,13)
+                    .overlay(RoundedRectangle(cornerRadius:8).strokeBorder(ThemeStyle.border,lineWidth:1))
+            }
+            FailureRippleButton("Quit",color:palette.accent,action:{if !leaving{leaving=true;quit()}}){
+                Text("QUIT").font(.system(size:15,weight:.heavy)).tracking(1).foregroundStyle(ThemeStyle.muted).frame(maxWidth:.infinity).padding(.vertical,8)
+            }
+        }.padding(20).foregroundStyle(.white).background(palette.screen,in:RoundedRectangle(cornerRadius:14))
+        .overlay{RoundedRectangle(cornerRadius:14).strokeBorder(ThemeStyle.border,lineWidth:1).allowsHitTesting(false)}
+        .offset(y:entered || reduced ? 0:-22).opacity(entered || reduced ? 1:0)
+        .onAppear{if reduced{entered=true}else{withAnimation(.easeOut(duration:0.22)){entered=true}}}
+    }
+}
+struct ResumeCountdown:View{
+    let remaining:Double
+    var body:some View{
+        let accent=ThemeStyle.current.accent
+        VStack(spacing:18){
+            ZStack{
+                Circle().stroke(.white.opacity(0.16),lineWidth:6)
+                Circle().trim(from:0,to:CGFloat(max(0,min(1,remaining/2))))
+                    .stroke(accent,style:StrokeStyle(lineWidth:6,lineCap:.round))
+                    .rotationEffect(.degrees(-90))
+                Text(String(max(1,Int(ceil(remaining))))).font(.system(size:64,weight:.heavy,design:.rounded)).monospacedDigit()
+            }.frame(width:126,height:126)
+            Text("GET READY").font(.system(size:13,weight:.heavy)).tracking(2).foregroundStyle(accent)
+        }.foregroundStyle(.white).accessibilityElement(children:.ignore).accessibilityLabel("Resuming in \(max(1,Int(ceil(remaining)))) seconds")
+    }
+}

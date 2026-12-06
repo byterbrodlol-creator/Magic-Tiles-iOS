@@ -23,8 +23,10 @@ enum ThemeStyle {
         let longTile:[Color]
     }
     private static func rgb(_ r:Double,_ g:Double,_ b:Double)->Color{Color(red:r,green:g,blue:b)}
+    static var adaptivePalette:Palette?
     static func palette(_ name:String)->Palette {
         switch name {
+        case "Adaptive":return adaptivePalette ?? fallbackAdaptive
         case "Glass":
             let accent=rgb(0.73,0.73,1), deep=rgb(0.47,0.19,0.96)
             let sky=rgb(0.50,0.80,1), indigo=rgb(0.40,0.45,0.94)
@@ -92,6 +94,72 @@ enum ThemeStyle {
         case "COOL":return [.white,cool,rgb(0.24,0.45,1)]
         default:return [.white,accent(theme),deep(theme)]
         }
+    }
+    static func hitColor(_ label:String)->Color{
+        switch GamePreferences.hitColor{
+        case "Theme":return current.accent
+        case "Blue":return rgb(0.22,0.64,1)
+        case "Green":return rgb(0.26,0.95,0.55)
+        case "Violet":return rgb(0.76,0.46,1)
+        case "Gold":return rgb(1,0.76,0.30)
+        case "Judgment":return judgment(label)
+        default:return .white
+        }
+    }
+    private static func adaptive(_ hue:Double,_ secondary:Double,_ saturation:Double)->Palette{
+        func c(_ h:Double,_ s:Double,_ b:Double)->Color{Color(hue:h,saturation:s,brightness:b)}
+        // Fixed luminance bands: dark menu and tiles, light gameplay backdrop,
+        // bright low-saturation accent for black text. Never use raw cover RGB.
+        let a=c(hue,min(0.42,max(0.18,saturation*0.48)),0.98)
+        let second=c(secondary,0.50,0.93),deep=c(secondary,0.72,0.57)
+        let card=c(hue,0.20,0.15),panel=c(hue,0.23,0.20),screen=c(hue,0.18,0.09)
+        return Palette(accent:a,accentDeep:deep,card:card,panel:panel,screen:screen,
+            background:[c(hue,0.30,0.80),c(secondary,0.36,0.71),c(hue,0.20,0.85)],
+            menu:[c(hue,0.45,0.24),panel,screen],ring:[a,second,.white,a],
+            hold:[a,second,deep],slide:[second,deep],slideFill:[a,second],
+            tile:[c(hue,0.23,0.11),.black],longTile:[c(hue,0.52,0.28),c(hue,0.23,0.11),.black])
+    }
+    static let fallbackAdaptive=adaptive(0.58,0.67,0.45)
+    // Decode at most 40x40 pixels on the preparation queue. Ignore neutral
+    // and near-black pixels; a monochrome or absent cover uses a safe palette.
+    static func coverPalette(_ url:URL?)->Palette {
+        guard let url=url,let source=CGImageSourceCreateWithURL(url as CFURL,nil),
+              let image=CGImageSourceCreateThumbnailAtIndex(source,0,[
+                kCGImageSourceCreateThumbnailFromImageAlways:true,
+                kCGImageSourceCreateThumbnailWithTransform:true,
+                kCGImageSourceThumbnailMaxPixelSize:40
+              ] as CFDictionary) else{return fallbackAdaptive}
+        let width=image.width,height=image.height
+        guard width>0,height>0 else{return fallbackAdaptive}
+        var bytes=[UInt8](repeating:0,count:width*height*4)
+        let rendered=bytes.withUnsafeMutableBytes{raw->Bool in
+            guard let ctx=CGContext(data:raw.baseAddress,width:width,height:height,bitsPerComponent:8,bytesPerRow:width*4,space:CGColorSpaceCreateDeviceRGB(),bitmapInfo:CGImageAlphaInfo.premultipliedLast.rawValue|CGBitmapInfo.byteOrder32Big.rawValue) else{return false}
+            ctx.draw(image,in:CGRect(x:0,y:0,width:width,height:height))
+            return true
+        }
+        guard rendered else{return fallbackAdaptive}
+        var bins=[Double](repeating:0,count:24)
+        var sat=[Double](repeating:0,count:24)
+        for i in stride(from:0,to:bytes.count,by:4) where bytes[i+3]>180 {
+            let r=Double(bytes[i])/255,g=Double(bytes[i+1])/255,b=Double(bytes[i+2])/255
+            let high=max(r,g,b),low=min(r,g,b),delta=high-low
+            guard high>0.15,delta>0.09 else{continue}
+            let saturation=delta/high
+            guard saturation>0.20 else{continue}
+            var hue:Double
+            if high==r{hue=(g-b)/delta}
+            else if high==g{hue=2+(b-r)/delta}
+            else{hue=4+(r-g)/delta}
+            hue=hue/6;if hue<0{hue+=1}
+            let bin=min(23,Int(hue*24))
+            let weight=saturation*sqrt(high)
+            bins[bin]+=weight;sat[bin]+=saturation*weight
+        }
+        guard let primary=bins.indices.max(by:{bins[$0]<bins[$1]}),bins[primary]>Double(width*height)*0.012 else{return fallbackAdaptive}
+        let hue=(Double(primary)+0.5)/24
+        let other=bins.indices.filter{let d=abs($0-primary);return min(d,24-d)>=4}.max(by:{bins[$0]<bins[$1]})
+        let secondary=other.flatMap{bins[$0]>=bins[primary]*0.22 ? (Double($0)+0.5)/24:nil} ?? ((hue+0.12).truncatingRemainder(dividingBy:1))
+        return adaptive(hue,secondary,sat[primary]/bins[primary])
     }
     static var current:Palette{palette(GamePreferences.theme)}
 }

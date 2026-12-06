@@ -9,6 +9,8 @@ enum GamePreferences {
     static var particles:Double { UserDefaults.standard.object(forKey:"MT.particles") as? Double ?? 1 }
     static var rollingScore:Bool { UserDefaults.standard.object(forKey:"MT.rollingScore") as? Bool ?? true }
     static var floatingPoints:Bool { UserDefaults.standard.object(forKey:"MT.floatingPoints") as? Bool ?? true }
+    static var beatPulse:Bool {UserDefaults.standard.object(forKey:"MT.beatPulse") as? Bool ?? true}
+    static var hitColor:String {UserDefaults.standard.string(forKey:"MT.hitColor") ?? "White"}
     static var flashes:Bool { UserDefaults.standard.object(forKey:"MT.flashes") as? Bool ?? true }
     static var volume:Double { UserDefaults.standard.object(forKey:"MT.volume") as? Double ?? 1 }
     static var vibration:Double { UserDefaults.standard.object(forKey:"MT.vibration") as? Double ?? 1 }
@@ -20,6 +22,8 @@ struct GameSettings:View {
     @AppStorage("MT.theme") var theme="Classic"
     @AppStorage("MT.particles") var particles=1.0
     @AppStorage("MT.flashes") var flashes=true
+    @AppStorage("MT.beatPulse") var beatPulse=true
+    @AppStorage("MT.hitColor") var hitColor="White"
     @AppStorage("MT.rollingScore") var rollingScore=true
     @AppStorage("MT.floatingPoints") var floatingPoints=true
     @AppStorage("MT.volume") var volume=1.0
@@ -63,8 +67,8 @@ struct GameSettings:View {
                     Text(game.customActive ? "Custom map is active. The selected engine applies to automatic maps." : "Changing engine regenerates automatic maps without deleting songs, records or custom maps.").font(.caption).foregroundStyle(.secondary)
                 }
                 Section("Appearance") {
-                    Picker("Tile theme",selection:$theme) { ForEach(["Classic","Neon","Glass","Minimal"],id:\.self){Text($0).tag($0)} }
-                    HStack { ForEach(["Classic","Neon","Glass","Minimal"],id:\.self) { name in
+                    Picker("Tile theme",selection:$theme) { ForEach(["Classic","Neon","Glass","Minimal","Adaptive"],id:\.self){Text($0).tag($0)} }
+                    HStack { ForEach(["Classic","Neon","Glass","Minimal","Adaptive"],id:\.self) { name in
                         VStack {
                             Canvas { ctx,size in
                                 let r=CGRect(origin:.zero,size:size)
@@ -79,6 +83,12 @@ struct GameSettings:View {
                     Text("Particle density \(Int(particles*100))%")
                     Slider(value:$particles,in:0...1,step:0.1)
                     Toggle("Impact flashes",isOn:$flashes)
+                    Picker("Tile hit color",selection:$hitColor){
+                        ForEach(["White","Theme","Blue","Green","Violet","Gold","Judgment"],id:\.self){name in Text(name).tag(name)}
+                    }
+                    Text("Tile flashes and particles are independent of score judgments.").font(.caption).foregroundStyle(.secondary)
+                    Toggle("Beat-reactive background",isOn:$beatPulse)
+                    Text("Adaptive uses the selected cover; contrast is protected even for monochrome artwork.").font(.caption).foregroundStyle(.secondary)
                     Toggle("Rolling score in gameplay",isOn:$rollingScore)
                     Toggle("Floating hit points",isOn:$floatingPoints)
                     Text("Results keep their number animations.").font(.caption).foregroundStyle(.secondary)
