@@ -26,6 +26,7 @@ struct MultiplayerLobby: View {
     @State private var manualAudio=false
     @State private var manualMap=false
     @State private var copied=false
+    @State private var visiting:MPMember?
 
     private var accent: Color { ThemeStyle.accent(theme) }
     var body: some View {
@@ -51,6 +52,7 @@ struct MultiplayerLobby: View {
             .frame(maxWidth:.infinity)
         }
         .background(LinearGradient(colors:ThemeStyle.menu(theme),startPoint:.topLeading,endPoint:.bottomTrailing).ignoresSafeArea())
+        .fullScreenCover(item:$visiting){member in VisitorProfileView(accounts:accounts,member:member)}
         .confirmationDialog("Share your track with this private room?",isPresented:$sharing,titleVisibility:.visible) {
             Button("Use song in room") {
                 if let track=game.library.first(where:{$0.id==chosen}) {
@@ -73,20 +75,36 @@ struct MultiplayerLobby: View {
         VStack(alignment:.leading,spacing:16) {
             VStack(alignment:.leading,spacing:12) {
                 if let profile=accounts.profile{
-                    HStack{
-                        ProfileAvatar(symbol:profile.avatar,jpeg:profile.avatarJpeg)
-                        VStack(alignment:.leading){
-                            Text(profile.nickname).font(.headline)
-                            Text("@"+profile.username).font(.caption).foregroundStyle(.secondary)
+                    Button(action:openProfile){
+                        HStack{
+                            ProfileAvatar(symbol:profile.avatar,jpeg:profile.avatarJpeg,size:50)
+                            VStack(alignment:.leading){
+                                Text(profile.nickname).font(.headline).foregroundStyle(.white)
+                                Text("@"+profile.username).font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            Image(systemName:"chevron.right").foregroundStyle(accent)
                         }
-                    }
-                    Button("Create Room") { client.enter(server:server,code:nil) }
-                        .buttonStyle(.borderedProminent)
-                    HStack {
-                        TextField("6-digit code",text:$code).keyboardType(.numberPad).textFieldStyle(.roundedBorder)
+                    }.buttonStyle(.plain)
+                    Button {client.enter(server:server,code:nil)} label:{
+                        VStack(alignment:.leading,spacing:10){
+                            Image(systemName:"person.badge.plus").font(.title)
+                            Text("Create room").font(.custom("AvenirNext-Heavy",size:28))
+                            Text("Host a private match · 2–4 players").font(.caption.bold())
+                        }.frame(maxWidth:.infinity,alignment:.leading).padding(18)
+                         .foregroundStyle(.black).background(LinearGradient(colors:[.white,accent],startPoint:.topLeading,endPoint:.bottomTrailing),in:RoundedRectangle(cornerRadius:14))
+                    }.buttonStyle(RippleButtonStyle())
+                    VStack(alignment:.leading,spacing:10){
+                        Text("Join room").font(.title3.bold())
+                        Text("Enter a friend's invitation code").font(.caption).foregroundStyle(.secondary)
+                        TextField("000000",text:$code).keyboardType(.numberPad)
+                            .font(.system(.title2,design:.monospaced).weight(.bold)).padding(12)
+                            .background(Color.black.opacity(0.25),in:RoundedRectangle(cornerRadius:10))
                             .onChange(of:code) { code=String($0.filter{$0.isASCII && $0.isNumber}.prefix(6)) }
-                        Button("Join Room") { client.enter(server:server,code:code) }
-                            .buttonStyle(.bordered).disabled(code.count != 6)
+                        Button{client.enter(server:server,code:code)}label:{
+                            Label("Join match",systemImage:"arrow.right").font(.headline).frame(maxWidth:.infinity).padding(12)
+                                .foregroundStyle(accent).background(accent.opacity(0.15),in:RoundedRectangle(cornerRadius:10))
+                        }.buttonStyle(.plain).disabled(code.count != 6).opacity(code.count==6 ? 1:0.45)
                     }
                 }else{
                     Text("Sign in to play multiplayer.").font(.headline)
@@ -133,7 +151,17 @@ struct MultiplayerLobby: View {
                 }
                 if client.host { Button("Rematch",action:client.rematch).buttonStyle(.borderedProminent) }
             } else {
-                ForEach(room.members) { member in memberRow(member,room:room) }
+                HStack{Text("Players").font(.headline);Spacer();Text("\(room.members.count) / 4").font(.caption).foregroundStyle(.secondary)}
+                LazyVGrid(columns:[GridItem(.flexible()),GridItem(.flexible())],spacing:9){
+                    ForEach(room.members) { member in memberRow(member,room:room) }
+                    ForEach(0..<max(0,4-room.members.count),id:\.self){_ in
+                        VStack(spacing:9){
+                            Image(systemName:"person.badge.plus").font(.title2)
+                            Text("Empty slot").font(.caption)
+                        }.foregroundStyle(.secondary).frame(maxWidth:.infinity,minHeight:115)
+                         .overlay{RoundedRectangle(cornerRadius:12).strokeBorder(accent.opacity(0.25),style:StrokeStyle(lineWidth:1,dash:[5,5]))}
+                    }
+                }
                 if room.phase=="lobby" { controls(room) }
                 else {
                     Text("Match in progress").font(.title3.bold())
@@ -147,26 +175,29 @@ struct MultiplayerLobby: View {
     }
 
     private func memberRow(_ member: MPMember,room: MPRoom) -> some View {
-        HStack(spacing:12) {
-            ProfileAvatar(symbol:member.avatar,jpeg:member.avatarJpeg,size:38)
-            VStack(alignment:.leading,spacing:3) {
-                Text(member.name).font(.headline).lineLimit(1)
-                HStack(spacing:6) {
-                    if member.id==room.host { Text("Host").foregroundStyle(accent) }
-                    if !member.online { Text("Reconnecting") }
-                    else if member.ready { Text("Ready").foregroundStyle(.green) }
-                    else if member.download>0 && !member.loaded { Text("Downloading \(Int(member.download*100))%") }
-                    else { Text("Not Ready") }
-                }.font(.caption).foregroundStyle(.secondary)
-            }
-            Spacer()
-            if member.online { Text("\(member.ping) ms").font(.caption.monospacedDigit()).foregroundStyle(.secondary) }
+        VStack(spacing:6){
+            Button {
+                if member.id==accounts.owner{openProfile()}else{visiting=member}
+            }label:{
+                VStack(spacing:6){
+                    ProfileAvatar(symbol:member.avatar,jpeg:member.avatarJpeg,size:55)
+                        .padding(3).overlay{Circle().strokeBorder(member.ready ? Color.green:accent.opacity(0.4),lineWidth:1.5)}
+                    Text(member.name).font(.headline).foregroundStyle(.white).lineLimit(1)
+                }
+            }.buttonStyle(.plain)
+            HStack(spacing:4){
+                if member.id==room.host{Text("Host").foregroundStyle(accent)}
+                if !member.online{Text("Reconnecting")}
+                else if member.ready{Text("Ready").foregroundStyle(.green)}
+                else if member.download>0 && !member.loaded{Text("Downloading")}
+                else{Text("Not ready")}
+            }.font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+            if member.online{Text("\(member.ping) ms").font(.caption2.monospacedDigit()).foregroundStyle(.secondary)}
             if client.host && member.id != client.id && room.phase=="lobby" {
-                Button(role:.destructive) { client.kick(member.id) } label: {
-                    Image(systemName:"person.fill.xmark").padding(4)
-                }.buttonStyle(.plain).accessibilityLabel("Remove \(member.name)")
+                Button(role:.destructive){client.kick(member.id)}label:{Image(systemName:"person.fill.xmark").font(.caption).padding(4)}
+                    .buttonStyle(.plain).accessibilityLabel("Remove \(member.name)")
             }
-        }.padding(12).background(ThemeStyle.panel(theme),in:RoundedRectangle(cornerRadius:12))
+        }.padding(9).frame(maxWidth:.infinity,minHeight:115).background(ThemeStyle.panel(theme),in:RoundedRectangle(cornerRadius:12))
     }
 
     private func controls(_ room: MPRoom) -> some View {
