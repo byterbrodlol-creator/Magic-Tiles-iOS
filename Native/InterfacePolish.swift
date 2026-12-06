@@ -759,24 +759,23 @@ private enum SemanticLyricPaint {
     static func colors(theme:String)->[Color]{
         guard GamePreferences.semanticHighlighting else{return []}
         let palette=ThemeStyle.palette(theme)
-        func luminance(_ color:Color)->Double?{
+        // Do not discard the entire semantic palette because its two
+        // endpoints are close to one of the moving background colors.
+        // On light backgrounds darken the actual theme colors enough to
+        // distinguish them; on dark backgrounds brighten them instead.
+        let lightInk = !(theme=="Minimal" || theme=="Adaptive" || theme=="Glass")
+        func adjusted(_ color:Color,amount:Double)->Color{
             var r:CGFloat=0,g:CGFloat=0,b:CGFloat=0,a:CGFloat=0
-            guard UIColor(color).getRed(&r,green:&g,blue:&b,alpha:&a) else{return nil}
-            func linear(_ v:CGFloat)->Double{
-                let x=Double(v)
-                return x<=0.04045 ? x/12.92:pow((x+0.055)/1.055,2.4)
-            }
-            return 0.2126*linear(r)+0.7152*linear(g)+0.0722*linear(b)
+            guard UIColor(color).getRed(&r,green:&g,blue:&b,alpha:&a) else{return color}
+            let target:Double=lightInk ? 1:0
+            return Color(red:Double(r)*(1-amount)+target*amount,
+                         green:Double(g)*(1-amount)+target*amount,
+                         blue:Double(b)*(1-amount)+target*amount)
         }
-        let backgrounds=palette.background.compactMap{luminance($0)}
-        let endpoints=[palette.accent,palette.accentDeep]
-        let readable=endpoints.filter{c in
-            guard let l=luminance(c),!backgrounds.isEmpty else{return false}
-            return backgrounds.allSatisfy{(max(l,$0)+0.05)/(min(l,$0)+0.05)>=1.45}
-        }
-        // Keep the theme's actual colors. A single readable endpoint is
-        // preferable to an invisible gradient; empty means ordinary ink.
-        return readable
+        // Keep hue and the two theme-derived endpoints. No extra opacity,
+        // shadow, mask animation, or new view around the word.
+        return [adjusted(palette.accent,amount:lightInk ? 0.06:0.22),
+                adjusted(palette.accentDeep,amount:lightInk ? 0.02:0.38)]
     }
     static func shade(_ colors:[Color],from:CGPoint,to:CGPoint)->GraphicsContext.Shading{
         if colors.count==1{return .color(colors[0])}
@@ -803,6 +802,29 @@ private enum SemanticLyricPaint {
     }
 }
 
+// A real renderer preview, not a separately styled mockup. Uses the same
+// glyph shading as Kinetic and Cinematic at normal opacity so the selected
+// theme colors can be checked in Settings without playing a song.
+struct SemanticHighlightPreview:View{
+    let theme:String
+    var body:some View{
+        Canvas{context,size in
+            let colors=SemanticLyricPaint.colors(theme:theme)
+            let ink:Color = .white
+            let normal=SemanticPaintedWord("I CAN",context:context,base:24,ink:ink,selected:[],colors:colors)
+            let marked=SemanticPaintedWord("LOVE",context:context,base:24,ink:ink,selected:[0],colors:colors)
+            let gap:CGFloat=7
+            let total=normal.measured.width+marked.measured.width+gap
+            var a=context,b=context
+            a.translateBy(x:(size.width-total)/2+normal.measured.width/2,y:size.height/2)
+            b.translateBy(x:(size.width+total)/2-marked.measured.width/2,y:size.height/2)
+            normal.draw(in:a);marked.draw(in:b)
+        }
+        .background(ThemeStyle.palette(theme).panel,in:RoundedRectangle(cornerRadius:8))
+        .accessibilityLabel("Semantic highlight preview: I CAN LOVE")
+    }
+}
+
 private struct SemanticPaintedWord {
     private struct Segment{
         let rect:CGRect
@@ -813,9 +835,13 @@ private struct SemanticPaintedWord {
     let measured:CGSize
     init(_ text:String,context:GraphicsContext,base:CGFloat,ink:Color,selected:Set<Int>,colors:[Color]){
         func font(_ value:String)->Text{
-            Text(value).font(.system(size:base,weight:.heavy)).fontWidth(.condensed).tracking(-0.45).foregroundColor(ink)
+            Text(value).font(.system(size:base,weight:.heavy)).fontWidth(.condensed).tracking(-0.45)
         }
-        let resolved=context.resolve(font(text))
+        // Resolve the original explicitly colored text for all normal
+        // glyphs and measurements. Resolve an UNCOLORED Text separately
+        // for selected glyphs: ResolvedText.shading is the default
+        // paint and cannot replace an explicit foregroundColor run.
+        let resolved=context.resolve(font(text).foregroundColor(ink))
         let size=resolved.measure(in:CGSize(width:4000,height:200))
         measured=size
         guard !selected.isEmpty,!colors.isEmpty else{
@@ -826,7 +852,7 @@ private struct SemanticPaintedWord {
         let left = -size.width/2
         let top = -size.height/2
         if words.count==1 || selected.count==words.count{
-            var painted=resolved
+            var painted=context.resolve(font(text))
             painted.shading=SemanticLyricPaint.shade(colors,from:CGPoint(x:left,y:top),to:CGPoint(x:-left,y:-top))
             normal=painted;segments=[];return
         }
@@ -846,6 +872,7 @@ private struct SemanticPaintedWord {
             let end=i+1<ranges.count ? (x(ranges[i].upperBound)+x(ranges[i+1].lowerBound))/2:-left+3
             var paint=resolved
             if selected.contains(i){
+                paint=context.resolve(font(text))
                 paint.shading=SemanticLyricPaint.shade(colors,from:CGPoint(x:x(ranges[i].lowerBound),y:top),to:CGPoint(x:x(ranges[i].upperBound),y:-top))
             }
             pieces.append(Segment(rect:CGRect(x:start,y:top-4,width:max(0,end-start),height:size.height+8),text:paint))
@@ -941,10 +968,11 @@ struct LyricTimeline {
     let isTimed:Bool
     let linkedWordCount:Int
     let totalWordCount:Int
+    let semanticWordCount:Int
     var wordTimingSummary:String{
         if !isTimed{return "Plain lyrics need timestamps before playback."}
-        if linkedWordCount==0{return "Line timestamps only · use Improve lyric timing locally for word entry."}
-        return "Word timestamps: \(linkedWordCount)/\(totalWordCount) · shared cues for unmatched words."
+        if linkedWordCount==0{return "Line timing only · original visual word sequence, not recognized word times. Improve timing locally to link audio."}
+        return "Word timestamps: \(linkedWordCount)/\(totalWordCount) · unlinked lines use original visual sequence."
     }
     init?(_ text:String){
         guard !text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else{return nil}
@@ -953,12 +981,14 @@ struct LyricTimeline {
         isTimed=TimedLyrics.hasWords(parsed)
         tickers=parsed.map{LyricTicker($0.text)}
         kineticSchedule=KineticTransition.shuffledSchedule(count:parsed.count)
-        let schedules=parsed.indices.map{LyricWords.displaySchedule(parsed[$0],end:TimedLyrics.displayEnd($0,in:parsed))}
+        let verified=parsed.indices.map{LyricWords.displaySchedule(parsed[$0],end:TimedLyrics.displayEnd($0,in:parsed))}
+        let schedules=parsed.indices.map{LyricWords.legacyAnimationSchedule(parsed[$0],end:TimedLyrics.displayEnd($0,in:parsed))}
         wordSchedules=schedules
-        linkedWordCount=schedules.reduce(0){$0+$1.filter{$0.linked}.count}
-        totalWordCount=schedules.reduce(0){$0+$1.count}
+        linkedWordCount=verified.reduce(0){$0+$1.filter{$0.linked}.count}
+        totalWordCount=verified.reduce(0){$0+$1.count}
         exactWordTiming=parsed.indices.map{LyricWords.exactSchedule(parsed[$0],end:TimedLyrics.displayEnd($0,in:parsed)) != nil}
         let plan=SemanticHighlighting.plan(parsed.map{$0.text})
+        semanticWordCount=plan.count
         wordHighlights=parsed.indices.map{i in
             SemanticHighlighting.cueHighlights(plan.highlights[i],words:schedules[i].map{$0.text})
         }
@@ -1157,7 +1187,7 @@ private struct LyricsWave:View{
                         let token=ticker.tokenIndices[index]
                         if !semanticColors.isEmpty,slot.highlighted.contains(token),let span=ticker.tokenSpans[token]{
                             let local=ticker.starts[index]+advance/2
-                            var painted=glyph.resolve(Text(char).font(.system(size:LyricTicker.fontSize,weight:.semibold)).foregroundColor(ink))
+                            var painted=glyph.resolve(Text(char).font(.system(size:LyricTicker.fontSize,weight:.semibold)))
                             painted.shading=SemanticLyricPaint.shade(semanticColors,from:CGPoint(x:span.lowerBound-local,y:-Double(LyricTicker.fontSize)/2),to:CGPoint(x:span.upperBound-local,y:Double(LyricTicker.fontSize)/2))
                             glyph.opacity*=alpha
                             glyph.draw(painted,at:.zero)
@@ -1315,31 +1345,35 @@ private struct KineticWordView:View {
             for index in row.indices{
                 let word=words[index]
                 let measured=measures[index]
-                // The exact audio cue determines the start. If only a line
-                // cue exists, every word shares it and animates together.
-                // The optional non-incremental mode keeps its visual stagger.
+                let next=index+1<words.count ? words[index+1].time:frame.end
+                // Keep the legacy whole-phrase schedule for all other
+                // transitions. Spring gets enough room between synthetic cues.
                 let stagger=style == .spring
                     ? min(0.34*frame.rate,max(0.001,(frame.end-frame.start)*0.90/Double(max(1,words.count))))
                     : min(0.09*frame.rate,max(0.001,(frame.end-frame.start)*0.42/Double(max(1,words.count))))
                 let begin=frame.incremental ? word.time:frame.start+Double(index)*stagger
-                let nextCue=frame.incremental
-                    ? KineticMotion.nextDistinctCue(words,index:index,end:frame.end)
-                    : (index+1<words.count ? min(frame.end,frame.start+Double(index+1)*stagger):frame.end)
+                let available=frame.incremental ? max(0.001,next-begin):max(0.001,frame.end-begin)
                 var wordStyle=accented.contains(index) ? style:.split
+                let window=max(0.001,min(frame.end-begin,max(available*1.35,0.25*frame.rate)))
                 let count=word.text.uppercased().count
                 let duration:Double
                 if style == .spring{
-                    let budget=KineticMotion.springCueWindow(start:begin,next:nextCue,rate:frame.rate)
+                    let nextCue=index+1<words.count
+                        ? (frame.incremental ? next:frame.start+Double(index+1)*stagger)
+                        : frame.end
+                    let budget=KineticMotion.springCueWindow(start:begin,next:min(frame.end,nextCue),rate:frame.rate)
+                    // Very short or simultaneous cues cannot contain readable
+                    // letter animation: show the intact word instead.
                     if wordStyle == .spring && !KineticMotion.springCanAnimate(count:count,window:budget,rate:frame.rate){
                         wordStyle = .split
                     }
                     duration=wordStyle == .spring
                         ? KineticMotion.springDuration(count:count,window:budget,rate:frame.rate)
-                        : KineticMotion.wholeWordDuration(start:begin,next:nextCue,end:frame.end,rate:frame.rate)
+                        : min(budget,0.18*max(0.01,frame.rate))
                 }else{
-                    duration=KineticMotion.wholeWordDuration(start:begin,next:nextCue,end:frame.end,rate:frame.rate)
+                    duration=KineticMotion.duration(window:window,rate:frame.rate,preferred:0.64)
                 }
-                let reveal=old ? 1:KineticMotion.entryProgress(time:frame.time,start:begin,duration:duration,reduced:frame.reduced)
+                let reveal=old || frame.reduced ? 1:duration<=0 ? (frame.time>=begin ? 1:0):min(1,max(0,(frame.time-begin)/duration))
                 if reveal>0{
                     var item=context
                     let wordWidth=measured.width*rowScale
@@ -1505,9 +1539,9 @@ private struct CinematicLyricView:View {
                 var x=(size.width-totals[rowIndex]*scale)/2
                 for index in row.indices{
                     let begin=frame.incremental ? words[index].time:frame.start+Double(index)*0.06*frame.rate
-                    let window=max(0,frame.end-begin)
-                    let duration=window<=0 ? 0:KineticMotion.duration(window:window,rate:frame.rate,preferred:0.48)
-                    let p=old ? 1:KineticMotion.curve(KineticMotion.entryProgress(time:frame.time,start:begin,duration:duration,reduced:frame.reduced))
+                    let window=max(0.001,frame.end-begin)
+                    let duration=KineticMotion.duration(window:window,rate:frame.rate,preferred:0.48)
+                    let p=old || frame.reduced ? 1:KineticMotion.curve((frame.time-begin)/duration)
                     if p>0{
                         var item=context
                         item.translateBy(x:x+measures[index].width*scale/2,y:y+height/2)

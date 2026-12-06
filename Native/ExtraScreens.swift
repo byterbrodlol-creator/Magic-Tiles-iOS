@@ -183,6 +183,12 @@ struct GameSettings:View {
                         }
                         Toggle("Semantic Highlighting",isOn:$semanticHighlighting)
                         Text("Meaningful words use the current theme's accent colors. English and Russian; offline.").font(.caption).foregroundStyle(.secondary)
+                        if semanticHighlighting{
+                            SemanticHighlightPreview(theme:theme)
+                                .frame(height:44)
+                            Text(game.lyricTicker.map{"\($0.semanticWordCount) highlighted words in this song."} ?? "Import a song with lyrics to see its highlights.")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
                         Text("Lyrics stay behind the tiles and disappear during instrumental passages.").font(.caption).foregroundStyle(.secondary)
                         Text("Lyrics visibility").font(.caption)
                         Slider(value:$lyricOpacity,in:0.05...0.22,step:0.01)

@@ -92,6 +92,10 @@ import Foundation
         check(lineOnly.count==3 && lineOnly.allSatisfy{$0.time==10},"Untimed words got invented cues")
         check(LyricWords.exactSchedule(enhanced[0],end:7)==enhanced[0].words,"Real word cues changed")
         check(LyricWords.displaySchedule(enhanced[0],end:7)==enhanced[0].words,"Display ignored real cues")
+        check(LyricWords.legacyAnimationSchedule(enhanced[0],end:7)==enhanced[0].words,"Legacy renderer moved real word times")
+        let visual=LyricWords.legacyAnimationSchedule(TimedLyricLine(time:10,text:"I follow light"),end:13)
+        check(visual.count==3 && visual[0].time==10 && visual[1].time>visual[0].time && visual[2].time>visual[1].time,"Pre-highlight visual sequence not restored")
+        check(visual.allSatisfy{!$0.linked},"Line-only visual sequence masquerades as speech timing")
         let reference="[00:05.00] Hello bright world\n[00:08.00]\n[00:12.00] We keep moving\n[00:15.00]"
         let recognized="[00:05.10]<00:05.10>Hello <00:05.60>bright <00:06.20>world\n[00:12.10]<00:12.10>We <00:12.60>keep <00:13.10>moving"
         let aligned=LyricAlignment.align(reference:reference,recognized:recognized)
@@ -104,6 +108,7 @@ import Foundation
         let repaired=LyricWords.displaySchedule(partialLines.first!,end:8)
         check(repaired.map{$0.time}==[5.10,5.10,6.20],"Partial line lost independent real word cues")
         check(repaired.map{$0.linked}==[true,false,true],"Unmatched word incorrectly marked as independently timed")
+        check(LyricWords.legacyAnimationSchedule(partialLines.first!,end:8)==repaired,"Legacy visual fallback replaced partial real timestamps")
         check(TimedLyrics.needsWordTiming(partial?.lrc ?? ""),"Partial cue metadata lost on LRC round trip")
         let prefixed=TimedLyrics.parse("[00:05.00]I <00:05.30>can <00:05.60>feel <00:06.00>it")
         let prefixSchedule=LyricWords.displaySchedule(prefixed[0],end:7)
@@ -181,7 +186,7 @@ import Foundation
         check(KineticMotion.springDuration(count:5,window:3,rate:1)<0.62,"Spring still too slow")
         check(KineticMotion.springCueWindow(start:1,next:1,rate:1)==0,"Simultaneous cue not handled")
         check(!KineticMotion.springCanAnimate(count:8,window:0.06,rate:1),"Unreadably short spring was not suppressed")
-        check(KineticMotion.springCanAnimate(count:8,window:0.15,rate:1),"Natural short cue wrongly disables spring")
+        check(!KineticMotion.springCanAnimate(count:8,window:0.15,rate:1),"Pre-highlight spring threshold changed")
         let simultaneous=LyricWords.displaySchedule(TimedLyricLine(time:10,text:"I follow light"),end:13)
         check(simultaneous.count==3 && simultaneous.allSatisfy{$0.time==10},"Line-only cue invented word timings")
         for i in simultaneous.indices{

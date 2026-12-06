@@ -503,6 +503,24 @@ enum LyricWords {
         }
         return result
     }
+    // Compatibility with the 0.35.1 renderer. Real cue groups retain
+    // their timestamps and order. The old visual-only sequence is used
+    // exclusively for lines without any recognized/explicit word onset.
+    // It is never written to the song as a real speech timestamp.
+    static func legacyAnimationSchedule(_ line:TimedLyricLine,end:Double)->[TimedLyricWord]{
+        guard end>line.time else{return []}
+        let verified=displaySchedule(line,end:end)
+        if verified.contains(where:{$0.linked}){
+            if exactSchedule(line,end:end) != nil{
+                return schedule(line,end:end)
+            }
+            return verified
+        }
+        // The 0.35.1 line-only animation stagger. Keep linked=false
+        // so diagnostics never claim this is audio recognition.
+        let plain=TimedLyricLine(time:line.time,text:line.text)
+        return schedule(plain,end:end).map{TimedLyricWord(time:$0.time,text:$0.text,linked:false)}
+    }
     static func index(at time:Double,in words:[TimedLyricWord])->Int?{
         var lo=0,hi=words.count
         while lo<hi{let mid=(lo+hi)/2;if words[mid].time<=time{lo=mid+1}else{hi=mid}}
@@ -773,11 +791,8 @@ enum KineticMotion {
         return min(1,max(0,(time-start)/duration))
     }
     static func springCanAnimate(count:Int,window:Double,rate:Double)->Bool{
-        guard count>=3 else{return false}
         let factor=1+Double(max(0,count-1))*(155.0/460.0)
-        // The old 85ms-per-flight floor suppressed most natural cues.
-        // Overlapping staggered letters can use a shorter flight.
-        return window>=max(0.075,0.026*factor)*max(0.01,rate)
+        return window>=0.085*max(0.01,rate)*factor
     }
     // Same approved spring shape and letter spacing ratio, faster flight.
     // Proportionally compress all letters to respect their next cue.
