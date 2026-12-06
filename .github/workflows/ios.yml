@@ -62,8 +62,8 @@ jobs:
           <key>CFBundleDisplayName</key><string>Magic Tiles</string>
           <key>CFBundleIcons</key><dict><key>CFBundlePrimaryIcon</key><dict><key>CFBundleIconFiles</key><array><string>AppIcon60x60</string></array><key>UIPrerenderedIcon</key><true/></dict></dict>
           <key>CFBundlePackageType</key><string>APPL</string>
-          <key>CFBundleVersion</key><string>74</string>
-          <key>CFBundleShortVersionString</key><string>0.40.3</string>
+          <key>CFBundleVersion</key><string>75</string>
+          <key>CFBundleShortVersionString</key><string>0.40.4</string>
           <key>NSSpeechRecognitionUsageDescription</key><string>Recognize lyrics from your imported audio locally when you request it.</string>
           <key>MinimumOSVersion</key><string>16.0</string>
           <key>LSRequiresIPhoneOS</key><true/>
@@ -90,8 +90,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if gh release view native-v0.40.3 >/dev/null 2>&1; then
-            gh release upload native-v0.40.3 Magic-Tiles.ipa --clobber
+          if gh release view native-v0.40.4 >/dev/null 2>&1; then
+            gh release upload native-v0.40.4 Magic-Tiles.ipa --clobber
           else
-            gh release create native-v0.40.3 Magic-Tiles.ipa --target "$GITHUB_SHA" --title "Magic Tiles iOS 0.40.3" --notes "Profile and lobby motion, initial avatars, synchronized particle presets and fixed server configuration. Unsigned IPA."
+            gh release create native-v0.40.4 Magic-Tiles.ipa --target "$GITHUB_SHA" --title "Magic Tiles iOS 0.40.4" --notes "Shared avatar flight, staggered profile names, expanding Create room outline, connection screen and repeatable copy feedback. Unsigned IPA."
           fi

@@ -8,12 +8,27 @@ struct MPBridge: UIViewRepresentable {
     func updateUIView(_ uiView: UIView,context: Context) {}
 }
 
+private struct ConnectingOrbit:View{
+    let accent:Color
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @Environment(\.scenePhase) private var phase
+    var body:some View{
+        TimelineView(.animation(minimumInterval:1.0/30,paused:reduced || phase != .active)){timeline in
+            let angle=reduced ? 0:timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy:1.5)/1.5*360
+            Circle().trim(from:0.08,to:0.66)
+                .stroke(accent,style:StrokeStyle(lineWidth:2,lineCap:.round))
+                .rotationEffect(.degrees(angle))
+        }
+    }
+}
+
 struct MultiplayerLobby: View {
     @ObservedObject var client: MultiplayerClient
     @ObservedObject var game: Game
     @ObservedObject var accounts: AccountStore
     let openProfile: ()->Void
     let close: ()->Void
+    var profileFlying=false
     @AppStorage("MT.theme") private var theme="Classic"
     private var server:String{MultiplayerClient.defaultServer}
     @Environment(\.accessibilityReduceMotion) private var reduced
@@ -28,6 +43,12 @@ struct MultiplayerLobby: View {
     @State private var manualAudio=false
     @State private var manualMap=false
     @State private var copied=false
+    @State private var copyReset:Task<Void,Never>?
+    @State private var copyPulse=false
+    @State private var createPending=false
+    @State private var entryPending=false
+    @State private var requestedCode:String?
+    @State private var connectTask:Task<Void,Never>?
     @State private var visiting:MPMember?
     @State private var songPicker=false
     @State private var pendingTrack:UUID?
@@ -47,26 +68,26 @@ struct MultiplayerLobby: View {
         ScrollView {
             VStack(alignment:.leading,spacing:16) {
                 HStack {
-                    Button {if client.active{leaving=true}else{close()}} label:{Image(systemName:"chevron.left").frame(width:36,height:44)}
+                    Button {if client.active{leaving=true}else if !client.busy && !entryPending{close()}} label:{Image(systemName:"chevron.left").frame(width:36,height:44)}
                         .buttonStyle(RippleButtonStyle(color:accent))
                     Text("Multiplayer").font(.custom("AvenirNext-Heavy",size:28)).accessibilityAddTraits(.isHeader)
                     Spacer(minLength:2)
                     if client.active{
                         HStack(spacing:4){
                             Circle().fill(client.connected ? Color.mint:.orange).frame(width:6,height:6)
-                            Text(client.connected ? "Online":"Reconnecting").font(.caption2.bold()).lineLimit(1)
+                            Text(client.connected ? "Online":client.room == nil ? "Connecting":"Reconnecting").font(.caption2.bold()).lineLimit(1)
                         }.foregroundStyle(client.connected ? Color.mint:.orange)
                     }
                 }
                 Group{
                     if let room=client.room { lobby(room).transition(.opacity.combined(with:.offset(y:10))) }
-                    else if client.active { ProgressView("Joining room…").transition(.opacity) }
+                    else if client.active || client.busy || (entryPending && !createPending) { connectingCard.transition(.opacity.combined(with:.offset(y:12))) }
                     else { entry.transition(.opacity.combined(with:.offset(y:-8))) }
-                }.animation(motion,value:client.room?.code).animation(motion,value:client.active)
-                if !client.status.isEmpty {
+                }.animation(motion,value:client.room?.code).animation(motion,value:client.active).animation(motion,value:client.busy).animation(motion,value:entryPending)
+                if !client.status.isEmpty && (client.room != nil || (!client.active && !client.busy && !entryPending)) {
                     Text(client.status).font(.subheadline).foregroundStyle(.secondary)
                 }
-                if client.active {
+                if client.active && client.room != nil {
                     Button(role:.destructive){leaving=true}label:{
                         Label("Leave room",systemImage:"rectangle.portrait.and.arrow.right").font(.subheadline.bold()).frame(maxWidth:.infinity).padding(12)
                     }.buttonStyle(RippleButtonStyle(color:accent)).foregroundStyle(Color(red:1,green:0.66,blue:0.66))
@@ -84,7 +105,9 @@ struct MultiplayerLobby: View {
         .task(id:(accounts.profile?.id ?? "")+"|"+(accounts.profile?.avatarJpeg ?? "")){
             palette=ThemeStyle.profilePalette(symbol:accounts.profile?.avatar ?? "music.note",jpeg:accounts.profile?.avatarJpeg,accountID:accounts.profile?.id)
         }
-        .onChange(of:client.room?.code){_ in chosen=nil;pendingTrack=nil}
+        .onChange(of:client.room?.code){_ in chosen=nil;pendingTrack=nil;resetCopy()}
+        .onChange(of:client.active){active in if !active{resetCopy()}}
+        .onDisappear{resetCopy();connectTask?.cancel();entryPending=false;createPending=false}
         .fullScreenCover(item:$visiting){member in VisitorProfileView(accounts:accounts,member:member)}
         .sheet(isPresented:$songPicker,onDismiss:{
             if pendingTrack != nil {sharing=true}
@@ -118,13 +141,79 @@ struct MultiplayerLobby: View {
         }
     }
 
+    private func beginEntry(code:String?){
+        guard !entryPending,!client.active,!client.busy else{return}
+        requestedCode=code
+        entryPending=true
+        withAnimation(reduced ? nil:.easeOut(duration:0.18)){createPending=code == nil}
+        connectTask?.cancel()
+        connectTask=Task { @MainActor in
+            if code == nil && !reduced{try? await Task.sleep(nanoseconds:220_000_000)}
+            guard !Task.isCancelled else{return}
+            client.enter(server:server,code:code)
+            withAnimation(motion){createPending=false;entryPending=false}
+        }
+    }
+
+    private func resetCopy(){
+        copyReset?.cancel();copyReset=nil;copied=false;copyPulse=false
+    }
+    private func copyCode(_ code:String){
+        UIPasteboard.general.string=code
+        UIImpactFeedbackGenerator(style:.light).impactOccurred()
+        copyReset?.cancel()
+        withAnimation(reduced ? nil:.easeOut(duration:0.14)){copied=true;copyPulse=true}
+        copyReset=Task { @MainActor in
+            try? await Task.sleep(nanoseconds:120_000_000)
+            guard !Task.isCancelled else{return}
+            withAnimation(reduced ? nil:.easeOut(duration:0.20)){copyPulse=false}
+            try? await Task.sleep(nanoseconds:1_300_000_000)
+            guard !Task.isCancelled else{return}
+            withAnimation(reduced ? nil:.easeInOut(duration:0.20)){copied=false}
+        }
+    }
+
+    private var connectingCard:some View{
+        VStack(spacing:18){
+            ZStack{
+                Circle().strokeBorder(accent.opacity(0.13),lineWidth:1).frame(width:104,height:104)
+                Circle().fill(accent.opacity(0.09)).frame(width:86,height:86)
+                ConnectingOrbit(accent:accent).frame(width:86,height:86)
+                Image(systemName:requestedCode==nil ? "person.2.fill":"arrow.right.to.line")
+                    .font(.system(size:30,weight:.semibold)).foregroundStyle(accent)
+            }.accessibilityHidden(true)
+            VStack(spacing:7){
+                Text(requestedCode==nil ? "Creating room":"Joining room")
+                    .font(.custom("AvenirNext-Heavy",size:26)).foregroundStyle(.white)
+                Text(client.connected ? "Preparing your lobby…" : client.active ? "Connecting to your room…" : "Contacting the game server…")
+                    .font(.subheadline).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                if let requestedCode{
+                    Text(requestedCode).font(.system(.title3,design:.monospaced).weight(.bold)).tracking(3).foregroundStyle(accent)
+                }
+            }
+            HStack(spacing:7){
+                Circle().fill(accent).frame(width:6,height:6)
+                Text("SECURE CONNECTION").font(.caption2.bold()).tracking(1.2)
+            }.foregroundStyle(accent.opacity(0.85))
+            if client.active{
+                Button{client.leave()}label:{
+                    Label("Cancel",systemImage:"xmark").font(.subheadline.bold()).frame(maxWidth:.infinity).padding(12)
+                        .foregroundStyle(.white.opacity(0.8)).background(Color.white.opacity(0.07),in:RoundedRectangle(cornerRadius:10))
+                }.buttonStyle(RippleButtonStyle(color:accent))
+            }
+        }.padding(.horizontal,18).padding(.vertical,30).frame(maxWidth:.infinity)
+         .background(panel,in:RoundedRectangle(cornerRadius:16))
+         .overlay{RoundedRectangle(cornerRadius:16).strokeBorder(accent.opacity(0.18),lineWidth:1)}
+         .padding(.top,30)
+    }
+
     private var entry: some View {
         VStack(alignment:.leading,spacing:16) {
             VStack(alignment:.leading,spacing:12) {
                 if let profile=accounts.profile{
                     Button(action:openProfile){
                         HStack{
-                            ProfileAvatar(symbol:profile.avatar,jpeg:profile.avatarJpeg,size:50,nickname:profile.nickname,accountID:profile.id).avatarAnchor()
+                            ProfileAvatar(symbol:profile.avatar,jpeg:profile.avatarJpeg,size:50,nickname:profile.nickname,accountID:profile.id).avatarAnchor().opacity(profileFlying ? 0:1)
                             VStack(alignment:.leading){
                                 Text(profile.nickname).font(.headline).foregroundStyle(.white)
                                 Text("@"+profile.username).font(.caption).foregroundStyle(.secondary)
@@ -133,7 +222,7 @@ struct MultiplayerLobby: View {
                             Image(systemName:"chevron.right").foregroundStyle(accent)
                         }
                     }.buttonStyle(RippleButtonStyle(color:accent))
-                    Button {client.enter(server:server,code:nil)} label:{
+                    Button {beginEntry(code:nil)} label:{
                         VStack(alignment:.leading,spacing:10){
                             Image(systemName:"person.badge.plus").font(.title)
                             Text("Create room").font(.custom("AvenirNext-Heavy",size:28))
@@ -141,7 +230,7 @@ struct MultiplayerLobby: View {
                         }.frame(maxWidth:.infinity,alignment:.leading).padding(18)
                          .foregroundStyle(.black).background(LinearGradient(colors:[.white,accent],startPoint:.topLeading,endPoint:.bottomTrailing),in:RoundedRectangle(cornerRadius:14))
                     }.buttonStyle(RippleButtonStyle(radius:14,color:accent))
-                     .overlay{SelectedSongOutline(theme:theme,colors:[accent.opacity(0.5),accent,.white,accent],radius:17)}
+                     .overlay{SelectedSongOutline(theme:theme,colors:[accent.opacity(0.5),accent,.white,accent],radius:17,activated:createPending)}
                     VStack(alignment:.leading,spacing:10){
                         Text("Join room").font(.title3.bold())
                         Text("Enter a friend's invitation code").font(.caption).foregroundStyle(.secondary)
@@ -149,7 +238,7 @@ struct MultiplayerLobby: View {
                             .font(.system(.title2,design:.monospaced).weight(.bold)).padding(12)
                             .background(Color.black.opacity(0.25),in:RoundedRectangle(cornerRadius:10))
                             .onChange(of:code) { code=String($0.filter{$0.isASCII && $0.isNumber}.prefix(6)) }
-                        Button{client.enter(server:server,code:code)}label:{
+                        Button{beginEntry(code:code)}label:{
                             Label("Join match",systemImage:"arrow.right").font(.headline).frame(maxWidth:.infinity).padding(12)
                                 .foregroundStyle(accent).background(accent.opacity(0.15),in:RoundedRectangle(cornerRadius:10))
                         }.buttonStyle(RippleButtonStyle(color:accent)).disabled(code.count != 6).opacity(code.count==6 ? 1:0.45)
@@ -159,7 +248,7 @@ struct MultiplayerLobby: View {
                     Button("Open Profile",action:openProfile).buttonStyle(.borderedProminent)
                 }
             }.padding(16).background(panel,in:RoundedRectangle(cornerRadius:16))
-             .disabled(client.busy)
+             .disabled(client.busy || entryPending)
 
         }
     }
@@ -173,11 +262,15 @@ struct MultiplayerLobby: View {
                 }
                 Spacer()
                 Button {
-                    UIPasteboard.general.string=room.code;copied=true
+                    copyCode(room.code)
                 } label: {
-                    Label(copied ? "Copied":"Copy",systemImage:copied ? "checkmark":"doc.on.doc").font(.subheadline.bold())
-                        .padding(11).foregroundStyle(accent).background(accent.opacity(0.13),in:RoundedRectangle(cornerRadius:9))
-                }.buttonStyle(RippleButtonStyle(color:accent))
+                    HStack(spacing:7){
+                        Image(systemName:copied ? "checkmark":"doc.on.doc").font(.subheadline.bold()).frame(width:17)
+                        Text(copied ? "Copied":"Copy").font(.subheadline.bold()).lineLimit(1)
+                    }.frame(minWidth:76).padding(11).foregroundStyle(accent)
+                     .background(accent.opacity(copied ? 0.21:0.13),in:RoundedRectangle(cornerRadius:9))
+                     .scaleEffect(copyPulse && !reduced ? 1.06:1)
+                }.buttonStyle(RippleButtonStyle(color:accent)).accessibilityLabel("Copy room code")
             }.padding(14).background(panel,in:RoundedRectangle(cornerRadius:13))
             if room.phase=="results", let song=room.song {
                 Text("Results").font(.title2.bold())
@@ -215,7 +308,7 @@ struct MultiplayerLobby: View {
                     }
                 }
             }
-        }.onChange(of:room.code) { _ in copied=false }
+        }
     }
 
     private func memberRow(_ member: MPMember,room: MPRoom) -> some View {
@@ -226,6 +319,7 @@ struct MultiplayerLobby: View {
                 VStack(spacing:5){
                     ProfileAvatar(symbol:member.avatar,jpeg:member.avatarJpeg,size:49,nickname:member.name,accountID:member.id)
                         .background(GeometryReader{geo in Color.clear.preference(key:AvatarAnchorKey.self,value:member.id==accounts.owner ? geo.frame(in:.global):.zero)})
+                        .opacity(profileFlying && member.id==accounts.owner ? 0:1)
                         .padding(2).overlay{Circle().strokeBorder(member.ready ? Color.mint:accent.opacity(0.5),lineWidth:1.5)}
                     HStack(spacing:4){
                         Text(member.name).font(.subheadline.bold()).foregroundStyle(.white).lineLimit(1)
