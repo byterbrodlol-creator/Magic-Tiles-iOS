@@ -17,7 +17,7 @@ jobs:
   multiplayer:
     uses: ./.github/workflows/multiplayer.yml
     with:
-      publish: ${{ (github.ref == 'refs/heads/main' && github.event_name != 'pull_request') || (github.event_name == 'pull_request' && github.event.pull_request.number == 1 && github.event.pull_request.head.ref == 'codex/online-multiplayer' && github.event.pull_request.head.repo.full_name == github.repository) }}
+      publish: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
     secrets: inherit
   ipa:
     needs: multiplayer
@@ -39,7 +39,7 @@ jobs:
           MT_SEMANTIC_LEXICON="$RUNNER_TEMP/SemanticLexicon.json" MT_COLOR_LEXICON="$RUNNER_TEMP/SemanticColors.json" /tmp/tile-rules-tests
       - name: Compile native SwiftUI application
         env:
-          MULTIPLAYER_SERVER: ${{ needs.multiplayer.outputs.server || 'https://magic-tiles-multiplayer.m49842284297.workers.dev' }}
+          MULTIPLAYER_SERVER: ${{ needs.multiplayer.outputs.server || 'https://magic-tiles-multiplayer.gans292706.workers.dev' }}
         run: |
           set -euo pipefail
           mkdir -p Payload/MagicTiles.app
@@ -60,8 +60,8 @@ jobs:
           <key>CFBundleDisplayName</key><string>Magic Tiles</string>
           <key>CFBundleIcons</key><dict><key>CFBundlePrimaryIcon</key><dict><key>CFBundleIconFiles</key><array><string>AppIcon60x60</string></array><key>UIPrerenderedIcon</key><true/></dict></dict>
           <key>CFBundlePackageType</key><string>APPL</string>
-          <key>CFBundleVersion</key><string>70</string>
-          <key>CFBundleShortVersionString</key><string>0.39.1</string>
+          <key>CFBundleVersion</key><string>69</string>
+          <key>CFBundleShortVersionString</key><string>0.39.0</string>
           <key>NSSpeechRecognitionUsageDescription</key><string>Recognize lyrics from your imported audio locally when you request it.</string>
           <key>MinimumOSVersion</key><string>16.0</string>
           <key>LSRequiresIPhoneOS</key><true/>
@@ -88,8 +88,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if gh release view native-v0.39.1 >/dev/null 2>&1; then
-            gh release upload native-v0.39.1 Magic-Tiles.ipa --clobber
+          if gh release view native-v0.39.0 >/dev/null 2>&1; then
+            gh release upload native-v0.39.0 Magic-Tiles.ipa --clobber
           else
-            gh release create native-v0.39.1 Magic-Tiles.ipa --target "$GITHUB_SHA" --title "Magic Tiles iOS 0.39.1" --notes "Private online rooms, peer-to-peer song sharing, and three multiplayer modes. Unsigned IPA."
+            gh release create native-v0.39.0 Magic-Tiles.ipa --target "$GITHUB_SHA" --title "Magic Tiles iOS 0.39.0" --notes "Private online rooms, peer-to-peer song sharing, and three multiplayer modes. Unsigned IPA."
           fi
