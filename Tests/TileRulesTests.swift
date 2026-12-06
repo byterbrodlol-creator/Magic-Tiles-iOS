@@ -94,13 +94,15 @@ import Foundation
         check(aligned?.matched==6,"Local alignment lost matching words")
         check(TimedLyrics.parse(aligned?.lrc ?? "").first?.text=="Hello bright world","Alignment changed reference text")
         check(LyricAlignment.align(reference:"Completely unrelated words",recognized:recognized)==nil,"Bad alignment accepted")
-        let shuffledEffects=KineticTransition.shuffledSchedule(count:36)
-        check(shuffledEffects.count==36,"Incomplete kinetic transition schedule")
+        let bagSize=KineticTransition.allCases.count
+        let shuffledEffects=KineticTransition.shuffledSchedule(count:bagSize*6)
+        check(shuffledEffects.count==bagSize*6,"Incomplete kinetic transition schedule")
+        check(KineticTransition.choices.contains("Spring Type-In"),"Spring effect missing")
         check(!KineticTransition.choices.contains("Slice Reveal"),"Removed effect remains selectable")
         check(KineticTransition(rawValue:"Cube Horizontal") == .cubeHorizontal,"Manual cube selection ignored")
         check(KineticTransition(rawValue:"Slice Reveal")==nil,"Legacy slice selection should fall back to Auto")
-        for start in stride(from:0,to:36,by:6){
-            check(Set(shuffledEffects[start..<start+6].map{$0.rawValue}).count==6,"Shuffle bag lost an effect")
+        for start in stride(from:0,to:bagSize*6,by:bagSize){
+            check(Set(shuffledEffects[start..<start+bagSize].map{$0.rawValue}).count==bagSize,"Shuffle bag lost an effect")
         }
         check(zip(shuffledEffects,shuffledEffects.dropFirst()).allSatisfy{$0.0 != $0.1},"Adjacent transitions repeat")
         check(KineticMotion.accentIndices(["I","follow","the","light"]).count==1,"Short phrase has too many letter effects")
@@ -147,6 +149,20 @@ import Foundation
         }
         check(KineticMotion.letterDuration(count:10,window:2,rate:1)>1,"Long word enters too quickly")
         check(KineticMotion.letterDuration(count:10,window:0.25,rate:1)==0.25,"Letter sequence crosses lyric cue")
+        check(KineticMotion.spring(0)==0 && KineticMotion.spring(1)==1,"Spring endpoint mismatch")
+        check(KineticMotion.spring(0.25)>1,"Spring has no overshoot")
+        check(KineticMotion.springDuration(count:5,window:0.3,rate:1)==0.3,"Spring overruns lyric cue")
+        for count in 1...14{
+            for i in 0..<count{
+                check(KineticMotion.springLetterPhase(0,index:i,count:count)==0,"Premature spring glyph")
+                check(KineticMotion.springLetterPhase(1,index:i,count:count)>=0.999999,"Spring glyph not settled")
+                if i>0 {
+                    let beforeStart=Double(i)*155/(460+Double(count-1)*155)*0.99
+                    check(KineticMotion.springLetterPhase(beforeStart,index:i,count:count)==0,"Staggered glyph starts too soon")
+                    check(KineticMotion.springLetterPhase(beforeStart,index:i-1,count:count)>0,"Stagger missing")
+                }
+            }
+        }
         let design=KineticLayout.rows(["Design","beyond","the","obvious"])
         check(design.flatMap{$0.indices}==[0,1,2,3],"Kinetic layout changed word order")
         check(design.filter{$0.emphasis}.count==1,"Missing typographic hierarchy")

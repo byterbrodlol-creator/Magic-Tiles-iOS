@@ -616,6 +616,7 @@ enum KineticTransition:String,CaseIterable {
     case rise="Rise In"
     case scatter="Scatter Assemble"
     case scramble="Scramble Resolve"
+    case spring="Spring Type-In"
     case cubeHorizontal="Cube Horizontal"
     case cubeVertical="Cube Vertical"
     static var choices:[String]{["Auto"]+allCases.map{$0.rawValue}}
@@ -660,6 +661,26 @@ enum KineticMotion {
         let position=min(1,max(0,progress))*Double(n)
         let completed=min(n,Int(position.rounded(.down)))
         return (completed,completed==n ? 0:position-Double(completed))
+    }
+    // The preview uses 460 ms flights and 155 ms stagger. For gameplay,
+    // a nominal 720 ms flight keeps the softer rhythm of the 50% preview;
+    // short lyric cues proportionally compress the entire sequence.
+    static func springDuration(count:Int,window:Double,rate:Double)->Double{
+        let flight=0.72
+        let stagger=flight*(155.0/460.0)
+        return duration(window:window,rate:rate,preferred:flight+Double(max(0,count-1))*stagger)
+    }
+    static func springLetterPhase(_ progress:Double,index:Int,count:Int)->Double{
+        let flight=460.0
+        let stagger=155.0
+        let total=flight+Double(max(0,count-1))*stagger
+        return min(1,max(0,(min(1,max(0,progress))*total-Double(max(0,index))*stagger)/flight))
+    }
+    static func spring(_ progress:Double)->Double{
+        let p=min(1,max(0,progress))
+        if p>=1{return 1}
+        // Same damped oscillation as the selected interactive preview.
+        return 1-exp(-7*p)*cos(10*p)
     }
     static func letterDuration(count:Int,window:Double,rate:Double)->Double{
         duration(window:window,rate:rate,preferred:max(0.55,min(1.7,Double(max(1,count))*0.115)))

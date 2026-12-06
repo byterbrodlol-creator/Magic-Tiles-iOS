@@ -1152,9 +1152,11 @@ private struct KineticWordView:View {
                 let window=max(0.001,min(frame.end-begin,max(available*1.35,0.25*frame.rate)))
                 // A letter sequence gets its own length-dependent duration.
                 // Keep the remaining phrase's real timestamps unchanged.
-                let duration=sequential
-                    ? KineticMotion.letterDuration(count:word.text.uppercased().count,window:max(0.001,frame.end-begin),rate:frame.rate)
-                    : KineticMotion.duration(window:window,rate:frame.rate,preferred:0.64)
+                let duration=wordStyle == .spring
+                    ? KineticMotion.springDuration(count:word.text.uppercased().count,window:max(0.001,frame.end-begin),rate:frame.rate)
+                    : sequential
+                        ? KineticMotion.letterDuration(count:word.text.uppercased().count,window:max(0.001,frame.end-begin),rate:frame.rate)
+                        : KineticMotion.duration(window:window,rate:frame.rate,preferred:0.64)
                 let reveal=old || frame.reduced ? 1:min(1,max(0,(frame.time-begin)/duration))
                 if reveal>0{
                     var item=context
@@ -1177,6 +1179,50 @@ private struct KineticWordView:View {
             return
         }
         switch style{
+        case .spring:
+            guard let edges=KineticLetterCuts.edges(word,context:ctx,width:measured.width,base:base,ink:ink) else{
+                var item=ctx
+                item.opacity*=p
+                item.translateBy(x:0,y:rest*base*0.22)
+                item.draw(resolved,at:.zero)
+                return
+            }
+            let count=edges.count-1
+            // Match the approved preview: identical local trajectories, each
+            // letter delayed, 30% initial scale, damped overshoot to rest.
+            // Fully opaque glyphs share the existing composited lyric layer.
+            var completed=0
+            for i in 0..<count{
+                let local=KineticMotion.springLetterPhase(phase,index:i,count:count)
+                if local>=1{completed+=1;continue}
+                if local<=0{continue}
+                let motion=KineticMotion.spring(local)
+                let left=measured.width*(edges[i]-0.5)
+                let right=measured.width*(edges[i+1]-0.5)
+                let center=(left+right)/2
+                let remaining=CGFloat(1-motion)
+                var item=ctx
+                // The displacement is relative to each glyph's own center,
+                // never a single origin for the entire word.
+                item.translateBy(x:center-base*(13.0/43.0)*remaining,y:base*(20.0/43.0)*remaining)
+                item.rotate(by:.degrees(-25*(1-motion)))
+                let scale=CGFloat(0.30+0.70*motion)
+                item.scaleBy(x:scale,y:scale)
+                item.translateBy(x:-center,y:0)
+                let extraLeft:CGFloat=i==0 ? 3:0
+                let extraRight:CGFloat=i==count-1 ? 3:0
+                item.clip(to:Path(CGRect(x:left-extraLeft,y:-measured.height/2-4,width:max(0.01,right-left+extraLeft+extraRight),height:measured.height+8)))
+                item.draw(resolved,at:.zero)
+            }
+            // Paint the completed prefix only once. No full-word crossfade
+            // and no per-letter opacity buildup where moving letters touch.
+            if completed>0{
+                var settled=ctx
+                let left = -measured.width/2-3
+                let right=completed==count ? measured.width/2+3:measured.width*(edges[completed]-0.5)
+                settled.clip(to:Path(CGRect(x:left,y:-measured.height/2-4,width:max(0,right-left),height:measured.height+8)))
+                settled.draw(resolved,at:.zero)
+            }
         case .rise,.scatter,.scramble:
             guard let edges=KineticLetterCuts.edges(word,context:ctx,width:measured.width,base:base,ink:ink) else{
                 var item=ctx

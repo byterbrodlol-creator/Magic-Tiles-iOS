@@ -198,7 +198,7 @@ struct GameSettings:View {
                             Text("1 accent word").tag(1)
                             Text("Up to 2 accent words").tag(2)
                         }
-                        Text("Letters flow from a shared origin into their final positions. Auto shuffles transitions.").font(.caption).foregroundStyle(.secondary)
+                        Text("Spring Type-In gives each letter its own matching spring trajectory. Auto shuffles transitions.").font(.caption).foregroundStyle(.secondary)
                     }
                 }
                 if lyricWave && lyricStyle=="Cinematic"{
