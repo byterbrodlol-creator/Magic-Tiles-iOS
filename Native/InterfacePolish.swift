@@ -258,14 +258,16 @@ struct SelectedSongOutline:View {
     let theme:String
     var colors:[Color]?=nil
     var radius:CGFloat=21
+    var activated=false
     @Environment(\.accessibilityReduceMotion) var reduced
     @State private var entered=false
     var body:some View{
         TimelineView(.animation(minimumInterval:1.0/30,paused:reduced)){timeline in
             let angle=reduced ? 0:timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy:7)/7*360
-            RoundedRectangle(cornerRadius:radius).stroke(AngularGradient(colors:colors ?? ThemeStyle.ring(theme),center:.center,angle:.degrees(angle)),lineWidth:1.8).padding(-4)
+            RoundedRectangle(cornerRadius:radius).stroke(AngularGradient(colors:colors ?? ThemeStyle.ring(theme),center:.center,angle:.degrees(angle)),lineWidth:activated ? 2.4:1.8).padding(activated && !reduced ? -8:-4)
         }
         .scaleEffect(reduced || entered ? 1:0.94)
+        .animation(reduced ? nil:.easeOut(duration:0.18),value:activated)
         .opacity(reduced || entered ? 1:0)
         .onAppear{
             if reduced{entered=true}
