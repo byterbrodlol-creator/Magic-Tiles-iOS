@@ -38,6 +38,10 @@ private enum ProfileAvatarCache {
         return image
     }
 }
+struct ProfileDestinationKey:PreferenceKey {
+    static var defaultValue:CGRect = .zero
+    static func reduce(value:inout CGRect,nextValue:()->CGRect){let next=nextValue();if !next.isEmpty{value=next}}
+}
 struct AvatarAnchorKey:PreferenceKey {
     static var defaultValue:CGRect = .zero
     static func reduce(value:inout CGRect,nextValue:()->CGRect){let next=nextValue();if !next.isEmpty{value=next}}
@@ -99,6 +103,8 @@ struct ProfileView: View {
     @ObservedObject var accounts: AccountStore
     let game: Game
     var closeProfile:(()->Void)?=nil
+    var heroInFlight=false
+    var heroProgress:CGFloat=1
     @Environment(\.accessibilityReduceMotion) private var reduced
     @State private var avatarFrame:CGRect = .zero
     @State private var viewingAvatar=false
@@ -258,13 +264,17 @@ struct ProfileView: View {
         VStack(spacing:9){
             Button{showAvatar(true)}label:{
                 ProfileAvatar(symbol:activeAvatar,jpeg:activePhoto,size:112,nickname:p.nickname,accountID:p.id)
+                    .background(GeometryReader{geo in Color.clear.preference(key:ProfileDestinationKey.self,value:geo.frame(in:.global))})
                     .padding(5).overlay{Circle().strokeBorder(activeAppearance.accent(palette).opacity(0.85),lineWidth:1.5)}
-                    .avatarAnchor()
+                    .avatarAnchor().opacity(heroInFlight ? 0:1)
             }.buttonStyle(RippleButtonStyle(radius:61,color:accent)).accessibilityLabel("View avatar")
             Text(p.nickname).font(.custom("AvenirNext-Heavy",size:32)).lineLimit(1).minimumScaleFactor(0.6)
+                .modifier(ProfileNameArrival(progress:heroProgress,delay:0.08))
             Text("@"+p.username).font(.subheadline).foregroundStyle(activeAppearance.accent(palette))
+                .modifier(ProfileNameArrival(progress:heroProgress,delay:0.14))
             Text("Joined "+Date(timeIntervalSince1970:p.createdMs/1000).formatted(date:.abbreviated,time:.omitted))
                 .font(.caption).foregroundStyle(.secondary)
+                .modifier(ProfileNameArrival(progress:heroProgress,delay:0.18))
             if !editing {
                 Button {
                     editNickname=p.nickname;chosenAvatar=p.avatar;chosenPhoto=p.avatarJpeg;editingRevision=p.revision
@@ -410,6 +420,16 @@ struct ProfileView: View {
     }
 }
 
+private struct ProfileNameArrival:ViewModifier {
+    let progress:CGFloat
+    let delay:Double
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    func body(content:Content)->some View{
+        content.opacity(reduced ? 1:Double(progress))
+            .offset(y:reduced ? 0:18*(1-progress))
+            .animation(reduced ? nil:(progress>0 ? .easeOut(duration:0.32).delay(delay):.easeIn(duration:0.19)),value:progress)
+    }
+}
 private struct ProfileCard: ViewModifier {
     let theme:String
     @Environment(\.profileAccent) private var profileAccent
