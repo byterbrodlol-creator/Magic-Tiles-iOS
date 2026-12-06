@@ -42,6 +42,25 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
         run: |
           set -euo pipefail
+          root="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers"
+          auth="Authorization: Bearer $CLOUDFLARE_API_TOKEN"
+          scripts=$(curl --fail-with-body --silent --show-error --header "$auth" "$root/scripts")
+          if ! jq -e '.success and (.result | type == "array") and (.result | length == 1) and .result[0].id == "magic-tiles-multiplayer"' <<<"$scripts" >/dev/null; then
+            echo "::error::Account-wide rename stopped: the Workers API did not confirm Magic Tiles is the only Worker."
+            jq -r 'if .success then "Workers found: " + ((.result | length) | tostring) else (.errors[] | .message) end' <<<"$scripts"
+            exit 1
+          fi
+          current=$(curl --fail-with-body --silent --show-error --header "$auth" "$root/subdomain" | jq -er '.result.subdomain')
+          if [[ "$current" == "gans292706" ]]; then
+            change=$(curl --silent --show-error --request PUT --header "$auth" --header 'Content-Type: application/json' --data '{"subdomain":"49842284297"}' "$root/subdomain")
+            if ! jq -e '.success and .result.subdomain == "49842284297"' <<<"$change" >/dev/null; then
+              jq -r '.errors[] | .message' <<<"$change"
+              exit 1
+            fi
+          elif [[ "$current" != "49842284297" ]]; then
+            echo "::error::Account subdomain changed independently. No rename attempted."
+            exit 1
+          fi
           npx wrangler deploy | tee "$RUNNER_TEMP/worker-deploy.log"
           server=$(grep -m 1 -Eo 'https://magic-tiles-multiplayer\.[a-z0-9-]+\.workers\.dev' "$RUNNER_TEMP/worker-deploy.log")
           curl --retry 5 --retry-all-errors --fail --silent --show-error "$server/health" |
