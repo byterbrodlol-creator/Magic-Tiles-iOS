@@ -689,9 +689,27 @@ enum KineticMotion {
         let gap=max(0,next-start)
         return max(0,gap-min(0.018*max(0.01,rate),gap*0.08))
     }
+    // Identical cue timestamps are one group, not a zero-length window.
+    // In a line-only schedule all words share the real line timestamp.
+    static func nextDistinctCue(_ words:[TimedLyricWord],index:Int,end:Double)->Double{
+        guard words.indices.contains(index) else{return end}
+        let start=words[index].time
+        for word in words.dropFirst(index+1) where word.time>start+0.000001{
+            return min(end,word.time)
+        }
+        return end
+    }
+    static func entryProgress(time:Double,start:Double,duration:Double,reduced:Bool)->Double{
+        guard time>=start else{return 0}
+        if reduced || duration<=0{return 1}
+        return min(1,max(0,(time-start)/duration))
+    }
     static func springCanAnimate(count:Int,window:Double,rate:Double)->Bool{
+        guard count>=3 else{return false}
         let factor=1+Double(max(0,count-1))*(155.0/460.0)
-        return window>=0.085*max(0.01,rate)*factor
+        // The old 85ms-per-flight floor suppressed most natural cues.
+        // Overlapping staggered letters can use a shorter flight.
+        return window>=max(0.075,0.026*factor)*max(0.01,rate)
     }
     // Same approved spring shape and letter spacing ratio, faster flight.
     // Proportionally compress all letters to respect their next cue.

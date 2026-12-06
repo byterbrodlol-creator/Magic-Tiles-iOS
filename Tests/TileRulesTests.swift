@@ -169,6 +169,20 @@ import Foundation
         check(KineticMotion.springDuration(count:5,window:3,rate:1)<0.62,"Spring still too slow")
         check(KineticMotion.springCueWindow(start:1,next:1,rate:1)==0,"Simultaneous cue not handled")
         check(!KineticMotion.springCanAnimate(count:8,window:0.06,rate:1),"Unreadably short spring was not suppressed")
+        check(KineticMotion.springCanAnimate(count:8,window:0.15,rate:1),"Natural short cue wrongly disables spring")
+        let simultaneous=LyricWords.displaySchedule(TimedLyricLine(time:10,text:"I follow light"),end:13)
+        check(simultaneous.count==3 && simultaneous.allSatisfy{$0.time==10},"Line-only cue invented word timings")
+        for i in simultaneous.indices{
+            check(KineticMotion.nextDistinctCue(simultaneous,index:i,end:13)==13,"Simultaneous words got zero animation window")
+        }
+        let grouped=[TimedLyricWord(time:1,text:"I"),TimedLyricWord(time:1,text:"can"),TimedLyricWord(time:1.3,text:"love")]
+        check(KineticMotion.nextDistinctCue(grouped,index:0,end:2)==1.3 && KineticMotion.nextDistinctCue(grouped,index:1,end:2)==1.3,"Shared word cue collapsed animation")
+        let entry=KineticMotion.entryProgress(time:10.15,start:10,duration:0.4,reduced:false)
+        check(entry>0 && entry<1,"Line-only entry must still animate")
+        check(KineticMotion.entryProgress(time:0.99,start:1,duration:0.3,reduced:false)==0,"Animation leaked before audio cue")
+        check(KineticMotion.entryProgress(time:0.99,start:1,duration:0.3,reduced:true)==0,"Reduced motion leaked before audio cue")
+        check(KineticMotion.entryProgress(time:1.4,start:1.3,duration:0.4,reduced:false)>0,"Next word waited for previous animation")
+        check(KineticMotion.entryProgress(time:1.5,start:1,duration:0.4,reduced:false)==1,"Animation failed to settle")
         for rate in [0.5,1.0,1.5,2.0]{
             for gap in [0.05,0.12,0.25,0.5,1.0,2.0]{
                 for count in 3...14{

@@ -813,15 +813,16 @@ private struct SemanticPaintedWord {
     let measured:CGSize
     init(_ text:String,context:GraphicsContext,base:CGFloat,ink:Color,selected:Set<Int>,colors:[Color]){
         func font(_ value:String)->Text{
-            Text(verbatim:value).font(.system(size:base,weight:.heavy)).fontWidth(.condensed).tracking(-0.45).foregroundColor(ink)
+            Text(value).font(.system(size:base,weight:.heavy)).fontWidth(.condensed).tracking(-0.45).foregroundColor(ink)
         }
         let resolved=context.resolve(font(text))
         let size=resolved.measure(in:CGSize(width:4000,height:200))
         measured=size
-        let words=SemanticHighlighting.tokens(text)
-        if selected.isEmpty || colors.isEmpty || words.isEmpty{
+        guard !selected.isEmpty,!colors.isEmpty else{
             normal=resolved;segments=[];return
         }
+        let words=SemanticHighlighting.tokens(text)
+        guard !words.isEmpty else{normal=resolved;segments=[];return}
         let left = -size.width/2
         let top = -size.height/2
         if words.count==1 || selected.count==words.count{
@@ -1305,30 +1306,22 @@ private struct KineticWordView:View {
             for index in row.indices{
                 let word=words[index]
                 let measured=measures[index]
-                let next=index+1<words.count ? words[index+1].time:frame.end
-                // Keep the legacy whole-phrase schedule for all other
-                // transitions. Spring gets enough room between synthetic cues.
+                // The exact audio cue determines the start. If only a line
+                // cue exists, every word shares it and animates together.
+                // The optional non-incremental mode keeps its visual stagger.
                 let stagger=style == .spring
                     ? min(0.34*frame.rate,max(0.001,(frame.end-frame.start)*0.90/Double(max(1,words.count))))
                     : min(0.09*frame.rate,max(0.001,(frame.end-frame.start)*0.42/Double(max(1,words.count))))
                 let begin=frame.incremental ? word.time:frame.start+Double(index)*stagger
-                let available=frame.incremental ? max(0,next-begin):max(0.001,frame.end-begin)
-                let lineOnly=frame.incremental && !frame.exactWords
-                var wordStyle=accented.contains(index) && !lineOnly ? style:.split
-                let window=frame.incremental && frame.exactWords
-                    ? KineticMotion.springCueWindow(start:begin,next:min(frame.end,next),rate:frame.rate)
-                    : max(0.001,min(frame.end-begin,max(available*1.35,0.25*frame.rate)))
+                let nextCue=frame.incremental
+                    ? KineticMotion.nextDistinctCue(words,index:index,end:frame.end)
+                    : (index+1<words.count ? min(frame.end,frame.start+Double(index+1)*stagger):frame.end)
+                let available=frame.incremental ? max(0,nextCue-begin):max(0,frame.end-begin)
+                var wordStyle=accented.contains(index) ? style:.split
                 let count=word.text.uppercased().count
                 let duration:Double
-                if lineOnly{
-                    duration=0
-                }else if style == .spring{
-                    let nextCue=index+1<words.count
-                        ? (frame.incremental ? next:frame.start+Double(index+1)*stagger)
-                        : frame.end
-                    let budget=KineticMotion.springCueWindow(start:begin,next:min(frame.end,nextCue),rate:frame.rate)
-                    // Very short or simultaneous cues cannot contain readable
-                    // letter animation: show the intact word instead.
+                if style == .spring{
+                    let budget=KineticMotion.springCueWindow(start:begin,next:nextCue,rate:frame.rate)
                     if wordStyle == .spring && !KineticMotion.springCanAnimate(count:count,window:budget,rate:frame.rate){
                         wordStyle = .split
                     }
@@ -1336,9 +1329,12 @@ private struct KineticWordView:View {
                         ? KineticMotion.springDuration(count:count,window:budget,rate:frame.rate)
                         : min(budget,0.18*max(0.01,frame.rate))
                 }else{
+                    // Restore the original non-spring motion duration. It
+                    // cannot alter the next word's actual start timestamp.
+                    let window=max(0,min(frame.end-begin,max(available*1.35,0.25*frame.rate)))
                     duration=window<=0 ? 0:KineticMotion.duration(window:window,rate:frame.rate,preferred:0.64)
                 }
-                let reveal=old ? 1:frame.time<begin ? 0:(frame.reduced || duration<=0) ? 1:min(1,max(0,(frame.time-begin)/duration))
+                let reveal=old ? 1:KineticMotion.entryProgress(time:frame.time,start:begin,duration:duration,reduced:frame.reduced)
                 if reveal>0{
                     var item=context
                     let wordWidth=measured.width*rowScale
@@ -1504,13 +1500,9 @@ private struct CinematicLyricView:View {
                 var x=(size.width-totals[rowIndex]*scale)/2
                 for index in row.indices{
                     let begin=frame.incremental ? words[index].time:frame.start+Double(index)*0.06*frame.rate
-                    let next=index+1<words.count ? words[index+1].time:frame.end
-                    let lineOnly=frame.incremental && !frame.exactWords
-                    let window=frame.incremental
-                        ? KineticMotion.springCueWindow(start:begin,next:min(frame.end,next),rate:frame.rate)
-                        : max(0.001,frame.end-begin)
-                    let duration=lineOnly || window<=0 ? 0:KineticMotion.duration(window:window,rate:frame.rate,preferred:0.48)
-                    let p=old ? 1:frame.time<begin ? 0:(frame.reduced || duration<=0) ? 1:KineticMotion.curve((frame.time-begin)/duration)
+                    let window=max(0,frame.end-begin)
+                    let duration=window<=0 ? 0:KineticMotion.duration(window:window,rate:frame.rate,preferred:0.48)
+                    let p=old ? 1:KineticMotion.curve(KineticMotion.entryProgress(time:frame.time,start:begin,duration:duration,reduced:frame.reduced))
                     if p>0{
                         var item=context
                         item.translateBy(x:x+measures[index].width*scale/2,y:y+height/2)
