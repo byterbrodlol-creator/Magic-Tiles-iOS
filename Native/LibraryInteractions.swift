@@ -158,15 +158,27 @@ enum ThemeStyle {
 
 final class CoverCache {
     static let shared=CoverCache()
+    static let changed=Notification.Name("MT.cover.changed")
     private let cache=NSCache<NSString,UIImage>()
-    private init(){cache.countLimit=100}
-    func image(_ url:URL)->UIImage? {
-        let key=url.path as NSString
-        if let value=cache.object(forKey:key){return value}
-        guard let value=UIImage(contentsOfFile:url.path) else{return nil}
-        cache.setObject(value,forKey:key);return value
+    private init(){cache.countLimit=100;cache.totalCostLimit=32*1024*1024}
+    func cached(_ url:URL)->UIImage?{cache.object(forKey:url.path as NSString)}
+    func image(_ url:URL)->UIImage?{
+        if let value=cached(url){return value}
+        guard let source=CGImageSourceCreateWithURL(url as CFURL,nil),
+              let image=CGImageSourceCreateThumbnailAtIndex(source,0,[
+                kCGImageSourceCreateThumbnailFromImageAlways:true,
+                kCGImageSourceCreateThumbnailWithTransform:true,
+                kCGImageSourceShouldCacheImmediately:true,
+                kCGImageSourceThumbnailMaxPixelSize:320
+              ] as CFDictionary) else{return nil}
+        let value=UIImage(cgImage:image)
+        cache.setObject(value,forKey:url.path as NSString,cost:image.bytesPerRow*image.height)
+        return value
     }
-    func invalidate(_ url:URL){cache.removeObject(forKey:url.path as NSString)}
+    func invalidate(_ url:URL){
+        cache.removeObject(forKey:url.path as NSString)
+        DispatchQueue.main.async{NotificationCenter.default.post(name:Self.changed,object:url.path)}
+    }
     static func jpeg(_ data:Data)->Data? {
         guard let source=CGImageSourceCreateWithData(data as CFData,nil),
               let image=CGImageSourceCreateThumbnailAtIndex(source,0,[
@@ -181,12 +193,31 @@ struct SongArtwork:View {
     let track:SavedTrack
     let size:CGFloat
     @AppStorage("MT.theme") private var theme="Classic"
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @State private var displayed:UIImage?
+    @State private var loadedPath:String?
+    @State private var revision=0
     var body:some View {
+        let url=Game.displayCoverURL(track)
+        let path=url?.path
+        let image=(loadedPath==path ? displayed:nil) ?? url.flatMap{CoverCache.shared.cached($0)}
         ZStack {
             RoundedRectangle(cornerRadius:12).fill(LinearGradient(colors:[ThemeStyle.accent(theme).opacity(0.48),ThemeStyle.card(theme)],startPoint:.topLeading,endPoint:.bottomTrailing))
-            if let url=Game.displayCoverURL(track),let image=CoverCache.shared.image(url){Image(uiImage:image).resizable().scaledToFill()}
-            else{Image(systemName:"music.note").font(.system(size:22,weight:.semibold)).foregroundStyle(.white)}
+            Image(systemName:"music.note").font(.system(size:22,weight:.semibold)).foregroundStyle(.white).opacity(image==nil ? 1:0)
+            if let image=image{
+                Image(uiImage:image).resizable().scaledToFill()
+                    .transition(.opacity.combined(with:.scale(scale:0.97)))
+            }
         }.frame(width:size,height:size).clipShape(RoundedRectangle(cornerRadius:12))
+        .task(id:(path ?? "")+"#"+String(revision)){
+            guard let url=url else{displayed=nil;loadedPath=nil;return}
+            let next=await Task.detached(priority:.utility){CoverCache.shared.image(url)}.value
+            guard !Task.isCancelled else{return}
+            withAnimation(reduced ? nil:.easeOut(duration:0.23)){loadedPath=url.path;displayed=next}
+        }
+        .onReceive(NotificationCenter.default.publisher(for:CoverCache.changed)){event in
+            if (event.object as? String)==path{displayed=nil;loadedPath=nil;revision+=1}
+        }
     }
 }
 struct SongRowGestures:UIViewRepresentable {

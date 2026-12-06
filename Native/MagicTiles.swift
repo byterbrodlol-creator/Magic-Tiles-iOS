@@ -17,6 +17,7 @@ struct HitEffect {
     var x: Double? = nil
     var rate: Double = 1
     var timingMS: Double? = nil
+    var floatingNote:Note? = nil
 }
 struct ActiveHold {
     var start: Double
@@ -243,6 +244,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
     private var preparedKeys:[String:String]=[:]
     private var preparedCache:[String:PreparedSong]=[:]
     private var preparedOrder:[String]=[]
+    private let preparedLimit=8
     @Published private(set) var history:[PlayRecord] = Game.decode("MT.history",fallback:[])
     @Published private(set) var playlists:[SongPlaylist] = Game.decode("MT.playlists",fallback:[])
     @Published private(set) var lastResult:PlayRecord?
@@ -639,6 +641,8 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
                 let artworkTrack=existing ?? librarySnapshot.first(where:{$0.fingerprint==fingerprint})
                 let coverURL=artworkTrack.flatMap{Self.displayCoverURL($0)} ?? tempCover
                 let coverPalette=ThemeStyle.coverPalette(coverURL)
+                if let coverURL=coverURL as URL?{_ = CoverCache.shared.image(coverURL)}
+                let preparedLyrics=LyricTimeline(artworkTrack?.userLyrics ?? metadata.lyrics ?? "")
                 DispatchQueue.main.async {
                     var newlyCopied: URL?
                     defer { try? FileManager.default.removeItem(at:tempCover) }
@@ -681,11 +685,11 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
                         if changed{self.persistLibrary()}
                         self.preparedCache[fingerprint]=PreparedSong(analysis:chart,maps:maps,reports:reports,keys:keys)
                         self.preparedOrder.removeAll{$0==fingerprint};self.preparedOrder.append(fingerprint)
-                        if self.preparedOrder.count>4{let old=self.preparedOrder.removeFirst();self.preparedCache.removeValue(forKey:old)}
+                        if self.preparedOrder.count>self.preparedLimit{let old=self.preparedOrder.removeFirst();self.preparedCache.removeValue(forKey:old)}
                         self.file = dst; self.player = p
                         self.artworkRequest=UUID()
                         ThemeStyle.adaptivePalette=coverPalette
-                        self.lyricTicker=LyricTimeline(track.displayLyrics)
+                        self.lyricTicker=preparedLyrics
                         self.backgroundSeed=BackdropVariation.seed(fingerprint)
                         self.selectedTrackID = id
                         self.artworkRevision+=1
@@ -1039,7 +1043,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         if let ms=timingMS{session?.timingSum += ms;session?.timingCount += 1}
         perfectChain = quality >= 3 ? perfectChain + 1 : 0
         feedback = quality >= 3 ? "PERFECT" : quality == 2 ? "GREAT" : "COOL"
-        let fx = HitEffect(lane:note.lane,noteTime:note.time,time:clock,perfect:quality >= 3,y:y,label:feedback,points:points,x:x,rate:playbackRate,timingMS:timingMS)
+        let fx = HitEffect(lane:note.lane,noteTime:note.time,time:clock,perfect:quality >= 3,y:y,label:feedback,points:points,x:x,rate:playbackRate,timingMS:timingMS,floatingNote:note.hold>0 || note.isSlide ? note:nil)
         hitEffect = fx
         tileEffects.append(fx)
         if tileEffects.count > 24 { tileEffects.removeFirst(tileEffects.count-24) }
@@ -1254,13 +1258,17 @@ struct ContentView: View {
                 VStack(alignment:.leading,spacing:12) {
                     Text("NOW PLAYING").font(.caption.bold()).tracking(2).foregroundStyle(ThemeStyle.accent(theme))
                     HStack(spacing:12){
-                        if let track=game.library.first(where:{$0.id==game.selectedTrackID}){SongArtwork(track:track,size:62)}
+                        if let track=game.library.first(where:{$0.id==game.selectedTrackID}){
+                            SongArtwork(track:track,size:62).id(track.id)
+                                .transition(.opacity.combined(with:.scale(scale:0.94)))
+                        }
                         else{RoundedRectangle(cornerRadius:12).fill(.white.opacity(0.08)).frame(width:62,height:62).overlay{Image(systemName:"music.note")}}
                         VStack(alignment:.leading,spacing:4){
                             Text(game.title).font(.title3.bold()).lineLimit(2)
                             Text(game.library.first(where:{$0.id==game.selectedTrackID})?.artist ?? "Import or select a song").font(.caption).foregroundStyle(.secondary).lineLimit(1)
                         };Spacer(minLength:0)
                     }.frame(height:68,alignment:.leading)
+                    .animation(reduced ? nil:.easeOut(duration:0.22),value:game.selectedTrackID)
                     ZStack(alignment:.leading) {
                         VStack(alignment:.leading,spacing:6){
                             Text(game.detectedBPM.map{"≈ \(Int($0.rounded())) BPM · \(game.notes.count) tiles"} ?? "\(game.notes.count) tiles").font(.caption.bold()).foregroundStyle(ThemeStyle.accent(theme)).lineLimit(1)
@@ -1435,12 +1443,14 @@ struct ContentView: View {
                     Color.black.opacity(0.53).allowsHitTesting(false)
                     if let touch=game.missedTouch{MissTapMarker(touch:touch,boardSize:geo.size).blur(radius:7).opacity(0.5).allowsHitTesting(false)}
                     VStack(spacing:0){
-                        starTrack.padding(.top,hudTop).padding(.bottom,18)
+                        starTrack.padding(.top,hudTop)
+                        Spacer(minLength:12)
                         ScrollView(showsIndicators:false){
                             FailurePanel(track:game.library.first(where:{$0.id==game.selectedTrackID}),title:game.title,mode:game.difficulty.rawValue,score:game.score,best:game.best,record:game.lastResult,newRecord:game.newRecordOnFailure,continueGame:{game.revive()},retry:{game.start()},quit:{game.stop()})
-                                .frame(maxWidth:510).frame(maxWidth:.infinity).padding(.horizontal,2).padding(.bottom,12)
-                        }
-                    }.padding(.horizontal,17).padding(.top,max(27,h*0.045)).padding(.bottom,max(20,h*0.035)).foregroundStyle(.white).frame(width:width,height:h)
+                                .frame(maxWidth:350).padding(.horizontal,2).padding(.vertical,4)
+                        }.frame(maxWidth:354,maxHeight:min(h*0.71,550))
+                        Spacer(minLength:20)
+                    }.padding(.horizontal,24).foregroundStyle(.white).frame(width:width,height:h)
                 } else if game.paused {
                     Color.black.opacity(0.55)
                     if game.resumeRemaining>0 {
@@ -1581,11 +1591,18 @@ struct TileBoard: View {
 
                 }
             }
-            for fx in effects where fx.label=="MISS" || (fx.points>0 && GamePreferences.floatingPoints) {
+            for fx in effects where fx.label=="MISS" || (fx.points>0 && fx.floatingNote != nil && GamePreferences.floatingPoints) {
                 let age = (clock-fx.time)/max(0.01,fx.rate)
                 if age >= 0 && age < 0.80 {
-                    let x = fx.x.map { CGFloat($0)*size.width } ?? (edge(fx.lane)+edge(fx.lane+1))/2
-                    let y = max(24,h*CGFloat(fx.y)-CGFloat(32+age*90))
+                    let x:CGFloat,y:CGFloat
+                    if let note=fx.floatingNote,fx.label != "MISS"{
+                        let top=TileRules.top(note,at:clock)
+                        x=CGFloat(TileRules.xCenter(note,at:clock,y:top))*size.width
+                        y=h*CGFloat(top)-CGFloat(16+age*22)
+                    }else{
+                        x=fx.x.map{CGFloat($0)*size.width} ?? (edge(fx.lane)+edge(fx.lane+1))/2
+                        y=max(24,h*CGFloat(fx.y)-CGFloat(32+age*90))
+                    }
                     var layer = context
                     layer.opacity = min(1,(0.8-age)*4)
                     let miss=fx.label=="MISS"

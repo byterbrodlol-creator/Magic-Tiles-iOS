@@ -434,9 +434,9 @@ enum LocalLyricSpeech {
     }
     private static func phraseLines(_ segments:[SFTranscriptionSegment],offset:Double,end:Double)->[TimedLyricLine] {
         var lines:[TimedLyricLine]=[]
-        var words:[String]=[],start=offset,last=offset
+        var words:[String]=[],cues:[TimedLyricWord]=[],start=offset,last=offset
         func flush(){
-            if !words.isEmpty{lines.append(TimedLyricLine(time:start,text:words.joined(separator:" ")));words=[]}
+            if !words.isEmpty{lines.append(TimedLyricLine(time:start,text:words.joined(separator:" "),words:cues));words=[];cues=[]}
         }
         for seg in segments{
             guard seg.timestamp.isFinite,seg.duration.isFinite,!seg.substring.isEmpty else{continue}
@@ -447,6 +447,7 @@ enum LocalLyricSpeech {
             }
             if words.isEmpty{start=time}
             words.append(seg.substring)
+            cues.append(TimedLyricWord(time:time,text:seg.substring))
             last=min(end,max(time,time+seg.duration))
         }
         flush()
@@ -501,7 +502,7 @@ enum LocalLyricSpeech {
         }
         try Task.checkCancellation()
         guard recognized>0 else{throw MetadataLookupError.noSpeech}
-        let lrc=all.sorted{$0.time<$1.time}.map{TimedLyrics.stamp($0.time)+" "+$0.text}.joined(separator:"\n")
+        let lrc=all.sorted{$0.time<$1.time}.map{TimedLyrics.stamp($0.time)+" "+LyricWords.enhancedText($0)}.joined(separator:"\n")
         return Output(lrc:String(lrc.prefix(12000)),recognized:recognized,total:total)
     }
 }

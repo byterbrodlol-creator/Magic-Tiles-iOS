@@ -310,23 +310,23 @@ struct FailurePanel:View {
     private var accent:Color{ThemeStyle.accent(GamePreferences.theme)}
     private var muted:Color{ThemeStyle.muted}
     var body:some View{
-        VStack(spacing:13){
-            HStack(alignment:.top,spacing:15){
-                if let track=track{SongArtwork(track:track,size:94)}
-                else{RoundedRectangle(cornerRadius:9).fill(accent.opacity(0.16)).frame(width:94,height:94).overlay{Image(systemName:"music.note").font(.largeTitle)}}
-                VStack(alignment:.leading,spacing:10){
-                    Text(title).font(.system(size:20,weight:.bold)).lineLimit(2).fixedSize(horizontal:false,vertical:true)
+        VStack(spacing:9){
+            HStack(alignment:.center,spacing:11){
+                if let track=track{SongArtwork(track:track,size:60)}
+                else{RoundedRectangle(cornerRadius:9).fill(accent.opacity(0.16)).frame(width:60,height:60).overlay{Image(systemName:"music.note").font(.largeTitle)}}
+                VStack(alignment:.leading,spacing:5){
+                    Text(title).font(.system(size:17,weight:.bold)).lineLimit(2).fixedSize(horizontal:false,vertical:true)
                     Text(mode.uppercased()).font(.system(size:12,weight:.heavy)).tracking(1).padding(.horizontal,11).padding(.vertical,6).background(accent.opacity(0.27),in:RoundedRectangle(cornerRadius:6))
                 }.frame(maxWidth:.infinity,alignment:.leading)
             }
             VStack(spacing:1){
                 Text("SCORE").font(.system(size:13,weight:.heavy)).tracking(1).foregroundStyle(muted)
-                RollingNumber(value:score,size:57,grouped:true,animateEntry:true)
+                RollingNumber(value:score,size:44,grouped:true,animateEntry:true)
                     .overlay{if newRecord && !reduced{RecordConfetti().allowsHitTesting(false).accessibilityHidden(true)}}
                 if newRecord{Text("NEW BEST").font(.caption.bold()).tracking(1).foregroundStyle(ThemeStyle.medal)}
-                Text(String(format:"%.1f%% ACCURACY",record?.accuracy ?? 0)).font(.system(size:17,weight:.bold)).foregroundStyle(muted)
+                Text(String(format:"%.1f%% ACCURACY",record?.accuracy ?? 0)).font(.system(size:14,weight:.bold)).foregroundStyle(muted)
             }
-            HStack(spacing:13){ForEach(0..<6){i in MedalMark(crown:i>=3,earned:i<3 ? i<(record?.stars ?? 0):i-3<(record?.crowns ?? 0),size:24)}}
+            HStack(spacing:9){ForEach(0..<6){i in MedalMark(crown:i>=3,earned:i<3 ? i<(record?.stars ?? 0):i-3<(record?.crowns ?? 0),size:20)}}
             Divider()
             HStack(spacing:0){
                 metric("PERFECT",record?.perfect ?? 0,ThemeStyle.perfect);line
@@ -354,27 +354,27 @@ struct FailurePanel:View {
                 }.padding(10).background(.white.opacity(0.045),in:RoundedRectangle(cornerRadius:9))
                 .overlay(RoundedRectangle(cornerRadius:9).strokeBorder(.white.opacity(0.17),lineWidth:1))
             }
-            VStack(spacing:11){
+            VStack(spacing:7){
                 FailureRippleButton("Continue",color:.black,action:{if !leaving{leaving=true;continueGame()}}){
                     VStack(spacing:4){
-                        Label("CONTINUE",systemImage:"play.fill").font(.system(size:21,weight:.heavy))
+                        Label("CONTINUE",systemImage:"play.fill").font(.system(size:18,weight:.heavy))
                         Text("2s shield · Score resets to 0").font(.caption.bold()).foregroundStyle(.black.opacity(0.66))
-                    }.frame(maxWidth:.infinity).padding(.vertical,15).foregroundStyle(.black).background(ThemeStyle.current.accent,in:RoundedRectangle(cornerRadius:8))
+                    }.frame(maxWidth:.infinity).padding(.vertical,10).foregroundStyle(.black).background(ThemeStyle.current.accent,in:RoundedRectangle(cornerRadius:8))
                 }
                 FailureRippleButton("Retry",color:accent,action:{if !leaving{leaving=true;retry()}}){
-                    Label("RETRY",systemImage:"arrow.clockwise").font(.system(size:18,weight:.heavy)).frame(maxWidth:.infinity).padding(.vertical,13).overlay(RoundedRectangle(cornerRadius:8).strokeBorder(.white.opacity(0.38),lineWidth:1))
+                    Label("RETRY",systemImage:"arrow.clockwise").font(.system(size:18,weight:.heavy)).frame(maxWidth:.infinity).padding(.vertical,9).overlay(RoundedRectangle(cornerRadius:8).strokeBorder(.white.opacity(0.38),lineWidth:1))
                 }
                 FailureRippleButton("Quit",color:accent,action:{if !leaving{leaving=true;quit()}}){Text("QUIT").font(.system(size:15,weight:.heavy)).tracking(1).foregroundStyle(muted).frame(maxWidth:.infinity).padding(.vertical,5)}
             }
-        }.padding(17).foregroundStyle(.white).background(ThemeStyle.current.screen.opacity(0.96),in:RoundedRectangle(cornerRadius:13))
+        }.padding(13).foregroundStyle(.white).background(ThemeStyle.current.screen.opacity(0.96),in:RoundedRectangle(cornerRadius:13))
         .overlay{RoundedRectangle(cornerRadius:13).strokeBorder(.white.opacity(0.38),lineWidth:1).allowsHitTesting(false)}
         .offset(y:appeared || reduced ? 0:-38)
         .opacity(appeared || reduced ? 1:0)
         .onAppear{if reduced{appeared=true}else{withAnimation(.easeOut(duration:0.28)){appeared=true}}}
     }
-    var line:some View{Rectangle().fill(.white.opacity(0.12)).frame(width:1,height:40)}
+    var line:some View{Rectangle().fill(.white.opacity(0.12)).frame(width:1,height:31)}
     func metric(_ name:String,_ value:Int,_ color:Color)->some View{
-        VStack(spacing:4){RollingNumber(value:value,size:22,animateEntry:true);Text(name).font(.system(size:9,weight:.heavy)).foregroundStyle(color).lineLimit(1).minimumScaleFactor(0.75)}.frame(maxWidth:.infinity)
+        VStack(spacing:4){RollingNumber(value:value,size:18,animateEntry:true);Text(name).font(.system(size:9,weight:.heavy)).foregroundStyle(color).lineLimit(1).minimumScaleFactor(0.75)}.frame(maxWidth:.infinity)
     }
 }
 
@@ -813,6 +813,7 @@ struct LyricTimeline {
     let lines:[TimedLyricLine]
     private let tickers:[LyricTicker?]
     private let kineticRows:[[KineticPhrase.Row]]
+    private let wordSchedules:[[TimedLyricWord]]
     let isTimed:Bool
     init?(_ text:String){
         guard !text.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else{return nil}
@@ -820,6 +821,27 @@ struct LyricTimeline {
         isTimed=TimedLyrics.hasWords(lines)
         tickers=lines.map{LyricTicker($0.text)}
         kineticRows=lines.map{KineticPhrase.rows($0.text)}
+        let parsed=lines
+        wordSchedules=parsed.indices.map{LyricWords.schedule(parsed[$0],end:TimedLyrics.displayEnd($0,in:parsed))}
+    }
+    struct WordFrame {
+        let current:String
+        let previous:String?
+        let progress:Double
+        let visibility:Double
+    }
+    func wordFrame(at time:Double,rate:Double,reduced:Bool)->WordFrame?{
+        guard isTimed,let line=TimedLyrics.visibleIndex(at:time,in:lines) else{return nil}
+        let words=wordSchedules[line]
+        guard let index=LyricWords.index(at:time,in:words) else{return nil}
+        let start=words[index].time
+        let end=index+1<words.count ? words[index+1].time:TimedLyrics.displayEnd(line,in:lines)
+        let duration=max(0.001,min(0.18*max(0.01,rate),(end-start)*0.65))
+        let progress=reduced ? 1:LyricMotion.eased((time-start)/duration)
+        var previous:String?
+        if index>0{previous=words[index-1].text}
+        else if TimedLyrics.connected(line-1,line,in:lines){previous=wordSchedules[line-1].last?.text}
+        return WordFrame(current:words[index].text,previous:previous,progress:progress,visibility:TimedLyrics.visibility(at:time,index:line,in:lines,rate:rate,reduced:reduced))
     }
     struct Slot:Identifiable {
         let id:Int
@@ -876,7 +898,12 @@ struct BackgroundLyrics:View {
         GeometryReader{geo in
             if let display=timeline.display(at:clock,rate:rate,reduced:reduced){
                 Group{
-                    if style=="Kinetic"{
+                    if style=="Kinetic" && GamePreferences.lyricWords {
+                        if let word=timeline.wordFrame(at:clock,rate:rate,reduced:reduced){
+                            KineticWordView(frame:word,ink:ink,opacity:opacity)
+                                .frame(width:geo.size.width*0.92,height:min(geo.size.height*0.24,180))
+                        }
+                    }else if style=="Kinetic"{
                         LyricsKinetic(display:display,ink:ink,opacity:opacity,reduced:reduced)
                             .frame(width:geo.size.width*0.92,height:min(geo.size.height*0.28,218))
                     }else if style=="Slide Up"{
@@ -1082,5 +1109,36 @@ struct LyricStyleIllustration:View{
                 }
             }
         }.accessibilityHidden(true)
+    }
+}
+
+
+private struct KineticWordView:View {
+    let frame:LyricTimeline.WordFrame
+    let ink:Color
+    let opacity:Double
+    private func word(_ value:String,width:CGFloat)->some View{
+        Text(value.uppercased())
+            .font(.system(size:min(82,max(26,width*1.65/CGFloat(max(3,value.count)))),weight:.heavy))
+            .fontWidth(.condensed).tracking(-0.65)
+            .lineLimit(1).minimumScaleFactor(0.40)
+            .foregroundStyle(ink)
+            .frame(width:width)
+    }
+    var body:some View {
+        GeometryReader{geo in
+            ZStack{
+                if let previous=frame.previous,frame.progress<1{
+                    word(previous,width:geo.size.width)
+                        .opacity(opacity*frame.visibility*(1-frame.progress))
+                        .offset(y:-CGFloat(frame.progress)*24)
+                        .scaleEffect(1-CGFloat(frame.progress)*0.07)
+                }
+                word(frame.current,width:geo.size.width)
+                    .opacity(opacity*frame.visibility*frame.progress)
+                    .offset(y:CGFloat(1-frame.progress)*20)
+                    .scaleEffect(0.94+CGFloat(frame.progress)*0.06)
+            }.frame(maxWidth:.infinity,maxHeight:.infinity).clipped()
+        }
     }
 }

@@ -81,6 +81,13 @@ import Foundation
         check(TimedLyrics.visibleIndex(at:55,in:vocals)==nil,"Stale words after final line")
         check(TimedLyrics.visibleIndex(at:45.1,in:vocals)==4,"Lyrics failed to resume")
         check(TimedLyrics.visibility(at:35,index:3,in:vocals,rate:2,reduced:false)==0,"Instrumental fade leaked")
+        let enhanced=TimedLyrics.parse("[00:05.00]<00:05.00>hello <00:05.60>world\n[00:07.00]")
+        check(enhanced.count==2 && enhanced[0].words.count==2,"Enhanced LRC timestamps lost")
+        check(enhanced[0].text=="hello world","Inline tags leaked into lyrics")
+        check(LyricWords.index(at:5.7,in:enhanced[0].words)==1,"Wrong current word")
+        let estimated=LyricWords.schedule(TimedLyricLine(time:10,text:"I follow light"),end:13)
+        check(estimated.count==3 && estimated[0].time==10 && estimated[2].time<13,"Estimated word timing exceeds line")
+        check(LyricWords.index(at:9,in:estimated)==nil,"Word displayed before vocal cue")
         var legacy=PlayRecord(title:"Legacy",fingerprint:"song",mode:"Normal")
         legacy.perfect=3;legacy.misses=1;legacy.skipped=1
         check(abs(legacy.accuracy-60)<0.001,"Legacy accuracy changed")

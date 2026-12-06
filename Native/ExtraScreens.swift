@@ -11,6 +11,7 @@ enum GamePreferences {
     static var rollingScore:Bool { UserDefaults.standard.object(forKey:"MT.rollingScore") as? Bool ?? true }
     static var floatingPoints:Bool { UserDefaults.standard.object(forKey:"MT.floatingPoints") as? Bool ?? true }
     static var lyricWave:Bool {UserDefaults.standard.object(forKey:"MT.lyricWave") as? Bool ?? false}
+    static var lyricWords:Bool{UserDefaults.standard.object(forKey:"MT.lyricWords") as? Bool ?? true}
     static var lyricStyle:String {UserDefaults.standard.string(forKey:"MT.lyricStyle") ?? "Wave"}
     static var lyricOpacity:Double {min(0.22,max(0.05,UserDefaults.standard.object(forKey:"MT.lyricOpacity") as? Double ?? 0.12))}
     static var beatPulse:Bool {UserDefaults.standard.object(forKey:"MT.beatPulse") as? Bool ?? true}
@@ -31,6 +32,8 @@ struct GameSettings:View {
     @AppStorage("MT.lyricWave") var lyricWave=false
     @AppStorage("MT.lyricOpacity") var lyricOpacity=0.12
     @AppStorage("MT.lyricStyle") var lyricStyle="Wave"
+    @AppStorage("MT.lyricWords") var lyricWords=true
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("MT.hitColor") var hitColor="White"
     @AppStorage("MT.rollingScore") var rollingScore=true
     @AppStorage("MT.floatingPoints") var floatingPoints=true
@@ -76,16 +79,29 @@ struct GameSettings:View {
                 }
                 Section("Appearance") {
                     Picker("Tile theme",selection:$theme) { ForEach(["Classic","Neon","Glass","Minimal","Adaptive"],id:\.self){Text($0).tag($0)} }
-                    HStack { ForEach(["Classic","Neon","Glass","Minimal","Adaptive"],id:\.self) { name in
-                        VStack {
-                            Canvas { ctx,size in
-                                let r=CGRect(origin:.zero,size:size)
-                                ctx.fill(Path(r),with:.linearGradient(Gradient(colors:ThemeStyle.background(name)),startPoint:.zero,endPoint:CGPoint(x:size.width,y:size.height)))
-                                RhythmPolish.tile(context:ctx,rect:CGRect(x:size.width*0.25,y:10,width:size.width*0.5,height:size.height-20),done:false,long:false,theme:name)
-                            }.frame(height:70).clipShape(RoundedRectangle(cornerRadius:8))
-                            Text(name).font(.caption2)
-                        }.onTapGesture{theme=name}
-                    } }
+                    LazyVGrid(columns:[GridItem(.adaptive(minimum:91),spacing:10)],spacing:12){
+                        ForEach(["Classic","Neon","Glass","Minimal","Adaptive"],id:\.self){name in
+                            Button{
+                                withAnimation(reduceMotion ? nil:.easeOut(duration:0.20)){theme=name}
+                            }label:{
+                                VStack(spacing:6){
+                                    Canvas { ctx,size in
+                                        let r=CGRect(origin:.zero,size:size)
+                                        ctx.fill(Path(r),with:.linearGradient(Gradient(colors:ThemeStyle.background(name)),startPoint:.zero,endPoint:CGPoint(x:size.width,y:size.height)))
+                                        RhythmPolish.tile(context:ctx,rect:CGRect(x:size.width*0.25,y:10,width:size.width*0.5,height:size.height-20),done:false,long:false,theme:name)
+                                    }.frame(height:70).clipShape(RoundedRectangle(cornerRadius:8))
+                                    .padding(3)
+                                    .overlay{RoundedRectangle(cornerRadius:11).strokeBorder(theme==name ? ThemeStyle.accent(name):Color.clear,lineWidth:2)}
+                                    HStack(spacing:3){
+                                        Text(name).font(.caption.bold())
+                                        if theme==name{Image(systemName:"checkmark.circle.fill").font(.caption2).foregroundStyle(ThemeStyle.accent(name))}
+                                    }.foregroundStyle(.primary)
+                                }
+                            }.buttonStyle(RippleButtonStyle(radius:11))
+                            .accessibilityLabel(name+" theme")
+                            .accessibilityAddTraits(theme==name ? .isSelected:[])
+                        }
+                    }.padding(.vertical,4)
                     Picker("Frame rate",selection:$fps) { Text("Auto").tag(0); Text("60 FPS").tag(60); Text("120 FPS").tag(120) }
                     Text("Actual refresh rate depends on display and iOS.").font(.caption).foregroundStyle(.secondary)
                     Text("Particle density \(Int(particles*100))%")
@@ -120,12 +136,16 @@ struct GameSettings:View {
                     }
                     Text("Tile flashes and particles are independent of score judgments.").font(.caption).foregroundStyle(.secondary)
                     Toggle("Beat-reactive background",isOn:$beatPulse)
-                    Toggle("Background lyrics",isOn:$lyricWave)
-                    if lyricWave{
+                    VStack(alignment:.leading,spacing:12){
+                        Toggle("Background lyrics",isOn:Binding(get:{lyricWave},set:{value in
+                            withAnimation(reduceMotion ? nil:.easeInOut(duration:0.26)){lyricWave=value}
+                        }))
+                        if lyricWave{
+                            VStack(alignment:.leading,spacing:12){
                         Text("Lyrics animation").font(.subheadline.bold())
                         LazyVGrid(columns:[GridItem(.adaptive(minimum:102),spacing:10)],spacing:12){
                             ForEach(["Wave","Slide Up","Kinetic"],id:\.self){style in
-                                Button{lyricStyle=style}label:{
+                                Button{withAnimation(reduceMotion ? nil:.easeOut(duration:0.18)){lyricStyle=style}}label:{
                                     VStack(spacing:6){
                                         LyricStyleIllustration(style:style)
                                             .frame(height:78)
@@ -142,14 +162,22 @@ struct GameSettings:View {
                                     .accessibilityAddTraits(lyricStyle==style ? .isSelected:[])
                             }
                         }
+                        if lyricStyle=="Kinetic"{
+                            Toggle("Word-by-word reveal",isOn:$lyricWords)
+                            Text("Uses word timestamps when available; otherwise estimates word timing within each LRC line.").font(.caption).foregroundStyle(.secondary)
+                                .transition(.opacity.combined(with:.move(edge:.top)))
+                        }
                         Text("Current line is emphasized; surrounding lines stay dim.").font(.caption).foregroundStyle(.secondary)
                         Text("Lyrics visibility").font(.caption)
                         Slider(value:$lyricOpacity,in:0.05...0.22,step:0.01)
                         Text(game.lyricTicker == nil ? "No lyrics. Find or recognize them in Edit song." : (game.lyricTicker?.isTimed == true ? "Synced to the audio clock." : "Plain lyrics are hidden during play until timestamps are added.")).font(.caption).foregroundStyle(.secondary)
-                    }
+                            }.transition(.opacity.combined(with:.offset(y:-8)))
+                        }
+                    }.animation(reduceMotion ? nil:.easeInOut(duration:0.26),value:lyricWave)
+                    .animation(reduceMotion ? nil:.easeInOut(duration:0.22),value:lyricStyle)
                     Text("Adaptive uses neighboring hues from the cover for smooth gradients, with only necessary contrast correction.").font(.caption).foregroundStyle(.secondary)
                     Toggle("Rolling score in gameplay",isOn:$rollingScore)
-                    Toggle("Floating hit points",isOn:$floatingPoints)
+                    Toggle("Floating hold points",isOn:$floatingPoints)
                     Text("Results keep their number animations.").font(.caption).foregroundStyle(.secondary)
                 }
                 Section("Audio and haptics") {

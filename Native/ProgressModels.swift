@@ -213,9 +213,14 @@ enum CoverHueSelection {
 
 
 // LRC uses timestamps from the original recording, not the current game speed.
+struct TimedLyricWord:Equatable {
+    let time:Double
+    let text:String
+}
 struct TimedLyricLine:Equatable {
     let time:Double
     let text:String
+    var words:[TimedLyricWord]=[]
 }
 enum TimedLyrics {
     static func parse(_ raw:String)->[TimedLyricLine] {
@@ -239,7 +244,9 @@ enum TimedLyrics {
                       let minute=Double(line[a]),let second=Double(line[b]),second<60 else{continue}
                 var fraction=0.0
                 if let f=Range(match.range(at:3),in:line){fraction=Double("0."+line[f]) ?? 0}
-                result.append(TimedLyricLine(time:max(0,minute*60+second+fraction+offset),text:text))
+                let start=max(0,minute*60+second+fraction+offset)
+                let enhanced=LyricWords.parse(text,offset:offset)
+                result.append(TimedLyricLine(time:start,text:enhanced.text,words:enhanced.words))
             }
         }
         return result.sorted{$0.time<$1.time}
@@ -404,5 +411,53 @@ enum BackdropVariation {
         case "Orbits":return index%3==0 ? 0:5
         default:return abs((seed%97+index*17)%6)
         }
+    }
+}
+
+
+enum LyricWords {
+    static func parse(_ raw:String,offset:Double=0)->(text:String,words:[TimedLyricWord]){
+        let pattern=#"<(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?>"#
+        guard let re=try? NSRegularExpression(pattern:pattern) else{return(raw,[])}
+        let source=raw as NSString
+        let matches=re.matches(in:raw,range:NSRange(location:0,length:source.length))
+        var words:[TimedLyricWord]=[]
+        for (i,match) in matches.enumerated(){
+            let end=i+1<matches.count ? matches[i+1].range.location:source.length
+            let begin=NSMaxRange(match.range)
+            guard end>=begin,let minute=Double(source.substring(with:match.range(at:1))),
+                  let second=Double(source.substring(with:match.range(at:2))),second<60 else{continue}
+            let fraction=match.range(at:3).location != NSNotFound ? (Double("0."+source.substring(with:match.range(at:3))) ?? 0):0
+            let text=source.substring(with:NSRange(location:begin,length:end-begin)).trimmingCharacters(in:.whitespacesAndNewlines)
+            if !text.isEmpty{words.append(TimedLyricWord(time:max(0,minute*60+second+fraction+offset),text:text))}
+        }
+        let text=re.stringByReplacingMatches(in:raw,range:NSRange(location:0,length:source.length),withTemplate:"").trimmingCharacters(in:.whitespacesAndNewlines)
+        return (text,words.sorted{$0.time<$1.time})
+    }
+    static func schedule(_ line:TimedLyricLine,end:Double)->[TimedLyricWord]{
+        guard end>line.time else{return []}
+        let exact=line.words.filter{$0.time>=line.time-0.05 && $0.time<end}
+        if !exact.isEmpty{return exact}
+        let parts=line.text.split(whereSeparator:{$0.isWhitespace}).map(String.init)
+        guard !parts.isEmpty else{return []}
+        let weights=parts.map{max(2.0,min(12.0,Double($0.count)))}
+        let total=weights.reduce(0,+)
+        var elapsed=0.0
+        return zip(parts,weights).map{word,weight in
+            let start=line.time+(end-line.time)*elapsed/total
+            elapsed+=weight
+            return TimedLyricWord(time:start,text:word)
+        }
+    }
+    static func index(at time:Double,in words:[TimedLyricWord])->Int?{
+        var lo=0,hi=words.count
+        while lo<hi{let mid=(lo+hi)/2;if words[mid].time<=time{lo=mid+1}else{hi=mid}}
+        return lo==0 ? nil:lo-1
+    }
+    static func enhancedText(_ line:TimedLyricLine)->String{
+        guard !line.words.isEmpty else{return line.text}
+        return line.words.map{word in
+            TimedLyrics.stamp(word.time).replacingOccurrences(of:"[",with:"<").replacingOccurrences(of:"]",with:">")+word.text
+        }.joined(separator:" ")
     }
 }
