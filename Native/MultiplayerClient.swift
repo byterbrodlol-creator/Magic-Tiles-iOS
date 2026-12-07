@@ -133,7 +133,7 @@ private struct MPServerError: LocalizedError {
                 request.httpMethod="POST"
                 request.setValue("application/json",forHTTPHeaderField:"Content-Type")
                 request.setValue("Bearer "+(try await accounts.token(for:url)),forHTTPHeaderField:"Authorization")
-                var entry:[String:Any]=["v":1,"chartFormat":ChartEngine.previewEnabled ? 3:1]
+                var entry:[String:Any]=["v":1,"chartFormat":ChartEngine.previewEnabled ? 4:1]
                 if let invitation{entry["invitation"]=invitation}
                 request.httpBody=try JSONSerialization.data(withJSONObject:entry)
                 let (data,response)=try await accounts.roomData(request)
@@ -387,8 +387,8 @@ private struct MPServerError: LocalizedError {
             status="Every player needs a Phonon-compatible build.";return
         }
         let players=room?.members.map(\.id) ?? []
-        if mode == .ensemble && (engine != .phonon || players.count<2 || room?.members.contains(where:{($0.maxChartFormat ?? 1)<3})==true) {
-            status="Ensemble requires 2–4 players on the latest build and Phonon.";return
+        if mode == .ensemble && (engine != .phonon || players.count<2 || room?.members.contains(where:{($0.maxChartFormat ?? 1)<4})==true) {
+            status="Ensemble requires Phonon 3 and version 0.42.5 or newer on every device.";return
         }
         let map=mode == .ensemble ? nil:game.multiplayerMap(for:track,difficulty:difficulty,engine:engine)
         busy=true;status="Preparing shared song…"

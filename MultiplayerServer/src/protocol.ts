@@ -66,8 +66,8 @@ export function songValid(x: unknown): x is Song {
         typeof x.artist === "string" && x.artist.length <= 160 && ["mp3","wav","m4a","aac","aiff","caf","flac","mp4"].includes(String(x.ext)) &&
         number(x.duration, 1, 1800) && integer(x.count, 1, 20000) &&
         ((x.format === 1 && ["Classic", "Adaptive"].includes(String(x.engine))) ||
-         ((x.format===2 || x.format===3) && x.engine === "Phonon")) &&
-        (x.mode==="Ensemble" ? x.format===3 && rolesValid(x.roles,x.count) : x.format!==3 && x.roles===undefined) && ["Easy","Normal","Hard","Expert"].includes(String(x.difficulty)) &&
+         ((x.format===2 || x.format===3 || x.format===4) && x.engine === "Phonon")) &&
+        (x.mode==="Ensemble" ? (x.format===3 || x.format===4) && rolesValid(x.roles,x.count) : x.format!==3 && x.format!==4 && x.roles===undefined) && ["Easy","Normal","Hard","Expert"].includes(String(x.difficulty)) &&
         modes.includes(x.mode as Mode) && part(x.audio, limits.audio) && part(x.map, limits.map) &&
         (x.cover === undefined || part(x.cover, limits.cover));
 }

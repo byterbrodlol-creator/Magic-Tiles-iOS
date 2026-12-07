@@ -43,7 +43,7 @@ test("all modes and shared places", () => {
 
 test("Ensemble supports 2–4 players, split stems and individual chart counts",()=>{
     const ids=Array.from({length:4},()=>crypto.randomUUID());
-    const ensemble:Song={...song,engine:"Phonon",format:3,mode:"Ensemble",count:50,roles:[
+    const ensemble:Song={...song,engine:"Phonon",format:4,mode:"Ensemble",count:50,roles:[
         {player:ids[0],stems:["vocals","other"],count:20},{player:ids[1],stems:["drums","bass"],count:50}]};
     assert.equal(songValid(ensemble),true);
     const three:Song={...ensemble,roles:[
@@ -62,6 +62,7 @@ test("Ensemble supports 2–4 players, split stems and individual chart counts",
     }))};
     assert.equal(songValid(fourFromOneStem),true);
     assert.equal(songValid({...ensemble,format:2}),false);
+    assert.equal(songValid({...ensemble,format:3}),true);
     assert.equal(songValid({...fourSplit,roles:fourSplit.roles?.map((role,index)=>index===1?{...role,part:"1/2"}:role)}),false);
     assert.equal(songValid({...ensemble,roles:[
         {player:ids[0],stems:["drums"],count:20},{player:ids[1],stems:["drums"],count:50}]}),false);

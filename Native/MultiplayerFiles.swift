@@ -53,7 +53,7 @@ struct MPSong: Codable, Equatable {
     var valid: Bool {
         UUID(uuidString:id) != nil && Self.extensions.contains(ext) &&
         ((format == 1 && engine != "Phonon") || ([2,3].contains(format) && engine == "Phonon" && ChartEngine.previewEnabled)) &&
-        ((mode == .ensemble && format == 3 && validRoles) || (mode != .ensemble && format != 3 && roles == nil)) &&
+        ((mode == .ensemble && (format == 3 || format == 4) && validRoles) || (mode != .ensemble && format != 3 && format != 4 && roles == nil)) &&
         (1...1800).contains(duration) && (1...20000).contains(count) &&
         Difficulty(rawValue:difficulty) != nil && ChartEngine(rawValue:engine) != nil &&
         audio.valid(max:80*1024*1024) && map.valid(max:4*1024*1024) &&
@@ -99,7 +99,7 @@ struct MPChart: Codable {
     let bpm: Double?
     let notes: [Note]
     var roleCharts:[MPRoleChart]? = nil
-    func notes(for player:String)->[Note]? {version==3 ? roleCharts?.first(where:{$0.player==player})?.notes:notes}
+    func notes(for player:String)->[Note]? {version>=3 ? roleCharts?.first(where:{$0.player==player})?.notes:notes}
 }
 
 struct MPMaterial {
@@ -212,8 +212,8 @@ actor MPFiles {
         #endif
         }
         let notes=roleCharts?.first?.notes ?? selectedNotes ?? TileRules.chart(analysis,duration:player.duration,difficulty:difficulty,engine:engine)
-        let format=mode == .ensemble ? 3:engine == .phonon ? 2:1
-        let chart=MPChart(version:format,generator:format>=2 ? 1:nil,phononRevision:format == 3 ? 3:format == 2 && selectedNotes == nil ? (analysis.phonon?.mode == "Neural separation 3.0" ? 3:2):nil,lyrics:track.displayLyrics,bpm:analysis.bpm,notes:notes,roleCharts:roleCharts)
+        let format=mode == .ensemble ? 4:engine == .phonon ? 2:1
+        let chart=MPChart(version:format,generator:format>=2 ? 1:nil,phononRevision:format >= 3 ? 3:format == 2 && selectedNotes == nil ? (analysis.phonon?.mode == "Neural separation 3.0" ? 3:2):nil,lyrics:track.displayLyrics,bpm:analysis.bpm,notes:notes,roleCharts:roleCharts)
         let dir=try folder()
         let map=dir.appendingPathComponent("chart.json")
         try JSONEncoder().encode(chart).write(to:map,options:.atomic)

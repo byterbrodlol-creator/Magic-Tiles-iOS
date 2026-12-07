@@ -89,7 +89,7 @@ export default {
         }
         for (let attempt = 0; attempt < (create ? 8 : 1); attempt++) {
             const code = route?.[1] ?? roomCode();
-            const result = await env.ROOM.getByName(roomKey(code)).enter(code, name, avatar, create,user?.profile, user && input.chartFormat===3 ? 3:user && input.chartFormat===2 ? 2:1,invitation ? {instance:invitation.instance,host:invitation.actor}:undefined);
+            const result = await env.ROOM.getByName(roomKey(code)).enter(code, name, avatar, create,user?.profile, user && input.chartFormat===4 ? 4:user && input.chartFormat===3 ? 3:user && input.chartFormat===2 ? 2:1,invitation ? {instance:invitation.instance,host:invitation.actor}:undefined);
             if(result.status===200 && invitation && user)await consumeInvitation(env.DB,invitation.id,user.profile.id).catch(()=>{});
             if (!create || result.status !== 409) return json(result.value, result.status);
         }
