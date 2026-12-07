@@ -236,6 +236,7 @@ struct ProfileView: View {
     @State private var chosenAvatar="music.note"
     @State private var chosenPhoto:String?
     @State private var photo:PhotosPickerItem?
+    @State private var cropSource:AvatarCropSource?
     @State private var loadingImage=false
     @State private var editingRevision=1
     @State private var avatarError=""
@@ -347,15 +348,20 @@ struct ProfileView: View {
         .confirmationDialog("Delete this account and cloud progress?",isPresented:$confirmDelete,titleVisibility:.visible) {
             Button("Delete account",role:.destructive){submitSecurity(.delete)}
         } message:{Text("The files and progress stored locally on this iPhone stay available.")}
+        .sheet(item:$cropSource,onDismiss:{photo=nil}){source in
+            AvatarCropEditor(image:source.image,accent:accent){value in
+                chosenPhoto=value
+            }
+        }
         .task(id:photo){
             guard let photo else{return}
             loadingImage=true;avatarError=""
             defer{loadingImage=false}
             do{
                 guard let data=try await photo.loadTransferable(type:Data.self)else{throw CocoaError(.fileReadCorruptFile)}
-                let value=try await Task.detached(priority:.utility){try AccountAvatarImage.encode(data)}.value
-                guard !Task.isCancelled else{return}
-                chosenPhoto=value
+                let image=try await Task.detached(priority:.utility){try AccountAvatarImage.cropSource(data)}.value
+                guard !Task.isCancelled,editing else{return}
+                cropSource=AvatarCropSource(image:image)
             }catch{if !Task.isCancelled{avatarError=error.localizedDescription}}
         }
     }
@@ -438,9 +444,17 @@ struct ProfileView: View {
                 if !avatarError.isEmpty{Text(avatarError).font(.caption).foregroundStyle(.secondary)}
             }.frame(maxWidth:.infinity).padding(.vertical,8)
             if chosenPhoto != nil {
-                Button("Remove photo"){photo=nil;chosenPhoto=nil}
+                HStack{
+                    Button {
+                        if let chosenPhoto,let image=ProfileAvatarCache.image(chosenPhoto){
+                            cropSource=AvatarCropSource(image:image)
+                        }
+                    }label:{Label("Edit crop",systemImage:"crop")}
                     .font(.caption.bold()).foregroundStyle(accent).buttonStyle(RippleButtonStyle(color:accent))
-                    .frame(maxWidth:.infinity)
+                    Spacer()
+                    Button("Remove photo"){photo=nil;chosenPhoto=nil}
+                        .font(.caption.bold()).foregroundStyle(accent).buttonStyle(RippleButtonStyle(color:accent))
+                }.padding(.horizontal,12)
             }
             VStack(alignment:.leading,spacing:8){
                 Text("USERNAME").font(.caption.bold()).tracking(1).foregroundStyle(accent)
@@ -1017,7 +1031,9 @@ private struct ProfileSummary:View {
         stats.seconds>=3600 ? String(format:"%.1f h",Double(stats.seconds)/3600):"\(stats.seconds/60) min"
     }
     var body:some View {
-        HStack(spacing:8){
+        VStack(spacing:10){
+            if let xp=stats.xp{ProfileLevelCard(xp:xp,today:stats.xpToday,accent:accent)}
+            HStack(spacing:8){
             cell("clock",time,"Play time",delay:0.23,x:-28,y:0){
                 HStack(spacing:1){
                     if stats.seconds>=3600{
@@ -1038,6 +1054,7 @@ private struct ProfileSummary:View {
             cell("trophy",stats.wins.formatted(),"Online wins",delay:0.35,x:28,y:0){
                 ProfileRollingValue(value:stats.wins,grouped:true,delay:0.35)
             }
+            }
         }
     }
     private func cell<Value:View>(_ icon:String,_ value:String,_ title:String,delay:Double,x:CGFloat,y:CGFloat,@ViewBuilder number:()->Value)->some View {
@@ -1053,5 +1070,164 @@ private struct ProfileSummary:View {
          .overlay{RoundedRectangle(cornerRadius:13).strokeBorder(.white.opacity(0.10))}
          .accessibilityElement(children:.ignore).accessibilityLabel(title+": "+value)
          .modifier(ProfileArrival(delay:delay,x:x,y:y))
+    }
+}
+
+
+private struct ProfileLevelCard:View {
+    let xp:Int
+    let today:Int?
+    let accent:Color
+    private var level:Int{PlayerLevel.level(xp)}
+    private var start:Int{PlayerLevel.threshold(level)}
+    private var end:Int{PlayerLevel.threshold(min(100,level+1))}
+    private var fraction:Double{level>=100 ? 1:min(1,max(0,Double(xp-start)/Double(max(1,end-start))))}
+    var body:some View {
+        VStack(alignment:.leading,spacing:9){
+            HStack{
+                Label("LEVEL \(level)",systemImage:"bolt.fill").font(.headline.weight(.heavy)).foregroundStyle(accent)
+                Spacer()
+                Text("\(xp.formatted()) XP").font(.subheadline.bold().monospacedDigit())
+            }
+            GeometryReader{geo in
+                ZStack(alignment:.leading){
+                    Capsule().fill(Color.white.opacity(0.12))
+                    Capsule().fill(LinearGradient(colors:[accent.opacity(0.55),accent],startPoint:.leading,endPoint:.trailing))
+                        .frame(width:geo.size.width*CGFloat(fraction))
+                }
+            }.frame(height:7)
+            HStack{
+                Text(level>=100 ? "Maximum level":"\(max(0,end-xp).formatted()) XP to level \(level+1)")
+                Spacer()
+                if let today{Text("\(today)/600 today")}
+            }.font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+        }.padding(14).background(Color.black.opacity(0.32),in:RoundedRectangle(cornerRadius:13))
+        .overlay{RoundedRectangle(cornerRadius:13).strokeBorder(.white.opacity(0.10))}
+        .modifier(ProfileArrival(delay:0.21,x:0,y:8))
+    }
+}
+
+private struct AvatarCropSource:Identifiable {
+    let id=UUID()
+    let image:UIImage
+}
+
+// Transform in normalized crop coordinates so the preview and the 256px
+// export agree on every screen size. A circle fits if its center stays at
+// least one radius from each edge of the rotated image.
+private struct AvatarCropEditor:View {
+    let image:UIImage
+    let accent:Color
+    let onSave:(String)->Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var zoom=1.0
+    @State private var angle=0.0
+    @State private var mirrorX=false
+    @State private var mirrorY=false
+    @State private var offset=CGSize.zero
+    @GestureState private var drag=CGSize.zero
+    @GestureState private var pinch:CGFloat=1
+    @State private var error=""
+    private func dimensions(_ z:Double)->CGSize {
+        let width=max(1,image.size.width),height=max(1,image.size.height)
+        let base=CGFloat(z)/min(width,height)
+        return CGSize(width:width*base,height:height*base)
+    }
+    private func bounded(_ value:CGSize,_ z:Double)->CGSize{
+        let d=dimensions(z),r=CGFloat(angle*Double.pi/180)
+        let c=cos(r),s=sin(r)
+        let x=value.width*c+value.height*s,y = -value.width*s+value.height*c
+        let bx=max(0,(d.width-1)/2),by=max(0,(d.height-1)/2)
+        let xx=max(-bx,min(bx,x)),yy=max(-by,min(by,y))
+        return CGSize(width:xx*c-yy*s,height:xx*s+yy*c)
+    }
+    private func normalizedAngle(_ value:Double)->Double{
+        var v=value.truncatingRemainder(dividingBy:360)
+        if v>180{v-=360};if v < -180{v+=360}
+        return v
+    }
+    private func save(){
+        do{
+            let d=dimensions(zoom),o=bounded(offset,zoom),side:CGFloat=256
+            let format=UIGraphicsImageRendererFormat();format.scale=1;format.opaque=true
+            let rendered=UIGraphicsImageRenderer(size:CGSize(width:side,height:side),format:format).image{renderer in
+                let ctx=renderer.cgContext
+                ctx.setFillColor(UIColor.black.cgColor)
+                ctx.fill(CGRect(x:0,y:0,width:side,height:side))
+                ctx.addEllipse(in:CGRect(x:0,y:0,width:side,height:side));ctx.clip()
+                ctx.translateBy(x:side*(0.5+o.width),y:side*(0.5+o.height))
+                ctx.rotate(by:CGFloat(angle*Double.pi/180))
+                ctx.scaleBy(x:mirrorX ? -1:1,y:mirrorY ? -1:1)
+                image.draw(in:CGRect(x:-side*d.width/2,y:-side*d.height/2,width:side*d.width,height:side*d.height))
+            }
+            guard let data=rendered.jpegData(compressionQuality:0.95)else{throw CocoaError(.fileWriteUnknown)}
+            let value=try AccountAvatarImage.encode(data)
+            onSave(value);dismiss()
+        }catch{self.error=error.localizedDescription}
+    }
+    private func preview(_ side:CGFloat)->some View {
+        let z=min(5,max(1,zoom*Double(pinch))),d=dimensions(z)
+        let o=bounded(CGSize(width:offset.width+drag.width/side,height:offset.height+drag.height/side),z)
+        return ZStack{
+            Color.black
+            Image(uiImage:image).resizable()
+                .frame(width:side*d.width,height:side*d.height)
+                .scaleEffect(x:mirrorX ? -1:1,y:mirrorY ? -1:1)
+                .rotationEffect(.degrees(angle))
+                .offset(x:side*o.width,y:side*o.height)
+                .frame(width:side,height:side).clipped()
+        }.frame(width:side,height:side).clipShape(Circle())
+            .overlay{Circle().strokeBorder(accent,lineWidth:2).allowsHitTesting(false)}
+            .contentShape(Circle())
+            .gesture(DragGesture(minimumDistance:0).updating($drag){v,state,_ in state=v.translation}
+                .onEnded{v in
+                    offset=bounded(CGSize(width:offset.width+v.translation.width/side,height:offset.height+v.translation.height/side),zoom)
+                })
+            .simultaneousGesture(MagnificationGesture().updating($pinch){v,state,_ in state=v}
+                .onEnded{v in zoom=min(5,max(1,zoom*Double(v)));offset=bounded(offset,zoom)})
+            .accessibilityLabel("Circular avatar crop")
+    }
+    var body:some View {
+        NavigationStack {
+            ScrollView{
+                VStack(spacing:22){
+                    GeometryReader{geo in
+                        preview(max(1,min(geo.size.width,geo.size.height))).frame(maxWidth:.infinity,maxHeight:.infinity)
+                    }.frame(height:300)
+                    Text("Drag to move · Pinch to zoom").font(.caption).foregroundStyle(.secondary)
+                    VStack(alignment:.leading,spacing:8){
+                        HStack{Text("Zoom");Spacer();Text(String(format:"%.1f×",zoom)).monospacedDigit()}
+                        Slider(value:$zoom,in:1...5)
+                        HStack{Text("Rotation");Spacer();Text("\(Int(angle.rounded()))°").monospacedDigit()}
+                        Slider(value:$angle,in:-180...180,step:1)
+                    }
+                    HStack(spacing:12){
+                        tool("Rotate left","rotate.left"){angle=normalizedAngle(angle-90)}
+                        tool("Rotate right","rotate.right"){angle=normalizedAngle(angle+90)}
+                        tool("Flip horizontal","arrow.left.and.right",selected:mirrorX){mirrorX.toggle()}
+                        tool("Flip vertical","arrow.up.and.down",selected:mirrorY){mirrorY.toggle()}
+                    }
+                    Button("Reset crop"){zoom=1;angle=0;mirrorX=false;mirrorY=false;offset = .zero}
+                        .font(.subheadline.bold())
+                    if !error.isEmpty{Text(error).font(.caption).foregroundStyle(.red)}
+                }.padding(20)
+            }.navigationTitle("Crop avatar").navigationBarTitleDisplayMode(.inline)
+            .toolbar{
+                ToolbarItem(placement:.cancellationAction){Button("Cancel"){dismiss()}}
+                ToolbarItem(placement:.confirmationAction){Button("Done",action:save).bold()}
+            }
+            .onChange(of:zoom){_ in offset=bounded(offset,zoom)}
+            .onChange(of:angle){_ in offset=bounded(offset,zoom)}
+        }.tint(accent).preferredColorScheme(.dark)
+    }
+    private func tool(_ title:String,_ symbol:String,selected:Bool=false,action:@escaping()->Void)->some View {
+        Button(action:action){
+            VStack(spacing:6){
+                Image(systemName:symbol).font(.title2)
+                Text(title).font(.caption2).lineLimit(2).multilineTextAlignment(.center)
+            }.frame(maxWidth:.infinity).frame(height:66)
+                .foregroundStyle(selected ? Color.black:Color.white)
+                .background(selected ? accent:Color.white.opacity(0.09),in:RoundedRectangle(cornerRadius:10))
+        }.buttonStyle(.plain)
     }
 }

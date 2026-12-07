@@ -3,6 +3,7 @@ import { pbkdf2 } from "@noble/hashes/pbkdf2.js";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { avatarNames, integer, number, record } from "./protocol";
 import type { Env } from "./index";
+import { xpActivity, xpDay, xpTotals } from "./xp";
 import { socialRoute, blockedBetween } from "./social";
 import { displayNameRestricted, moderationVersion, restrictedName, usernameRestricted } from "./moderation";
 
@@ -186,12 +187,15 @@ export class PasswordAuth extends DurableObject<Env> {
 }
 const soloColumns=["id","fingerprint","difficulty","engine","chartKey","score","perfect","great","cool","miss","combo","seconds","completed","playedMs"] as const;
 type Solo={id:string;fingerprint:string;difficulty:string;engine:string;chartKey:string;score:number;
-    perfect:number;great:number;cool:number;miss:number;combo:number;seconds:number;completed:boolean;playedMs:number};
+    perfect:number;great:number;cool:number;miss:number;combo:number;seconds:number;completed:boolean;playedMs:number;
+    xpSeconds?:number;custom?:boolean};
 function validSolo(x:unknown,now:number):x is Solo {
     if(!record(x)||!isUUID(x.id)||typeof x.fingerprint!=="string"||!hexPattern.test(x.fingerprint)||
         !["Easy","Normal","Hard","Expert"].includes(String(x.difficulty))||
         !["Classic","Adaptive","Phonon"].includes(String(x.engine))||typeof x.chartKey!=="string"||x.chartKey.length>100||
         !integer(x.seconds,0,86_400)||!integer(x.playedMs,946684800000,now+300_000)||typeof x.completed!=="boolean") return false;
+    if(x.custom!==undefined && typeof x.custom!=="boolean")return false;
+    if(x.xpSeconds!==undefined && !integer(x.xpSeconds,0,Math.min(x.seconds,Math.max(0,Math.floor((now-x.playedMs)/1000)+5))))return false;
     const cap=Math.min(100_000,32*(x.seconds+10));
     for(const k of ["perfect","great","cool","miss","combo"]) if(!integer(x[k],0,cap)) return false;
     const s=x as unknown as Solo,hits=s.perfect+s.great+s.cool;
@@ -220,6 +224,11 @@ async function sync(db:D1Database,who:Identity,x:Record<string,unknown>){
             if(record(row)&&isUUID(row.id)) rejected.push(row.id.toLowerCase());
             continue;
         }
+        // XP is independent of competitive records, including edited maps.
+        // Old clients/history without the new active-time counter earn no XP.
+        if((row.xpSeconds ?? 0)>0 && row.perfect+row.great+row.cool>0)
+            statements.push(xpActivity(db,id,"solo",row.id.toLowerCase(),row.xpSeconds!,xpDay(now)));
+        if(row.custom===true){accepted.push(row.id.toLowerCase());continue;}
         const values=soloColumns.map(k=>k==="id" ? row.id.toLowerCase():k==="completed" ? +row.completed:row[k] as string|number);
         // Keep one coherent snapshot per attempt and accept only monotonically progressing counters.
         statements.push(db.prepare(`INSERT INTO account_play_records VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
@@ -244,7 +253,7 @@ async function sync(db:D1Database,who:Identity,x:Record<string,unknown>){
     }
     if(statements.length) await db.batch(statements);
     const recordFields="id,fingerprint,difficulty,engine,chart_key AS chartKey,score,perfect,great,cool,miss,combo,seconds,completed,played_ms AS playedMs";
-    const [stats,local,bests,matches,prefs]=await db.batch<Record<string,unknown>>([
+    const [stats,local,bests,matches,prefs,xp]=await db.batch<Record<string,unknown>>([
         db.prepare(`WITH rounds AS (
             SELECT completed,combo,seconds,(3.0*perfect+2*great+cool)/MAX(1,3.0*(perfect+great+cool+miss)) AS accuracy,0 AS won
             FROM account_play_records WHERE account_id=?
@@ -263,8 +272,9 @@ async function sync(db:D1Database,who:Identity,x:Record<string,unknown>){
         db.prepare(`SELECT match_id AS id,played_ms AS playedMs,mode,difficulty,score,accuracy,place,players,won
             FROM account_match_results WHERE account_id=? ORDER BY played_ms DESC,match_id LIMIT 60`).bind(id),
         db.prepare("SELECT setting_key AS key,value_json AS json,revision FROM account_settings WHERE account_id=?").bind(id),
+        xpTotals(db,id,now),
     ]);
-    return response({profile:who.profile,stats:stats.results[0],records:local.results.map(r=>({...r,completed:!!r.completed})),
+    return response({profile:who.profile,stats:{...stats.results[0],...xp.results[0]},records:local.results.map(r=>({...r,completed:!!r.completed})),
         bests:bests.results.map(r=>({...r,completed:!!r.completed})),
         matches:matches.results.map(r=>({...r,won:!!r.won})),settings:prefs.results.map(r=>({key:r.key,value:JSON.parse(String(r.json)),revision:r.revision})),
         accepted,rejected});
@@ -375,7 +385,8 @@ export async function accountRoute(request:Request,env:Env,path:string):Promise<
         ) SELECT COUNT(*) AS played,COALESCE(SUM(completed),0) AS completed,
             COALESCE(AVG(accuracy),0) AS accuracy,COALESCE(MAX(combo),0) AS bestCombo,
             COALESCE(SUM(seconds),0) AS seconds,COALESCE(SUM(won),0) AS wins FROM rounds`).bind(row.id,row.id).first();
-        return response({profile:publicProfile(row),stats});
+        const experience=await xpTotals(db,row.id).first<{xp:number}>();
+        return response({profile:publicProfile(row),stats:{...stats,xp:experience?.xp ?? 0}});
     }
     if(action==="profile"){
         const current=who!.profile;

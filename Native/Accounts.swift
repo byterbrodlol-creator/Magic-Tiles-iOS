@@ -3,6 +3,7 @@ import Security
 import SwiftUI
 import ImageIO
 import UniformTypeIdentifiers
+import UIKit
 
 struct AccountProfile: Codable, Equatable, Identifiable {
     let id: String
@@ -20,6 +21,8 @@ struct AccountStats: Codable, Equatable {
     let played: Int, completed: Int, wins: Int
     let accuracy: Double
     let bestCombo: Int, seconds: Int
+    var xp:Int? = nil
+    var xpToday:Int? = nil
 }
 struct AccountPublicProfile:Decodable {
     let profile:AccountProfile
@@ -45,12 +48,16 @@ struct AccountRecord: Codable, Equatable, Identifiable {
     let perfect: Int, great: Int, cool: Int, miss: Int, combo: Int, seconds: Int
     let completed: Bool
     let playedMs: Double
+    var xpSeconds:Int? = nil
+    var custom:Bool? = nil
     init(_ r:PlayRecord) {
         id=r.id.uuidString.lowercased();fingerprint=r.fingerprint
         difficulty=r.mode;engine=r.engine ?? "Classic";chartKey=String((r.chartKey ?? "").prefix(100))
         score=r.score;perfect=r.perfect;great=r.great;cool=r.cool;miss=r.totalMisses
         combo=r.maxCombo;seconds=Int(min(86400,max(0,r.seconds)))
         completed=r.completed ?? (r.stars>=3);playedMs=(r.date.timeIntervalSince1970*1000).rounded(.down)
+        xpSeconds=r.xpSeconds.map{Int(min(Double(seconds),max(0,$0)))}
+        custom=r.custom ? true:nil
     }
 }
 enum AccountValue: Codable, Equatable {
@@ -389,7 +396,7 @@ private final class AccountRedirectGuard: NSObject, URLSessionTaskDelegate {
     }
     private func capture(_ r:PlayRecord,owner:String?){
         guard let owner,owner==credentials?.owner,(r.accountID==nil || r.accountID==owner),r.meaningful,r.fingerprint.count==64,
-              !r.custom else{return}
+              !r.custom || (r.xpSeconds ?? 0)>=1 else{return}
         let row=AccountRecord(r)
         guard claims[row.id]==nil || claims[row.id]==owner else{return}
         if claims[row.id]==nil{claims[row.id]=owner;LocalProgressStore.write(claims,key:"MT.account.recordOwners")}
@@ -438,6 +445,18 @@ private final class AccountRedirectGuard: NSObject, URLSessionTaskDelegate {
 }
 
 enum AccountAvatarImage {
+    // Keep a larger, orientation-corrected source until the user finishes cropping.
+    static func cropSource(_ source:Data)throws->UIImage {
+        guard source.count<=25*1024*1024,
+              let image=CGImageSourceCreateWithData(source as CFData,nil),
+              CGImageSourceGetCount(image)>0,
+              let thumb=CGImageSourceCreateThumbnailAtIndex(image,0,[
+                kCGImageSourceCreateThumbnailFromImageAlways:true,
+                kCGImageSourceCreateThumbnailWithTransform:true,
+                kCGImageSourceThumbnailMaxPixelSize:2048
+              ] as CFDictionary)else{throw AccountFailure(message:"Choose a readable photo smaller than 25 MB.")}
+        return UIImage(cgImage:thumb)
+    }
     static func encode(_ source:Data)throws->String{
         guard source.count<=25*1024*1024,
               let image=CGImageSourceCreateWithData(source as CFData,nil),

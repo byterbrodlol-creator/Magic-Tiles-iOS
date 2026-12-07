@@ -285,6 +285,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
     private var recordThreshold=0
     @Published private(set) var newRecordOnFailure=false
     private var sessionHost:Double?
+    private var lastXPInputHost:Double = -.infinity
     private var customMaps:[String:EditableMap] = Game.decode("MT.customMaps",fallback:[:])
     private var cloudBackup:ProgressBackup = Game.decode("MT.cloudBackup",fallback:ProgressBackup())
     private var syncing=false
@@ -351,6 +352,8 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
     private func beginSession(){
         var record=PlayRecord(title:title,fingerprint:currentFingerprint,mode:difficulty.rawValue,custom:customActive)
         record.skippedIncludedInMisses=true
+        record.xpSeconds=0
+        lastXPInputHost = -.infinity
         record.accountID=accountOwner
         record.engine=chartEngine.rawValue;record.chartKey=activeRecordKey;runRecordKey=activeRecordKey
         session=record
@@ -938,7 +941,8 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
     func multiplayerStats()->MPStats {
         MPStats(score:score,combo:combo,perfect:session?.perfect ?? 0,great:session?.great ?? 0,
                 cool:session?.cool ?? 0,miss:session?.totalMisses ?? 0,
-                progress:min(1,max(0,clock/max(duration,0.01))),state:multiplayerState,continues:multiplayerContinues)
+                progress:min(1,max(0,clock/max(duration,0.01))),state:multiplayerState,continues:multiplayerContinues,
+                xpSeconds:Int(min(1800,max(0,session?.xpSeconds ?? 0))))
     }
 
     func continueMultiplayer() {
@@ -1035,6 +1039,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
             resumeRemaining=2
         }else{
             cancelResumeCountdown()
+            lastXPInputHost = -.infinity
             pauseAt=CACurrentMediaTime();player?.pause();paused=true
             suspendHolds()
         }
@@ -1076,7 +1081,15 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
             if left>0{stageRemaining=left;return}
             clearStageTransition();sessionHost=nil
         }
-        if let previous=sessionHost, !preRoll {session?.seconds += min(0.2,max(0,frameHost-previous))}
+        if let previous=sessionHost, !preRoll {
+            let delta=min(0.2,max(0,frameHost-previous))
+            session?.seconds += delta
+            if p.isPlaying, !multiplayerContinuePending, UIApplication.shared.applicationState == .active,
+               frameHost-lastXPInputHost<=4 || !holds.isEmpty {
+                let active=(session?.xpSeconds ?? 0)+delta
+                session?.xpSeconds=active
+            }
+        }
         sessionHost=frameHost
         let currentMaxRate=max(session?.maxRate ?? 1,playbackRate)
         session?.maxRate=currentMaxRate
@@ -1221,6 +1234,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
 
     func fail(_ id: Int?, touch: CGPoint? = nil) {
         guard playing, !failed else { return }
+        lastXPInputHost = -.infinity
         if let mode=multiplayerMode {
             guard !multiplayerContinuePending else { return }
             combo=0;perfectChain=0;feedback="MISS"
@@ -1262,6 +1276,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
     func award(_ note: Note, points: Int, y: Double, x: Double? = nil, rating: Int? = nil, timingMS: Double? = nil) {
         pairEffect = hitEffect.flatMap { clock-$0.time < 0.13 && $0.lane != note.lane ? $0 : nil }
         removed.insert(note.id); successful.insert(note.id)
+        lastXPInputHost=CACurrentMediaTime()
         combo += 1
         score += points
         let quality = rating ?? points
@@ -1297,6 +1312,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         let timing=TimingRules.offsetMilliseconds(clock:eventClock,noteTime:note.time,rate:playbackRate)
         let points=TimingRules.points(clock:eventClock,noteTime:note.time)
         if note.hold > 0 {
+            lastXPInputHost=CACurrentMediaTime()
             let tailTime = clock + max(0.10,(touchY-TileRules.top(note,at:clock))/note.scrollSpeed)
             var hold = ActiveHold(start:clock,end:min(duration,tailTime),points:points,y:touchY,x:touchX,timingMS:timing)
             if let saved=suspendedHolds.removeValue(forKey:note.id) {

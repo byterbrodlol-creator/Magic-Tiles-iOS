@@ -565,6 +565,13 @@ import Foundation
         check(EnsembleRolePlanner.assign(fourStems,players:["1","2","3","4","5"])==nil,
               "A five-player Ensemble room was accepted")
 
-        print("Chart spacing, Ensemble 2–4 player distribution, split stems, zigzag bounds, paired paths, slide checkpoints and audio clock passed")
+        for (level,xp) in PlayerLevel.milestones {
+            check(PlayerLevel.threshold(level)==xp)
+            check(PlayerLevel.level(xp)==level)
+            if level>1{check(PlayerLevel.level(xp-1)==level-1)}
+        }
+        for level in 2...100{check(PlayerLevel.threshold(level)>PlayerLevel.threshold(level-1))}
+        check(PlayerLevel.level(0)==1 && PlayerLevel.level(1_000_000)==100)
+        print("Chart spacing, XP level milestones, Ensemble 2–4 player distribution, split stems, zigzag bounds, paired paths, slide checkpoints and audio clock passed")
     }
 }

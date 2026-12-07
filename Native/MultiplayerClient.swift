@@ -8,6 +8,7 @@ struct MPStats: Codable, Equatable {
     var progress = 0.0
     var state = "playing"
     var continues = 0
+    var xpSeconds:Int? = nil
     func accuracy(_ count: Int) -> Double {
         Double(3*perfect+2*great+cool)/Double(max(1,3*max(count,perfect+great+cool+miss)))
     }

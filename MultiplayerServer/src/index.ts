@@ -3,6 +3,7 @@ import { version, avatarNames, initialStats, compare, accuracy, integer, number,
 import type { Song, Stats } from "./protocol";
 import { accountRoute, identity, sessionAlive, PasswordAuth, visibleNickname } from "./accounts";
 import type { AccountProfile } from "./accounts";
+import { xpActivity, xpDay } from "./xp";
 import { blockedBetween, resolveInvitation, consumeInvitation } from "./social";
 export { PasswordAuth };
 
@@ -359,12 +360,17 @@ export class Room extends DurableObject<Env> {
         const entries=sorted.flatMap((m,i)=>{
             if(i && compare(sorted[i-1].stats,m.stats,song)!==0)rank=i+1;
             if(!m.account)return [];
-            return [this.env.DB.prepare(`INSERT OR IGNORE INTO account_match_results
+            const records=[this.env.DB.prepare(`INSERT OR IGNORE INTO account_match_results
                 SELECT id,?,?,?,?,?,?,?,?,?,?,?,? FROM accounts WHERE id=?`).bind(r.matchId!,r.start,song.mode,
                 song.difficulty,m.stats.score,accuracy(m.stats,song.roles?.find(role=>role.player===m.id)?.count ?? song.count),rank,sorted.length,
                 +(song.mode==="Ensemble" ? sorted.every(v=>v.stats.state==="finished" && v.stats.miss===0) : rank===1 && m.stats.state!=="left" && sorted.some(v=>v.id!==m.id && v.stats.state!=="left")),
                 +(m.stats.state==="finished" && m.stats.progress>=0.99),m.maxCombo ?? 0,
                 Math.round(m.stats.progress*song.duration),m.id)];
+            if((m.stats.xpSeconds ?? 0)>0 && m.stats.perfect+m.stats.great+m.stats.cool>0 && m.stats.state!=="left"){
+                records.push(xpActivity(this.env.DB,m.id,"match",r.matchId!,
+                    Math.min(m.stats.xpSeconds!,Math.floor(song.duration)),xpDay(r.start)));
+            }
+            return records;
         });
         try {
             if(entries.length) await this.env.DB.batch(entries);

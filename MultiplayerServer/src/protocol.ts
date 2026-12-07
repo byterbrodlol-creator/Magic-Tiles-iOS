@@ -8,7 +8,7 @@ export type Role = { player:string; stems:string[]; count:number; part?:string }
 export type Song = { id: string; title: string; artist: string; ext: string; duration: number; count: number;
     difficulty: string; engine: string; mode: Mode; format: number; audio: Part; map: Part; cover?: Part; roles?: Role[] };
 export type Stats = { score: number; combo: number; perfect: number; great: number; cool: number; miss: number;
-    progress: number; state: "playing" | "continue" | "eliminated" | "finished" | "left"; continues: number };
+    progress: number; state: "playing" | "continue" | "eliminated" | "finished" | "left"; continues: number; xpSeconds?:number };
 export const initialStats = (): Stats => ({
     score: 0, combo: 0, perfect: 0, great: 0, cool: 0, miss: 0, progress: 0, state: "playing", continues: 0,
 });
@@ -82,6 +82,9 @@ export function statsValid(x: unknown, previous: Stats, song: Song, elapsed: num
     const judgments = ["perfect","great","cool","miss"] as const;
     if (!judgments.every(k => integer(x[k], previous[k], k === "miss" ? count * 4 : count))) return false;
     const s = x as unknown as Stats;
+    if(s.xpSeconds!==undefined){
+        if(!integer(s.xpSeconds,previous.xpSeconds ?? 0,Math.floor(Math.min(song.duration,Math.max(0,elapsed)+2,s.progress*song.duration+2))))return false;
+    }else if(previous.xpSeconds!==undefined)return false;
     if (s.perfect + s.great + s.cool > count || s.combo > s.perfect + s.great + s.cool ||
         !["playing","continue","eliminated","finished","left"].includes(s.state)) return false;
     if (s.state === "finished" && elapsed + 2 < song.duration) return false;

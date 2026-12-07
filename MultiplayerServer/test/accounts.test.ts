@@ -131,6 +131,23 @@ test("D1 accounts, recovery, idempotent progress and authenticated rooms", {time
     assert.equal(visitor.records,undefined);
     assert.equal(visitor.settings,undefined);
     assert.equal(visitor.matches,undefined);
+    // Custom songs earn time-based XP without creating competitive records.
+    const short={...record,id:crypto.randomUUID(),seconds:10,xpSeconds:10,custom:true,playedMs:Date.now()-20_000};
+    const credit=await account("sync",{records:[short],settings:[]},a.session.access);
+    assert.equal(credit.stats.xp,1);
+    assert.equal(credit.stats.played,1);
+    const duplicate=await account("sync",{records:[short],settings:[]},second.session.access);
+    assert.equal(duplicate.stats.xp,1);
+    const more={...short,seconds:30,xpSeconds:30,playedMs:Date.now()-60_000};
+    const increased=await account("sync",{records:[more],settings:[]},a.session.access);
+    assert.equal(increased.stats.xp,5);
+    const idle={...short,id:crypto.randomUUID(),xpSeconds:0};
+    assert.equal((await account("sync",{records:[idle],settings:[]},a.session.access)).stats.xp,5);
+    const long={...short,id:crypto.randomUUID(),seconds:3600,xpSeconds:3600,playedMs:Date.now()-3_700_000};
+    const capped=await account("sync",{records:[long],settings:[]},a.session.access);
+    assert.equal(capped.stats.xp,600);
+    assert.equal(capped.stats.xpToday,600);
+    assert.equal((await account("public-profile",{id:a.profile.id},b.session.access)).stats.xp,600);
     const retry=await api(`/v2/rooms/${firstRoom.code}/join`,{v:1,chartFormat:2},second.session.access);
     assert.equal(firstRoom.id,retry.id);
     const host=await ws(firstRoom.code,retry.token,second.session.access);

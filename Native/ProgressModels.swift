@@ -10,6 +10,9 @@ struct PlayRecord: Codable, Identifiable {
     var timingSum=0.0
     var timingCount=0
     var seconds=0.0
+    // Actual wall-clock play near successful inputs or valid holds. Optional
+    // so old local histories decode without retroactively granting XP.
+    var xpSeconds:Double? = nil
     var maxRate=1.0
     var stars=0, crowns=0
     var custom=false
@@ -31,6 +34,27 @@ struct PlayRecord: Codable, Identifiable {
     }
     var meaningful:Bool { hits+misses+skipped>0 || seconds>0 }
 }
+enum PlayerLevel {
+    // Preserve the published milestones; interpolate between them.
+    static let milestones:[(Int,Int)]=[(1,0),(2,100),(5,700),(10,2700),(20,11200),(50,73500),(100,297000)]
+    static func threshold(_ level:Int)->Int {
+        let level=max(1,min(100,level))
+        for i in 1..<milestones.count {
+            let a=milestones[i-1],b=milestones[i]
+            if level<=b.0{return a.1+(b.1-a.1)*(level-a.0)/(b.0-a.0)}
+        }
+        return 297000
+    }
+    static func level(_ xp:Int)->Int {
+        var low=1,high=100
+        while low<high {
+            let mid=(low+high+1)/2
+            if threshold(mid)<=xp{low=mid}else{high=mid-1}
+        }
+        return low
+    }
+}
+
 struct SongPlaylist: Codable, Identifiable {
     var id=UUID()
     var name:String
