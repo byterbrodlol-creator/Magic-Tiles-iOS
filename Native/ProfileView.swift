@@ -183,7 +183,9 @@ struct ProfileMotionCompletion:AnimatableModifier{
         set{
             progress=newValue
             if abs(newValue-target)<0.000001{
-                DispatchQueue.main.async{completed()}
+                // Capture the callback by value, never the mutating modifier.
+                let completion=completed
+                DispatchQueue.main.async{completion()}
             }
         }
     }
