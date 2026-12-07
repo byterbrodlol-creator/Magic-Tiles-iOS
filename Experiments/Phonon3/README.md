@@ -1,0 +1,32 @@
+# Phonon 3.0 — Neural Music Separation (development)
+
+Status: first experimental component, **not included in production IPA**. The production Phonon 2.0 and Adaptive paths are unchanged. No model or songs are included in Git. This is intentionally outside release-trigger paths until the model has passed real inference and device tests.
+
+The adapter uses the HTDemucs v4 Core ML conversion at https://github.com/dexxdean/htdemucs-coreml/tree/d6fe735f2c485f88cce9db123f4bacc3a9d3f02a, with FP16 weights, 7.8 s segments, 44.1 kHz stereo input and four output groups (vocals, drums, bass, other). The upstream converter requires iOS 17 / macOS 14; iOS 16 must retain the existing hybrid analyzer. CPU+GPU avoids assuming ANE support. The 200 MB target is not yet a measured package size.
+
+## Reproduce
+
+On Linux or macOS:
+```sh
+swiftc -O Experiments/Phonon3/StemWindow.swift Experiments/Phonon3/StemWindowTests.swift -o /tmp/stem-test
+/tmp/stem-test
+```
+
+On macOS 14+ with Xcode and Python 3.11:
+```sh
+bash Experiments/Phonon3/prepare-model.sh /tmp/phonon3-model
+xcrun swiftc -typecheck Experiments/Phonon3/StemWindow.swift Experiments/Phonon3/DemucsInference.swift
+```
+
+The conversion downloads official Demucs weights via the pinned demucs package. Review conversion validation output; the upstream script may skip validation and a successful exit alone is insufficient. Verify against original PyTorch, real recordings, check output order and silent stems before production. Model conversion and macOS typecheck have **not** been run here.
+
+The Swift adapter decodes bounded stereo blocks, uses a fixed model window and linear overlap crossfade, emits eight planar channels with no full-song buffers, supports cancellation between chunks and reports progress. Its scheduler was tested with an identity predictor for every length 0–128 and malformed predictions on Linux. This does not test neural inference.
+
+## Remaining production gates
+
+1. Convert and independently validate the model against official PyTorch; record exact artifact hashes, licenses, compiled and IPA sizes. Compare separation and timing on licensed reference stems. Measure real iPhone peak RAM, thermal state, runtime, cancellation, short/long/mono/stereo input. Do not label fallback as neural separation.
+2. Connect emitted stems to the existing CPhonon DSP + Basic Pitch pipeline (22,050 Hz resampling with verified latency, no whole-song RAM). Persist versioned compact events per stem; remove temporary audio and retain old chart/score keys. Cross-stem leakage suppression and a fused solo map must pass timing and chart quality gates. Preserve Adaptive, geometry and original playback.
+3. Ensemble for 2–4 users: host generates role-specific maps, maps remain distinct, assign active stems and balance difficulty. Every client hears original song and validates audio/role chart hashes before starting. Authoritative server sums scores, tracks shared combo with ordered judgements, and ends the match once on any miss. No continues. Test duplicates, late messages, disconnect, simultaneous miss and compatibility with other modes. No audio sent to a separation service.
+4. Bundle only validated model and licenses, add a native integration smoke test to existing CI, guard iOS 16 fallback, version bump from latest main, publish only after checks succeed. No release from this experimental commit.
+
+Licenses: official Demucs and conversion notices included alongside this document. The conversion script remains upstream; no third-party weights are currently redistributed.
