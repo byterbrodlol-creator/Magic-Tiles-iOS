@@ -54,18 +54,33 @@ extension View {
 // One fast, profile-specific timeline. Ease out immediately on touch;
 // reserve a small overshoot for content, never for the portal mask.
 enum ProfileMotion {
-    static let openDuration=0.36
-    static let contentDuration=0.54
-    static let closeDuration=0.27
+    // One finite choreography clock; hero and mask finish before the
+    // last card settles. The close clock is separate from all entrances.
+    static let openDuration=0.42
+    static let portalDuration=0.30
+    static let closeDuration=0.25
+    static func flightPhase(_ value:Double,closing:Bool)->Double{
+        clamp(closing ? value:value*openDuration/portalDuration)
+    }
     static let backgroundEpoch=Date(timeIntervalSinceNow:-12)
     static func clamp(_ value:Double)->Double{min(1,max(0,value))}
     static func ease(_ value:Double)->Double{
         let t=1-clamp(value)
         return 1-t*t*t
     }
+    // Underdamped unit-step response, with a smooth final taper to the
+    // exact endpoint. Evaluating it on a linear clock keeps staggered
+    // channels synchronized and avoids stacking implicit animations.
+    // Inspired by Apple WWDC23 "Animate with springs"; iOS 16 compatible.
+    static func spring(_ value:Double,damping:Double=6.4,frequency:Double=11)->Double{
+        let t=clamp(value)
+        if t==0{return 0}
+        if t==1{return 1}
+        let residual=exp(-damping*t)*(cos(frequency*t)+damping/frequency*sin(frequency*t))
+        return 1-residual*(1-portal((t-0.78)/0.22))
+    }
     static func bounce(_ value:Double)->Double{
-        let t=clamp(value)-1
-        return 1+2.1*t*t*t+1.1*t*t
+        spring(value)
     }
     // Zero initial velocity avoids a large visible disk on the first frame.
     static func portal(_ value:Double)->Double{
@@ -84,6 +99,7 @@ enum ProfileMotion {
 struct ProfilePortalMask:AnimatableModifier {
     let source:CGRect
     var progress:Double
+    var closing=false
     var animatableData:Double {get{progress}set{progress=newValue}}
     func body(content:Content)->some View{
         content.mask{
@@ -93,7 +109,7 @@ struct ProfilePortalMask:AnimatableModifier {
                 let x=origin.x-frame.minX,y=origin.y-frame.minY
                 let dx=max(abs(x),abs(geo.size.width-x)),dy=max(abs(y),abs(geo.size.height-y))
                 let limit=sqrt(dx*dx+dy*dy)+8
-                let t=ProfileMotion.clamp(progress)
+                let t=ProfileMotion.flightPhase(progress,closing:closing)
                 let start=min(limit,max(0,source.width/2-2))
                 // At phase zero even the starting disk is covered by the avatar;
                 // fade it in over the first small fraction, then grow continuously.
@@ -118,7 +134,8 @@ struct ProfileHeroFlight:View,Animatable{
     var animatableData:Double{get{progress}set{progress=newValue}}
     var body:some View{
         GeometryReader{geo in
-            let t=CGFloat(closing ? ProfileMotion.portal(progress):ProfileMotion.ease(progress))
+            let flight=ProfileMotion.flightPhase(progress,closing:closing)
+            let t=CGFloat(closing ? ProfileMotion.portal(flight):ProfileMotion.ease(flight))
             let frame=geo.frame(in:.global)
             let x=source.midX+(destination.midX-source.midX)*t-frame.minX
             let y=source.midY+(destination.midY-source.midY)*t-frame.minY
@@ -126,7 +143,7 @@ struct ProfileHeroFlight:View,Animatable{
             let dx=destination.midX-source.midX,dy=destination.midY-source.midY
             let distance=sqrt(dx*dx+dy*dy)
             let direction=Angle(radians:Double(atan2(dy,dx)))
-            let impulse=closing ? 0.45*ProfileMotion.stretch(1-progress):ProfileMotion.stretch(progress)
+            let impulse=closing ? 0.45*ProfileMotion.stretch(1-flight):ProfileMotion.stretch(flight)
             let elastic=CGFloat(impulse)*min(1,distance/80)
             // Brief directional stretch with nearly conserved area. No
             // extra position offset: the avatar follows the measured path.
@@ -134,7 +151,7 @@ struct ProfileHeroFlight:View,Animatable{
             let squash=1/stretch
             ProfileAvatar(symbol:profile.avatar,jpeg:profile.avatarJpeg,size:112,nickname:profile.nickname,accountID:profile.id)
                 .padding(5)
-                .background{ProfileAvatarRing(accent:accent,progress:progress)}
+                .background{ProfileAvatarRing(accent:accent,progress:flight)}
                 .rotationEffect(.radians(-direction.radians))
                 .scaleEffect(x:stretch,y:squash)
                 .rotationEffect(direction)
@@ -440,7 +457,7 @@ struct ProfileView: View {
                     metric("Average accuracy",s.accuracy.formatted(.percent.precision(.fractionLength(1))))
                     metric("Best combo",s.bestCombo.formatted())
                 }.padding(.top,8)
-            }.modifier(ProfileCard(theme:theme)).modifier(ProfileArrival(delay:0.42,x:0,y:0,pop:true))
+            }.modifier(ProfileCard(theme:theme)).modifier(ProfileArrival(delay:0.43,x:0,y:0,pop:true))
         }
     }
     private func elapsed(_ seconds:Int)->String{
@@ -561,14 +578,15 @@ private struct ProfileGlyphReveal:View,Animatable{
             layer.translateBy(x:(size.width-width*scale)/2,y:(size.height-height*scale)/2)
             layer.scaleBy(x:scale,y:scale)
             var x:CGFloat=0
-            let spread=min(0.28,Double(max(0,letters.count-1))*0.042)
+            let spread=min(0.24,Double(max(0,letters.count-1))*0.038)
             for i in letters.indices{
                 let start=delay+spread*Double(i)/Double(max(1,letters.count-1))
                 let t=ProfileMotion.clamp((progress-start)/0.48)
                 if t>0{
                     var glyph=layer
                     glyph.opacity=ProfileMotion.ease(t/0.60)
-                    let lift=CGFloat(1-ProfileMotion.bounce(t))*(height+10)
+                    let motion=ProfileMotion.spring(t,damping:6.6,frequency:10.8)
+                    let lift=CGFloat(1-motion)*(height+6)
                     glyph.draw(letters[i],at:CGPoint(x:x,y:(height-sizes[i].height)/2+lift),anchor:.topLeading)
                 }
                 x+=sizes[i].width
@@ -660,15 +678,14 @@ struct ProfileArrivalFrame:AnimatableModifier{
     var animatableData:Double{get{progress}set{progress=newValue}}
     func body(content:Content)->some View{
         if shared{
-            // Each arrival has a real, visible settling window, even
-            // when the portal is still revealing lower parts of the screen.
-            let span=min(pop ? 0.40:0.62,1-delay)
+            // Fixed-layout transforms only: quick reveal, a visible
+            // overshoot, then a short damped settle. Alpha is monotonic.
+            let span=min(pop ? 0.40:0.55,1-delay)
             let phase=ProfileMotion.clamp((progress-delay)/max(0.01,span))
-            let eased=ProfileMotion.portal(phase)
-            let lift=pop ? ProfileMotion.bounce(phase):eased
+            let lift=pop ? ProfileMotion.spring(phase,damping:4.9,frequency:10.8):ProfileMotion.spring(phase,damping:6.0,frequency:10.8)
             let travel=CGFloat(1-lift)
-            content.opacity(ProfileMotion.portal(phase/0.70))
-                .scaleEffect(pop ? 1-0.14*travel:1)
+            content.opacity(ProfileMotion.portal(phase/0.32))
+                .scaleEffect(pop ? 1-0.22*travel:1-0.045*travel)
                 .offset(x:x*travel,y:y*travel)
         }else{
             let t=KineticMotion.curve(progress)
@@ -961,7 +978,7 @@ private struct ProfileSummary:View {
     }
     var body:some View {
         HStack(spacing:8){
-            cell("clock",time,"Play time",delay:0.25,x:-40,y:0){
+            cell("clock",time,"Play time",delay:0.22,x:-34,y:0){
                 HStack(spacing:1){
                     if stats.seconds>=3600{
                         let tenths=Int((Double(stats.seconds)/360).rounded())
@@ -975,10 +992,10 @@ private struct ProfileSummary:View {
                     }
                 }
             }
-            cell("music.note",stats.played.formatted(),"Played",delay:0.29,x:0,y:36){
+            cell("music.note",stats.played.formatted(),"Played",delay:0.29,x:0,y:30){
                 RollingNumber(value:stats.played,size:17,grouped:true,animateEntry:true)
             }
-            cell("trophy",stats.wins.formatted(),"Online wins",delay:0.33,x:40,y:0){
+            cell("trophy",stats.wins.formatted(),"Online wins",delay:0.36,x:34,y:0){
                 RollingNumber(value:stats.wins,size:17,grouped:true,animateEntry:true)
             }
         }
