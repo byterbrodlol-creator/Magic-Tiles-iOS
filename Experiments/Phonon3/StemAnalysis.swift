@@ -45,6 +45,10 @@ enum StemAnalysis {
         guard expected.isFinite,expected>0,expected<=maxDuration else {throw Failure.unsupportedLength}
         let temp=FileManager.default.temporaryDirectory.appendingPathComponent("Phonon3-"+UUID().uuidString,isDirectory:true)
         try FileManager.default.createDirectory(at:temp,withIntermediateDirectories:true)
+        if let space=try? temp.resourceValues(forKeys:[.volumeAvailableCapacityKey]).volumeAvailableCapacity,
+           Double(space)<expected*44100*8*4+128_000_000 {
+            try? FileManager.default.removeItem(at:temp);throw Failure.invalidStem
+        }
         defer {try? FileManager.default.removeItem(at:temp)}
         let urls=StemKind.allCases.map{temp.appendingPathComponent($0.rawValue+".caf")}
         guard let format=AVAudioFormat(commonFormat:.pcmFormatFloat32,sampleRate:44100,channels:2,interleaved:false) else {

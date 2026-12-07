@@ -137,7 +137,7 @@ actor MPFiles {
         let analysis:MusicAnalysis
         #if canImport(CPhonon)
         if selectedNotes==nil && engine == .phonon {
-            analysis=try PhononAudio.prepare(audio,fingerprint:media.sha,token:PhononCancellation(),progress:{_,_ in})
+            analysis=try PhononV3.prepare(audio,fingerprint:media.sha,token:PhononCancellation(),progress:{_,_ in})
         }else{
             analysis=try selectedNotes==nil ? Game.analyze(audio,progress:{_ in}):MusicAnalysis(events:[],bpm:track.bpm)
         }
@@ -146,7 +146,7 @@ actor MPFiles {
         #endif
         let notes=selectedNotes ?? TileRules.chart(analysis,duration:player.duration,difficulty:difficulty,engine:engine)
         let format=engine == .phonon ? 2:1
-        let chart=MPChart(version:format,generator:format == 2 ? 1:nil,phononRevision:format == 2 ? 2:nil,lyrics:track.displayLyrics,bpm:analysis.bpm,notes:notes)
+        let chart=MPChart(version:format,generator:format == 2 ? 1:nil,phononRevision:format == 2 && selectedNotes == nil ? (analysis.phonon?.mode == "Neural separation 3.0" ? 3:2):nil,lyrics:track.displayLyrics,bpm:analysis.bpm,notes:notes)
         let dir=try folder()
         let map=dir.appendingPathComponent("chart.json")
         try JSONEncoder().encode(chart).write(to:map,options:.atomic)

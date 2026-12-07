@@ -74,7 +74,7 @@ struct SavedTrack: Codable, Identifiable {
     var artist: String { if let value=userArtist{return value.isEmpty ? "Unknown artist":value};if let value=metadata?.artist, !value.isEmpty { return value }; return "Unknown artist" }
     func record(for mode: Difficulty,engine:ChartEngine=ChartEngine.saved) -> Int { RecordIdentity.best(modeBests ?? [:],engine:engine,mode:mode) }
     func clears(for mode: Difficulty,engine:ChartEngine=ChartEngine.saved) -> Int {
-        (modeCompletions ?? [:]).filter{$0.key.hasPrefix(RecordIdentity.currentPrefix(engine,mode))}.values.reduce(0,+)
+        (modeCompletions ?? [:]).filter{$0.key.hasPrefix(RecordIdentity.preferredPrefix(modeCompletions ?? [:],engine:engine,mode:mode))}.values.reduce(0,+)
     }
     var legacyBest:Int {
         max((modeBests ?? [:]).filter{!$0.key.contains("|")}.values.max() ?? 0,modeBests == nil ? best:0)
@@ -303,10 +303,10 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         guard !customActive,let track=library.first(where:{$0.id==selectedTrackID}) else{best=0;return}
         best=track.modeBests?[activeRecordKey] ?? 0
     }
-    private static func recordKey(_ map:[Note],engine:ChartEngine,mode:Difficulty,custom:Bool=false)->String{
+    private static func recordKey(_ map:[Note],engine:ChartEngine,mode:Difficulty,custom:Bool=false,phononRevision:Int=2)->String{
         let encoder=JSONEncoder();encoder.outputFormatting=[.sortedKeys]
         let hash=(try? encoder.encode(map)).map{SHA256.hash(data:$0).map{String(format:"%02x",Int($0))}.joined()} ?? "unavailable"
-        return RecordIdentity.key(engine,mode,hash:hash,custom:custom)
+        return RecordIdentity.key(engine,mode,hash:hash,custom:custom,phononRevision:phononRevision)
     }
     private func updateRecordIdentity(){
         activeRecordKey=customActive ? Self.recordKey(notes,engine:chartEngine,mode:difficulty,custom:true) : (preparedKeys[difficulty.rawValue] ?? Self.recordKey(notes,engine:chartEngine,mode:difficulty))
@@ -663,7 +663,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
                 else{
                     #if canImport(CPhonon)
                     if let token {
-                        chart=try PhononAudio.prepare(url,fingerprint:fingerprint,token:token){stage,value in
+                        chart=try PhononV3.prepare(url,fingerprint:fingerprint,token:token){stage,value in
                             DispatchQueue.main.async {
                                 self.analysisProgress=value*0.85
                                 self.status=stage.rawValue
@@ -709,7 +709,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
                 let tempCover=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString+".jpg")
                 var metadata=existing?.metadata ?? TrackMetadata.read(url,cover:tempCover)
                 if metadata.lyrics==nil{metadata.lyrics=TrackMetadata.readLyrics(url)}
-                let keys=cached?.keys ?? Dictionary(uniqueKeysWithValues:Difficulty.allCases.map{($0.rawValue,Self.recordKey(maps[$0.rawValue] ?? [],engine:engine,mode:$0))})
+                let keys=cached?.keys ?? Dictionary(uniqueKeysWithValues:Difficulty.allCases.map{($0.rawValue,Self.recordKey(maps[$0.rawValue] ?? [],engine:engine,mode:$0,phononRevision:chart.phonon?.mode == "Neural separation 3.0" ? 3:2))})
                 let artworkTrack=existing ?? librarySnapshot.first(where:{$0.fingerprint==fingerprint})
                 let coverURL=artworkTrack.flatMap{Self.displayCoverURL($0)} ?? tempCover
                 let coverPalette=ThemeStyle.coverPalette(coverURL)

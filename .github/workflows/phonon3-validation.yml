@@ -1,11 +1,7 @@
 name: Phonon 3 model validation
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
-    paths:
-      - Experiments/Phonon3/**
-      - .github/workflows/phonon3-validation.yml
+  workflow_call:
 permissions:
   contents: read
 concurrency:
@@ -52,13 +48,14 @@ jobs:
       - name: Record actual compiled model size
         run: |
           du -sk "$RUNNER_TEMP/demucs/PhononDemucs.mlmodelc" | tee "$RUNNER_TEMP/demucs/compiled-size-kib.txt"
+      - name: Stage validated model and reports
+        run: |
+          mkdir -p "$RUNNER_TEMP/phonon3-artifact"
+          cp -R "$RUNNER_TEMP/demucs/PhononDemucs.mlmodelc" "$RUNNER_TEMP/phonon3-artifact/"
+          cp "$RUNNER_TEMP/demucs/"{validation.json,compiled-sha256.txt,compiled-size-kib.txt} "$RUNNER_TEMP/phonon3-artifact/"
+          cp Experiments/Phonon3/*LICENSE.txt "$RUNNER_TEMP/phonon3-artifact/"
       - uses: actions/upload-artifact@v4
         with:
           name: Phonon3-validated-model
           retention-days: 7
-          path: |
-            ${{ runner.temp }}/demucs/PhononDemucs.mlmodelc
-            ${{ runner.temp }}/demucs/validation.json
-            ${{ runner.temp }}/demucs/compiled-sha256.txt
-            ${{ runner.temp }}/demucs/compiled-size-kib.txt
-            Experiments/Phonon3/*LICENSE.txt
+          path: ${{ runner.temp }}/phonon3-artifact

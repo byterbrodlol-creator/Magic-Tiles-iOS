@@ -31,6 +31,9 @@ enum PhononStage: String {
     case preparing="Preparing audio"
     case spectrum="Spectral analysis"
     case neural="Neural analysis"
+    case separation="Separating instruments"
+    case instrument="Analyzing instrument parts"
+    case fallback="Using Phonon 2.0 fallback"
     case rhythm="Rhythm detection"
     case mapping="Musical event mapping"
     case patterns="Pattern generation"
@@ -115,7 +118,7 @@ private final class BasicPitchInference {
     }
 }
 
-private struct PhononDiskCache {
+struct PhononDiskCache {
     let root: URL?
     let key: String
     let neuralKey: String
@@ -279,7 +282,7 @@ enum PhononAudio {
         return notes
     }
 
-    private static func valid(_ map: PhononEventMap) -> Bool{
+    static func valid(_ map: PhononEventMap) -> Bool{
         guard map.duration>0,map.duration<=2_700_000_000,map.events.count<=450_000 else{return false}
         var last:Int64 = -1
         for e in map.events{

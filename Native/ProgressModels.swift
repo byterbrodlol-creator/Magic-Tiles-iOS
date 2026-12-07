@@ -112,14 +112,19 @@ enum RecordIdentity {
     static func prefix(_ engine:ChartEngine,_ mode:Difficulty)->String {
         engine.rawValue+"|"+mode.rawValue+"|"
     }
-    static func key(_ engine:ChartEngine,_ mode:Difficulty,hash:String,custom:Bool=false)->String {
-        prefix(engine,mode)+(engine == .phonon ? (custom ? "p1":"p2"):version)+"|"+hash
+    static func key(_ engine:ChartEngine,_ mode:Difficulty,hash:String,custom:Bool=false,phononRevision:Int=2)->String {
+        prefix(engine,mode)+(engine == .phonon ? (custom ? "p1":(phononRevision==3 ? "p3":"p2")):version)+"|"+hash
     }
     static func currentPrefix(_ engine:ChartEngine,_ mode:Difficulty)->String {
         prefix(engine,mode)+(engine == .phonon ? "p2|":"")
     }
+    static func preferredPrefix(_ records:[String:Int],engine:ChartEngine,mode:Difficulty)->String {
+        let v3=prefix(engine,mode)+"p3|"
+        return engine == .phonon && records.keys.contains(where:{$0.hasPrefix(v3)}) ? v3:currentPrefix(engine,mode)
+    }
     static func best(_ records:[String:Int],engine:ChartEngine,mode:Difficulty)->Int {
-        records.filter{$0.key.hasPrefix(currentPrefix(engine,mode))}.values.max() ?? 0
+        let key=preferredPrefix(records,engine:engine,mode:mode)
+        return records.filter{$0.key.hasPrefix(key)}.values.max() ?? 0
     }
 }
 
