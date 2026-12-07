@@ -349,7 +349,15 @@ export async function accountRoute(request:Request,env:Env,path:string):Promise<
         const done=await env.PASSWORD_AUTH.getByName(username).execute({action,username,data,owner:who?.profile.id,session:who?.sessionId});
         return new Response(done.body,{status:done.status,headers:{"Content-Type":"application/json","Cache-Control":"no-store","X-Content-Type-Options":"nosniff"}});
     }
-    if(action.startsWith("social-"))return socialRoute(env,who!,action,data);
+    if(action.startsWith("social-")){
+        try{return await socialRoute(env,who!,action,data);}
+        catch(error){
+            if(String(error).includes("SOCIAL_NOTICE_LIMIT")){
+                return response({error:"You can send up to 5 notifications per minute. Try again shortly.",code:"social_notice_limit"},429);
+            }
+            throw error;
+        }
+    }
     if(action==="sync")return sync(db,who!,data);
     if(action==="public-profile"){
         if(typeof data.id!=="string"||!uuidPattern.test(data.id))return fail("Invalid profile.");

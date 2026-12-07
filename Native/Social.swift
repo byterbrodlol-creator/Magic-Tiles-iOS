@@ -72,9 +72,10 @@ enum SocialPage:String,Identifiable {case friends="Friends",notifications="Notif
     private var generation=0
     private var lastKnown:Set<String>=[]
     private var bannerTask:Task<Void,Never>?
+    private var bannerTimes:[TimeInterval]=[]
     func bind(_ next:String?){
         guard owner != next else{return}
-        owner=next;generation+=1;lastKnown=[];bannerTask?.cancel()
+        owner=next;generation+=1;lastKnown=[];bannerTimes=[];bannerTask?.cancel()
         snapshot=SocialSnapshot();working=false;loaded=false;banner=nil;message=""
     }
     func refresh(_ accounts:AccountStore,quiet:Bool=true)async{
@@ -86,10 +87,13 @@ enum SocialPage:String,Identifiable {case friends="Friends",notifications="Notif
             let next:SocialSnapshot=try await accounts.socialRequest("snapshot",SocialPayload(playing:false))
             guard !Task.isCancelled,self.owner==owner,accounts.owner==owner,request==generation else{return}
             let new=next.notices.first{!$0.read && !lastKnown.contains($0.id) && ($0.kind=="accepted" || $0.pending)}
-            if loaded,let new{
+            let now=ProcessInfo.processInfo.systemUptime
+            bannerTimes.removeAll{now-$0>=60}
+            if loaded,let new,banner==nil,bannerTimes.count<5{
+                bannerTimes.append(now)
                 banner=new;bannerTask?.cancel()
                 bannerTask=Task{[weak self] in
-                    try? await Task.sleep(nanoseconds:7_000_000_000)
+                    try? await Task.sleep(nanoseconds:5_000_000_000)
                     if !Task.isCancelled,self?.banner?.id==new.id{self?.banner=nil}
                 }
             }

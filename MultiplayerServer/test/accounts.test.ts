@@ -109,9 +109,9 @@ test("D1 accounts, recovery, idempotent progress and authenticated rooms", {time
     await account("social-request",{target:b.profile.id},a.session.access);
     await account("social-request",{target:b.profile.id},a.session.access);
     await account("social-accept",{target:b.profile.id},a.session.access,409);
-    const pending=await account("social-snapshot",{},b.session.access);
-    assert.equal(pending.people[0].relationship,"incoming");
-    assert.equal(pending.notices.filter((n:any)=>n.kind==="request").length,1);
+    const socialPending=await account("social-snapshot",{},b.session.access);
+    assert.equal(socialPending.people[0].relationship,"incoming");
+    assert.equal(socialPending.notices.filter((n:any)=>n.kind==="request").length,1);
     await account("social-accept",{target:a.profile.id},b.session.access);
     assert.equal((await account("social-snapshot",{},a.session.access)).people[0].relationship,"friend");
     await account("social-read",{},a.session.access);
