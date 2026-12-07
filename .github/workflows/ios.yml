@@ -1,6 +1,11 @@
 name: Build iOS IPA
 on:
   workflow_dispatch:
+    inputs:
+      full_build:
+        description: Revalidate Phonon 3 from scratch
+        type: boolean
+        default: true
   pull_request:
     branches: [main, codex/accounts-profiles]
   push:
@@ -71,10 +76,15 @@ jobs:
         id: resolve
         env:
           GH_TOKEN: ${{ github.token }}
+          FORCE_FULL_BUILD: ${{ (github.event_name == 'workflow_dispatch' && inputs.full_build) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[full-build]')) }}
         shell: bash
         run: |
           set -euo pipefail
           echo "run_id=" >> "$GITHUB_OUTPUT"
+          if [[ "$FORCE_FULL_BUILD" == true ]]; then
+            echo "Full build requested; validating Phonon 3 from scratch." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           # Only reuse an unexpired model from a successful main-branch push
           # in this repository with identical tracked validation inputs.
           candidates=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/artifacts?name=Phonon3-validated-model&per_page=100" --jq '.artifacts[] | select(.expired == false and .workflow_run.head_branch == "main") | [.workflow_run.id,.workflow_run.head_sha] | @tsv') || exit 0
