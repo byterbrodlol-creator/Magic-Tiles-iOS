@@ -1,0 +1,52 @@
+[
+  {
+    "name": "LDNOOBW/List-of-Dirty-Naughty-Obscene-and-Otherwise-Bad-Words",
+    "license": "CC-BY-4.0",
+    "files": {
+      "en": {
+        "url": "https://raw.githubusercontent.com/LDNOOBW/List-of-Dirty-Naughty-Obscene-and-Otherwise-Bad-Words/5faf2ba42d7b1c0977169ec3611df25a3c08eb13/en",
+        "sha256": "af851ecef1d5f212caba17339b12ac39cc2fef7d78c74876f67237644fcee8bd"
+      },
+      "ru": {
+        "url": "https://raw.githubusercontent.com/LDNOOBW/List-of-Dirty-Naughty-Obscene-and-Otherwise-Bad-Words/5faf2ba42d7b1c0977169ec3611df25a3c08eb13/ru",
+        "sha256": "2598adabd2b761733d72a68d8ee4fcc1d2c38f2f85b6ff489985c6ce1d93bf75"
+      },
+      "LDNOOBW.txt": {
+        "url": "https://raw.githubusercontent.com/LDNOOBW/List-of-Dirty-Naughty-Obscene-and-Otherwise-Bad-Words/5faf2ba42d7b1c0977169ec3611df25a3c08eb13/LICENSE",
+        "sha256": "55bfbc1759943f7d19acfc68e35644b7fbe10cd8d39ab3551ce5ecff5dda9979"
+      }
+    }
+  },
+  {
+    "name": "dsojevic/profanity-list",
+    "license": "MIT",
+    "files": {
+      "en.json": {
+        "url": "https://raw.githubusercontent.com/dsojevic/profanity-list/c27924319aa9bd6f917e3782b4f4b6604a50b652/en.json",
+        "sha256": "bcf8bfc09dd3f7480972cb041a4cba291a6ff16a6fbf29022d5d679e3c39502c"
+      },
+      "dsojevic.txt": {
+        "url": "https://raw.githubusercontent.com/dsojevic/profanity-list/c27924319aa9bd6f917e3782b4f4b6604a50b652/LICENSE",
+        "sha256": "33962cb4fc7b987408d5ea301ad46a2f54f9ba11c56d7a039459f931736363aa"
+      }
+    }
+  },
+  {
+    "name": "Unicode 16.0.0",
+    "license": "Unicode-3.0",
+    "files": {
+      "confusables.txt": {
+        "url": "https://www.unicode.org/Public/security/16.0.0/confusables.txt",
+        "sha256": "95bd0aad6dced5ebc63436f459c06ab21a8d107cd842fb57f5c3a1e91bca8611"
+      },
+      "CaseFolding.txt": {
+        "url": "https://www.unicode.org/Public/16.0.0/ucd/CaseFolding.txt",
+        "sha256": "6f1f9c588eb4a5c718d9e8f93b782685e5c7fec872cf05e8e6878053599e09bb"
+      },
+      "Unicode.txt": {
+        "url": "https://www.unicode.org/license.txt",
+        "sha256": "e7a93b009565cfce55919a381437ac4db883e9da2126fa28b91d12732bc53d96"
+      }
+    }
+  }
+]

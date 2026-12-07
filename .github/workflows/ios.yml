@@ -131,8 +131,8 @@ jobs:
           <key>CFBundleDisplayName</key><string>Magic Tiles</string>
           <key>CFBundleIcons</key><dict><key>CFBundlePrimaryIcon</key><dict><key>CFBundleIconFiles</key><array><string>AppIcon60x60</string></array><key>UIPrerenderedIcon</key><true/></dict></dict>
           <key>CFBundlePackageType</key><string>APPL</string>
-          <key>CFBundleVersion</key><string>89</string>
-          <key>CFBundleShortVersionString</key><string>0.41.8</string>
+          <key>CFBundleVersion</key><string>90</string>
+          <key>CFBundleShortVersionString</key><string>0.41.9</string>
           <key>NSSpeechRecognitionUsageDescription</key><string>Recognize lyrics from your imported audio locally when you request it.</string>
           <key>MinimumOSVersion</key><string>16.0</string>
           <key>LSRequiresIPhoneOS</key><true/>
@@ -159,8 +159,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if gh release view native-v0.41.8 >/dev/null 2>&1; then
-            gh release upload native-v0.41.8 Magic-Tiles.ipa --clobber
+          if gh release view native-v0.41.9 >/dev/null 2>&1; then
+            gh release upload native-v0.41.9 Magic-Tiles.ipa --clobber
           else
-            gh release create native-v0.41.8 Magic-Tiles.ipa --target "$GITHUB_SHA" --title "Magic Tiles iOS 0.41.8" --notes "Display-clock profile transition with fixed-coordinate mask, single soft overshoots, and synchronized counters. Unsigned IPA."
+            gh release create native-v0.41.9 Magic-Tiles.ipa --target "$GITHUB_SHA" --title "Magic Tiles iOS 0.41.9" --notes "Server-side username and display-name moderation, with profile editing and account-preserving rename support. Unsigned IPA."
           fi

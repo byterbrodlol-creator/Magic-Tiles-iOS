@@ -1,7 +1,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { version, avatarNames, initialStats, compare, accuracy, integer, number, str, record, terminal, songValid, statsValid } from "./protocol";
 import type { Song, Stats } from "./protocol";
-import { accountRoute, identity, sessionAlive, PasswordAuth } from "./accounts";
+import { accountRoute, identity, sessionAlive, PasswordAuth, visibleNickname } from "./accounts";
 import type { AccountProfile } from "./accounts";
 export { PasswordAuth };
 
@@ -79,7 +79,7 @@ export default {
             /[\u0000-\u001f\u007f]/.test(input.name) || !avatarNames.includes(String(input.avatar))))) {
             return json({ error: "Invalid profile or protocol version" }, 400);
         }
-        const name=user?.profile.nickname ?? String(input.name).trim(), avatar=user?.profile.avatar ?? String(input.avatar);
+        const name=user ? visibleNickname(user.profile) : String(input.name).trim(), avatar=user?.profile.avatar ?? String(input.avatar);
         for (let attempt = 0; attempt < (create ? 8 : 1); attempt++) {
             const code = route?.[1] ?? roomCode();
             const result = await env.ROOM.getByName(roomKey(code)).enter(code, name, avatar, create,user?.profile, user && input.chartFormat===2 ? 2:1);

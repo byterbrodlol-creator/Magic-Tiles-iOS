@@ -13,6 +13,8 @@ struct AccountProfile: Codable, Equatable, Identifiable {
     let createdMs: Double
     let revision: Int
     var appearance: String? = nil
+    var usernameRenameRequired: Bool? = nil
+    var displayNameRenameRequired: Bool? = nil
 }
 struct AccountStats: Codable, Equatable {
     let played: Int, completed: Int, wins: Int
@@ -296,10 +298,10 @@ private final class AccountRedirectGuard: NSObject, URLSessionTaskDelegate {
             await self.sync()
         }
     }
-    func saveProfile(nickname:String,avatar:String,photo:String?,revision:Int,appearance:ProfileAppearance){
+    func saveProfile(username:String,nickname:String,avatar:String,photo:String?,revision:Int,appearance:ProfileAppearance){
         operate {
             struct Result:Decodable {let profile:AccountProfile}
-            let values:[String:AccountValue]=["nickname":.text(nickname),"avatar":.text(avatar),
+            let values:[String:AccountValue]=["username":.text(username),"nickname":.text(nickname),"avatar":.text(avatar),
                 "avatarJpeg":photo.map(AccountValue.text) ?? .null,"revision":.number(Double(revision)),
                 "appearance":.text(appearance.encoded)]
             let current=self.epoch

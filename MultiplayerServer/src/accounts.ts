@@ -3,6 +3,7 @@ import { pbkdf2 } from "@noble/hashes/pbkdf2.js";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { avatarNames, integer, number, record } from "./protocol";
 import type { Env } from "./index";
+import { displayNameRestricted, moderationVersion, restrictedName, usernameRestricted } from "./moderation";
 
 const accessTTL=15*60_000, refreshTTL=30*24*60*60_000;
 const encoder=new TextEncoder();
@@ -14,6 +15,11 @@ export const response=(value:unknown,status=200)=>Response.json(value,{status,he
     "Cache-Control":"no-store", "X-Content-Type-Options":"nosniff",
 }});
 const fail=(error:string,status=400)=>response({ error },status);
+const restricted=(field:"username"|"nickname")=>response({
+    error:field==="username"?usernameRestricted:displayNameRestricted,
+    code:field==="username"?"username_restricted":"display_name_restricted",
+},422);
+const blockedInput=(value:unknown)=>typeof value==="string" && value.trim().length<=96 && restrictedName(value.trim());
 const hex=(bytes:Uint8Array)=>Array.from(bytes,b=>b.toString(16).padStart(2,"0")).join("");
 const unhex=(value:string)=>Uint8Array.from(value.match(/../g) ?? [],x=>parseInt(x,16));
 const random=(size:number)=>hex(crypto.getRandomValues(new Uint8Array(size)));
@@ -25,17 +31,27 @@ const nicknameOK=(x:unknown):x is string=>typeof x==="string" && x.trim().length
     x.trim().length<=24 && !/[\p{Cc}\p{Cf}]/u.test(x);
 
 export type AccountProfile={id:string; username:string; nickname:string; avatar:string;
-    avatarJpeg:string|null; createdMs:number; revision:number; appearance?:string|null};
+    avatarJpeg:string|null; createdMs:number; revision:number; appearance?:string|null;
+    usernameRenameRequired?:boolean; displayNameRenameRequired?:boolean};
 type UserRow={id:string;username:string;nickname:string;avatar:string;avatar_jpeg:string|null;
-    created_ms:number;profile_revision:number;appearance_json?:string|null;password_hash:string;password_salt:string;password_version:number};
+    created_ms:number;profile_revision:number;appearance_json?:string|null;username_rename_required?:number;nickname_rename_required?:number;
+    password_hash:string;password_salt:string;password_version:number};
 const profile=(u:UserRow):AccountProfile=>({id:u.id,username:u.username,nickname:u.nickname,avatar:u.avatar,
-    avatarJpeg:u.avatar_jpeg,createdMs:u.created_ms,revision:u.profile_revision,appearance:u.appearance_json ?? null});
+    avatarJpeg:u.avatar_jpeg,createdMs:u.created_ms,revision:u.profile_revision,appearance:u.appearance_json ?? null,
+    usernameRenameRequired:!!u.username_rename_required,displayNameRenameRequired:!!u.nickname_rename_required});
+export const visibleNickname=(p:AccountProfile)=>p.displayNameRenameRequired ? "Player" : p.nickname;
+function publicProfile(u:UserRow):AccountProfile {
+    const p=profile(u);
+    const {usernameRenameRequired,displayNameRenameRequired,...visible}=p;
+    return {...visible,username:usernameRenameRequired ? `player_${p.id.slice(0,8)}` : p.username,
+        nickname:visibleNickname(p)};
+}
 export type Identity={sessionId:string; profile:AccountProfile};
 export async function identity(db:D1Database,authorization:string|null):Promise<Identity|null> {
     const token=authorization?.match(/^Bearer ([0-9a-f]{64})$/)?.[1];
     if(!token) return null;
     const user=await db.prepare(`SELECT a.id,a.username,a.nickname,a.avatar,a.avatar_jpeg,a.created_ms,
-        a.profile_revision,a.appearance_json,s.id AS session_id FROM account_sessions s JOIN accounts a ON a.id=s.account_id
+        a.profile_revision,a.appearance_json,a.username_rename_required,a.nickname_rename_required,s.id AS session_id FROM account_sessions s JOIN accounts a ON a.id=s.account_id
         WHERE s.access_hash=? AND s.access_expires_ms>?`).bind(digest(token),Date.now())
         .first<UserRow & {session_id:string}>();
     return user ? {sessionId:user.session_id,profile:profile(user)}:null;
@@ -108,9 +124,14 @@ export class PasswordAuth extends DurableObject<Env> {
                 const u:UserRow={id,username:cmd.username,nickname:data.nickname.trim(),avatar:"music.note",
                     avatar_jpeg:null,created_ms:now,profile_revision:1,password_hash:hex(passwordHash(data.password,salt)),
                     password_salt:salt,password_version:1};
-                await db.batch([db.prepare(`INSERT INTO accounts(id,username,nickname,password_hash,password_salt,created_ms)
+                try { await db.batch([db.prepare(`INSERT INTO accounts(id,username,nickname,password_hash,password_salt,created_ms)
                     VALUES(?,?,?,?,?,?)`).bind(u.id,u.username,u.nickname,u.password_hash,salt,now),
                     insertSession(db,id,s),...recovery.statements]);
+                } catch (error) {
+                    if (await db.prepare("SELECT 1 FROM accounts WHERE username=?").bind(u.username).first())
+                        return bad("Username already taken.",409);
+                    throw error;
+                }
                 return done({profile:profile(u),session:s,recoveryCodes:recovery.codes},201);
             }
             if(cmd.action==="recover"){
@@ -288,8 +309,8 @@ export async function accountRoute(request:Request,env:Env,path:string):Promise<
     const pieces=path.split("/");
     const action=pieces.length===4?pieces[3]:"";
     if(action==="health"&&request.method==="GET"){
-        await env.DB.prepare("SELECT 1 FROM accounts LIMIT 1").first();
-        return response({ok:true,version:1});
+        await env.DB.prepare("SELECT username_rename_required,nickname_rename_required FROM accounts LIMIT 1").first();
+        return response({ok:true,version:1,moderationVersion});
     }
     if(request.method!=="POST") return fail("Unknown account endpoint.",404);
     const ip=request.headers.get("CF-Connecting-IP") ?? "local";
@@ -319,6 +340,10 @@ export async function accountRoute(request:Request,env:Env,path:string):Promise<
     if(!publicAuth&&!who)return fail("Sign in to your account.",401);
     if(publicAuth||["password","codes","delete"].includes(action)){
         const username=who?.profile.username ?? usernameOf(data.username);
+        if(action==="register"){
+            if(blockedInput(data.username))return restricted("username");
+            if(blockedInput(data.nickname))return restricted("nickname");
+        }
         if(!usernamePattern.test(username))return fail("Use 3–24 letters, numbers or underscores for your username.");
         const done=await env.PASSWORD_AUTH.getByName(username).execute({action,username,data,owner:who?.profile.id,session:who?.sessionId});
         return new Response(done.body,{status:done.status,headers:{"Content-Type":"application/json","Cache-Control":"no-store","X-Content-Type-Options":"nosniff"}});
@@ -327,7 +352,7 @@ export async function accountRoute(request:Request,env:Env,path:string):Promise<
     if(action==="public-profile"){
         if(typeof data.id!=="string"||!uuidPattern.test(data.id))return fail("Invalid profile.");
         if(!(await env.AUTH_LIMIT.limit({key:"profile:"+who!.profile.id})).success)return fail("Too many requests.",429);
-        const row=await db.prepare("SELECT id,username,nickname,avatar,avatar_jpeg,created_ms,profile_revision,appearance_json FROM accounts WHERE id=?")
+        const row=await db.prepare("SELECT id,username,nickname,avatar,avatar_jpeg,created_ms,profile_revision,appearance_json,username_rename_required,nickname_rename_required FROM accounts WHERE id=?")
             .bind(data.id).first<UserRow>();
         if(!row)return fail("Profile not found.",404);
         // Only aggregate counts are public; individual play records, settings and credentials stay private.
@@ -339,16 +364,34 @@ export async function accountRoute(request:Request,env:Env,path:string):Promise<
         ) SELECT COUNT(*) AS played,COALESCE(SUM(completed),0) AS completed,
             COALESCE(AVG(accuracy),0) AS accuracy,COALESCE(MAX(combo),0) AS bestCombo,
             COALESCE(SUM(seconds),0) AS seconds,COALESCE(SUM(won),0) AS wins FROM rounds`).bind(row.id,row.id).first();
-        return response({profile:profile(row),stats});
+        return response({profile:publicProfile(row),stats});
     }
     if(action==="profile"){
+        const current=who!.profile;
+        const username=data.username===undefined ? current.username : usernameOf(data.username);
+        if(blockedInput(data.username)||restrictedName(username)||
+            (current.usernameRenameRequired && username===current.username))return restricted("username");
+        if(blockedInput(data.nickname)||
+            (current.displayNameRenameRequired && typeof data.nickname==="string" && data.nickname.trim()===current.nickname))
+            return restricted("nickname");
+        if(!usernamePattern.test(username))return fail("Use 3–24 letters, numbers or underscores for your username.");
         if(data.appearance!==undefined&&!validAppearance(data.appearance))return fail("Invalid profile appearance.");
         if(!nicknameOK(data.nickname)||!avatarNames.includes(String(data.avatar))||!integer(data.revision,1,2147483647)||
             !(data.avatarJpeg===null||validJPEG(data.avatarJpeg)))return fail("Invalid nickname or avatar.");
-        const updated=await db.prepare(`UPDATE accounts SET nickname=?,avatar=?,avatar_jpeg=?,appearance_json=COALESCE(?,appearance_json),profile_revision=profile_revision+1
-            WHERE id=? AND profile_revision=? RETURNING *`)
-            .bind(data.nickname.trim(),data.avatar as string,data.avatarJpeg as string|null,typeof data.appearance==="string"?data.appearance:null,who!.profile.id,data.revision).first<UserRow>();
-        return updated?response({profile:profile(updated)}):fail("Profile changed on another device. Refresh and retry.",409);
+        if(data.revision!==current.revision)return fail("Profile changed on another device. Refresh and retry.",409);
+        try {
+            const updated=await db.prepare(`UPDATE accounts SET username=?,nickname=?,avatar=?,avatar_jpeg=?,
+                appearance_json=COALESCE(?,appearance_json),profile_revision=profile_revision+1,
+                username_rename_required=0,nickname_rename_required=0
+                WHERE id=? AND profile_revision=? RETURNING *`)
+                .bind(username,data.nickname.trim(),data.avatar as string,data.avatarJpeg as string|null,
+                    typeof data.appearance==="string"?data.appearance:null,current.id,data.revision).first<UserRow>();
+            return updated?response({profile:profile(updated)}):fail("Profile changed on another device. Refresh and retry.",409);
+        } catch (error) {
+            const taken=await db.prepare("SELECT 1 FROM accounts WHERE username=? AND id<>?").bind(username,current.id).first();
+            if(taken)return fail("Username already taken.",409);
+            throw error;
+        }
     }
     return fail("Unknown account endpoint.",404);
 }

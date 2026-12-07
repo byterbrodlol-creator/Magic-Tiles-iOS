@@ -230,6 +230,7 @@ struct ProfileView: View {
     @State private var recoveryCode=""
     @State private var transferLocal=true
     @State private var editing=false
+    @State private var editUsername=""
     @State private var editNickname=""
     @State private var chosenAvatar="music.note"
     @State private var chosenPhoto:String?
@@ -330,6 +331,7 @@ struct ProfileView: View {
         }
         .onChange(of:accounts.profile?.revision){new in
             if editing,new == editingRevision+1,let current=accounts.profile,
+               current.username==editUsername.trimmingCharacters(in:.whitespacesAndNewlines).lowercased(),
                current.nickname==editNickname.trimmingCharacters(in:.whitespacesAndNewlines),
                current.avatar==chosenAvatar,current.avatarJpeg==chosenPhoto,
                ProfileAppearance.decode(current.appearance)==appearance {
@@ -398,9 +400,15 @@ struct ProfileView: View {
             ProfileGlyphReveal(value:"@"+p.username,font:.subheadline,ink:activeAppearance.accent(palette),lineHeight:24,
                                progress:reduced ? 1:(entranceProgress ?? 1),delay:0.19)
             ProfileJoinedDate(date:Date(timeIntervalSince1970:p.createdMs/1000),progress:reduced ? 1:(entranceProgress ?? 1))
+            if p.usernameRenameRequired == true || p.displayNameRenameRequired == true {
+                Text(p.usernameRenameRequired == true
+                     ? (p.displayNameRenameRequired == true ? "Choose a new username and display name." : "Choose a new username.")
+                     : "Choose a new display name.")
+                    .font(.subheadline).foregroundStyle(.secondary)
+            }
             if !editing {
                 Button {
-                    editNickname=p.nickname;chosenAvatar=p.avatar;chosenPhoto=p.avatarJpeg;editingRevision=p.revision
+                    editUsername=p.username;editNickname=p.nickname;chosenAvatar=p.avatar;chosenPhoto=p.avatarJpeg;editingRevision=p.revision
                     appearance=savedAppearance;avatarError="";photo=nil;setEditing(true)
                 }label:{Label("Edit profile",systemImage:"pencil").padding(.horizontal,12)}
                     .buttonStyle(ProfileButton(theme:theme,primary:false))
@@ -430,20 +438,23 @@ struct ProfileView: View {
                     .frame(maxWidth:.infinity)
             }
             VStack(alignment:.leading,spacing:8){
+                Text("USERNAME").font(.caption.bold()).tracking(1).foregroundStyle(accent)
+                TextField("Username",text:$editUsername).textContentType(.username)
+                    .textInputAutocapitalization(.never).autocorrectionDisabled().modifier(ProfileField(theme:theme))
                 Text("DISPLAY NAME").font(.caption.bold()).tracking(1).foregroundStyle(accent)
                 TextField("Nickname",text:$editNickname).textContentType(.nickname).modifier(ProfileField(theme:theme))
             }
             ProfileAppearanceEditor(appearance:$appearance,palette:palette)
             if let current=accounts.profile,current.revision != editingRevision{
-                Button("Use latest profile"){editNickname=current.nickname;chosenAvatar=current.avatar;chosenPhoto=current.avatarJpeg;editingRevision=current.revision;appearance=ProfileAppearance.decode(current.appearance).simplified}
+                Button("Use latest profile"){editUsername=current.username;editNickname=current.nickname;chosenAvatar=current.avatar;chosenPhoto=current.avatarJpeg;editingRevision=current.revision;appearance=ProfileAppearance.decode(current.appearance).simplified}
                     .buttonStyle(ProfileButton(theme:theme,primary:false))
             }
             Button{
-                accounts.saveProfile(nickname:editNickname,avatar:chosenAvatar,photo:chosenPhoto,revision:editingRevision,appearance:appearance)
+                accounts.saveProfile(username:editUsername,nickname:editNickname,avatar:chosenAvatar,photo:chosenPhoto,revision:editingRevision,appearance:appearance)
             }label:{
                 Text("Save changes").font(.headline).frame(maxWidth:.infinity).padding(15)
                     .foregroundStyle(.black).background(accent,in:RoundedRectangle(cornerRadius:12))
-            }.buttonStyle(RippleButtonStyle(color:accent)).disabled(accounts.busy || loadingImage || editNickname.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
+            }.buttonStyle(RippleButtonStyle(color:accent)).disabled(accounts.busy || loadingImage || editUsername.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || editNickname.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
         }.disabled(accounts.busy)
     }
     private func stats(_ s:AccountStats)->some View{

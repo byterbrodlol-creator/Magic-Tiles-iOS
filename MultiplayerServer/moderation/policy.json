@@ -1,0 +1,398 @@
+{
+  "revision": 2,
+  "reserved": [
+    "admin",
+    "administrator",
+    "moderator",
+    "mod",
+    "support",
+    "system",
+    "developer",
+    "staff",
+    "official",
+    "MagicTiles",
+    "Magic Tiles",
+    "Phonon",
+    "game master",
+    "customer support",
+    "magic tiles team",
+    "phonon team",
+    "админ",
+    "администратор",
+    "модератор",
+    "поддержка",
+    "разработчик",
+    "администрация"
+  ],
+  "exceptions": [
+    "Scunthorpe",
+    "Dick",
+    "Dick Grayson",
+    "Van Dyke",
+    "Cissy",
+    "Pansy",
+    "Kike",
+    "Кирилл",
+    "Хулио",
+    "Ху Ли",
+    "Manuscript"
+  ],
+  "reviewedLDNOOBW": {
+    "en": {
+      "profanity": [
+        "fuck",
+        "fucking",
+        "fuckin",
+        "clusterfuck",
+        "motherfucker",
+        "shit",
+        "shitty",
+        "bullshit",
+        "apeshit",
+        "bollocks"
+      ],
+      "insult": [
+        "asshole",
+        "arsehole",
+        "assmunch",
+        "bastard",
+        "bitch",
+        "bitches",
+        "cunt",
+        "fucktards",
+        "slut",
+        "twat",
+        "whore",
+        "piece of shit",
+        "spastic"
+      ],
+      "racial": [
+        "beaner",
+        "beaners",
+        "darkie",
+        "jigaboo",
+        "jiggaboo",
+        "jiggerboo",
+        "kike",
+        "nigger",
+        "nigga",
+        "nig nog",
+        "paki",
+        "raghead",
+        "slanteye",
+        "spic",
+        "towelhead",
+        "wetback"
+      ],
+      "homophobic": [
+        "bulldyke",
+        "fag",
+        "faggot",
+        "carpet muncher",
+        "carpetmuncher",
+        "fudge packer",
+        "fudgepacker"
+      ],
+      "discrimination": [
+        "shemale",
+        "tranny"
+      ],
+      "extremism": [
+        "white power"
+      ],
+      "sexual": [
+        "anilingus",
+        "bestiality",
+        "beastiality",
+        "blow job",
+        "blowjob",
+        "bukkake",
+        "cumshot",
+        "cumshots",
+        "cunnilingus",
+        "dildo",
+        "double penetration",
+        "fellatio",
+        "fingerbang",
+        "gangbang",
+        "gang bang",
+        "group sex",
+        "hand job",
+        "handjob",
+        "jizz",
+        "livesex",
+        "masturbate",
+        "masturbating",
+        "masturbation",
+        "phone sex",
+        "porn",
+        "porno",
+        "pornography",
+        "rimjob",
+        "sexcam",
+        "zoophilia"
+      ]
+    },
+    "ru": {
+      "profanity": [
+        "блядь",
+        "блядки",
+        "блядовать",
+        "блядство",
+        "ебать",
+        "ебнуть",
+        "ебло",
+        "ёбарь",
+        "ёб твою мать",
+        "наебать",
+        "наебениться",
+        "наебнуться",
+        "на хуй",
+        "нахуячиться",
+        "охуеть",
+        "охуительно",
+        "спиздить",
+        "хуй",
+        "хуёво",
+        "хуёвый",
+        "хуеплет",
+        "хуило",
+        "хуиня",
+        "хуйнуть",
+        "говно",
+        "дерьмо",
+        "срать",
+        "ссать",
+        "pizda",
+        "po khuy",
+        "raspizdatyi",
+        "zlo'ebuchy"
+      ],
+      "insult": [
+        "гандон",
+        "говнюк",
+        "жополиз",
+        "мандавошка",
+        "мудило",
+        "мудозвон",
+        "sukin syn",
+        "svoloch",
+        "ubl'yudok",
+        "padlo",
+        "shalava"
+      ],
+      "racial": [
+        "хохол",
+        "chernozhopyi"
+      ],
+      "homophobic": [
+        "pidar gnoinyj",
+        "pedik"
+      ],
+      "sexual": [
+        "дрочить",
+        "встать раком",
+        "траxать"
+      ]
+    }
+  },
+  "reviewedDsojevic": {
+    "profanity": [
+      "fuck",
+      "fuckhead",
+      "fuckwad",
+      "fuckwit",
+      "shithead",
+      "clusterfuck",
+      "arsehole",
+      "cunt"
+    ],
+    "insult": [
+      "bellend",
+      "fucktard",
+      "bastard",
+      "bitch",
+      "twat",
+      "whore"
+    ],
+    "racial": [
+      "beaner",
+      "camel-jockey",
+      "curry-muncher",
+      "darkie",
+      "dune-coon",
+      "gook",
+      "jigaboo",
+      "kike",
+      "nigga",
+      "nigger",
+      "pikey",
+      "raghead",
+      "sand-nigger",
+      "slanteye",
+      "spearchucker",
+      "spic",
+      "swamp-guinea",
+      "timber-nigger",
+      "towelhead",
+      "wetback",
+      "zipperhead"
+    ],
+    "homophobic": [
+      "anal-assassin",
+      "anal-astronaut",
+      "ass-bandit",
+      "batty-boy",
+      "bone-smuggler",
+      "bulldyke",
+      "butt-pilot",
+      "butt-pirate",
+      "carpet-muncher",
+      "fag",
+      "fag-bomb",
+      "faggot",
+      "fudge-packer",
+      "lesbo",
+      "lezzie",
+      "oklahomo"
+    ],
+    "discrimination": [
+      "shemale",
+      "tranny"
+    ],
+    "sexual": [
+      "anilingus",
+      "beastiality",
+      "blowjob",
+      "blumpkin",
+      "bukkake",
+      "cumshot",
+      "cunnilingus",
+      "dildo",
+      "double-penetration",
+      "felch",
+      "fellatio",
+      "fingerbang",
+      "footjob",
+      "gangbang",
+      "genitorture",
+      "group-sex",
+      "hand-job",
+      "jizz",
+      "pornhub",
+      "rimjob",
+      "xhamster",
+      "xnxx",
+      "xvideos",
+      "zoophilia",
+      "2girls1cup"
+    ]
+  },
+  "local": {
+    "en": {
+      "profanity": [
+        "fuk",
+        "fck"
+      ],
+      "racial": [
+        "niggers",
+        "niggas"
+      ],
+      "homophobic": [
+        "faggots"
+      ],
+      "extremism": [
+        "heil hitler",
+        "sieg heil",
+        "blood and soil",
+        "gas the jews",
+        "white pride worldwide"
+      ],
+      "threat": [
+        "i will kill you",
+        "i'll kill you",
+        "im going to kill you",
+        "kill yourself",
+        "i will murder you",
+        "i will shoot you",
+        "death to jews",
+        "death to muslims"
+      ]
+    },
+    "ru": {
+      "profanity": [
+        "сука",
+        "пиздец",
+        "пиздюк",
+        "хуёвина",
+        "ебал",
+        "ебаный",
+        "ебанутый",
+        "ёбаный",
+        "хуйня",
+        "пидорас",
+        "еблан",
+        "долбоёб",
+        "залупа",
+        "блять",
+        "суки",
+        "херня",
+        "ебальник",
+        "пиздеть",
+        "заебал",
+        "уёбок",
+        "заебат",
+        "испиздиться",
+        "пизда",
+        "ебалник"
+      ],
+      "insult": [
+        "мудак",
+        "мразь",
+        "ублюдок",
+        "сволочь",
+        "сукин сын",
+        "шлюха",
+        "тварь"
+      ],
+      "racial": [
+        "чурка",
+        "черножопый",
+        "жид",
+        "хач",
+        "хохлы"
+      ],
+      "homophobic": [
+        "пидор",
+        "педик",
+        "педераст",
+        "пидорасы"
+      ],
+      "extremism": [
+        "хайль гитлер",
+        "зиг хайль",
+        "слава гитлеру",
+        "бей жидов",
+        "смерть евреям"
+      ],
+      "sexual": [
+        "порно",
+        "порнография",
+        "минет",
+        "групповой секс",
+        "отсоси мне",
+        "отсоси хуй",
+        "трахаться"
+      ],
+      "threat": [
+        "я тебя убью",
+        "я убью тебя",
+        "я тебя зарежу",
+        "я тебя застрелю",
+        "я вас убью",
+        "убей себя",
+        "я убью твою семью"
+      ]
+    }
+  }
+}

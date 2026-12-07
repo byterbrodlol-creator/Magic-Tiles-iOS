@@ -47,7 +47,13 @@ jobs:
           server=$(grep -m 1 -Eo 'https://magic-tiles-multiplayer\.[a-z0-9-]+\.workers\.dev' "$RUNNER_TEMP/worker-deploy.log")
           curl --retry 5 --retry-all-errors --fail --silent --show-error "$server/health" |
             jq -e '.v == 1 and .ok == true'
+          moderation_version=$(jq -r '.version' moderation/dictionary.json)
           curl --retry 5 --retry-all-errors --fail --silent --show-error "$server/v1/accounts/health" |
-            jq -e '.version == 1 and .ok == true'
+            jq -e --arg version "$moderation_version" '.version == 1 and .ok == true and .moderationVersion == $version'
+          status=$(curl --silent --show-error -o "$RUNNER_TEMP/moderation-smoke.json" -w '%{http_code}' \
+            -H 'Content-Type: application/json' --data '{"username":"MagicTiles","nickname":"Player"}' "$server/v1/accounts/register")
+          test "$status" = 422
+          jq -e '.code == "username_restricted"' "$RUNNER_TEMP/moderation-smoke.json"
+          node scripts/audit-names.mjs --remote scan | tee -a "$GITHUB_STEP_SUMMARY"
           echo "server=$server" >> "$GITHUB_OUTPUT"
           echo "Multiplayer server: $server" >> "$GITHUB_STEP_SUMMARY"
