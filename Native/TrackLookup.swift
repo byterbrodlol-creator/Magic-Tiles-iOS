@@ -398,6 +398,7 @@ enum LocalLyricSpeech {
         let lrc:String
         let recognized:Int
         let total:Int
+        let usedVocals:Bool
     }
     private struct AudioChunk {
         let url:URL
@@ -432,14 +433,14 @@ enum LocalLyricSpeech {
             return AudioChunk(url:path,offset:Double(start)/rate,duration:Double(copied)/rate)
         }catch{try? FileManager.default.removeItem(at:path);throw error}
     }
-    private static func phraseLines(_ segments:[SFTranscriptionSegment],offset:Double,end:Double)->[TimedLyricLine] {
+    private static func phraseLines(_ segments:[SFTranscriptionSegment],offset:Double,end:Double,minConfidence:Float)->[TimedLyricLine] {
         var lines:[TimedLyricLine]=[]
         var words:[String]=[],cues:[TimedLyricWord]=[],start=offset,last=offset
         func flush(){
             if !words.isEmpty{lines.append(TimedLyricLine(time:start,text:words.joined(separator:" "),words:cues));words=[];cues=[]}
         }
         for seg in segments{
-            guard seg.timestamp.isFinite,seg.duration.isFinite,!seg.substring.isEmpty else{continue}
+            guard seg.timestamp.isFinite,seg.duration.isFinite,seg.confidence>=minConfidence,!seg.substring.isEmpty else{continue}
             let time=min(end,max(offset,offset+seg.timestamp))
             if !words.isEmpty && (time-last>1.3 || time-start>4.0 || words.count>=8){
                 flush()
@@ -454,7 +455,7 @@ enum LocalLyricSpeech {
         if !lines.isEmpty{lines.append(TimedLyricLine(time:min(end,last+0.35),text:""))}
         return lines
     }
-    @MainActor private static func recognize(_ recognizer:SFSpeechRecognizer,chunk:AudioChunk)async throws->[TimedLyricLine]{
+    @MainActor private static func recognize(_ recognizer:SFSpeechRecognizer,chunk:AudioChunk,minConfidence:Float)async throws->[TimedLyricLine]{
         let waiter=SpeechChunkWaiter()
         return try await withTaskCancellationHandler(operation:{
             try await withCheckedThrowingContinuation{(c:CheckedContinuation<[TimedLyricLine],Error>) in
@@ -465,7 +466,7 @@ enum LocalLyricSpeech {
                 request.taskHint = .dictation
                 let task=recognizer.recognitionTask(with:request){result,error in
                     if let result=result,result.isFinal{
-                        waiter.finish(.success(phraseLines(result.bestTranscription.segments,offset:chunk.offset,end:chunk.offset+chunk.duration)))
+                        waiter.finish(.success(phraseLines(result.bestTranscription.segments,offset:chunk.offset,end:chunk.offset+chunk.duration,minConfidence:minConfidence)))
                     }else if let error=error{waiter.finish(.failure(error))}
                 }
                 waiter.attach(task)
@@ -473,7 +474,7 @@ enum LocalLyricSpeech {
             }
         },onCancel:{waiter.finish(.failure(CancellationError()))})
     }
-    @MainActor static func transcribe(_ url:URL,language:String,progress:(Int,Int)->Void)async throws->Output{
+    @MainActor static func transcribe(_ url:URL,language:String,generate:Bool=false,separationStatus:((String)->Void)?=nil,progress:(Int,Int)->Void)async throws->Output{
         let auth=await withCheckedContinuation{(c:CheckedContinuation<SFSpeechRecognizerAuthorizationStatus,Never>) in
             SFSpeechRecognizer.requestAuthorization{c.resume(returning:$0)}
         }
@@ -481,7 +482,31 @@ enum LocalLyricSpeech {
         guard auth == .authorized else{throw MetadataLookupError.permission}
         let locale=language=="Device" ? Locale.current:Locale(identifier:language)
         guard let recognizer=SFSpeechRecognizer(locale:locale),recognizer.supportsOnDeviceRecognition,recognizer.isAvailable else{throw MetadataLookupError.unavailable}
-        let seconds=try await Task.detached(priority:.utility){try duration(url)}.value
+        var source=url
+        var vocals=false
+        var extracted:URL?
+        defer{if let extracted{try? FileManager.default.removeItem(at:extracted)}}
+        #if canImport(CPhonon)
+        if #available(iOS 17.0,macOS 14.0,*),
+           ProcessInfo.processInfo.physicalMemory>=3_000_000_000,
+           let model=Bundle.main.url(forResource:"PhononDemucs",withExtension:"mlmodelc") {
+            separationStatus?("Phonon · extracting vocals locally…")
+            let token=PhononCancellation()
+            do {
+                let worker=Task.detached(priority:.utility){
+                    try PhononVocal.extract(url,model:model,token:token){_ in}
+                }
+                let vocal=try await withTaskCancellationHandler(operation:{try await worker.value},onCancel:{token.cancel();worker.cancel()})
+                extracted=vocal
+                try Task.checkCancellation()
+                source=vocal;vocals=true
+            }catch is CancellationError{throw CancellationError()}
+            catch PhononVocal.Failure.silence{throw MetadataLookupError.noSpeech}
+            catch{separationStatus?("Vocal separation unavailable · using original audio")}
+        }else{separationStatus?("Vocal separation unavailable · using original audio")}
+        #endif
+        let recognitionSource=source
+        let seconds=try await Task.detached(priority:.utility){try duration(recognitionSource)}.value
         guard seconds.isFinite,seconds>0 else{throw MetadataLookupError.missingAudio}
         guard seconds<=1800 else{throw MetadataLookupError.tooLong}
         let total=Int(ceil(seconds/40)),step=40.0
@@ -490,11 +515,11 @@ enum LocalLyricSpeech {
             try Task.checkCancellation()
             progress(index+1,total)
             let offset=Double(index)*step
-            let part=try await Task.detached(priority:.utility){try chunk(url,offset:offset,length:min(step,seconds-offset))}.value
+            let part=try await Task.detached(priority:.utility){try chunk(recognitionSource,offset:offset,length:min(step,seconds-offset))}.value
             do{
                 defer{try? FileManager.default.removeItem(at:part.url)}
                 try Task.checkCancellation()
-                let result=try await recognize(recognizer,chunk:part)
+                let result=try await recognize(recognizer,chunk:part,minConfidence:generate ? 0.45:0.10)
                 if result.contains(where:{!$0.text.isEmpty}){recognized+=1;all.append(contentsOf:result)}
                 else{all.append(TimedLyricLine(time:offset,text:""))}
             }catch is CancellationError{throw CancellationError()}
@@ -503,6 +528,6 @@ enum LocalLyricSpeech {
         try Task.checkCancellation()
         guard recognized>0 else{throw MetadataLookupError.noSpeech}
         let lrc=all.sorted{$0.time<$1.time}.map{TimedLyrics.stamp($0.time)+" "+LyricWords.enhancedText($0)}.joined(separator:"\n")
-        return Output(lrc:String(lrc.prefix(12000)),recognized:recognized,total:total)
+        return Output(lrc:String(lrc.prefix(12000)),recognized:recognized,total:total,usedVocals:vocals)
     }
 }

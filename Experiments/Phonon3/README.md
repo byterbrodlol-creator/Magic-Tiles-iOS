@@ -40,3 +40,7 @@ The separate macOS Actions workflow converts the actual weights, independently c
 ## Phonon 3 preview integration
 
 The standalone validation run 47804785256 succeeded on macOS: compiled model 276232 KiB; three active and playable instrument charts on a 9.8-second synthetic fixture, 12.34 seconds reported by the native test. This is not a real iPhone benchmark. The regular IPA workflow now requires the reusable validation workflow and bundles the resulting model. Native/PhononV3.swift preserves the original mixture timeline, augments corroborated attacks with stem evidence, caches compact maps and explicitly falls back to 2.0 on unsupported systems or failed analysis. Solo and existing multiplayer host generation use this path. Ensemble is not enabled. The installed model alone exceeds 200 MiB; compressed IPA size is measured during packaging. Existing maps are retained and p3 chart scores receive separate identities.
+
+## Vocal-assisted lyrics
+
+The production lyric editor can isolate the vocals locally with the same bundled Demucs model, then pass the temporary, timeline-preserving stereo file to the existing on-device Speech recognizer. The original lyrics remain the source of truth for alignment. An empty editor can request a timestamped draft, filtering low-confidence segments and requiring manual Save. No cloud recognition is enabled. On unsupported systems the original mix is used and identified; the temporary stem is deleted. This path is not a dedicated singing ASR model; recognition depends on language availability and recording quality.

@@ -7,6 +7,13 @@ enum PhononV3 {
     static let mode = "Neural separation 3.0"
     private static let lock = NSLock()
     private static let revision = "-demucs-d6fe735f-fp16-78-fusion1"
+    static func withSeparationLock<T>(token:PhononCancellation,_ work:() throws -> T) throws -> T {
+        try token.check()
+        while !lock.try(){try token.check();Thread.sleep(forTimeInterval:0.05)}
+        defer {lock.unlock()}
+        try token.check()
+        return try work()
+    }
     private struct Stored: Codable {
         let instruments: InstrumentAnalysis
         let mix: MusicAnalysis

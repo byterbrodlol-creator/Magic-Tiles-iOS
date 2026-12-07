@@ -460,7 +460,7 @@ struct TrackResultsScreen:View {
         }
     }
     @MainActor private func improveTiming(reference:String,url:URL,language:String)async throws{
-        let result=try await LocalLyricSpeech.transcribe(url,language:language){part,total in
+        let result=try await LocalLyricSpeech.transcribe(url,language:language,separationStatus:{lookupStatus=$0}){part,total in
             lookupStatus="Synchronizing lyrics locally · \(part)/\(total)"
         }
         try Task.checkCancellation()
@@ -471,7 +471,7 @@ struct TrackResultsScreen:View {
             return
         }
         lyrics=aligned.lrc;alternateLyrics=nil
-        lookupStatus="Original lyrics kept · \(aligned.linked)/\(aligned.total) words linked to audio. Unmatched words share an existing cue; no invented timestamps."
+        lookupStatus=(result.usedVocals ? "Phonon vocals · ":"Original audio · ")+"\(aligned.linked)/\(aligned.total) words linked. Original lyrics kept; no invented timestamps."
     }
     private func findLyrics(){
         guard !editorBusy,let query=query() else{return}
@@ -507,13 +507,22 @@ struct TrackResultsScreen:View {
         }
     }
     private func transcribe(){
-        guard !editorBusy,let url=game.audioURL(for:trackID),
-              !lyrics.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else{return}
+        guard !editorBusy,let url=game.audioURL(for:trackID) else{return}
         lookupBusy=true;error="";lookupStatus="Preparing local synchronization…"
         let language=speechLanguage,reference=lyrics
         metadataTask=Task{@MainActor in
             defer{lookupBusy=false;metadataTask=nil}
-            do{try await improveTiming(reference:reference,url:url,language:language)}
+            do{
+                if reference.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty{
+                    let result=try await LocalLyricSpeech.transcribe(url,language:language,generate:true,separationStatus:{lookupStatus=$0}){part,total in
+                        lookupStatus="Recognizing lyrics locally · \(part)/\(total)"
+                    }
+                    try Task.checkCancellation()
+                    // Preview in the editor; the user must explicitly save.
+                    lyrics=result.lrc;alternateLyrics=nil
+                    lookupStatus=(result.usedVocals ? "Phonon vocals":"Original audio")+" · \(result.recognized)/\(result.total) segments recognized. Review the draft and timestamps before saving."
+                }else{try await improveTiming(reference:reference,url:url,language:language)}
+            }
             catch is CancellationError{}
             catch{lookupStatus="Original lyrics kept. "+error.localizedDescription}
         }
@@ -594,10 +603,10 @@ struct TrackResultsScreen:View {
                                 Text("Japanese").tag("ja-JP")
                                 Text("Korean").tag("ko-KR")
                             }.disabled(editorBusy)
-                            Button{transcribe()}label:{Label("Improve lyric timing locally · Beta",systemImage:"waveform.path").frame(maxWidth:.infinity,alignment:.leading).padding(.vertical,10)}
+                            Button{transcribe()}label:{Label(lyrics.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty ? "Recognize lyrics with Phonon · Beta":"Synchronize lyrics with Phonon · Beta",systemImage:"waveform.path").frame(maxWidth:.infinity,alignment:.leading).padding(.vertical,10)}
                                 .buttonStyle(RippleButtonStyle()).foregroundStyle(ThemeStyle.current.accent)
-                                .disabled(editorBusy || lyrics.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
-                            Text("Online search automatically improves missing word timestamps using on-device recognition when available. Only original lyrics are saved; the recognition transcript is never displayed. Weak matches are rejected. Audio is not uploaded.").font(.caption).foregroundStyle(.secondary).padding(.bottom,12)
+                                .disabled(editorBusy || game.audioURL(for:trackID)==nil)
+                            Text("Phonon isolates vocals before on-device speech recognition when supported. Existing lyrics are preserved and aligned; an empty editor can generate a timestamped draft for review. Weak matches are rejected. No audio is uploaded.").font(.caption).foregroundStyle(.secondary).padding(.bottom,12)
                             Divider()
                             if let pendingCover=pendingCover,let image=UIImage(data:pendingCover){
                                 Image(uiImage:image).resizable().scaledToFit().frame(maxHeight:160).frame(maxWidth:.infinity).padding(.vertical,12)
