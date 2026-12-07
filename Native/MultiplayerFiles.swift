@@ -21,7 +21,12 @@ struct MPRole: Codable, Equatable {
     let player:String
     let stems:[String]
     let count:Int
-    var title:String {stems.map{$0.capitalized}.joined(separator:" + ")}
+    let part:String?
+    var title:String {
+        let base=stems.map{$0.capitalized}.joined(separator:" + ")
+        if let part { return base+" · Part "+part }
+        return base
+    }
 }
 struct MPRoleChart: Codable {
     let player:String
@@ -58,8 +63,31 @@ struct MPSong: Codable, Equatable {
         guard let roles,(2...4).contains(roles.count),Set(roles.map(\.player)).count==roles.count,
               roles.allSatisfy({UUID(uuidString:$0.player) != nil && (1...20000).contains($0.count) && !$0.stems.isEmpty}),
               roles.map(\.count).max()==count else{return false}
-        let stems=roles.flatMap(\.stems)
-        return stems.count==Set(stems).count && stems.allSatisfy{["vocals","drums","bass","other"].contains($0)}
+        var owners=[String:[MPRole]]()
+        for role in roles {
+            for stem in role.stems {
+                guard ["vocals","drums","bass","other"].contains(stem) else{return false}
+                owners[stem,default:[]].append(role)
+            }
+        }
+        for assigned in owners.values {
+            if assigned.count==1 {
+                if assigned[0].part != nil{return false}
+                continue
+            }
+            guard assigned.count<=4,assigned.allSatisfy({$0.stems.count==1}) else{return false}
+            let parsed=assigned.compactMap{Self.splitPart($0.part)}
+            guard parsed.count==assigned.count,let total=parsed.first?.total,total==assigned.count,
+                  Set(parsed.map{$0.total}).count==1,Set(parsed.map{$0.index})==Set(1...total) else{return false}
+        }
+        return true
+    }
+    private static func splitPart(_ value:String?)->(index:Int,total:Int)? {
+        guard let value else{return nil}
+        let pieces=value.split(separator:"/",omittingEmptySubsequences:false)
+        guard pieces.count==2,let index=Int(pieces[0]),let total=Int(pieces[1]),
+              (1...4).contains(index),(2...4).contains(total),index<=total else{return nil}
+        return (index,total)
     }
 }
 
@@ -88,7 +116,7 @@ enum MPFileError: LocalizedError {
         case .tooLarge: return "File exceeds the multiplayer size limit."
         case .corrupt: return "File checksum failed. Retry the transfer."
         case .missing: return "Song file is unavailable."
-        case .instrumentUnavailable: return "Ensemble needs Phonon 3 and enough distinct playable instrument parts for every player."
+        case .instrumentUnavailable: return "Ensemble cannot create enough distinct playable note streams for every player from this song."
         }
     }
 }
@@ -206,24 +234,29 @@ actor MPFiles {
     }
     #if canImport(CPhonon)
     private static func ensemble(parts:InstrumentAnalysis,players:[String],difficulty:Difficulty,duration:Double,seed:UInt64)throws->([MPRole],[MPRoleChart]) {
-        let active=StemKind.allCases.compactMap{stem -> (StemKind,Int)? in
+        let active=StemKind.allCases.compactMap{stem -> (StemKind,[Note])? in
             let notes=parts.chart(for:[stem],difficulty:difficulty,seed:seed)
             guard !notes.isEmpty,ChartReport.inspect(notes,duration:duration,mode:difficulty,analysis:MusicAnalysis(events:[],bpm:nil)).valid else{return nil}
-            return (stem,notes.count)
-        }.sorted{a,b in a.1==b.1 ? a.0.rawValue<b.0.rawValue:a.1>b.1}
-        guard active.count>=players.count else{throw MPFileError.instrumentUnavailable}
-        var groups=[[StemKind]](repeating:[],count:players.count)
-        var weights=[Int](repeating:0,count:players.count)
-        for (stem,weight) in active {
-            let i=weights.indices.min{a,b in weights[a]==weights[b] ? a<b:weights[a]<weights[b]}!
-            groups[i].append(stem);weights[i]+=weight
+            return (stem,notes)
         }
+        let inputs=active.map{EnsembleRolePlanner.StemChart(stem:$0.0.rawValue,notes:$0.1)}
+        guard let assignments=EnsembleRolePlanner.assign(inputs,players:players) else{throw MPFileError.instrumentUnavailable}
         var roles=[MPRole](),charts=[MPRoleChart]()
-        for i in players.indices {
-            let notes=parts.chart(for:Set(groups[i]),difficulty:difficulty,seed:seed &+ UInt64(i))
-            guard !notes.isEmpty,notes.count<=20000,ChartReport.inspect(notes,duration:duration,mode:difficulty,analysis:MusicAnalysis(events:[],bpm:nil)).valid else{throw MPFileError.instrumentUnavailable}
-            roles.append(MPRole(player:players[i],stems:groups[i].map(\.rawValue),count:notes.count))
-            charts.append(MPRoleChart(player:players[i],notes:notes))
+        for (index,assignment) in assignments.enumerated() {
+            let notes:[Note]
+            if let split=assignment.notes {
+                notes=split
+            } else {
+                let stems=Set(assignment.stems.compactMap{StemKind(rawValue:$0)})
+                guard stems.count==assignment.stems.count,!stems.isEmpty else{throw MPFileError.instrumentUnavailable}
+                notes=parts.chart(for:stems,difficulty:difficulty,seed:seed &+ UInt64(index))
+            }
+            guard !notes.isEmpty,notes.count<=20000,
+                  ChartReport.inspect(notes,duration:duration,mode:difficulty,analysis:MusicAnalysis(events:[],bpm:nil)).valid else{
+                throw MPFileError.instrumentUnavailable
+            }
+            roles.append(MPRole(player:assignment.player,stems:assignment.stems,count:notes.count,part:assignment.part))
+            charts.append(MPRoleChart(player:assignment.player,notes:notes))
         }
         return (roles,charts)
     }

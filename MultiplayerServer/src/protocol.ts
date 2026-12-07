@@ -4,7 +4,7 @@ export type Mode = typeof modes[number];
 export const avatarNames = ["music.note", "star.fill", "bolt.fill", "moon.fill", "heart.fill", "flame.fill"];
 export const limits = { audio: 80 * 1024 * 1024, map: 4 * 1024 * 1024, cover: 2 * 1024 * 1024 };
 export type Part = { sha: string; size: number };
-export type Role = { player:string; stems:string[]; count:number };
+export type Role = { player:string; stems:string[]; count:number; part?:string };
 export type Song = { id: string; title: string; artist: string; ext: string; duration: number; count: number;
     difficulty: string; engine: string; mode: Mode; format: number; audio: Part; map: Part; cover?: Part; roles?: Role[] };
 export type Stats = { score: number; combo: number; perfect: number; great: number; cool: number; miss: number;
@@ -22,18 +22,42 @@ export const record = (x: unknown): x is Record<string, unknown> => !!x && typeo
 export const terminal = (s: Stats) => ["eliminated", "finished", "left"].includes(s.state);
 const part = (x: unknown, max: number) => record(x) && typeof x.sha === "string" &&
     /^[a-f0-9]{64}$/.test(x.sha) && integer(x.size, 1, max);
+function splitPart(value:unknown):{index:number;total:number}|null {
+    if(typeof value!=="string")return null;
+    const match=/^([1-4])\/([2-4])$/.exec(value);
+    if(!match)return null;
+    const index=Number(match[1]),total=Number(match[2]);
+    return index<=total?{index,total}:null;
+}
 export function rolesValid(x:unknown,count:unknown):x is Role[] {
     if(!Array.isArray(x)||x.length<2||x.length>4)return false;
-    const ids=new Set<string>(),stems=new Set<string>();
+    const ids=new Set<string>(),owners=new Map<string,Role[]>();
     let max=0;
-    for(const role of x){
-        if(!record(role)||typeof role.player!=="string"||!/^[a-f0-9-]{36}$/i.test(role.player)||ids.has(role.player)||
-           !integer(role.count,1,20000)||!Array.isArray(role.stems)||!role.stems.length||role.stems.length>4)return false;
+    for(const value of x){
+        if(!record(value)||typeof value.player!=="string"||!/^[a-f0-9-]{36}$/i.test(value.player)||ids.has(value.player)||
+           !integer(value.count,1,20000)||!Array.isArray(value.stems)||!value.stems.length||value.stems.length>4||
+           (value.part!==undefined&&!splitPart(value.part)))return false;
+        const role=value as unknown as Role;
         ids.add(role.player);max=Math.max(max,role.count);
         for(const stem of role.stems){
-            if(typeof stem!=="string"||!["vocals","drums","bass","other"].includes(stem)||stems.has(stem))return false;
-            stems.add(stem);
+            if(typeof stem!=="string"||!["vocals","drums","bass","other"].includes(stem))return false;
+            const assigned=owners.get(stem)??[];
+            assigned.push(role);owners.set(stem,assigned);
         }
+    }
+    for(const assigned of owners.values()){
+        if(assigned.length===1){
+            if(assigned[0].part!==undefined)return false;
+            continue;
+        }
+        if(assigned.length>4||assigned.some(role=>role.stems.length!==1))return false;
+        const parts=assigned.map(role=>splitPart(role.part));
+        if(parts.some(part=>part===null))return false;
+        const validParts=parts as {index:number;total:number}[];
+        const total=validParts[0].total;
+        const indices=new Set(validParts.map(part=>part.index));
+        if(total!==assigned.length||validParts.some(part=>part.total!==total)||indices.size!==total)return false;
+        for(let index=1;index<=total;index++)if(!indices.has(index))return false;
     }
     return max===count;
 }

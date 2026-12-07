@@ -27,13 +27,14 @@ See [TURN quickstart](https://developers.cloudflare.com/realtime/turn/), [Realti
 - Score Battle ranks by score, then accuracy. Accuracy Battle ranks by accuracy, then score. Both use a single pass of the host’s map at 1×.
 - The weighted accuracy numerator is 3 per Perfect, 2 per Great, and 1 per Cool. The denominator is 3 times the larger of the map size and the number of judged notes plus misses. Skipping notes cannot improve an accuracy result. Continue costs 50 points, floors score at zero, resets combo, and gives two seconds of protection during uninterrupted playback. Each Continue follows a distinct failure.
 - In Survival, the last active player wins. A short settlement window lets near-simultaneous eliminations arrive. If multiple players finish or are eliminated, remaining ties are resolved by furthest progress in quarter-second bins, then score and accuracy. Exact ties share a place. A player who leaves is placed last.
+- Ensemble supports 2–4 players and requires Phonon 3. The host assigns non-overlapping per-player charts from active stems; if fewer stems are active than players, the busiest playable stem maps are split into disjoint note-row streams while simultaneous chord rows stay together. Everyone hears the original audio. Each player loads their own chart and is scored against its own note count. Any miss or departure ends the whole team match; continues are disabled.
 - Judgments and audio are local. The server validates ordering, limits, allowed transitions and plausible aggregate values. Modified clients can fabricate plausible scores.
 
 ## Checks
 
 Run `npm ci`, `npm run check` and `npm test` with Node.js 24. Tests start a local Worker and simulate four delayed clients, room limits, verification, signaling, reconnect, a shared start, results, rematch and host departure. Protocol tests also cover scoring, checksum field validation and Continue replay protection. The bundled WebRTC bridge is exercised using a native WebRTC runtime, including binary block transfer, renegotiation, resumption and SHA-256 verification.
 
-For device acceptance install the new IPA on two iPhones. Try an uncached song, cancel and retry mid-transfer, run another match using the same audio, then repeat across Wi-Fi and cellular with TURN permitted. Compare both clients’ map and start, try all three modes, and return from background mid-match. Exercise a direct-channel failure and manual import using the host’s match JSON. Verify solo gameplay offline separately.
+For device acceptance install the new IPA on two to four iPhones. Test room sizes of 2, 3 and 4 players, an uncached song, transfer cancellation and retry, then reuse the same audio across Wi-Fi and cellular with TURN permitted. Compare each client’s role map and shared start, try Score, Accuracy, Survival and Ensemble, and return from background mid-match. Exercise a direct-channel failure and manual import using the host’s match JSON. Verify solo gameplay offline separately.
 
 ## Accounts and profiles
 

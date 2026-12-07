@@ -509,6 +509,62 @@ import Foundation
         check(TileRules.pathOffset(zig,fraction:0.25)==1)
         check(TileRules.pathOffset(zig,fraction:0.5)==0)
         check(SlideCheckpoints.passed(1,count:zig.arrowCount)==8)
-        print("Chart spacing, zigzag bounds, paired paths, slide checkpoints and audio clock passed")
+
+        let makeStem: (String, Int, Double) -> EnsembleRolePlanner.StemChart = { stem, count, offset in
+            let notes=(0..<count).map { index in
+                Note(id:index,time:Double(index)*1.1+offset,lane:index%4,scrollSpeed:0.55)
+            }
+            return EnsembleRolePlanner.StemChart(stem:stem,notes:notes)
+        }
+        let fourStems=[makeStem("vocals",16,0),makeStem("drums",12,0.1),
+                       makeStem("bass",8,0.2),makeStem("other",6,0.3)]
+        for playerCount in 2...4 {
+            let players=(1...playerCount).map{"player-\($0)"}
+            guard let assignments=EnsembleRolePlanner.assign(fourStems,players:players) else {
+                print("Ensemble planner rejected \(playerCount) players");exit(1)
+            }
+            check(assignments.count==playerCount && assignments.allSatisfy{$0.notes==nil && !$0.stems.isEmpty},
+                  "Whole-stem distribution failed for \(playerCount) players")
+            check(Set(assignments.flatMap{$0.stems})==Set(["vocals","drums","bass","other"]),
+                  "An active instrument was lost or assigned twice")
+        }
+        let threeActive=[makeStem("vocals",16,0),makeStem("drums",12,0.1),makeStem("bass",8,0.2)]
+        guard let fourPlayerSplit=EnsembleRolePlanner.assign(threeActive,players:["p1","p2","p3","p4"]) else {
+            print("Ensemble planner could not split three active stems for four players");exit(1)
+        }
+        check(fourPlayerSplit.count==4 && fourPlayerSplit.allSatisfy{$0.notes != nil && !($0.notes?.isEmpty ?? true)},
+              "A player received an empty split chart")
+        let vocalParts=fourPlayerSplit.filter{$0.stems==["vocals"]}
+        check(vocalParts.count==2 && Set(vocalParts.compactMap{$0.part})==Set(["1/2","2/2"]),
+              "Split stem labels are incomplete")
+        let oneStem=makeStem("vocals",20,0)
+        guard let fourWaySplit=EnsembleRolePlanner.assign([oneStem],players:["p1","p2","p3","p4"]) else {
+            print("Ensemble planner could not split one active stem into four parts");exit(1)
+        }
+        let sourceTimes=Set(oneStem.notes.map{$0.time})
+        let assignedTimes=fourWaySplit.flatMap{$0.notes ?? []}.map{$0.time}
+        check(fourWaySplit.count==4 && assignedTimes.count==oneStem.notes.count &&
+              Set(assignedTimes)==sourceTimes,"Split charts duplicated or lost note rows")
+        check(fourWaySplit.allSatisfy{assignment in
+            assignment.notes?.enumerated().allSatisfy{$0.offset==$0.element.id} ?? false
+        },"Split chart note IDs were not reindexed")
+        let chordStem=EnsembleRolePlanner.StemChart(stem:"vocals",notes:[
+            Note(id:0,time:0,lane:0,chord:true),Note(id:1,time:0,lane:2,chord:true),
+            Note(id:2,time:1,lane:1),Note(id:3,time:2,lane:0),Note(id:4,time:3,lane:2)
+        ])
+        guard let chordSplit=EnsembleRolePlanner.assign([chordStem],players:["p1","p2"]) else {
+            print("Ensemble planner rejected a split chord chart");exit(1)
+        }
+        let chordOwners=chordSplit.filter{($0.notes ?? []).contains(where:{$0.time==0})}
+        check(chordOwners.count==1 && chordOwners[0].notes?.filter{$0.time==0}.count==2,
+              "A simultaneous chord was split between players")
+        check(EnsembleRolePlanner.assign([makeStem("vocals",1,0)],players:["p1","p2"])==nil,
+              "An unsplittable one-row song was accepted")
+        check(EnsembleRolePlanner.assign(fourStems,players:["only-one"])==nil,
+              "A one-player Ensemble room was accepted")
+        check(EnsembleRolePlanner.assign(fourStems,players:["1","2","3","4","5"])==nil,
+              "A five-player Ensemble room was accepted")
+
+        print("Chart spacing, Ensemble 2–4 player distribution, split stems, zigzag bounds, paired paths, slide checkpoints and audio clock passed")
     }
 }

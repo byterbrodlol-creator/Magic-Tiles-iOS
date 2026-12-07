@@ -41,17 +41,34 @@ test("all modes and shared places", () => {
 });
 
 
-test("Ensemble validates exclusive roles and individual chart counts, disallows continues",()=>{
-    const a=crypto.randomUUID(),b=crypto.randomUUID();
+test("Ensemble supports 2–4 players, split stems and individual chart counts",()=>{
+    const ids=Array.from({length:4},()=>crypto.randomUUID());
     const ensemble:Song={...song,engine:"Phonon",format:3,mode:"Ensemble",count:50,roles:[
-        {player:a,stems:["vocals","other"],count:20},{player:b,stems:["drums","bass"],count:50}]};
+        {player:ids[0],stems:["vocals","other"],count:20},{player:ids[1],stems:["drums","bass"],count:50}]};
     assert.equal(songValid(ensemble),true);
+    const three:Song={...ensemble,roles:[
+        {player:ids[0],stems:["vocals","bass"],count:20},
+        {player:ids[1],stems:["drums"],count:30},
+        {player:ids[2],stems:["other"],count:50}]};
+    assert.equal(songValid(three),true);
+    const fourSplit:Song={...ensemble,roles:[
+        {player:ids[0],stems:["vocals"],part:"1/2",count:20},
+        {player:ids[1],stems:["vocals"],part:"2/2",count:18},
+        {player:ids[2],stems:["drums"],count:30},
+        {player:ids[3],stems:["bass"],count:50}]};
+    assert.equal(songValid(fourSplit),true);
+    const fourFromOneStem:Song={...ensemble,roles:ids.map((player,index)=>({
+        player,stems:["vocals"],part:`${index+1}/4`,count:20+index
+    }))};
+    assert.equal(songValid(fourFromOneStem),true);
     assert.equal(songValid({...ensemble,format:2}),false);
-    assert.equal(songValid({...ensemble,roles:[{player:a,stems:["drums"],count:20},{player:b,stems:["drums"],count:50}]}),false);
-    assert.equal(statsValid({...initialStats(),perfect:21},initialStats(),ensemble,5,a),false);
-    assert.equal(statsValid({...initialStats(),state:"continue",miss:1},initialStats(),ensemble,5,a),false);
-    assert.equal(statsValid({...initialStats(),state:"eliminated",miss:1},initialStats(),ensemble,5,a),true);
-    assert.equal(statsValid({...initialStats(),state:"finished",perfect:20,combo:20,progress:1},initialStats(),ensemble,30,a),true);
-    assert.equal(statsValid({...initialStats(),state:"finished",perfect:19,combo:19,progress:1},initialStats(),ensemble,30,a),false);
+    assert.equal(songValid({...fourSplit,roles:fourSplit.roles?.map((role,index)=>index===1?{...role,part:"1/2"}:role)}),false);
+    assert.equal(songValid({...ensemble,roles:[
+        {player:ids[0],stems:["drums"],count:20},{player:ids[1],stems:["drums"],count:50}]}),false);
+    assert.equal(statsValid({...initialStats(),perfect:21},initialStats(),ensemble,5,ids[0]),false);
+    assert.equal(statsValid({...initialStats(),state:"continue",miss:1},initialStats(),ensemble,5,ids[0]),false);
+    assert.equal(statsValid({...initialStats(),state:"eliminated",miss:1},initialStats(),ensemble,5,ids[0]),true);
+    assert.equal(statsValid({...initialStats(),state:"finished",perfect:20,combo:20,progress:1},initialStats(),ensemble,30,ids[0]),true);
+    assert.equal(statsValid({...initialStats(),state:"finished",perfect:19,combo:19,progress:1},initialStats(),ensemble,30,ids[0]),false);
     assert.equal(statsValid(initialStats(),initialStats(),ensemble,5,"unknown"),false);
 });
