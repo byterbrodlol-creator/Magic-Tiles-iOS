@@ -57,7 +57,7 @@ test("Ensemble supports 2–4 players, split stems and individual chart counts",
         {player:ids[2],stems:["drums"],count:30},
         {player:ids[3],stems:["bass"],count:50}]};
     assert.equal(songValid(fourSplit),true);
-    const fourFromOneStem:Song={...ensemble,roles:ids.map((player,index)=>({
+    const fourFromOneStem:Song={...ensemble,count:23,roles:ids.map((player,index)=>({
         player,stems:["vocals"],part:`${index+1}/4`,count:20+index
     }))};
     assert.equal(songValid(fourFromOneStem),true);

@@ -1,6 +1,6 @@
 # Phonon 3.0 — Neural Music Separation (development)
 
-Status: experimental separator and native stem-to-chart integration, bundled in the current preview IPA. Phonon 2.0 and Adaptive solo paths remain unchanged; Ensemble requires Phonon 3 on iOS 17 or later. No model or songs are included in Git. This is intentionally outside release-trigger paths until the model has passed real inference and device tests.
+Status: experimental separator and native stem-to-chart integration, bundled in the current preview IPA. Phonon 2.0 and Adaptive solo paths remain unchanged; Ensemble requires Phonon 3 on iOS 17 or later. No model or songs are stored in Git; CI downloads and validates the model before packaging. This remains a preview feature and should not be treated as a stable production release until real-device tests pass.
 
 The adapter uses the HTDemucs v4 Core ML conversion at https://github.com/dexxdean/htdemucs-coreml/tree/d6fe735f2c485f88cce9db123f4bacc3a9d3f02a, with FP16 weights, 7.8 s segments, 44.1 kHz stereo input and four output groups (vocals, drums, bass, other). The upstream converter requires iOS 17 / macOS 14; iOS 16 must retain the existing hybrid analyzer. CPU+GPU avoids assuming ANE support. The 200 MB target is not yet a measured package size.
 

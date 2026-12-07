@@ -32,7 +32,7 @@ See [TURN quickstart](https://developers.cloudflare.com/realtime/turn/), [Realti
 
 ## Checks
 
-Run `npm ci`, `npm run check` and `npm test` with Node.js 24. Tests start a local Worker and simulate four delayed clients, room limits, verification, signaling, reconnect, a shared start, results, rematch and host departure. Protocol tests also cover scoring, checksum field validation and Continue replay protection. The bundled WebRTC bridge is exercised using a native WebRTC runtime, including binary block transfer, renegotiation, resumption and SHA-256 verification.
+Run `npm ci`, `npm run check` and `npm test` with Node.js 24. Tests start a local Worker and simulate four delayed clients, room limits, verification, signaling, reconnect, a shared start, results, rematch and host departure. Protocol tests also cover scoring, checksum field validation, Continue replay protection, and Ensemble role validation for 2–4 players with split stems. The bundled WebRTC bridge is exercised using a native WebRTC runtime, including binary block transfer, renegotiation, resumption and SHA-256 verification.
 
 For device acceptance install the new IPA on two to four iPhones. Test room sizes of 2, 3 and 4 players, an uncached song, transfer cancellation and retry, then reuse the same audio across Wi-Fi and cellular with TURN permitted. Compare each client’s role map and shared start, try Score, Accuracy, Survival and Ensemble, and return from background mid-match. Exercise a direct-channel failure and manual import using the host’s match JSON. Verify solo gameplay offline separately.
 
