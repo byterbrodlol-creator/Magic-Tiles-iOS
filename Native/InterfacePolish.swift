@@ -787,7 +787,7 @@ private enum SemanticLyricPaint {
         // endpoints are close to one of the moving background colors.
         // On light backgrounds darken the actual theme colors enough to
         // distinguish them; on dark backgrounds brighten them instead.
-        let lightInk = !(theme=="Minimal" || theme=="Adaptive" || theme=="Glass")
+        let lightInk = !ThemeStyle.darkLyrics(theme)
         func adjusted(_ color:Color,amount:Double)->Color{
             var r:CGFloat=0,g:CGFloat=0,b:CGFloat=0,a:CGFloat=0
             guard UIColor(color).getRed(&r,green:&g,blue:&b,alpha:&a) else{return color}
@@ -881,7 +881,7 @@ struct SemanticHighlightPreview:View{
             let t=timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy:120)
             Canvas{context,size in
                 let colors=SemanticLyricPaint.colors(theme:theme,clock:t)
-                let ink:Color=theme=="Minimal" || theme=="Adaptive" || theme=="Glass" ? .black:.white
+                let ink:Color=ThemeStyle.darkLyrics(theme) ? .black:.white
                 let words=GamePreferences.colorWords ? ["LOVE","RED","RAINBOW"]:["I CAN","LOVE"]
                 let resolved=words.map{word in
                     SemanticPaintedWord(word,context:context,base:19,ink:SemanticLyricPaint.normalInk(ink,opacity:GamePreferences.lyricOpacity),selected:word=="LOVE" ? [0]:[],colors:colors,literal:LyricColorWord.plan(word),clock:t,reduced:reduced)
@@ -1171,7 +1171,7 @@ struct BackgroundLyrics:View {
     let style:String
     @Environment(\.accessibilityReduceMotion) private var reduced
     private var ink:Color{
-        (theme=="Minimal" || theme=="Adaptive" || theme=="Glass") ? .black:.white
+        ThemeStyle.darkLyrics(theme) ? .black:.white
     }
     var body:some View {
         GeometryReader{geo in

@@ -6,6 +6,45 @@ import Charts
 
 // Single source of truth for theme-dependent colors. Semantic judgment
 // colors remain constant across themes, including charts and results.
+// A snapshot stores all palette stops, including opacity, so extracting a
+// song never depends on its cover or on the currently selected track again.
+struct SavedGameTheme: Codable, Identifiable, Equatable {
+    let id: UUID
+    var name: String
+    var colors: [[UInt32]]
+    var key: String { "Custom:" + id.uuidString }
+    static let groups = ["Accent","Deep accent","Card","Panel","Screen","Game background",
+                         "Menu background","Ring","Hold fill","Slide","Slide fill","Tile","Long tile"]
+    private static let counts: [ClosedRange<Int>] = [1...1,1...1,1...1,1...1,1...1,
+        2...4,2...4,2...5,2...4,2...4,2...4,2...4,2...4]
+    var valid: Bool {
+        !name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty && name.count <= 60 &&
+        colors.count == Self.counts.count &&
+        zip(colors,Self.counts).allSatisfy { $0.1.contains($0.0.count) }
+    }
+    init(name:String,palette:ThemeStyle.Palette) {
+        id=UUID();self.name=String(name.prefix(60))
+        colors=[[palette.accent],[palette.accentDeep],[palette.card],[palette.panel],[palette.screen],
+                palette.background,palette.menu,palette.ring,palette.hold,palette.slide,palette.slideFill,
+                palette.tile,palette.longTile].map { $0.map(Self.encodeColor) }
+    }
+    static func encodeColor(_ color:Color)->UInt32 {
+        var r:CGFloat=0,g:CGFloat=0,b:CGFloat=0,a:CGFloat=1
+        guard UIColor(color).getRed(&r,green:&g,blue:&b,alpha:&a) else{return 0xFFFFFFFF}
+        func byte(_ value:CGFloat)->UInt32 { UInt32((max(0,min(1,value))*255).rounded()) }
+        return (byte(r)<<24)|(byte(g)<<16)|(byte(b)<<8)|byte(a)
+    }
+    static func decodeColor(_ value:UInt32)->Color {
+        Color(red:Double((value>>24)&255)/255,green:Double((value>>16)&255)/255,
+              blue:Double((value>>8)&255)/255,opacity:Double(value&255)/255)
+    }
+    var palette:ThemeStyle.Palette {
+        let c=colors.map{$0.map(Self.decodeColor)}
+        return .init(accent:c[0][0],accentDeep:c[1][0],card:c[2][0],panel:c[3][0],screen:c[4][0],
+            background:c[5],menu:c[6],ring:c[7],hold:c[8],slide:c[9],slideFill:c[10],tile:c[11],longTile:c[12])
+    }
+}
+
 enum ThemeStyle {
     struct Palette {
         let accent:Color
@@ -24,9 +63,46 @@ enum ThemeStyle {
     }
     private static func rgb(_ r:Double,_ g:Double,_ b:Double)->Color{Color(red:r,green:g,blue:b)}
     static var adaptivePalette:Palette?
+    static var profileGamePalette:Palette?
+    static let builtInThemes=["Classic","Neon","Glass","Minimal","Adaptive","Profile Adaptive"]
+    private static let savedKey="MT.savedGameThemes.v1"
+    private(set) static var savedThemes:[SavedGameTheme] = {
+        guard let data=UserDefaults.standard.data(forKey:savedKey),
+              let decoded=try? JSONDecoder().decode([SavedGameTheme].self,from:data) else{return []}
+        var seen=Set<UUID>()
+        return Array(decoded.filter{$0.valid && seen.insert($0.id).inserted}.prefix(40))
+    }()
+    // Resolve once when the library changes, not for each tile/frame.
+    private static var savedPalettes:[String:Palette] = Dictionary(uniqueKeysWithValues:savedThemes.map{($0.key,$0.palette)})
+    static func updateSavedThemes(_ values:[SavedGameTheme])->Bool {
+        guard values.count<=40,values.allSatisfy({$0.valid}),Set(values.map(\.id)).count==values.count,
+              let data=try? JSONEncoder().encode(values) else{return false}
+        savedThemes=values
+        savedPalettes=Dictionary(uniqueKeysWithValues:values.map{($0.key,$0.palette)})
+        let defaults=UserDefaults.standard
+        defaults.set(data,forKey:savedKey)
+        defaults.set(defaults.integer(forKey:"MT.customThemeRevision")+1,forKey:"MT.customThemeRevision")
+        return true
+    }
+    static func title(_ name:String)->String {
+        savedThemes.first(where:{$0.key==name})?.name ?? (name.hasPrefix("Custom:") ? "Classic":name)
+    }
+    static func isLocalTheme(_ name:String)->Bool { name=="Profile Adaptive" || name.hasPrefix("Custom:") }
+    static func darkLyrics(_ name:String)->Bool {
+        if name=="Minimal" || name=="Adaptive" || name=="Glass" || name=="Profile Adaptive"{return true}
+        guard let palette=savedPalettes[name] else{return false}
+        let lumas=palette.background.map{color -> Double in
+            var r:CGFloat=0,g:CGFloat=0,b:CGFloat=0,a:CGFloat=1
+            guard UIColor(color).getRed(&r,green:&g,blue:&b,alpha:&a) else{return 0}
+            return Double((0.2126*r+0.7152*g+0.0722*b)*a)
+        }
+        return lumas.reduce(0,+)/Double(max(1,lumas.count))>=0.5
+    }
     static func palette(_ name:String)->Palette {
+        if let saved=savedPalettes[name]{return saved}
         switch name {
         case "Adaptive":return adaptivePalette ?? fallbackAdaptive
+        case "Profile Adaptive":return profileGamePalette ?? fallbackAdaptive
         case "Glass":
             let accent=rgb(0.73,0.73,1), deep=rgb(0.47,0.19,0.96)
             let sky=rgb(0.50,0.80,1), indigo=rgb(0.40,0.45,0.94)
@@ -142,6 +218,20 @@ enum ThemeStyle {
         let symbols=["music.note","star.fill","bolt.fill","moon.fill","heart.fill","flame.fill"]
         let hue=accountID.map{Double(BackdropVariation.seed($0)%360)/360} ?? hues[(symbols.firstIndex(of:symbol) ?? 0)%hues.count]
         return adaptive(hue,CoverHarmony.secondary(primary:hue,candidate:nil),0.72)
+    }
+    // Follow the saved profile's actual selected colors, not the current song.
+    // Reuse the same contrast-corrected palette builder as cover Adaptive.
+    static func followingProfile(_ base:Palette,appearance:ProfileAppearance)->Palette {
+        guard appearance.primary != nil || appearance.secondary != nil else{return base}
+        func hsv(_ color:Color)->(Double,Double,Double) {
+            var h:CGFloat=0,s:CGFloat=0,b:CGFloat=0,a:CGFloat=1
+            guard UIColor(color).getHue(&h,saturation:&s,brightness:&b,alpha:&a) else{return (0.58,0.45,0.72)}
+            return (Double(h),Double(s),Double(b))
+        }
+        let first=hsv(ProfileAppearance.color(appearance.primary) ?? base.accent)
+        let second=hsv(ProfileAppearance.color(appearance.secondary) ?? base.accentDeep)
+        return adaptive(first.0,second.0,max(first.1,second.1),brightness:max(first.2,second.2),
+                        neutral:max(first.1,second.1)<0.12)
     }
     private static func imagePalette(_ source:CGImageSource)->Palette {
         guard let image=CGImageSourceCreateThumbnailAtIndex(source,0,[

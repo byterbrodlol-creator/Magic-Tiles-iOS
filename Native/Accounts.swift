@@ -81,7 +81,7 @@ private struct AccountSetting: Codable, Equatable {
     let value: AccountValue
     let revision: Int
     static var deviceValues:[String:AccountValue] {
-        [
+        var values:[String:AccountValue]=[
             "theme":.text(GamePreferences.theme),"lyricStyle":.text(GamePreferences.lyricStyle),
             "particles":.number(min(1.5,max(0,GamePreferences.particles))),
             "lyricOpacity":.number(GamePreferences.lyricOpacity),"lyricWave":.flag(GamePreferences.lyricWave),
@@ -90,6 +90,10 @@ private struct AccountSetting: Codable, Equatable {
             "rollingScore":.flag(GamePreferences.rollingScore),"floatingPoints":.flag(GamePreferences.floatingPoints),
             "flashes":.flag(GamePreferences.flashes)
         ]
+        // Custom palettes are device-local; never upload their IDs or overwrite
+        // a local selection with a remote built-in theme during account sync.
+        if ThemeStyle.isLocalTheme(GamePreferences.theme){values.removeValue(forKey:"theme")}
+        return values
     }
 }
 private struct AccountSession: Codable {
@@ -415,7 +419,7 @@ private final class AccountRedirectGuard: NSObject, URLSessionTaskDelegate {
                 cache.cloudSettings=Dictionary(uniqueKeysWithValues:s.settings.map{($0.key,$0)})
                 let latest=AccountSetting.deviceValues
                 var observed=device
-                for setting in s.settings where latest[setting.key]==device[setting.key]{
+                for setting in s.settings where latest[setting.key] != nil && latest[setting.key]==device[setting.key]{
                     if let proposed=outgoing.first(where:{$0.key==setting.key}),proposed.value != setting.value {
                         status="Cloud settings from the other device were kept."
                     }

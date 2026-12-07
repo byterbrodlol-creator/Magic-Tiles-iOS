@@ -141,8 +141,8 @@ jobs:
           <key>CFBundleDisplayName</key><string>Magic Tiles</string>
           <key>CFBundleIcons</key><dict><key>CFBundlePrimaryIcon</key><dict><key>CFBundleIconFiles</key><array><string>AppIcon60x60</string></array><key>UIPrerenderedIcon</key><true/></dict></dict>
           <key>CFBundlePackageType</key><string>APPL</string>
-          <key>CFBundleVersion</key><string>96</string>
-          <key>CFBundleShortVersionString</key><string>0.42.5</string>
+          <key>CFBundleVersion</key><string>97</string>
+          <key>CFBundleShortVersionString</key><string>0.42.6</string>
           <key>NSSpeechRecognitionUsageDescription</key><string>Recognize lyrics from your imported audio locally when you request it.</string>
           <key>MinimumOSVersion</key><string>16.0</string>
           <key>LSRequiresIPhoneOS</key><true/>
@@ -171,8 +171,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if gh release view native-v0.42.5 >/dev/null 2>&1; then
-            gh release upload native-v0.42.5 Magic-Tiles.ipa --clobber
+          if gh release view native-v0.42.6 >/dev/null 2>&1; then
+            gh release upload native-v0.42.6 Magic-Tiles.ipa --clobber
           else
-            gh release create native-v0.42.5 Magic-Tiles.ipa --target "$GITHUB_SHA" --title "Magic Tiles iOS 0.42.5" --notes "Ensemble 2–4 player role maps with deterministic non-overlapping stem splits when active instruments are missing. Original song playback, combined team score and collective failure. Unsigned IPA."
+            gh release create native-v0.42.6 Magic-Tiles.ipa --target "$GITHUB_SHA" --title "Magic Tiles iOS 0.42.6" --notes "Theme editor, persistent song palette snapshots, Profile Adaptive and existing Ensemble support. Unsigned IPA."
           fi

@@ -1407,17 +1407,25 @@ struct ContentView: View {
     @State private var profileClosing=false
     @State private var profileDestination:CGRect = .zero
     @State private var profilePalette=ThemeStyle.fallbackAdaptive
+    @State private var profileThemeRevision=0
+    @AppStorage("MT.customThemeRevision") private var customThemeRevision=0
     @State private var profileMotionTask:Task<Void,Never>?
     @State private var profileHaptic=UIImpactFeedbackGenerator(style:.soft)
     private var profilePaletteIdentity:String{
         guard let profile=accounts.profile else{return ""}
-        return profile.id+"|"+profile.avatar+"|"+(profile.avatarJpeg ?? "")
+        return profile.id+"|"+profile.avatar+"|"+(profile.avatarJpeg ?? "")+"|"+(profile.appearance ?? "")
     }
     private func prepareProfilePalette(){
         _ = ProfileMotion.backgroundEpoch
         if let profile=accounts.profile{
-            profilePalette=ThemeStyle.profilePalette(symbol:profile.avatar,jpeg:profile.avatarJpeg,accountID:profile.id)
-        }else{profilePalette=ThemeStyle.fallbackAdaptive}
+            let base=ThemeStyle.profilePalette(symbol:profile.avatar,jpeg:profile.avatarJpeg,accountID:profile.id)
+            ThemeStyle.profileGamePalette=ThemeStyle.followingProfile(base,appearance:ProfileAppearance.decode(profile.appearance))
+            profilePalette=base
+        }else{
+            ThemeStyle.profileGamePalette=nil
+            profilePalette=ThemeStyle.fallbackAdaptive
+        }
+        profileThemeRevision += 1
     }
     private func profileDidOpen(){
         profileFlying=false;profileTransitioning=false
@@ -1631,6 +1639,8 @@ struct ContentView: View {
                 .presentationDragIndicator(.visible)
         }
         .task(id:profilePaletteIdentity){prepareProfilePalette()}
+        .onChange(of:customThemeRevision){_ in }
+        .onChange(of:profileThemeRevision){_ in }
         .onAppear { multiplayer.game=soloGame;multiplayer.matchGame=onlineGame;multiplayer.accounts=accounts;accounts.start(game:soloGame);soloGame.refreshMetadata();soloGame.syncProgress() }
         .task {
             while !Task.isCancelled {
