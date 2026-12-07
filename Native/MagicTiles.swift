@@ -1398,22 +1398,37 @@ struct ContentView: View {
     @State private var profileDestination:CGRect = .zero
     @State private var profilePalette=ThemeStyle.fallbackAdaptive
     @State private var profileMotionTask:Task<Void,Never>?
+    @State private var profileHaptic=UIImpactFeedbackGenerator(style:.soft)
+    private var profilePaletteIdentity:String{
+        guard let profile=accounts.profile else{return ""}
+        return profile.id+"|"+profile.avatar+"|"+(profile.avatarJpeg ?? "")
+    }
+    private func prepareProfilePalette(){
+        _ = ProfileMotion.backgroundEpoch
+        if let profile=accounts.profile{
+            profilePalette=ThemeStyle.profilePalette(symbol:profile.avatar,jpeg:profile.avatarJpeg,accountID:profile.id)
+        }else{profilePalette=ThemeStyle.fallbackAdaptive}
+    }
+    private func profileDidOpen(){
+        profileFlying=false;profileTransitioning=false
+        if GamePreferences.vibration>0{
+            profileHaptic.impactOccurred(intensity:CGFloat(GamePreferences.vibration))
+        }
+    }
     private func showProfile(from rect:CGRect){
         guard !profileSheet,!profileTransitioning else{return}
         profileMotionTask?.cancel()
         profileSource=rect;profileDestination = .zero
-        if let profile=accounts.profile{
-            profilePalette=ThemeStyle.profilePalette(symbol:profile.avatar,jpeg:profile.avatarJpeg,accountID:profile.id)
-        }
+        if GamePreferences.vibration>0{profileHaptic.prepare()}
         profileProgress=reduced ? 1:0
         profileTransitioning = !reduced;profileOpening = !reduced
         profileFlying = !reduced && accounts.profile != nil && !rect.isEmpty
         // Mount the destination at its final layout first. A single linear
         // phase then drives the opaque portal, the hero and all arrivals.
         profileSheet=true
-        guard !reduced else{return}
+        guard !reduced else{profileDidOpen();return}
         profileMotionTask=Task { @MainActor in
-            try? await Task.sleep(nanoseconds:50_000_000)
+            try? await Task.sleep(nanoseconds:32_000_000)
             guard !Task.isCancelled,profileOpening else{return}
             if profileDestination.isEmpty{profileFlying=false}
             beginProfileReveal()
@@ -1423,11 +1438,11 @@ struct ContentView: View {
         guard profileOpening else{return}
         profileOpening=false
         profileMotionTask?.cancel()
-        withAnimation(.linear(duration:0.50)){profileProgress=1}
+        withAnimation(.linear(duration:ProfileMotion.openDuration)){profileProgress=1}
         profileMotionTask=Task { @MainActor in
-            try? await Task.sleep(nanoseconds:520_000_000)
-            guard !Task.isCancelled else{return}
-            profileFlying=false;profileTransitioning=false
+            try? await Task.sleep(nanoseconds:UInt64((ProfileMotion.openDuration+0.012)*1_000_000_000))
+            guard !Task.isCancelled,profileSheet else{return}
+            profileDidOpen()
         }
     }
     private func hideProfile(){
@@ -1441,8 +1456,8 @@ struct ContentView: View {
             // Show the travelling avatar at its exact destination before reversing.
             await Task.yield()
             guard !Task.isCancelled else{return}
-            withAnimation(.linear(duration:0.40)){profileProgress=0}
-            try? await Task.sleep(nanoseconds:420_000_000)
+            withAnimation(.linear(duration:ProfileMotion.closeDuration)){profileProgress=0}
+            try? await Task.sleep(nanoseconds:UInt64((ProfileMotion.closeDuration+0.012)*1_000_000_000))
             guard !Task.isCancelled else{return}
             profileSheet=false;profileFlying=false;profileTransitioning=false
         }
@@ -1533,6 +1548,7 @@ struct ContentView: View {
         .alert("Could not delete",isPresented:Binding(get:{!deleteError.isEmpty},set:{if !$0{deleteError=""}})){Button("OK",role:.cancel){deleteError=""}}message:{Text(deleteError)}
         .onChange(of:game.playlists.map{$0.id}){ids in if let id=playlistFilter,!ids.contains(id){playlistFilter=nil;filter="All"}}
         .sheet(isPresented:$editorSheet){MapEditor(game:game)}
+        .task(id:profilePaletteIdentity){prepareProfilePalette()}
         .onAppear { multiplayer.game=soloGame;multiplayer.matchGame=onlineGame;multiplayer.accounts=accounts;accounts.start(game:soloGame);soloGame.refreshMetadata();soloGame.syncProgress() }
         .task {
             while !Task.isCancelled {

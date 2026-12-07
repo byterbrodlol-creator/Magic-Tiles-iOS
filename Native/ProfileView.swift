@@ -51,8 +51,22 @@ extension View {
         background(GeometryReader{geo in Color.clear.preference(key:AvatarAnchorKey.self,value:geo.frame(in:.global))})
     }
 }
-// The background and hero share one linear phase, mapped through the
-// same quintic keyframes used by kinetic lyrics.
+// One fast, profile-specific timeline. Ease out immediately on touch;
+// reserve a small overshoot for content, never for the portal mask.
+enum ProfileMotion {
+    static let openDuration=0.36
+    static let closeDuration=0.27
+    static let backgroundEpoch=Date(timeIntervalSinceNow:-12)
+    static func clamp(_ value:Double)->Double{min(1,max(0,value))}
+    static func ease(_ value:Double)->Double{
+        let t=1-clamp(value)
+        return 1-t*t*t
+    }
+    static func bounce(_ value:Double)->Double{
+        let t=clamp(value)-1
+        return 1+2.1*t*t*t+1.1*t*t
+    }
+}
 struct ProfilePortalMask:AnimatableModifier {
     let source:CGRect
     var progress:Double
@@ -66,7 +80,7 @@ struct ProfilePortalMask:AnimatableModifier {
                 let dx=max(abs(x),abs(geo.size.width-x)),dy=max(abs(y),abs(geo.size.height-y))
                 let limit=sqrt(dx*dx+dy*dy)+8
                 let start=min(limit,max(1,source.width/2))
-                let radius=start+(limit-start)*CGFloat(KineticMotion.curve(progress/0.88))
+                let radius=start+(limit-start)*CGFloat(ProfileMotion.ease(progress/0.92))
                 Circle().fill(Color.white).frame(width:radius*2,height:radius*2).position(x:x,y:y)
             }.ignoresSafeArea()
         }
@@ -83,7 +97,7 @@ struct ProfileHeroFlight:View,Animatable{
     var animatableData:Double{get{progress}set{progress=newValue}}
     var body:some View{
         GeometryReader{geo in
-            let t=CGFloat(KineticMotion.curve(progress))
+            let t=CGFloat(ProfileMotion.ease(progress))
             let frame=geo.frame(in:.global)
             let x=source.midX+(destination.midX-source.midX)*t-frame.minX
             let y=source.midY+(destination.midY-source.midY)*t-frame.minY
@@ -214,7 +228,7 @@ struct ProfileView: View {
         }
         .background {
             if accounts.profile != nil {
-                ProfileBackdrop(palette:palette,appearance:activeAppearance,seed:BackdropVariation.seed(accounts.profile?.id ?? "profile"),motionPaused:transitionInProgress || viewingAvatar)
+                ProfileBackdrop(palette:palette,appearance:activeAppearance,seed:BackdropVariation.seed(accounts.profile?.id ?? "profile"),motionPaused:viewingAvatar)
             }else{
                 ZStack{
                     Color.black
@@ -233,7 +247,13 @@ struct ProfileView: View {
         .environment(\.profileSharedProgress,entranceProgress)
         .environment(\.profileAccent,accounts.profile == nil ? nil:activeAppearance.accent(palette))
         .tint(accent)
-        .task(id:(accounts.profile?.id ?? "")+"|"+activeAvatar+"|"+(activePhoto ?? "")){
+        .task(id:(accounts.profile?.id ?? "")+"|"+activeAvatar+"|"+(activePhoto ?? "")+"|"+String(editing)){
+            if initialPalette != nil && !editing {
+                var transaction=Transaction(animation:nil)
+                transaction.disablesAnimations=true
+                withTransaction(transaction){updatedPalette=nil}
+                return
+            }
             let next=ThemeStyle.profilePalette(symbol:activeAvatar,jpeg:activePhoto,accountID:accounts.profile?.id)
             var transaction=Transaction(animation:nil)
             transaction.disablesAnimations=true
@@ -311,10 +331,10 @@ struct ProfileView: View {
                     .padding(5).overlay{Circle().strokeBorder(activeAppearance.accent(palette).opacity(0.85),lineWidth:1.5)}
                     .opacity(heroInFlight ? 0:1)
             }.buttonStyle(RippleButtonStyle(radius:61,color:accent)).accessibilityLabel("View avatar")
-            Text(p.nickname).font(.custom("AvenirNext-Heavy",size:32)).lineLimit(1).minimumScaleFactor(0.6)
-                .modifier(ProfileArrival(delay:0.02))
-            Text("@"+p.username).font(.subheadline).foregroundStyle(activeAppearance.accent(palette))
-                .modifier(ProfileArrival(delay:0.04))
+            ProfileGlyphReveal(value:p.nickname,font:.custom("AvenirNext-Heavy",size:32),ink:.white,lineHeight:42,
+                               progress:reduced ? 1:(entranceProgress ?? 1),delay:0.09)
+            ProfileGlyphReveal(value:"@"+p.username,font:.subheadline,ink:activeAppearance.accent(palette),lineHeight:24,
+                               progress:reduced ? 1:(entranceProgress ?? 1),delay:0.19)
             Text("Joined "+Date(timeIntervalSince1970:p.createdMs/1000).formatted(date:.abbreviated,time:.omitted))
                 .font(.caption).foregroundStyle(.secondary)
                 .modifier(ProfileArrival(delay:0.06))
@@ -473,15 +493,61 @@ extension EnvironmentValues{
         set{self[ProfileSharedProgressKey.self]=newValue}
     }
 }
+// Keep the full line's final width and baseline while individual graphemes
+// rise from below a fixed clip. A bounded stagger also handles long names.
+private struct ProfileGlyphReveal:View,Animatable{
+    let value:String
+    let font:Font
+    let ink:Color
+    let lineHeight:CGFloat
+    var progress:Double
+    let delay:Double
+    var animatableData:Double{get{progress}set{progress=newValue}}
+    var body:some View{
+        Canvas{context,size in
+            let letters=value.map{context.resolve(Text(String($0)).font(font).foregroundColor(ink))}
+            guard !letters.isEmpty else{return}
+            let sizes=letters.map{$0.measure(in:CGSize(width:1024,height:1024))}
+            let width=max(1,sizes.reduce(CGFloat.zero){$0+$1.width})
+            let height=max(1,sizes.map(\.height).max() ?? lineHeight)
+            let scale=min(1,size.width/width)
+            var layer=context
+            layer.clip(to:Path(CGRect(origin:.zero,size:size)))
+            layer.translateBy(x:(size.width-width*scale)/2,y:(size.height-height*scale)/2)
+            layer.scaleBy(x:scale,y:scale)
+            var x:CGFloat=0
+            let spread=min(0.28,Double(max(0,letters.count-1))*0.042)
+            for i in letters.indices{
+                let start=delay+spread*Double(i)/Double(max(1,letters.count-1))
+                let t=ProfileMotion.clamp((progress-start)/0.48)
+                if t>0{
+                    var glyph=layer
+                    glyph.opacity=ProfileMotion.ease(t/0.60)
+                    let lift=CGFloat(1-ProfileMotion.bounce(t))*(height+10)
+                    glyph.draw(letters[i],at:CGPoint(x:x,y:(height-sizes[i].height)/2+lift),anchor:.topLeading)
+                }
+                x+=sizes[i].width
+            }
+        }.frame(height:lineHeight).clipped()
+         .accessibilityElement(children:.ignore).accessibilityLabel(Text(value))
+    }
+}
 struct ProfileArrivalFrame:AnimatableModifier{
     var progress:Double
     var delay:Double=0
     var shared=false
+    var x:CGFloat=0
+    var y:CGFloat=18
     var animatableData:Double{get{progress}set{progress=newValue}}
     func body(content:Content)->some View{
-        let phase=shared ? (progress-delay)/0.72:progress
-        let t=KineticMotion.curve(phase)
-        return content.opacity(t).offset(y:CGFloat(1-t)*10)
+        if shared{
+            let phase=ProfileMotion.clamp((progress-delay)/0.66)
+            let travel=CGFloat(1-ProfileMotion.bounce(phase))
+            content.opacity(ProfileMotion.ease(phase/0.70)).offset(x:x*travel,y:y*travel)
+        }else{
+            let t=KineticMotion.curve(progress)
+            content.opacity(t).offset(y:CGFloat(1-t)*10)
+        }
     }
 }
 extension AnyTransition{
@@ -493,11 +559,13 @@ extension AnyTransition{
 // retain one-shot animations without starting a second profile timeline.
 struct ProfileArrival:ViewModifier {
     var delay:Double=0
+    var x:CGFloat=0
+    var y:CGFloat=18
     @Environment(\.accessibilityReduceMotion) private var reduced
     @Environment(\.profileSharedProgress) private var sharedProgress
     @State private var entered=0.0
     func body(content:Content)->some View{
-        content.modifier(ProfileArrivalFrame(progress:reduced ? 1:(sharedProgress ?? entered),delay:sharedProgress == nil ? 0:delay,shared:sharedProgress != nil))
+        content.modifier(ProfileArrivalFrame(progress:reduced ? 1:(sharedProgress ?? entered),delay:sharedProgress == nil ? 0:delay,shared:sharedProgress != nil,x:x,y:y))
             .animation(reduced || sharedProgress != nil ? nil:.linear(duration:0.30).delay(delay),value:entered)
             .onAppear{if sharedProgress == nil && entered==0{entered=1}}
     }
@@ -587,7 +655,6 @@ private struct ProfileBackdrop:View {
     var motionPaused=false
     @Environment(\.accessibilityReduceMotion) private var reduced
     @Environment(\.scenePhase) private var phase
-    @State private var started=Date()
     var body:some View {
         let accent=appearance.accent(palette)
         let second=ProfileAppearance.color(appearance.secondary) ?? palette.accentDeep
@@ -596,8 +663,8 @@ private struct ProfileBackdrop:View {
             LinearGradient(colors:[ProfileAppearance.color(appearance.primary) ?? palette.accent,second,palette.screen],startPoint:.topLeading,endPoint:.bottomTrailing)
             Color.black.opacity(0.68)
             if appearance.preset != "Off" && appearance.density>0 && appearance.opacity>0 {
-                TimelineView(.animation(minimumInterval:1.0/30,paused:motionPaused || reduced || phase != .active || appearance.speed==0)){timeline in
-                    let time=reduced ? 0:max(0,timeline.date.timeIntervalSince(started))*appearance.speed*2
+                TimelineView(.animation(minimumInterval:1.0/60,paused:motionPaused || reduced || phase != .active || appearance.speed==0)){timeline in
+                    let time=reduced ? 0:max(0,timeline.date.timeIntervalSince(ProfileMotion.backgroundEpoch))*appearance.speed*2
                     Canvas{ctx,size in
                         var layer=ctx
                         layer.opacity=appearance.opacity
@@ -766,7 +833,7 @@ private struct ProfileSummary:View {
     }
     var body:some View {
         HStack(spacing:8){
-            cell("clock",time,"Play time",delay:0.04){
+            cell("clock",time,"Play time",delay:0.13,x:-40,y:0){
                 HStack(spacing:1){
                     if stats.seconds>=3600{
                         let tenths=Int((Double(stats.seconds)/360).rounded())
@@ -780,15 +847,15 @@ private struct ProfileSummary:View {
                     }
                 }
             }
-            cell("music.note",stats.played.formatted(),"Played",delay:0.07){
+            cell("music.note",stats.played.formatted(),"Played",delay:0.17,x:0,y:36){
                 RollingNumber(value:stats.played,size:17,grouped:true,animateEntry:true)
             }
-            cell("trophy",stats.wins.formatted(),"Online wins",delay:0.10){
+            cell("trophy",stats.wins.formatted(),"Online wins",delay:0.21,x:40,y:0){
                 RollingNumber(value:stats.wins,size:17,grouped:true,animateEntry:true)
             }
         }
     }
-    private func cell<Value:View>(_ icon:String,_ value:String,_ title:String,delay:Double,@ViewBuilder number:()->Value)->some View {
+    private func cell<Value:View>(_ icon:String,_ value:String,_ title:String,delay:Double,x:CGFloat,y:CGFloat,@ViewBuilder number:()->Value)->some View {
         VStack(spacing:7){
             Image(systemName:icon).font(.headline).foregroundStyle(accent)
             ViewThatFits(in:.horizontal){
@@ -800,6 +867,6 @@ private struct ProfileSummary:View {
          .background(Color.black.opacity(0.32),in:RoundedRectangle(cornerRadius:13))
          .overlay{RoundedRectangle(cornerRadius:13).strokeBorder(.white.opacity(0.10))}
          .accessibilityElement(children:.ignore).accessibilityLabel(title+": "+value)
-         .modifier(ProfileArrival(delay:delay))
+         .modifier(ProfileArrival(delay:delay,x:x,y:y))
     }
 }
