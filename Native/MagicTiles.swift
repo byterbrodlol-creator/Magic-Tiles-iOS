@@ -1417,9 +1417,9 @@ struct ContentView: View {
     @State private var profileOpening=false
     @State private var profileFlying=false
     @State private var profileProgress=0.0
-    // Only the profile overlay reads the display clock. The menu and
-    // network lobby do not receive per-frame state mutations.
-    @State private var profileMotionStart:Date?
+    // Native animatable subviews interpolate locally. Do not rebuild the
+    // entire profile from a 120 Hz TimelineView.
+    @State private var profileEntranceProgress=0.0
     @State private var profileClosing=false
     @State private var profileDestination:CGRect = .zero
     @State private var profilePalette=ThemeStyle.fallbackAdaptive
@@ -1455,7 +1455,7 @@ struct ContentView: View {
         profileSource=rect;profileDestination = .zero
         if GamePreferences.vibration>0{profileHaptic.prepare()}
         profileProgress=reduced ? 1:0
-        profileMotionStart=nil
+        profileEntranceProgress=profileProgress
         profileClosing=false
         profileTransitioning = !reduced;profileOpening = !reduced
         profileFlying = !reduced && accounts.profile != nil && !rect.isEmpty
@@ -1482,38 +1482,51 @@ struct ContentView: View {
         guard profileOpening else{return}
         profileOpening=false
         profileMotionTask?.cancel()
-        // A single display timeline computes actual presentation values;
-        // never nest implicit animation transactions inside the transition.
-        profileMotionStart=Date()
-        profileMotionTask=Task { @MainActor in
-            try? await Task.sleep(nanoseconds:UInt64((ProfileMotion.openDuration+0.012)*1_000_000_000))
-            guard !Task.isCancelled,profileSheet else{return}
-            profileProgress=1
-            profileMotionStart=nil
-            profileDidOpen()
+        // All reveal components share one model phase; SwiftUI interpolates
+        // their local Animatable values rather than rebuilding the screen.
+        if #available(iOS 17.0,*) {
+            withAnimation(.linear(duration:ProfileMotion.openDuration),completionCriteria:.logicallyComplete){
+                profileProgress=1;profileEntranceProgress=1
+            } completion:{
+                finishProfileMotion(target:1)
+            }
+        }else{
+            withAnimation(.linear(duration:ProfileMotion.openDuration)){
+                profileProgress=1;profileEntranceProgress=1
+            }
+        }
+    }
+    private func finishProfileMotion(target:Double){
+        guard profileSheet,profileTransitioning,!profileOpening,profileProgress==target else{return}
+        if target==1 && !profileClosing{profileDidOpen()}
+        else if target==0 && profileClosing{resetProfile()}
+    }
+    private func resetProfile(){
+        var transaction=Transaction(animation:nil)
+        transaction.disablesAnimations=true
+        withTransaction(transaction){
+            profileSheet=false;profileFlying=false;profileTransitioning=false
+            profileOpening=false;profileClosing=false;profileProgress=0;profileEntranceProgress=0
         }
     }
     private func hideProfile(){
-        guard profileSheet,!profileTransitioning else{return}
+        guard profileSheet,!profileClosing else{return}
         profileMotionTask?.cancel()
-        if reduced{profileSheet=false;profileProgress=0;profileMotionStart=nil;return}
+        if reduced || profileOpening{resetProfile();return}
         profileClosing=true
         profileTransitioning=true
         profileFlying=accounts.profile != nil && !profileSource.isEmpty &&
             !profileDestination.isEmpty && UIScreen.main.bounds.intersects(profileDestination)
-        profileMotionTask=Task { @MainActor in
-            // Show the travelling avatar at its exact destination before reversing.
-            await Task.yield()
-            guard !Task.isCancelled else{return}
-            profileMotionStart=Date()
-            try? await Task.sleep(nanoseconds:UInt64((ProfileMotion.closeDuration+0.012)*1_000_000_000))
-            guard !Task.isCancelled else{return}
-            var transaction=Transaction(animation:nil)
-            transaction.disablesAnimations=true
-            withTransaction(transaction){
-                profileSheet=false;profileFlying=false;profileTransitioning=false
-                profileClosing=false;profileProgress=0;profileMotionStart=nil
+        // Retarget the same presentation phase; content arrival is not
+        // reversed, so nested labels and cards do not shake on dismissal.
+        if #available(iOS 17.0,*) {
+            withAnimation(.linear(duration:ProfileMotion.closeDuration),completionCriteria:.logicallyComplete){
+                profileProgress=0
+            } completion:{
+                finishProfileMotion(target:0)
             }
+        }else{
+            withAnimation(.linear(duration:ProfileMotion.closeDuration)){profileProgress=0}
         }
     }
     @State private var multiplayerOpen=false
@@ -1583,29 +1596,27 @@ struct ContentView: View {
         .allowsHitTesting(!profileSheet && !profileTransitioning)
         .overlay{
             if profileSheet{
-                TimelineView(.animation(minimumInterval:1.0/120,paused:profileMotionStart==nil)){timeline in
-                    let elapsed=profileMotionStart.map{max(0,timeline.date.timeIntervalSince($0))}
-                    let duration=profileClosing ? ProfileMotion.closeDuration:ProfileMotion.openDuration
-                    let fraction=elapsed.map{ProfileMotion.clamp($0/duration)}
-                    let progress=fraction.map{profileClosing ? 1-$0:$0} ?? profileProgress
-                    ZStack{
+                ZStack{
                         ProfileView(accounts:accounts,game:soloGame,closeProfile:hideProfile,
                                     transitionInProgress:profileTransitioning,initialPalette:profilePalette,
-                                    entranceProgress:profileClosing ? 1:progress,heroInFlight:profileFlying,openFriends:{openSocial(.friends)})
+                                    entranceProgress:profileEntranceProgress,heroInFlight:profileFlying,openFriends:{openSocial(.friends)})
                             .onPreferenceChange(ProfileDestinationKey.self){rect in
                                 guard !rect.isEmpty,(!profileTransitioning || profileOpening) else{return}
                                 if profileDestination != rect{profileDestination=rect}
                             }
-                            .modifier(ProfilePortalMask(source:profileSource,progress:progress,closing:profileClosing))
-                            .allowsHitTesting(!profileTransitioning)
+                            .modifier(ProfilePortalMask(source:profileSource,progress:profileProgress,closing:profileClosing))
+                            .allowsHitTesting(!profileClosing)
                         if profileFlying,let profile=accounts.profile{
                             ProfileHeroFlight(profile:profile,source:profileSource,
                                               destination:profileDestination.isEmpty ? profileSource:profileDestination,
-                                              progress:progress,accent:ProfileAppearance.decode(profile.appearance).simplified.accent(profilePalette),closing:profileClosing)
+                                              progress:profileProgress,accent:ProfileAppearance.decode(profile.appearance).simplified.accent(profilePalette),closing:profileClosing)
                                 .allowsHitTesting(false).accessibilityHidden(true).transition(.identity)
                         }
-                    }
                 }
+                .modifier(ProfileMotionCompletion(target:profileProgress,progress:profileProgress,completed:{
+                    if #available(iOS 17.0,*){return}
+                    finishProfileMotion(target:profileProgress)
+                }))
                 .transition(.identity)
                 .zIndex(20)
             }

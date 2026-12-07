@@ -56,11 +56,18 @@ extension View {
 enum ProfileMotion {
     // One finite choreography clock; hero and mask finish before the
     // last card settles. The close clock is separate from all entrances.
-    static let openDuration=0.46
-    static let portalDuration=0.25
-    static let closeDuration=0.27
+    static let openDuration=0.42
+    static let closeDuration=0.32
+    static let pressDuration=0.14
+    static let releaseDuration=0.26
+    // Identical geometry in both directions, including interrupted reveals.
     static func flightPhase(_ value:Double,closing:Bool)->Double{
-        clamp(closing ? value:value*openDuration/portalDuration)
+        clamp(value)
+    }
+    static func pressAnimation(_ pressed:Bool)->Animation{
+        if pressed{return .easeOut(duration:pressDuration)}
+        if #available(iOS 17.0,*){return .spring(duration:releaseDuration,bounce:0.22)}
+        return .spring(response:releaseDuration,dampingFraction:0.73,blendDuration:0)
     }
     static let backgroundEpoch=Date(timeIntervalSinceNow:-12)
     static func clamp(_ value:Double)->Double{min(1,max(0,value))}
@@ -93,10 +100,11 @@ enum ProfileMotion {
         return 0
     }
 }
-struct ProfilePortalMask:ViewModifier {
+struct ProfilePortalMask:AnimatableModifier {
     let source:CGRect
     var progress:Double
     var closing=false
+    var animatableData:Double{get{progress}set{progress=newValue}}
     func body(content:Content)->some View{
         content.mask{
             GeometryReader{geo in
@@ -109,11 +117,11 @@ struct ProfilePortalMask:ViewModifier {
                 let start=min(limit,max(0,source.width/2-2))
                 // At phase zero even the starting disk is covered by the avatar;
                 // fade it in over the first small fraction, then grow continuously.
-                let radius=start+(limit-start)*CGFloat(ProfileMotion.portal(t/0.96))
+                let radius=start+(limit-start)*CGFloat(ProfileMotion.portal(t))
                 // Draw the clip directly in fixed screen coordinates:
                 // no changing frame dimensions or layout per display tick.
                 Path { path in
-                    if t>=0.96{path.addRect(CGRect(origin:.zero,size:geo.size))}
+                    if t>=1{path.addRect(CGRect(origin:.zero,size:geo.size))}
                     else if t>0{path.addEllipse(in:CGRect(x:x-radius,y:y-radius,width:radius*2,height:radius*2))}
                 }.fill(Color.white)
                     .opacity(ProfileMotion.portal(t/0.075))
@@ -123,13 +131,14 @@ struct ProfilePortalMask:ViewModifier {
 }
 // Draw above the masked screen. Interpolate the actual measured avatar
 // frames, not a second implicit position animation or a guessed target.
-struct ProfileHeroFlight:View{
+struct ProfileHeroFlight:View,Animatable{
     let profile:AccountProfile
     let source:CGRect
     let destination:CGRect
     var progress:Double
     let accent:Color
     var closing=false
+    var animatableData:Double{get{progress}set{progress=newValue}}
     var body:some View{
         GeometryReader{geo in
             let flight=ProfileMotion.flightPhase(progress,closing:closing)
@@ -138,22 +147,13 @@ struct ProfileHeroFlight:View{
             let x=source.midX+(destination.midX-source.midX)*t-frame.minX
             let y=source.midY+(destination.midY-source.midY)*t-frame.minY
             let diameter=max(1,source.width+(destination.width-source.width)*t)
-            let dx=destination.midX-source.midX,dy=destination.midY-source.midY
-            let distance=sqrt(dx*dx+dy*dy)
-            let direction=Angle(radians:Double(atan2(dy,dx)))
-            let impulse=closing ? 0.45*ProfileMotion.stretch(1-flight):ProfileMotion.stretch(flight)
-            let elastic=CGFloat(impulse)*min(1,distance/80)
-            // Brief directional stretch with nearly conserved area. No
-            // extra position offset: the avatar follows the measured path.
-            let stretch=1+0.22*elastic
-            let squash=1/stretch
+            // Keep the photograph circular and undistorted. A tiny, continuous
+            // size impulse gives the travelling container a soft elastic feel.
+            let elastic=CGFloat(sin(Double.pi*flight)*sin(Double.pi*flight))
             ProfileAvatar(symbol:profile.avatar,jpeg:profile.avatarJpeg,size:112,nickname:profile.nickname,accountID:profile.id)
                 .padding(5)
                 .background{ProfileAvatarRing(accent:accent,progress:flight)}
-                .rotationEffect(.radians(-direction.radians))
-                .scaleEffect(x:stretch,y:squash)
-                .rotationEffect(direction)
-                .scaleEffect(diameter/112)
+                .scaleEffect((diameter/112)*(1+0.028*elastic))
                 .position(x:x,y:y)
         }
     }
@@ -170,6 +170,34 @@ private struct ProfileAvatarRing:View,Animatable{
             .scaleEffect(0.82+0.18*CGFloat(ProfileMotion.bounce(t)))
             .allowsHitTesting(false)
             .accessibilityHidden(true)
+    }
+}
+// Completion fallback for iOS 16. The presentation value, not a timer,
+// determines when the travelling layer can be removed.
+struct ProfileMotionCompletion:AnimatableModifier{
+    let target:Double
+    var progress:Double
+    let completed:()->Void
+    var animatableData:Double{
+        get{progress}
+        set{
+            progress=newValue
+            if abs(newValue-target)<0.000001{
+                DispatchQueue.main.async{completed()}
+            }
+        }
+    }
+    func body(content:Content)->some View{content}
+}
+private struct ProfileFriendsButtonStyle:ButtonStyle{
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @Environment(\.isEnabled) private var enabled
+    func makeBody(configuration:Configuration)->some View{
+        configuration.label
+            .opacity(enabled ? (configuration.isPressed ? 0.84:1):0.48)
+            .scaleEffect(configuration.isPressed && !reduced ? 0.975:1)
+            .animation(reduced ? .easeOut(duration:0.10):ProfileMotion.pressAnimation(configuration.isPressed),value:configuration.isPressed)
+            .contentShape(Rectangle())
     }
 }
 private struct AvatarPhotoViewer:View {
@@ -278,7 +306,9 @@ struct ProfileView: View {
                     if let s=accounts.stats{stats(s)}
                     if let openFriends{
                         Button(action:openFriends){HStack{Label("Friends",systemImage:"person.2.fill").font(.headline);Spacer();Image(systemName:"chevron.right").font(.caption)}}
-                            .foregroundStyle(accent).modifier(ProfileCard(theme:theme)).buttonStyle(RippleButtonStyle(color:accent))
+                            .foregroundStyle(accent).modifier(ProfileCard(theme:theme))
+                            .buttonStyle(ProfileFriendsButtonStyle())
+                            .modifier(ProfileArrival(delay:0.42,x:0,y:8))
                     }
                     if !accounts.recoveryCodes.isEmpty{codes.modifier(ProfileArrival(delay:0.10))}
                     if !accounts.records.isEmpty{DisclosureGroup("Records"){records}.modifier(ProfileCard(theme:theme)).modifier(ProfileArrival(delay:0.47,x:0,y:0,pop:true))}
@@ -297,7 +327,7 @@ struct ProfileView: View {
         }
         .background {
             if accounts.profile != nil {
-                ProfileBackdrop(palette:palette,appearance:activeAppearance,seed:BackdropVariation.seed(accounts.profile?.id ?? "profile"),motionPaused:viewingAvatar)
+                ProfileBackdrop(palette:palette,appearance:activeAppearance,seed:BackdropVariation.seed(accounts.profile?.id ?? "profile"),motionPaused:transitionInProgress || viewingAvatar)
             }else{
                 ZStack{
                     Color.black
@@ -1010,6 +1040,19 @@ private struct ProfileRollingValue:View{
     @Environment(\.profileSharedProgress) private var progress
     var body:some View{
         if let progress{
+            ProfileRollingFrame(value:value,grouped:grouped,delay:delay,progress:progress)
+        }else{
+            RollingNumber(value:value,size:17,grouped:grouped,animateEntry:true)
+        }
+    }
+}
+private struct ProfileRollingFrame:View,Animatable{
+    let value:Int
+    let grouped:Bool
+    let delay:Double
+    var progress:Double
+    var animatableData:Double{get{progress}set{progress=newValue}}
+    var body:some View{
             let digits=Array(String(max(0,value)).reversed()).compactMap{$0.wholeNumberValue}
             HStack(spacing:0){
                 ForEach(Array(digits.indices.reversed()),id:\.self){i in
@@ -1019,9 +1062,7 @@ private struct ProfileRollingValue:View{
                     if grouped && i>0 && i%3==0{Text(",").font(.system(size:17,weight:.heavy,design:.rounded))}
                 }
             }.fixedSize(horizontal:true,vertical:false)
-        }else{
-            RollingNumber(value:value,size:17,grouped:grouped,animateEntry:true)
-        }
+             .transaction{$0.animation=nil}
     }
 }
 private struct ProfileSummary:View {
