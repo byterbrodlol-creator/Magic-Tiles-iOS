@@ -7,7 +7,7 @@ import Foundation
     }
     static func main() throws {
         check(ChartEngine.previewEnabled,"Phonon must be enabled in the release build")
-        check(ChartEngine.selectable == [.classic,.adaptive,.phonon],"All three chart engines must remain selectable")
+        check(ChartEngine.selectable == [.adaptive,.phonon],"Classic must stay out of the picker")
         let model=URL(fileURLWithPath:CommandLine.arguments[1])
         let fixtures=URL(fileURLWithPath:CommandLine.arguments[2],isDirectory:true)
         let tmp=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString,isDirectory:true)

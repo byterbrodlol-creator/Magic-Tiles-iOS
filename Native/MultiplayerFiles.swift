@@ -45,6 +45,7 @@ struct MPSong: Codable, Equatable {
 struct MPChart: Codable {
     let version: Int
     var generator: Int? = nil
+    var phononRevision: Int? = nil
     let lyrics: String
     let bpm: Double?
     let notes: [Note]
@@ -145,7 +146,7 @@ actor MPFiles {
         #endif
         let notes=selectedNotes ?? TileRules.chart(analysis,duration:player.duration,difficulty:difficulty,engine:engine)
         let format=engine == .phonon ? 2:1
-        let chart=MPChart(version:format,generator:format == 2 ? 1:nil,lyrics:track.displayLyrics,bpm:analysis.bpm,notes:notes)
+        let chart=MPChart(version:format,generator:format == 2 ? 1:nil,phononRevision:format == 2 ? 2:nil,lyrics:track.displayLyrics,bpm:analysis.bpm,notes:notes)
         let dir=try folder()
         let map=dir.appendingPathComponent("chart.json")
         try JSONEncoder().encode(chart).write(to:map,options:.atomic)

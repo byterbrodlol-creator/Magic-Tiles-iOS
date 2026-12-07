@@ -112,11 +112,14 @@ enum RecordIdentity {
     static func prefix(_ engine:ChartEngine,_ mode:Difficulty)->String {
         engine.rawValue+"|"+mode.rawValue+"|"
     }
-    static func key(_ engine:ChartEngine,_ mode:Difficulty,hash:String)->String {
-        prefix(engine,mode)+(engine == .phonon ? "p1":version)+"|"+hash
+    static func key(_ engine:ChartEngine,_ mode:Difficulty,hash:String,custom:Bool=false)->String {
+        prefix(engine,mode)+(engine == .phonon ? (custom ? "p1":"p2"):version)+"|"+hash
+    }
+    static func currentPrefix(_ engine:ChartEngine,_ mode:Difficulty)->String {
+        prefix(engine,mode)+(engine == .phonon ? "p2|":"")
     }
     static func best(_ records:[String:Int],engine:ChartEngine,mode:Difficulty)->Int {
-        records.filter{$0.key.hasPrefix(prefix(engine,mode))}.values.max() ?? 0
+        records.filter{$0.key.hasPrefix(currentPrefix(engine,mode))}.values.max() ?? 0
     }
 }
 

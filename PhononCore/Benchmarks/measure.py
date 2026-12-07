@@ -95,7 +95,16 @@ def analyze(dll, ptr, audio, model):
         attacks = {e.time for e in events if 0 <= e.kind <= 4}
         assert all(n.time in attacks for n in notes)
         assert not any(e.time <= n.time < e.time+e.duration for e in events if e.kind == 9 for n in notes)
+        rows = [n for n in notes if not n.chord or n.lane<2]
+        lanes = [n.lane for n in rows]
+        motifs = [tuple(lanes[i:i+4]) for i in range(len(lanes)-3)]
+        repeats = sum(a==b for a,b in zip(motifs,motifs[4:]))
+        density = [sum(i*4_000_000 <= n.time < (i+1)*4_000_000 for n in notes)
+                   for i in range((duration+3_999_999)//4_000_000)]
         charts.append({
+            "distinct_four_lane_sequences": len(set(motifs)),
+            "consecutive_repeated_four_lane_sequences":repeats,
+            "tiles_per_four_seconds":density,
             "tiles": count, "holds": sum(n.hold > 0 for n in notes),
             "zigzags": sum(n.count > 2 for n in notes),
             "doubles": sum(n.chord for n in notes)//2,
@@ -166,6 +175,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--library", type=Path, required=True)
     p.add_argument("--model", type=Path)
+    p.add_argument("--baseline", type=Path)
     p.add_argument("--audio", type=Path, action="append", default=[])
     p.add_argument("--long", action="store_true")
     p.add_argument("--fixtures", type=Path)
@@ -179,6 +189,7 @@ def main():
         options.intra_op_num_threads = 1
         options.inter_op_num_threads = 1
         preset.append(("hybrid", ort.InferenceSession(str(args.model), options, providers=["CPUExecutionProvider"])))
+    baseline = library(args.baseline) if args.baseline else None
     testcases = list(fixtures())
     if args.long:
         testcases.append(("180s", np.resize(testcases[3][1], RATE*180), None))
@@ -200,6 +211,11 @@ def main():
             else:
                 report["attacks"] = sum(0 <= e.kind <= 4 for e in events)
             output[name][tag] = report
+            if baseline and tag=="hybrid":
+                old_events, old_report = analyze(*baseline,audio,model)
+                old_report.update(scores(old_events,truth) if truth is not None else
+                                  {"attacks":sum(0 <= e.kind <= 4 for e in old_events)})
+                output[name]["phonon1"] = old_report
     print(json.dumps({"cases":output,"process_peak_rss":resource.getrusage(resource.RUSAGE_SELF).ru_maxrss}, indent=2))
     if args.require_quality:
         for name in ("stable", "changing", "swing_and_triplets", "polyphonic"):

@@ -124,7 +124,15 @@ void Analyzer::fuse() {
                 if(tail!=h)hold=std::max<int64_t>(0,micros((tail-1)->sample)-time);
             }else if(ratio<0.45f)type=PH_PERCUSSION;
         }
-        const float importance=clip(0.56f*strength+0.44f*confidence);
+        // Preserve the timestamp; weight the evidence according to the
+        // corroborating attack envelope and the HPSS component.
+        const float attack=clip(frames[offset].step/18.f);
+        const float spectralSupport=h==harmony.end() || h->energy<=0 ? 0.f :
+            (type==PH_PERCUSSION ? h->percussive : h->harmonic)/h->energy;
+        const float registerWeight=(f.band<=1 && attack>.45f) ? .035f:
+            (f.band>=4 && type==PH_PERCUSSION ? .025f:0.f);
+        const float importance=clip(0.52f*strength+0.39f*confidence+
+                                    0.06f*attack+0.06f*spectralSupport+registerWeight);
         PhEvent event{time,hold,strength,confidence,importance,-1,type,pitch,f.band,0,-1,PH_SOURCE_DSP,1};
         if(!attacks.empty() && time-attacks.back().time_us<28000){
             if(event.importance>attacks.back().importance)attacks.back()=event;

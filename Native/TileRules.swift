@@ -11,9 +11,10 @@ enum ChartEngine: String, CaseIterable, Identifiable {
         false
         #endif
     }
-    static var selectable:[ChartEngine] {previewEnabled ? [.classic,.adaptive,.phonon]:[.classic,.adaptive]}
+    static var selectable:[ChartEngine] {previewEnabled ? [.adaptive,.phonon]:[.adaptive]}
     static var saved:ChartEngine {
         let value=ChartEngine(rawValue:UserDefaults.standard.string(forKey:storageKey) ?? "") ?? .adaptive
+        if value == .classic {return .adaptive}
         if value == .phonon && !previewEnabled {return .adaptive}
         return value
     }

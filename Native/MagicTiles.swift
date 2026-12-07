@@ -74,7 +74,7 @@ struct SavedTrack: Codable, Identifiable {
     var artist: String { if let value=userArtist{return value.isEmpty ? "Unknown artist":value};if let value=metadata?.artist, !value.isEmpty { return value }; return "Unknown artist" }
     func record(for mode: Difficulty,engine:ChartEngine=ChartEngine.saved) -> Int { RecordIdentity.best(modeBests ?? [:],engine:engine,mode:mode) }
     func clears(for mode: Difficulty,engine:ChartEngine=ChartEngine.saved) -> Int {
-        (modeCompletions ?? [:]).filter{$0.key.hasPrefix(RecordIdentity.prefix(engine,mode))}.values.reduce(0,+)
+        (modeCompletions ?? [:]).filter{$0.key.hasPrefix(RecordIdentity.currentPrefix(engine,mode))}.values.reduce(0,+)
     }
     var legacyBest:Int {
         max((modeBests ?? [:]).filter{!$0.key.contains("|")}.values.max() ?? 0,modeBests == nil ? best:0)
@@ -303,13 +303,13 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         guard !customActive,let track=library.first(where:{$0.id==selectedTrackID}) else{best=0;return}
         best=track.modeBests?[activeRecordKey] ?? 0
     }
-    private static func recordKey(_ map:[Note],engine:ChartEngine,mode:Difficulty)->String{
+    private static func recordKey(_ map:[Note],engine:ChartEngine,mode:Difficulty,custom:Bool=false)->String{
         let encoder=JSONEncoder();encoder.outputFormatting=[.sortedKeys]
         let hash=(try? encoder.encode(map)).map{SHA256.hash(data:$0).map{String(format:"%02x",Int($0))}.joined()} ?? "unavailable"
-        return RecordIdentity.key(engine,mode,hash:hash)
+        return RecordIdentity.key(engine,mode,hash:hash,custom:custom)
     }
     private func updateRecordIdentity(){
-        activeRecordKey=customActive ? Self.recordKey(notes,engine:chartEngine,mode:difficulty) : (preparedKeys[difficulty.rawValue] ?? Self.recordKey(notes,engine:chartEngine,mode:difficulty))
+        activeRecordKey=customActive ? Self.recordKey(notes,engine:chartEngine,mode:difficulty,custom:true) : (preparedKeys[difficulty.rawValue] ?? Self.recordKey(notes,engine:chartEngine,mode:difficulty))
         refreshBest()
     }
     var currentFingerprint:String {library.first(where:{$0.id==selectedTrackID})?.fingerprint ?? ""}

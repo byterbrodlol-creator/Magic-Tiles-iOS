@@ -27,6 +27,8 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
@@ -40,7 +42,10 @@ jobs:
           set -o pipefail
           python -m pip install --disable-pip-version-check 'numpy==2.2.6' 'onnxruntime==1.23.2'
           python PhononCore/Models/fetch.py onnx "$RUNNER_TEMP/model"
-          python PhononCore/Benchmarks/measure.py --library "$RUNNER_TEMP/phonon/libphonon.so" --model "$RUNNER_TEMP/model/nmp.onnx" --require-quality --fixtures "$RUNNER_TEMP/fixtures" | tee "$RUNNER_TEMP/fixtures-results.json"
+          mkdir -p "$RUNNER_TEMP/phonon1"
+          git archive 1cf3ed37a54b0181cbb7dd5b79e8d997bbcaf9fe PhononCore | tar -x -C "$RUNNER_TEMP/phonon1"
+          c++ -std=c++17 -O3 -shared -fPIC -I "$RUNNER_TEMP/phonon1/PhononCore/include" "$RUNNER_TEMP"/phonon1/PhononCore/src/*.cpp -o "$RUNNER_TEMP/phonon1/libphonon.so"
+          python PhononCore/Benchmarks/measure.py --baseline "$RUNNER_TEMP/phonon1/libphonon.so" --library "$RUNNER_TEMP/phonon/libphonon.so" --model "$RUNNER_TEMP/model/nmp.onnx" --require-quality --fixtures "$RUNNER_TEMP/fixtures" | tee "$RUNNER_TEMP/fixtures-results.json"
           cp "$RUNNER_TEMP/fixtures-results.json" "$RUNNER_TEMP/fixtures/results.json"
       - uses: actions/upload-artifact@v4
         with:
@@ -54,6 +59,8 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
@@ -70,6 +77,19 @@ jobs:
         with:
           name: Phonon-synthetic-benchmark
           path: ${{ runner.temp }}/phonon-fixtures
+      - name: Compare legacy engines byte for byte with 0.40.9
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/legacy"
+          for file in MusicAnalysis PhononData TileRules; do
+            git show "1cf3ed37a54b0181cbb7dd5b79e8d997bbcaf9fe:Native/$file.swift" > "$RUNNER_TEMP/legacy/$file.swift"
+          done
+          swiftc -O "$RUNNER_TEMP"/legacy/*.swift Tests/LegacyChartSnapshot.swift -o "$RUNNER_TEMP/legacy/before"
+          swiftc -O Native/MusicAnalysis.swift Native/PhononData.swift Native/TileRules.swift Tests/LegacyChartSnapshot.swift -o "$RUNNER_TEMP/legacy/after"
+          "$RUNNER_TEMP/legacy/before" "$RUNNER_TEMP/phonon-fixtures" "$RUNNER_TEMP/legacy/before.json"
+          "$RUNNER_TEMP/legacy/after" "$RUNNER_TEMP/phonon-fixtures" "$RUNNER_TEMP/legacy/after.json"
+          cmp "$RUNNER_TEMP/legacy/before.json" "$RUNNER_TEMP/legacy/after.json"
+          python -c 'import json,sys; print(len(json.load(open(sys.argv[1]))), "identical legacy charts")' "$RUNNER_TEMP/legacy/after.json"
       - name: Test native Phonon audio conversion and Core ML
         run: |
           set -euo pipefail
@@ -111,8 +131,8 @@ jobs:
           <key>CFBundleDisplayName</key><string>Magic Tiles</string>
           <key>CFBundleIcons</key><dict><key>CFBundlePrimaryIcon</key><dict><key>CFBundleIconFiles</key><array><string>AppIcon60x60</string></array><key>UIPrerenderedIcon</key><true/></dict></dict>
           <key>CFBundlePackageType</key><string>APPL</string>
-          <key>CFBundleVersion</key><string>80</string>
-          <key>CFBundleShortVersionString</key><string>0.40.9</string>
+          <key>CFBundleVersion</key><string>81</string>
+          <key>CFBundleShortVersionString</key><string>0.41.0</string>
           <key>NSSpeechRecognitionUsageDescription</key><string>Recognize lyrics from your imported audio locally when you request it.</string>
           <key>MinimumOSVersion</key><string>16.0</string>
           <key>LSRequiresIPhoneOS</key><true/>
@@ -139,8 +159,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if gh release view native-v0.40.9 >/dev/null 2>&1; then
-            gh release upload native-v0.40.9 Magic-Tiles.ipa --clobber
+          if gh release view native-v0.41.0 >/dev/null 2>&1; then
+            gh release upload native-v0.41.0 Magic-Tiles.ipa --clobber
           else
-            gh release create native-v0.40.9 Magic-Tiles.ipa --target "$GITHUB_SHA" --title "Magic Tiles iOS 0.40.9" --notes "Phonon is now selectable in the regular IPA alongside Classic and Adaptive. Adaptive remains the default; Phonon is experimental pending device and musical acceptance. Unsigned IPA."
+            gh release create native-v0.41.0 Magic-Tiles.ipa --target "$GITHUB_SHA" --title "Magic Tiles iOS 0.41.0" --notes "Phonon 2.0 phrase generation and separate generated records. Classic remains readable for older maps and is hidden from the picker. Unsigned IPA."
           fi

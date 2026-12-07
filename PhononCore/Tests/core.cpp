@@ -87,6 +87,23 @@ int main(){
         check(ph_chart(blocked,2,2'000'000,o,nullptr,0)==0,"silence guard blocks a conflicting input event");
     }
     {
+        const PhChartOptions o{3,1.25,.225,4};
+        std::vector<PhEvent> notes;
+        for(int i=0;i<12;++i){
+            const int phrase=i/4,step=i%4;
+            const int pitch=phrase==1?79-step*3:55+phrase*7+step*3;
+            notes.push_back({500000+phrase*2800000+step*420000,0,.9f,.93f,.95f,.48f,
+                PH_MELODY_ONSET,pitch,3,phrase,-1,PH_SOURCE_NEURAL,1});
+        }
+        PhNote expected[12]{};
+        check(ph_chart(notes.data(),12,9'000'000,o,expected,12)==12,"three complete musical phrases");
+        check(expected[0].lane<expected[3].lane&&expected[4].lane>expected[7].lane,
+            "ascending and descending notes produce corresponding lane contours");
+        int recalled=0;
+        for(int i=0;i<4;++i)recalled+=expected[i].lane==expected[8+i].lane;
+        check(recalled>=3,"transposed motif recalls its contour with a legal boundary variation");
+    }
+    {
         Analysis corrupt(ph_create(),ph_destroy);
         check(!ph_finish(corrupt.get()),"empty PCM rejected");
         check(!ph_push(corrupt.get(),nullptr,9),"missing buffer rejected");

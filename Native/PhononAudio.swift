@@ -118,16 +118,19 @@ private final class BasicPitchInference {
 private struct PhononDiskCache {
     let root: URL?
     let key: String
+    let neuralKey: String
     let seed: UInt64
     init(_ fingerprint: String) {
         let valid=fingerprint.utf8.count==64 && fingerprint.utf8.allSatisfy{(48...57).contains($0) || (97...102).contains($0)}
         root=valid ? FileManager.default.urls(for:.cachesDirectory,in:.userDomainMask).first?.appendingPathComponent("Phonon") : nil
-        key="a\(PH_ANALYSIS_VERSION)-sr\(PH_SAMPLE_RATE)-\(BasicPitchInference.sourceVersion)-\(fingerprint)"
+        let source="sr\(PH_SAMPLE_RATE)-\(BasicPitchInference.sourceVersion)-\(fingerprint)"
+        key="a\(PH_ANALYSIS_VERSION)-"+source
+        neuralKey="a1-"+source
         seed=UInt64(fingerprint.prefix(16),radix:16) ?? 0
     }
 
     private func url(_ kind: String,_ suffix: String) -> URL? {
-        root?.appendingPathComponent(kind,isDirectory:true).appendingPathComponent(key+suffix+".json")
+        root?.appendingPathComponent(kind,isDirectory:true).appendingPathComponent((kind=="neural" ? neuralKey:key)+suffix+".json")
     }
     func read<T:Decodable>(_ kind:String,_ suffix:String)->T?{
         guard let file=url(kind,suffix), let size=try? file.resourceValues(forKeys:[.fileSizeKey]).fileSize,

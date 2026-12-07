@@ -28,7 +28,7 @@ std::vector<const PhEvent*> select(const PhEvent *events,int count,int64_t durat
         const auto &e=events[i];
         if(e.time_us<0||e.time_us>=duration||e.type<PH_TRANSIENT||e.type>PH_CHORD_CHANGE||
            !std::isfinite(e.importance)||!std::isfinite(e.confidence)||e.confidence<.35f||
-           e.importance<thresholds[size_t(opt.difficulty)]||e.voices==0)continue;
+           e.voices==0)continue;
         candidates.push_back(&e);
     }
     std::stable_sort(candidates.begin(),candidates.end(),[](auto a,auto b){return a->time_us<b->time_us;});
@@ -41,6 +41,26 @@ std::vector<const PhEvent*> select(const PhEvent *events,int count,int64_t durat
         }
         return e->time_us<silentUntil;
     }),candidates.end());
+    // Forward/backward context preserves structural accents and changes the
+    // difficulty budget gradually. Only actual attack candidates enter the DP.
+    std::vector<double> weights(candidates.size());
+    size_t left=0,right=0;
+    for(size_t i=0;i<candidates.size();++i){
+        const auto &e=*candidates[i];
+        while(left<i && candidates[left]->time_us<e.time_us-850000)++left;
+        while(right<candidates.size() && candidates[right]->time_us<=e.time_us+850000)++right;
+        const double density=std::min(1.0,double(right-left)/12);
+        const double energy=std::clamp(double(e.intensity),0.,1.);
+        const bool boundary=i==0 || i+1==candidates.size() ||
+            candidates[i-1]->section!=e.section || e.time_us-candidates[i-1]->time_us>900000;
+        const double phase=e.beat_phase;
+        const double accent=phase<0?0:phase<.08||phase>.92 ? .045:std::abs(phase-.5)<.09?.035:0;
+        const double source=e.sources&PH_SOURCE_NEURAL ? .055*e.confidence:0;
+        const double band=e.band>=0 && e.band<=1 ? .035 : e.band>=4 && opt.difficulty>=2 ? .03:0;
+        const double threshold=thresholds[size_t(opt.difficulty)]+(opt.difficulty==0?.09:-.07)*density-.035*energy;
+        weights[i]=e.importance>=threshold || (boundary && e.importance>=threshold-.10)
+            ? e.importance+accent+source+band+(boundary?.10:0)+(e.voices>=2?.06:0):0;
+    }
     std::vector<double> best(candidates.size()+1);
     std::vector<size_t> previous(candidates.size()+1);
     const int64_t gap=space(opt);
@@ -48,7 +68,7 @@ std::vector<const PhEvent*> select(const PhEvent *events,int count,int64_t durat
     for(size_t i=0;i<candidates.size();++i){
         const auto &e=*candidates[i];
         while(cursor<i && candidates[cursor]->time_us<=e.time_us-gap)++cursor;
-        const double strength=e.importance+(e.voices>=2 ? 0.05 : 0.0);
+        const double strength=weights[i];
         const double include=best[cursor]+strength;
         if(include>best[i]+1e-8){best[i+1]=include;previous[i+1]=cursor;}
         else{best[i+1]=best[i];previous[i+1]=i+1;}
@@ -62,12 +82,38 @@ std::vector<const PhEvent*> select(const PhEvent *events,int count,int64_t durat
     std::reverse(chosen.begin(),chosen.end());
     return chosen;
 }
-struct Memory {
-    std::vector<int> lanes;
-    int64_t last=-1;
-    size_t position=0;
-    bool mirror=false;
+// Each family is a complete lane contour. The beam resolves conflicting
+// transitions and articulations while evaluating its fit over a whole phrase.
+constexpr std::array<std::array<int,4>,8> contours{{
+    {{0,1,2,3}},{{3,2,1,0}},{{0,3,1,2}},{{0,2,0,2}},
+    {{1,3,1,3}},{{0,2,1,3}},{{1,2,3,0}},{{0,1,3,2}}
+}};
+struct PhraseMemory{
+    int family;
+    std::array<int,8> lanes;
+    size_t count;
 };
+struct Candidate {
+    std::array<PhNote,8> rows{};
+    std::array<int,4> usage{};
+    int mask=0, lane=-1, tail=-1, lastPair=0, repeats=0;
+    int64_t time=-2*sec,hold=0;
+    double score=0;
+};
+using Signature=std::vector<int>;
+Signature signature(const std::vector<const PhEvent*>& events,size_t begin,size_t end){
+    Signature key;
+    key.push_back(int(end-begin));
+    const auto first=events[begin]->pitch;
+    const auto base=end-begin>1?std::max<int64_t>(1,events[begin+1]->time_us-events[begin]->time_us):1;
+    for(size_t i=begin;i<end;++i){
+        const auto &e=*events[i];
+        const int pitch=first>=0&&e.pitch>=0?std::clamp(e.pitch-first,-24,24):100+(e.band+1);
+        const int rhythm=i==begin?0:int(std::min<int64_t>(16,((e.time_us-events[i-1]->time_us)*4+base/2)/base));
+        key.push_back(pitch);key.push_back(rhythm);
+    }
+    return key;
+}
 }
 bool validOptions(PhChartOptions o){
     return o.difficulty>=0&&o.difficulty<=3&&std::isfinite(o.speed)&&o.speed>=0.25&&o.speed<=2&&
@@ -77,87 +123,130 @@ bool validOptions(PhChartOptions o){
 std::vector<PhNote> makeChart(const PhEvent *events,int count,int64_t duration,PhChartOptions opt){
     const auto chosen=select(events,count,duration,opt);
     std::vector<PhNote> notes;
-    std::map<int,Memory> motifs;
-    std::array<int,4> use{},lastFour{};
-    int previousMask=0,countInRun=0,lastLane=-1,priorLane=-1,previousPitch=-1;
-    int64_t previousTime=-2*sec,previousHold=0;
-    bool previousChord=false;
+    std::map<Signature,PhraseMemory> memory;
+    Candidate previous;
     const int64_t gap=space(opt);
-    for(size_t i=0;i<chosen.size();++i){
-        const auto &e=*chosen[i];
-        if(e.time_us-previousTime<previousHold+gap)continue;
-        const bool rapid=e.time_us-previousTime<270000;
-        countInRun=rapid?countInRun+1:0;
-        const bool shortRepeat=rapid && e.pitch>=0 && e.pitch==previousPitch;
-        int preferred=-1;
-        Memory *memory=nullptr;
-        if(e.motif>=0){
-            memory=&motifs[e.motif];
-            if(memory->last<0||e.time_us-memory->last>630000){
-                memory->position=0;
-                memory->mirror=memory->last>=0 && (mix(opt.seed+uint64_t(e.time_us))&3)==0;
+    int lastFamily=-1,sameFamily=0;
+    std::vector<int64_t> rests;
+    for(int i=0;i<count;++i)if(events[i].type==PH_SILENCE && events[i].time_us>=0)
+        rests.push_back(events[i].time_us);
+    std::sort(rests.begin(),rests.end());
+    for(size_t start=0;start<chosen.size();){
+        size_t end=start+1;
+        while(end<chosen.size() && end-start<(opt.difficulty==0?4u:8u) &&
+              chosen[end]->section==chosen[start]->section &&
+              chosen[end]->time_us-chosen[end-1]->time_us<=850000 &&
+              chosen[end]->time_us-chosen[start]->time_us<=3200000)++end;
+        const Signature key=signature(chosen,start,end);
+        const auto recalled=memory.find(key);
+        const bool hasMemory=end-start>=3 && recalled!=memory.end();
+        Candidate winner;winner.score=-std::numeric_limits<double>::infinity();
+        int winningFamily=-1;
+        int rises=0,falls=0,offbeat=0;
+        for(size_t i=start;i<end;++i){
+            if(i>start && chosen[i]->pitch>=0 && chosen[i-1]->pitch>=0){
+                rises+=chosen[i]->pitch>chosen[i-1]->pitch;
+                falls+=chosen[i]->pitch<chosen[i-1]->pitch;
             }
-            if(memory->position<memory->lanes.size()){
-                preferred=memory->lanes[memory->position];
-                if(memory->mirror)preferred=3-preferred;
-            }
-            memory->last=e.time_us;
+            const auto phase=chosen[i]->beat_phase;
+            offbeat+=phase>=.20f && phase<=.80f;
         }
-        const bool chord=opt.difficulty>=2 && e.voices>=2 && e.confidence>=0.71f &&
-            e.importance>=0.68f && !previousChord && (!rapid || countInRun<=1);
-        int lane=-1,mask=0;
-        bool paired=false;
-        for(int preferredPair=int(chord);preferredPair>=0 && lane<0;--preferredPair){
-            double best=-std::numeric_limits<double>::infinity();
-            for(int l=0;l<(preferredPair?2:4);++l){
-                const int m=(1<<l)|(preferredPair?(1<<(l+2)):0);
-                if(m&previousMask)continue;
-                double score=-0.42*use[l]-0.54*lastFour[l];
-                if(preferredPair)score-=0.42*use[l+2]+0.54*lastFour[l+2];
-                if(preferred==l)score+=2.05;
-                if(lastLane>=0){
-                    const bool alternate=(lastLane/2)!=(l/2);
-                    if(rapid)score+=alternate?1.12:-0.8;
-                    if(!alternate)score-=std::abs(l-lastLane)*0.18;
-                    if(l==priorLane&&!shortRepeat)score-=countInRun>3?1.45:0.65;
+        for(int family=0;family<int(contours.size());++family){
+            if(opt.difficulty==0 && (family==2 || family>=6))continue;
+            Candidate initial=previous;
+            initial.score=0;
+            if(family==0)initial.score+=.24*(rises-falls);
+            if(family==1)initial.score+=.24*(falls-rises);
+            if(family>=5)initial.score+=.09*offbeat;
+            if(hasMemory && recalled->second.family==family)initial.score+=1.1;
+            if(family==lastFamily && !hasMemory)initial.score-=.38*std::min(sameFamily,3);
+            // The seed only resolves otherwise equivalent full phrases.
+            initial.score+=1e-7*double(mix(opt.seed^uint64_t(chosen[start]->time_us)^uint64_t(family))&255);
+            std::vector<Candidate> beam{initial};
+            for(size_t i=start;i<end;++i){
+                const auto &e=*chosen[i];
+                const size_t row=i-start;
+                const auto next=i+1<chosen.size()?chosen[i+1]->time_us:duration;
+                const auto rest=std::upper_bound(rests.begin(),rests.end(),e.time_us);
+                const auto tail=rest==rests.end()?duration:*rest;
+                const auto spare=std::min(tail-e.time_us,next-e.time_us-gap);
+                const bool pairOK=opt.difficulty>=2 && e.voices>=2 && e.confidence>=.70f && e.importance>=.62f;
+                const bool holdOK=e.duration_us>=270000 && e.confidence>=holdThreshold[size_t(opt.difficulty)] && spare>=270000;
+                const int target=contours[size_t(family)][row%4];
+                std::vector<Candidate> successors;
+                successors.reserve(beam.size()*20);
+                for(const auto &prior:beam){
+                    if(e.time_us-prior.time<prior.hold+gap)continue;
+                    const bool rapid=e.time_us-prior.time<300000;
+                    for(int lane=0;lane<4;++lane)for(int paired=0;paired<=1;++paired){
+                        if(paired && (!pairOK || lane>1 || prior.lastPair))continue;
+                        const int mask=(1<<lane)|(paired?(1<<(lane+2)):0);
+                        if(mask&prior.mask)continue;
+                        for(int style=0;style<4;++style){
+                            if(style && (!holdOK || (paired && (opt.difficulty<3 || e.confidence<.84f))))continue;
+                            if(style>=2 && (opt.difficulty==0 || !(e.sources&PH_SOURCE_NEURAL)))continue;
+                            const int64_t hold=style?std::min({e.duration_us,spare,int64_t(e.importance>.81f?1200000:720000)}):0;
+                            if((style==2 && hold<440000)||(style==3 && hold<580000))continue;
+                            const int pitchDelta=i>start && e.pitch>=0 && chosen[i-1]->pitch>=0 ? e.pitch-chosen[i-1]->pitch:0;
+                            int step=paired ? (lane==0?1:-1):lane==0?1:lane==3?-1:(pitchDelta>=0?1:-1);
+                            if(style<2)step=0;
+                            Candidate c=prior;
+                            c.rows[row]={e.time_us,hold,lane,paired,style>=2?style:0,step,0,0};
+                            c.score+=lane==target?.66:-.15*std::abs(lane-target);
+                            if(hasMemory && row<recalled->second.count && lane==recalled->second.lanes[row])c.score+=.74;
+                            if(prior.lane>=0){
+                                const int direction=(lane>prior.lane)-(lane<prior.lane);
+                                const bool switchHand=prior.tail/2!=lane/2;
+                                if(pitchDelta)c.score+=((pitchDelta>0)==(direction>0)?1:-1)*.19*std::min(3,std::abs(pitchDelta));
+                                if(rapid)c.score+=switchHand?.48:-.58;
+                                if(!switchHand)c.score-=.14*std::abs(lane-prior.tail);
+                                if(row>=2 && lane==prior.rows[row-2].lane){
+                                    c.repeats=prior.repeats+1;
+                                    if(c.repeats>2)c.score-=.57*(c.repeats-2);
+                                }else c.repeats=0;
+                            }
+                            if(paired)c.score+=.92+(e.voices>=3?.25:0);
+                            if(style){
+                                c.score+=.45+.35*double(hold)/sec;
+                                if(rapid)c.score-=.13;
+                                if(style==2)c.score+=pitchDelta?.32:.08;
+                                if(style==3)c.score+=(family==2 || family==3 || family==4)?.36:.14;
+                                if(row>0 && prior.rows[row-1].bend_count && style>=2)c.score-=.52;
+                            }
+                            for(int l=0;l<4;++l)if(mask&(1<<l)){
+                                c.score-=.08*c.usage[l];
+                                c.usage[l]++;
+                            }
+                            c.lane=lane;c.mask=mask;c.hold=hold;c.time=e.time_us;c.lastPair=paired;
+                            c.tail=lane+(style==2?step:0);
+                            successors.push_back(c);
+                        }
+                    }
                 }
-                if(e.pitch>=0&&previousPitch>=0&&lastLane>=0){
-                    const int direction=(e.pitch>previousPitch)-(e.pitch<previousPitch);
-                    score+=direction*(l>lastLane?0.34:-0.34);
-                }
-                score+=double(mix(opt.seed^uint64_t(e.time_us)^uint64_t(l+1))&255)*0.0016;
-                if(score>best){best=score;lane=l;mask=m;paired=preferredPair!=0;}
+                const auto limit=std::min<size_t>(5,successors.size());
+                std::partial_sort(successors.begin(),successors.begin()+limit,successors.end(),[](const auto& a,const auto& b){
+                    return a.score>b.score;
+                });
+                if(successors.size()>5)successors.resize(5);
+                beam=std::move(successors);
             }
+            if(!beam.empty() && beam.front().score>winner.score){winner=beam.front();winningFamily=family;}
         }
-        if(lane<0)continue;
-        const auto next=i+1<chosen.size()?chosen[i+1]->time_us:duration;
-        const auto spare=std::min(duration-e.time_us,next-e.time_us-gap);
-        int64_t hold=0;
-        if(e.duration_us>=270000 && e.confidence>=holdThreshold[size_t(opt.difficulty)] && spare>=270000 &&
-           (!paired || (e.voices>=2 && e.duration_us>=500000 && e.confidence>=0.84f && opt.difficulty==3))){
-            hold=std::min({e.duration_us,spare,int64_t(e.importance>0.81f?1200000:720000)});
+        if(winningFamily>=0){
+            PhraseMemory motif{winningFamily,{},end-start};
+            for(size_t i=0;i<end-start;++i){
+                auto tile=winner.rows[i];
+                motif.lanes[i]=tile.lane;
+                notes.push_back(tile);
+                if(tile.chord){tile.lane+=2;notes.push_back(tile);}
+            }
+            if(end-start>=3 && memory.size()<512)memory.try_emplace(key,motif);
+            sameFamily=winningFamily==lastFamily?sameFamily+1:1;
+            lastFamily=winningFamily;
+            previous=winner;
+            for(auto &value:previous.usage)value/=2;
         }
-        PhNote result{e.time_us,hold,lane,int(paired),0,0,0,0};
-        if(hold>=440000 && opt.difficulty>=1 && (e.sources&PH_SOURCE_NEURAL) &&
-           e.beat_phase>=0 && e.importance>=0.67f && e.pitch>=0){
-            const int step=paired ? (lane==0?1:-1):lane==0?1:lane==3?-1:(e.pitch>=previousPitch?1:-1);
-            result.bend_count=hold>=580000?3:2;
-            result.bend1=step;
-            result.bend2=0;
-        }
-        notes.push_back(result);
-        if(paired){result.lane+=2;notes.push_back(result);}
-        if(memory){
-            if(memory->position==memory->lanes.size() && memory->position<24)memory->lanes.push_back(lane);
-            ++memory->position;
-        }
-        for(int l=0;l<4;++l){
-            if(mask&(1<<l)){++use[l];lastFour[l]+=4;}
-            else if(lastFour[l]>0)--lastFour[l];
-        }
-        if(i%32==31){for(auto &u:use)u/=2;}
-        previousMask=mask;previousChord=paired;previousTime=e.time_us;previousHold=hold;
-        priorLane=lastLane;lastLane=lane;previousPitch=e.pitch;
+        start=end;
     }
     return notes;
 }
