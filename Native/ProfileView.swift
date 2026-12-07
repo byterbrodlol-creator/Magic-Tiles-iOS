@@ -55,6 +55,7 @@ extension View {
 // reserve a small overshoot for content, never for the portal mask.
 enum ProfileMotion {
     static let openDuration=0.36
+    static let contentDuration=0.54
     static let closeDuration=0.27
     static let backgroundEpoch=Date(timeIntervalSinceNow:-12)
     static func clamp(_ value:Double)->Double{min(1,max(0,value))}
@@ -258,8 +259,8 @@ struct ProfileView: View {
                     overview(profile)
                     if let s=accounts.stats{stats(s)}
                     if !accounts.recoveryCodes.isEmpty{codes.modifier(ProfileArrival(delay:0.10))}
-                    if !accounts.records.isEmpty{DisclosureGroup("Records"){records}.modifier(ProfileCard(theme:theme)).modifier(ProfileArrival(delay:0.44,x:0,y:0,pop:true))}
-                    if !accounts.matches.isEmpty{DisclosureGroup("Match history"){matches}.modifier(ProfileCard(theme:theme)).modifier(ProfileArrival(delay:0.52,x:0,y:0,pop:true))}
+                    if !accounts.records.isEmpty{DisclosureGroup("Records"){records}.modifier(ProfileCard(theme:theme)).modifier(ProfileArrival(delay:0.51,x:0,y:0,pop:true))}
+                    if !accounts.matches.isEmpty{DisclosureGroup("Match history"){matches}.modifier(ProfileCard(theme:theme)).modifier(ProfileArrival(delay:0.55,x:0,y:0,pop:true))}
                     DisclosureGroup("Account settings",isExpanded:$securityExpanded){securityCard}.modifier(ProfileCard(theme:theme)).modifier(ProfileArrival(delay:0.60,x:0,y:0,pop:true))
                     }.transition(.offset(x:-18,y:0).combined(with:.opacity))
                     }
@@ -439,7 +440,7 @@ struct ProfileView: View {
                     metric("Average accuracy",s.accuracy.formatted(.percent.precision(.fractionLength(1))))
                     metric("Best combo",s.bestCombo.formatted())
                 }.padding(.top,8)
-            }.modifier(ProfileCard(theme:theme)).modifier(ProfileArrival(delay:0.28,x:0,y:0,pop:true))
+            }.modifier(ProfileCard(theme:theme)).modifier(ProfileArrival(delay:0.42,x:0,y:0,pop:true))
         }
     }
     private func elapsed(_ seconds:Int)->String{
@@ -659,10 +660,15 @@ struct ProfileArrivalFrame:AnimatableModifier{
     var animatableData:Double{get{progress}set{progress=newValue}}
     func body(content:Content)->some View{
         if shared{
-            let phase=ProfileMotion.clamp((progress-delay)/(pop ? 0.38:0.66))
-            let travel=CGFloat(1-ProfileMotion.bounce(phase))
-            content.opacity(ProfileMotion.ease(phase/0.70))
-                .scaleEffect(pop ? 1-0.16*travel:1)
+            // Each arrival has a real, visible settling window, even
+            // when the portal is still revealing lower parts of the screen.
+            let span=min(pop ? 0.40:0.62,1-delay)
+            let phase=ProfileMotion.clamp((progress-delay)/max(0.01,span))
+            let eased=ProfileMotion.portal(phase)
+            let lift=pop ? ProfileMotion.bounce(phase):eased
+            let travel=CGFloat(1-lift)
+            content.opacity(ProfileMotion.portal(phase/0.70))
+                .scaleEffect(pop ? 1-0.14*travel:1)
                 .offset(x:x*travel,y:y*travel)
         }else{
             let t=KineticMotion.curve(progress)
@@ -955,7 +961,7 @@ private struct ProfileSummary:View {
     }
     var body:some View {
         HStack(spacing:8){
-            cell("clock",time,"Play time",delay:0.13,x:-40,y:0){
+            cell("clock",time,"Play time",delay:0.25,x:-40,y:0){
                 HStack(spacing:1){
                     if stats.seconds>=3600{
                         let tenths=Int((Double(stats.seconds)/360).rounded())
@@ -969,10 +975,10 @@ private struct ProfileSummary:View {
                     }
                 }
             }
-            cell("music.note",stats.played.formatted(),"Played",delay:0.17,x:0,y:36){
+            cell("music.note",stats.played.formatted(),"Played",delay:0.29,x:0,y:36){
                 RollingNumber(value:stats.played,size:17,grouped:true,animateEntry:true)
             }
-            cell("trophy",stats.wins.formatted(),"Online wins",delay:0.21,x:40,y:0){
+            cell("trophy",stats.wins.formatted(),"Online wins",delay:0.33,x:40,y:0){
                 RollingNumber(value:stats.wins,size:17,grouped:true,animateEntry:true)
             }
         }

@@ -1451,6 +1451,8 @@ struct ContentView: View {
         guard profileOpening else{return}
         profileOpening=false
         profileMotionTask?.cancel()
+        // The portal is quick; profile controls are allowed to finish
+        // their entrance after the mask has cleared them.
         withAnimation(.linear(duration:ProfileMotion.openDuration)){
             profileProgress=1
             profileContentProgress=1
@@ -1458,7 +1460,14 @@ struct ContentView: View {
         profileMotionTask=Task { @MainActor in
             try? await Task.sleep(nanoseconds:UInt64((ProfileMotion.openDuration+0.012)*1_000_000_000))
             guard !Task.isCancelled,profileSheet else{return}
-            profileDidOpen()
+            // Handoff the avatar when its own shorter flight finishes.
+            profileFlying=false
+            if GamePreferences.vibration>0{
+                profileHaptic.impactOccurred(intensity:CGFloat(GamePreferences.vibration))
+            }
+            try? await Task.sleep(nanoseconds:UInt64((ProfileMotion.contentDuration-ProfileMotion.openDuration)*1_000_000_000))
+            guard !Task.isCancelled,profileSheet else{return}
+            profileTransitioning=false
         }
     }
     private func hideProfile(){
@@ -1519,6 +1528,7 @@ struct ContentView: View {
                 ProfileView(accounts:accounts,game:soloGame,closeProfile:hideProfile,
                             transitionInProgress:profileTransitioning,initialPalette:profilePalette,
                             entranceProgress:profileContentProgress,heroInFlight:profileFlying)
+                    .animation(reduced || profileClosing ? nil:.linear(duration:ProfileMotion.contentDuration),value:profileContentProgress)
                     .onPreferenceChange(ProfileDestinationKey.self){rect in
                         guard !rect.isEmpty,(!profileTransitioning || profileOpening) else{return}
                         if profileDestination != rect{profileDestination=rect}
