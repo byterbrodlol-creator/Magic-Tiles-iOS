@@ -227,6 +227,7 @@ struct MultiplayerLobby: View {
                         }.frame(maxWidth:.infinity,alignment:.leading).padding(18)
                          .foregroundStyle(.black).background(LinearGradient(colors:[.white,accent],startPoint:.topLeading,endPoint:.bottomTrailing),in:RoundedRectangle(cornerRadius:14))
                     }.buttonStyle(RippleButtonStyle(radius:14,color:accent))
+                     .overlay{SelectedSongOutline(theme:theme,radius:18).allowsHitTesting(false).accessibilityHidden(true)}
 
                     VStack(alignment:.leading,spacing:10){
                         Text("Join room").font(.title3.bold())
