@@ -113,7 +113,7 @@ private struct MPServerError: LocalizedError {
         Bundle.main.object(forInfoDictionaryKey:"MultiplayerServer") as? String ?? ""
     }
 
-    func enter(server value: String, code: String?) {
+    func enter(server value: String, code: String?, invitation:String?=nil) {
         guard !busy,!active else { return }
         guard let url=URL(string:value.trimmingCharacters(in:.whitespacesAndNewlines)), url.scheme=="https",
               url.host != nil, url.user==nil, url.password==nil, url.query==nil, url.fragment==nil else {
@@ -133,7 +133,9 @@ private struct MPServerError: LocalizedError {
                 request.httpMethod="POST"
                 request.setValue("application/json",forHTTPHeaderField:"Content-Type")
                 request.setValue("Bearer "+(try await accounts.token(for:url)),forHTTPHeaderField:"Authorization")
-                request.httpBody=try JSONSerialization.data(withJSONObject:["v":1,"chartFormat":ChartEngine.previewEnabled ? 2:1])
+                var entry:[String:Any]=["v":1,"chartFormat":ChartEngine.previewEnabled ? 2:1]
+                if let invitation{entry["invitation"]=invitation}
+                request.httpBody=try JSONSerialization.data(withJSONObject:entry)
                 let (data,response)=try await accounts.roomData(request)
                 guard (response as? HTTPURLResponse)?.statusCode==200 else {
                     let failure=(try? JSONSerialization.jsonObject(with:data)) as? [String:Any]

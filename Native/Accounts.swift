@@ -276,10 +276,14 @@ private final class AccountRedirectGuard: NSObject, URLSessionTaskDelegate {
         return try await refresh()
     }
     private func authenticated<B:Encodable,R:Decodable>(_ route:String,_ body:B)async throws->R {
+        let current=epoch
         let access=try await refresh()
+        guard current==epoch,!Task.isCancelled else{throw CancellationError()}
         do{return try await request(route,body,access:access)}
-        catch let e as AccountFailure where e.status==401 && (route=="sync" || route=="public-profile") {
+        catch let e as AccountFailure where e.status==401 && (route=="sync" || route=="public-profile" || route.hasPrefix("social-")) {
+            guard current==epoch,!Task.isCancelled else{throw CancellationError()}
             let updated=try await refresh(true)
+            guard current==epoch,!Task.isCancelled else{throw CancellationError()}
             return try await request(route,body,access:updated)
         }
     }
@@ -313,6 +317,12 @@ private final class AccountRedirectGuard: NSObject, URLSessionTaskDelegate {
                 await self.sync();throw e
             }
         }
+    }
+    func socialRequest<B:Encodable,R:Decodable>(_ action:String,_ body:B)async throws->R{
+        let current=epoch,owner=self.owner
+        let r:R=try await authenticated("social-"+action,body)
+        guard current==epoch,owner==self.owner,!Task.isCancelled else{throw CancellationError()}
+        return r
     }
     func visitorProfile(_ id:String) async throws -> AccountPublicProfile {
         let current=epoch

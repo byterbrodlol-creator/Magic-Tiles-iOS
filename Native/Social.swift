@@ -1,0 +1,472 @@
+import SwiftUI
+import Foundation
+
+struct SocialPerson: Codable, Equatable, Identifiable {
+    let id:String
+    let username:String
+    let nickname:String
+    let avatar:String
+    let avatarJpeg:String?
+    let relationship:String
+    let presence:String
+    var member:MPMember {
+        MPMember(id:id,name:nickname,avatar:avatar,avatarJpeg:avatarJpeg,maxChartFormat:nil,
+                 ready:false,loaded:false,online:presence != "Offline",ping:0,download:0,rank:0,stats:MPStats())
+    }
+}
+struct SocialNotice: Codable, Equatable, Identifiable {
+    let id:String
+    let actor:SocialPerson
+    let kind:String
+    let state:String
+    let createdMs:Double
+    let read:Bool
+    let roomCode:String?
+    let expiresMs:Double?
+    var pending:Bool {state=="pending" && (expiresMs.map{$0>Date().timeIntervalSince1970*1000} ?? true)}
+    var title:String {
+        switch kind {
+        case "request":return actor.nickname+" sent a friend request"
+        case "accepted":return actor.nickname+" accepted your request"
+        default:return actor.nickname+" invited you to play"
+        }
+    }
+    var subtitle:String {
+        if kind=="invite"{
+            if pending{return roomCode.map{"Room "+$0} ?? "Multiplayer invitation"}
+            return state=="expired" || (state=="pending" && !pending) ? "Invitation expired":state=="accepted" ? "Joined room":"Invitation declined"
+        }
+        if kind=="request" && !pending{return state=="accepted" ? "Request accepted":"Request closed"}
+        return "@"+actor.username
+    }
+}
+struct SocialSnapshot: Codable, Equatable {
+    var people:[SocialPerson]=[]
+    var blocked:[SocialPerson]=[]
+    var notices:[SocialNotice]=[]
+    var friends:[SocialPerson]{people.filter{$0.relationship=="friend"}}
+    var online:Int{friends.filter{$0.presence=="Online"}.count}
+    var unread:Int{notices.filter{!$0.read}.count}
+    var incoming:Int{people.filter{$0.relationship=="incoming"}.count}
+}
+struct SocialPayload: Encodable {
+    var target:String?=nil
+    var username:String?=nil
+    var code:String?=nil
+    var id:String?=nil
+    var reason:String?=nil
+    var playing:Bool?=nil
+    var through:Double?=nil
+}
+private struct SocialOK:Decodable{let ok:Bool}
+private struct SocialSearchResult:Decodable{let people:[SocialPerson]}
+enum SocialPage:String,Identifiable {case friends="Friends",notifications="Notifications",invite="Invite friends";var id:String{rawValue}}
+
+@MainActor final class SocialStore:ObservableObject {
+    @Published private(set) var snapshot=SocialSnapshot()
+    @Published private(set) var working=false
+    @Published private(set) var loaded=false
+    @Published var banner:SocialNotice?
+    @Published var message=""
+    private var owner:String?
+    private var generation=0
+    private var lastKnown:Set<String>=[]
+    private var bannerTask:Task<Void,Never>?
+    func bind(_ next:String?){
+        guard owner != next else{return}
+        owner=next;generation+=1;lastKnown=[];bannerTask?.cancel()
+        snapshot=SocialSnapshot();working=false;loaded=false;banner=nil;message=""
+    }
+    func refresh(_ accounts:AccountStore,quiet:Bool=true)async{
+        bind(accounts.owner)
+        guard let owner,accounts.signedIn,!Task.isCancelled else{return}
+        generation+=1
+        let request=generation
+        do{
+            let next:SocialSnapshot=try await accounts.socialRequest("snapshot",SocialPayload(playing:false))
+            guard !Task.isCancelled,self.owner==owner,accounts.owner==owner,request==generation else{return}
+            let new=next.notices.first{!$0.read && !lastKnown.contains($0.id) && ($0.kind=="accepted" || $0.pending)}
+            if loaded,let new{
+                banner=new;bannerTask?.cancel()
+                bannerTask=Task{[weak self] in
+                    try? await Task.sleep(nanoseconds:7_000_000_000)
+                    if !Task.isCancelled,self?.banner?.id==new.id{self?.banner=nil}
+                }
+            }
+            lastKnown=Set(next.notices.map(\.id))
+            if snapshot != next{snapshot=next}
+            if !loaded{loaded=true}
+        }catch{
+            if !Task.isCancelled,self.owner==owner,accounts.owner==owner,(!quiet || !loaded){message=error.localizedDescription}
+        }
+    }
+    func pulse(_ accounts:AccountStore)async{
+        guard accounts.signedIn else{return}
+        let _:SocialOK?=try? await accounts.socialRequest("pulse",SocialPayload(playing:true))
+    }
+    func search(_ accounts:AccountStore,username:String)async throws->[SocialPerson]{
+        let r:SocialSearchResult=try await accounts.socialRequest("search",SocialPayload(username:username))
+        return r.people
+    }
+    func relationship(_ id:String)->String{
+        snapshot.blocked.contains(where:{$0.id==id}) ? "blocked":snapshot.people.first(where:{$0.id==id})?.relationship ?? "none"
+    }
+    @discardableResult func perform(_ accounts:AccountStore,_ action:String,_ data:SocialPayload,success:String="")async->Bool{
+        bind(accounts.owner)
+        guard let owner,!working else{return false}
+        working=true;message=""
+        defer{if self.owner==owner{working=false}}
+        do{
+            let r:SocialOK=try await accounts.socialRequest(action,data)
+            guard r.ok,self.owner==owner,accounts.owner==owner else{return false}
+            if !success.isEmpty{message=success}
+            await refresh(accounts,quiet:false)
+            return true
+        }catch{
+            if self.owner==owner,accounts.owner==owner{message=error.localizedDescription}
+            return false
+        }
+    }
+    func markRead(_ accounts:AccountStore)async{
+        guard let newest=snapshot.notices.map(\.createdMs).max(),snapshot.unread>0 else{return}
+        let _:Bool=await perform(accounts,"read",SocialPayload(through:newest))
+        banner=nil
+    }
+}
+
+struct SocialToolbarButton:View {
+    let symbol:String
+    let label:String
+    let accent:Color
+    var count:Int=0
+    let action:()->Void
+    var body:some View{
+        Button(action:action){
+            Image(systemName:symbol).font(.system(size:20,weight:.semibold))
+                .foregroundStyle(accent).frame(width:44,height:52)
+                .background(accent.opacity(0.13),in:RoundedRectangle(cornerRadius:14))
+                .overlay(alignment:.topTrailing){
+                    if count>0{
+                        Text(count>99 ? "99+":String(count)).font(.system(size:10,weight:.heavy)).monospacedDigit()
+                            .foregroundStyle(.black).padding(.horizontal,5).frame(minHeight:17)
+                            .background(accent,in:Capsule()).offset(x:3,y:-3)
+                    }
+                }
+        }.buttonStyle(RippleButtonStyle(radius:14,color:accent))
+            .accessibilityLabel(label).accessibilityValue(count>0 ? "\(count) new":"")
+    }
+}
+
+private struct SocialIdentityRow:View{
+    let person:SocialPerson
+    let accent:Color
+    var showPresence=false
+    var body:some View{
+        HStack(spacing:10){
+            ProfileAvatar(symbol:person.avatar,jpeg:person.avatarJpeg,size:44,nickname:person.nickname,accountID:person.id)
+            VStack(alignment:.leading,spacing:3){
+                Text(person.nickname).font(.headline).foregroundStyle(.white).lineLimit(1)
+                Text("@"+person.username).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                if showPresence{
+                    HStack(spacing:4){
+                        Circle().fill(person.presence=="Online" ? Color.green:person.presence=="Playing" ? accent:Color.gray).frame(width:6,height:6)
+                        Text(person.presence).font(.caption2).foregroundStyle(.secondary)
+                    }
+                }
+            }.frame(maxWidth:.infinity,alignment:.leading)
+        }
+    }
+}
+struct SocialHub:View{
+    @ObservedObject var store:SocialStore
+    @ObservedObject var accounts:AccountStore
+    @ObservedObject var client:MultiplayerClient
+    let page:SocialPage
+    let onInvite:(String)->Void
+    let onJoin:(SocialNotice)->Void
+    @Environment(\.dismiss) private var dismiss
+    @AppStorage("MT.theme") private var theme="Classic"
+    @State private var section="Friends"
+    @State private var filter="All"
+    @State private var query=""
+    @State private var results:[SocialPerson]=[]
+    @State private var searched=false
+    @State private var searching=false
+    @State private var searchError=""
+    @State private var visiting:SocialPerson?
+    private var accent:Color{ThemeStyle.accent(theme)}
+    var body:some View{
+        ScrollView{
+            VStack(alignment:.leading,spacing:15){
+                HStack{
+                    Button{dismiss()}label:{Image(systemName:"chevron.left").font(.headline).frame(width:44,height:44)}
+                        .buttonStyle(RippleButtonStyle(radius:12,color:accent)).accessibilityLabel("Close")
+                    Text(page.rawValue).font(.custom("AvenirNext-Heavy",size:27)).accessibilityAddTraits(.isHeader)
+                    Spacer(minLength:2)
+                    if page == .friends{
+                        Button{section="Add"}label:{Image(systemName:"person.badge.plus").font(.title2).frame(width:44,height:44)}
+                            .buttonStyle(RippleButtonStyle(radius:12,color:accent)).accessibilityLabel("Add friends")
+                    }else{
+                        Button{Task{await store.refresh(accounts,quiet:false);if page == .notifications{await store.markRead(accounts)}}}label:{
+                            Image(systemName:"arrow.clockwise").frame(width:44,height:44)
+                        }.buttonStyle(RippleButtonStyle(radius:12,color:accent)).accessibilityLabel("Refresh")
+                    }
+                }.foregroundStyle(accent)
+                if !accounts.signedIn{Text("Sign in to use friends.").foregroundStyle(.secondary)}
+                else if page == .notifications{notifications}
+                else if page == .invite{inviteList}
+                else{friendsContent}
+                if !store.loaded{ProgressView().frame(maxWidth:.infinity)}
+                if !store.message.isEmpty{Text(store.message).font(.caption).foregroundStyle(accent).frame(maxWidth:.infinity,alignment:.leading)}
+            }.padding(18).frame(maxWidth:580).frame(maxWidth:.infinity)
+        }
+        .background{LinearGradient(colors:ThemeStyle.menu(theme),startPoint:.topLeading,endPoint:.bottomTrailing).ignoresSafeArea()}
+        .preferredColorScheme(.dark).tint(accent)
+        .refreshable{await store.refresh(accounts,quiet:false);if page == .notifications{await store.markRead(accounts)}}
+        .task(id:accounts.owner){await store.refresh(accounts,quiet:false);if page == .notifications{await store.markRead(accounts)}}
+        .sheet(item:$visiting){p in VisitorProfileView(accounts:accounts,member:p.member,social:store,onSocialInvite:onInvite)}
+    }
+    private func smallButton(_ title:String,primary:Bool=false,action:@escaping ()->Void)->some View{
+        Button(action:action){Text(title).font(.caption.bold()).lineLimit(1).minimumScaleFactor(0.8)
+            .foregroundStyle(primary ? Color.black:accent).padding(.horizontal,11).frame(minHeight:36)
+            .background(primary ? accent:accent.opacity(0.15),in:RoundedRectangle(cornerRadius:10))
+        }.buttonStyle(RippleButtonStyle(radius:10,color:primary ? .black:accent)).disabled(store.working)
+    }
+    private func action(_ name:String,_ person:SocialPerson,success:String=""){
+        Task{await store.perform(accounts,name,SocialPayload(target:person.id),success:success)}
+    }
+    private func tabs(_ options:[String],selection:Binding<String>)->some View{
+        HStack(spacing:6){
+            ForEach(options,id:\.self){option in
+                Button{selection.wrappedValue=option}label:{
+                    Text(option=="Requests" && store.snapshot.incoming>0 ? "Requests \(store.snapshot.incoming)":option)
+                        .font(.caption.bold()).lineLimit(1).minimumScaleFactor(0.75).frame(maxWidth:.infinity).padding(.vertical,11)
+                        .foregroundStyle(selection.wrappedValue==option ? Color.black:accent)
+                        .background(selection.wrappedValue==option ? accent:accent.opacity(0.12),in:RoundedRectangle(cornerRadius:10))
+                }.buttonStyle(RippleButtonStyle(radius:10,color:accent))
+            }
+        }
+    }
+    private func personCard(_ p:SocialPerson,inviteOnly:Bool=false)->some View{
+        let relationship=store.loaded ? store.relationship(p.id):p.relationship
+        return HStack(spacing:8){
+            Button{visiting=p}label:{SocialIdentityRow(person:p,accent:accent,showPresence:relationship=="friend")}
+                .buttonStyle(.plain)
+            if relationship=="friend"{
+                if p.presence=="Online"{
+                    smallButton("Invite",primary:true){onInvite(p.id)}
+                        .disabled(client.active && (!client.host || client.room?.phase != "lobby" || (client.room?.members.count ?? 4)>=4))
+                }else{Image(systemName:"chevron.right").foregroundStyle(.secondary).font(.caption)}
+            }else if relationship=="incoming"{
+                smallButton("Accept",primary:true){action("accept",p)}
+                smallButton("Decline"){action("decline",p)}
+            }else if relationship=="outgoing"{
+                smallButton("Cancel"){action("cancel",p)}
+            }else if relationship=="blocked"{
+                smallButton("Unblock"){action("unblock",p)}
+            }else if !inviteOnly{
+                smallButton("+ Add",primary:true){action("request",p,success:"Friend request sent.")}
+            }
+        }.padding(12).background(ThemeStyle.panel(theme),in:RoundedRectangle(cornerRadius:13))
+    }
+    private var friendsContent:some View{
+        VStack(alignment:.leading,spacing:13){
+            tabs(["Friends","Add","Requests","Blocked"],selection:$section)
+            if section=="Friends"{
+                Button{section="Add"}label:{
+                    HStack{Image(systemName:"magnifyingglass");Text("Find players by @username");Spacer();Image(systemName:"chevron.right").font(.caption)}
+                        .foregroundStyle(accent).padding(14).background(accent.opacity(0.12),in:RoundedRectangle(cornerRadius:13))
+                }.buttonStyle(RippleButtonStyle(radius:13,color:accent))
+                if store.snapshot.incoming>0{
+                    Button{section="Requests"}label:{
+                        HStack{Image(systemName:"person.badge.plus");Text("Friend requests");Spacer();Text(String(store.snapshot.incoming)).bold();Image(systemName:"chevron.right").font(.caption)}
+                            .padding(13).foregroundStyle(accent).background(accent.opacity(0.12),in:RoundedRectangle(cornerRadius:13))
+                    }.buttonStyle(RippleButtonStyle(radius:13,color:accent))
+                }
+                if store.snapshot.friends.isEmpty && store.loaded{empty("No friends yet","Find a player by username and send a request.")}
+                ForEach(["Online","Playing","Offline"],id:\.self){status in
+                    let group=store.snapshot.friends.filter{$0.presence==status}
+                    if !group.isEmpty{
+                        Text(status.uppercased()+" · "+String(group.count)).font(.caption.bold()).tracking(1).foregroundStyle(accent)
+                        ForEach(group){p in personCard(p)}
+                    }
+                }
+            }else if section=="Add"{
+                HStack(spacing:8){
+                    Image(systemName:"magnifyingglass").foregroundStyle(accent)
+                    TextField("Enter exact @username",text:$query).textInputAutocapitalization(.never).autocorrectionDisabled().submitLabel(.search)
+                        .onSubmit{runSearch()}
+                        .onChange(of:query){_ in results=[];searched=false;searchError=""}
+                    smallButton("Search",primary:true){runSearch()}.disabled(searching || query.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
+                }.padding(11).background(ThemeStyle.panel(theme),in:RoundedRectangle(cornerRadius:13))
+                if searching{ProgressView().frame(maxWidth:.infinity)}
+                if !searchError.isEmpty{Text(searchError).font(.caption).foregroundStyle(.secondary)}
+                if searched && results.isEmpty && !searching && searchError.isEmpty{empty("No players found","Check the exact username.")}
+                ForEach(results){p in personCard(p)}
+            }else if section=="Requests"{
+                ForEach(["incoming","outgoing"],id:\.self){state in
+                    Text(state=="incoming" ? "INCOMING":"SENT").font(.caption.bold()).tracking(1).foregroundStyle(accent)
+                    let group=store.snapshot.people.filter{$0.relationship==state}
+                    if group.isEmpty{Text("No requests").font(.caption).foregroundStyle(.secondary).padding(.vertical,6)}
+                    ForEach(group){p in personCard(p)}
+                }
+            }else{
+                if store.snapshot.blocked.isEmpty{empty("No blocked players","Blocked players cannot send you requests or invitations.")}
+                ForEach(store.snapshot.blocked){p in personCard(p)}
+            }
+        }
+    }
+    private var inviteList:some View{
+        VStack(alignment:.leading,spacing:12){
+            Text("Invite an online friend to your room.").font(.subheadline).foregroundStyle(.secondary)
+            let available=store.snapshot.friends.filter{p in p.presence=="Online" && !(client.room?.members.contains(where:{$0.id==p.id}) ?? false)}
+            if available.isEmpty{empty("No available friends","Ask a friend to open Magic Tiles.")}
+            ForEach(available){p in personCard(p,inviteOnly:true)}
+        }
+    }
+    private func runSearch(){
+        let term=query.trimmingCharacters(in:.whitespacesAndNewlines)
+        guard !term.isEmpty,!searching else{return}
+        searching=true;searched=false;searchError="";results=[]
+        Task{
+            defer{searching=false}
+            do{
+                let found=try await store.search(accounts,username:term)
+                guard query.trimmingCharacters(in:.whitespacesAndNewlines)==term else{return}
+                results=found;searched=true
+            }catch{if query.trimmingCharacters(in:.whitespacesAndNewlines)==term{searchError=error.localizedDescription}}
+        }
+    }
+    private func empty(_ title:String,_ detail:String)->some View{
+        VStack(spacing:9){
+            Image(systemName:page == .notifications ? "bell.slash":"person.2").font(.system(size:30,weight:.light)).foregroundStyle(accent)
+            Text(title).font(.headline)
+            Text(detail).font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
+        }.padding(24).frame(maxWidth:.infinity)
+    }
+    private var notifications:some View{
+        VStack(alignment:.leading,spacing:13){
+            tabs(["All","Requests","Invites"],selection:$filter)
+            let notices=store.snapshot.notices.filter{filter=="All" || (filter=="Requests" && $0.kind != "invite") || (filter=="Invites" && $0.kind=="invite")}
+            if notices.isEmpty && store.loaded{empty("You're all caught up","Friend requests and invitations appear here.")}
+            ForEach(notices){n in
+                VStack(alignment:.leading,spacing:10){
+                    Button{visiting=n.actor}label:{
+                        HStack(alignment:.top,spacing:10){
+                            ProfileAvatar(symbol:n.actor.avatar,jpeg:n.actor.avatarJpeg,size:43,nickname:n.actor.nickname,accountID:n.actor.id)
+                            VStack(alignment:.leading,spacing:5){
+                                Text(n.title).font(.subheadline.bold()).foregroundStyle(.white)
+                                Text(n.subtitle).font(.caption).foregroundStyle(.secondary)
+                                Text(Date(timeIntervalSince1970:n.createdMs/1000).formatted(date:.abbreviated,time:.shortened)).font(.caption2).foregroundStyle(.secondary)
+                            }.frame(maxWidth:.infinity,alignment:.leading)
+                            if !n.read{Circle().fill(accent).frame(width:7,height:7)}
+                        }
+                    }.buttonStyle(.plain)
+                    if n.pending{
+                        HStack{
+                            Spacer()
+                            if n.kind=="request"{
+                                smallButton("Decline"){action("decline",n.actor)}
+                                smallButton("Accept",primary:true){action("accept",n.actor)}
+                            }else if n.kind=="invite"{
+                                smallButton("Decline"){Task{await store.perform(accounts,"dismiss-invite",SocialPayload(id:n.id))}}
+                                smallButton("Join room",primary:true){onJoin(n)}.disabled(client.active || client.busy)
+                            }
+                        }
+                    }
+                }.padding(13).background(ThemeStyle.panel(theme),in:RoundedRectangle(cornerRadius:13))
+            }
+            if store.snapshot.unread>0{smallButton("Mark all as read"){Task{await store.markRead(accounts)}}}
+        }
+    }
+}
+
+struct SocialProfileActions:View{
+    @ObservedObject var store:SocialStore
+    @ObservedObject var accounts:AccountStore
+    let profile:AccountProfile
+    let accent:Color
+    var invite:((String)->Void)?
+    @State private var confirm=""
+    private var state:String{store.relationship(profile.id)}
+    private func act(_ action:String,success:String=""){
+        Task{await store.perform(accounts,action,SocialPayload(target:profile.id),success:success)}
+    }
+    var body:some View{
+        if accounts.owner != profile.id{
+            VStack(spacing:9){
+                HStack(spacing:8){
+                    if state=="friend"{
+                        if let invite{
+                            Button{invite(profile.id)}label:{Label("Invite to play",systemImage:"gamecontroller").frame(maxWidth:.infinity)}
+                                .buttonStyle(.borderedProminent).disabled(store.snapshot.friends.first(where:{$0.id==profile.id})?.presence != "Online")
+                        }
+                        Label("Friends",systemImage:"checkmark.circle.fill").font(.caption.bold()).foregroundStyle(accent)
+                    }else if state=="incoming"{
+                        Button("Accept request"){act("accept")}.buttonStyle(.borderedProminent)
+                        Button("Decline"){act("decline")}.buttonStyle(.bordered)
+                    }else if state=="outgoing"{
+                        Button("Cancel request"){act("cancel")}.buttonStyle(.bordered)
+                    }else if state=="blocked"{
+                        Button("Unblock"){act("unblock")}.buttonStyle(.bordered)
+                    }else{
+                        Button{act("request",success:"Friend request sent.")}label:{Label("Add friend",systemImage:"person.badge.plus").frame(maxWidth:.infinity)}
+                            .buttonStyle(.borderedProminent)
+                    }
+                    Menu{
+                        if state=="friend"{Button("Remove friend",role:.destructive){confirm="remove"}}
+                        if state != "blocked"{Button("Block player",role:.destructive){confirm="block"}}
+                        Menu("Report profile"){
+                            ForEach(["name","avatar","harassment","other"],id:\.self){reason in
+                                Button(reason=="name" ? "Inappropriate name":reason=="avatar" ? "Inappropriate avatar":reason=="harassment" ? "Harassment":"Other"){
+                                    Task{await store.perform(accounts,"report",SocialPayload(target:profile.id,reason:reason),success:"Report submitted.")}
+                                }
+                            }
+                        }
+                    }label:{Image(systemName:"ellipsis.circle").font(.title2).frame(width:44,height:40)}
+                        .accessibilityLabel("Player actions")
+                }.tint(accent).disabled(store.working)
+                if !store.message.isEmpty{Text(store.message).font(.caption).foregroundStyle(.secondary)}
+            }.confirmationDialog(confirm=="block" ? "Block this player?":"Remove this friend?",
+                isPresented:Binding(get:{!confirm.isEmpty},set:{if !$0{confirm=""}}),titleVisibility:.visible){
+                    Button(confirm=="block" ? "Block player":"Remove friend",role:.destructive){let action=confirm;confirm="";if !action.isEmpty{act(action)}}
+                    Button("Cancel",role:.cancel){confirm=""}
+                }.task(id:profile.id){await store.refresh(accounts)}
+        }
+    }
+}
+
+struct SocialBannerView:View{
+    @AppStorage("MT.theme") private var theme="Classic"
+    let notice:SocialNotice
+    let accent:Color
+    let open:()->Void
+    let close:()->Void
+    let respond:(Bool)->Void
+    var body:some View{
+        VStack(alignment:.leading,spacing:9){
+            HStack(alignment:.top,spacing:9){
+                Button(action:open){
+                    HStack(spacing:9){
+                        ProfileAvatar(symbol:notice.actor.avatar,jpeg:notice.actor.avatarJpeg,size:38,nickname:notice.actor.nickname,accountID:notice.actor.id)
+                        VStack(alignment:.leading,spacing:3){
+                            Text(notice.title).font(.subheadline.bold()).foregroundStyle(.white)
+                            Text(notice.subtitle).font(.caption).foregroundStyle(.secondary)
+                        }.frame(maxWidth:.infinity,alignment:.leading)
+                    }
+                }.buttonStyle(.plain)
+                Button(action:close){Image(systemName:"xmark").font(.caption.bold()).frame(width:34,height:34)}
+                    .buttonStyle(.plain).foregroundStyle(.secondary).accessibilityLabel("Dismiss banner")
+            }
+            if notice.pending{
+                HStack(spacing:8){
+                    Spacer()
+                    Button("Decline"){respond(false)}.buttonStyle(.bordered)
+                    Button(notice.kind=="invite" ? "Join room":"Accept"){respond(true)}.buttonStyle(.borderedProminent)
+                }.font(.caption.bold()).tint(accent)
+            }
+        }.padding(12).background(ThemeStyle.menu(theme).first ?? Color.black,in:RoundedRectangle(cornerRadius:15))
+            .overlay{RoundedRectangle(cornerRadius:15).strokeBorder(accent.opacity(0.35),lineWidth:1)}
+            .padding(.horizontal,18)
+    }
+}

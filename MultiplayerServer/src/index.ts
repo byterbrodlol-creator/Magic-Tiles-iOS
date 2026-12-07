@@ -3,13 +3,14 @@ import { version, avatarNames, initialStats, compare, accuracy, integer, number,
 import type { Song, Stats } from "./protocol";
 import { accountRoute, identity, sessionAlive, PasswordAuth, visibleNickname } from "./accounts";
 import type { AccountProfile } from "./accounts";
+import { blockedBetween, resolveInvitation, consumeInvitation } from "./social";
 export { PasswordAuth };
 
 export interface Env { ROOM: DurableObjectNamespace<Room>; ENTRY_LIMIT: RateLimit; DB: D1Database;
     PASSWORD_AUTH: DurableObjectNamespace<PasswordAuth>; AUTH_LIMIT: RateLimit; TURN_KEY_ID?: string; TURN_API_TOKEN?: string }
 type Member = { id: string; token: string; name: string; avatar: string; ready: boolean; loaded: boolean;
     download: number; ping: number; seq: number; last: number; stats: Stats; account?: boolean; maxChartFormat?:number; avatarJpeg?: string; maxCombo?:number };
-type State = { code: string; host: string; members: Member[]; expires: number; song?: Song;
+type State = { code: string; instance?:string; host: string; members: Member[]; expires: number; song?: Song;
     round: number; start: number; end: number; matchId?: string; resultsPending?: boolean; phase: "lobby" | "match" | "results" };
 type Attachment = { id: string; window: number; requests: number; stats: number; turn: number; accountSession?: string; checkedAt?: number };
 
@@ -80,9 +81,16 @@ export default {
             return json({ error: "Invalid profile or protocol version" }, 400);
         }
         const name=user ? visibleNickname(user.profile) : String(input.name).trim(), avatar=user?.profile.avatar ?? String(input.avatar);
+        let invitation:{id:string;actor:string;instance:string}|null=null;
+        if(input.invitation!==undefined){
+            if(!user||create||!route)return json({error:"Invalid invitation."},400);
+            invitation=await resolveInvitation(env.DB,user.profile.id,input.invitation,route[1]);
+            if(!invitation)return json({error:"Invitation expired or unavailable."},409);
+        }
         for (let attempt = 0; attempt < (create ? 8 : 1); attempt++) {
             const code = route?.[1] ?? roomCode();
-            const result = await env.ROOM.getByName(roomKey(code)).enter(code, name, avatar, create,user?.profile, user && input.chartFormat===2 ? 2:1);
+            const result = await env.ROOM.getByName(roomKey(code)).enter(code, name, avatar, create,user?.profile, user && input.chartFormat===2 ? 2:1,invitation ? {instance:invitation.instance,host:invitation.actor}:undefined);
+            if(result.status===200 && invitation && user)await consumeInvitation(env.DB,invitation.id,user.profile.id).catch(()=>{});
             if (!create || result.status !== 409) return json(result.value, result.status);
         }
         return json({ error: "Room allocation failed. Try again." }, 503);
@@ -141,15 +149,30 @@ export class Room extends DurableObject<Env> {
         }
     }
 
-    async enter(code: string, name: string, avatar: string, create: boolean, user?:AccountProfile, maxChartFormat=1) {
+    async invitationInfo(host:string,target:string):Promise<{instance:string}|null>{
+        await this.expire();
+        const r=this.room;
+        if(!r||r.host!==host||r.phase!=="lobby"||r.members.length>=4||!this.connected(host)||r.members.some(m=>m.id===target))return null;
+        if(!r.instance){r.instance=uid();this.save();}
+        return {instance:r.instance};
+    }
+
+    async enter(code: string, name: string, avatar: string, create: boolean, user?:AccountProfile, maxChartFormat=1, expected?:{instance:string;host:string}) {
         const token = uid() + uid();
         const digest = await hash(token);
         await this.expire();
         if (create && this.room) return { status: 409, value: { error: "Room exists" } };
         if (!create && !this.room) return { status: 404, value: { error: "Room not found" } };
+        if(expected && (!this.room || this.room.instance!==expected.instance || this.room.host!==expected.host || this.room.phase!=="lobby"))return {status:409,value:{error:"Invitation expired or unavailable."}};
+        const checkedRoom=this.room;
+        if(user && checkedRoom){
+            const blocked=await Promise.all(checkedRoom.members.filter(m=>m.account && m.id!==user.id).map(m=>blockedBetween(this.env.DB,user.id,m.id)));
+            if(blocked.some(Boolean)||this.room!==checkedRoom)return {status:409,value:{error:"Room unavailable."}};
+            if(expected && (checkedRoom.instance!==expected.instance || checkedRoom.host!==expected.host || checkedRoom.phase!=="lobby"))return {status:409,value:{error:"Invitation expired or unavailable."}};
+        }
         const id = user?.id ?? uid();
         const now = Date.now();
-        this.room ??= { code, host:id, members:[], expires:now+lifetime, round:0, start:0, end:0, phase:"lobby" };
+        this.room ??= { code, instance:uid(), host:id, members:[], expires:now+lifetime, round:0, start:0, end:0, phase:"lobby" };
         const r = this.room;
         if((r.song?.format ?? 1)>maxChartFormat)
             return {status:409,value:{error:"Update Magic Tiles to join this Phonon room."}};

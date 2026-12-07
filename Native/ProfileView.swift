@@ -213,6 +213,7 @@ struct ProfileView: View {
     var initialPalette:ThemeStyle.Palette?=nil
     var entranceProgress:Double?=nil
     var heroInFlight=false
+    var openFriends:(()->Void)?=nil
     @Environment(\.accessibilityReduceMotion) private var reduced
     @State private var viewingAvatar=false
     private func setEditing(_ value:Bool){
@@ -274,6 +275,10 @@ struct ProfileView: View {
                     VStack(alignment:.leading,spacing:16){
                     overview(profile)
                     if let s=accounts.stats{stats(s)}
+                    if let openFriends{
+                        Button(action:openFriends){HStack{Label("Friends",systemImage:"person.2.fill").font(.headline);Spacer();Image(systemName:"chevron.right").font(.caption)}}
+                            .foregroundStyle(accent).modifier(ProfileCard(theme:theme)).buttonStyle(RippleButtonStyle(color:accent))
+                    }
                     if !accounts.recoveryCodes.isEmpty{codes.modifier(ProfileArrival(delay:0.10))}
                     if !accounts.records.isEmpty{DisclosureGroup("Records"){records}.modifier(ProfileCard(theme:theme)).modifier(ProfileArrival(delay:0.47,x:0,y:0,pop:true))}
                     if !accounts.matches.isEmpty{DisclosureGroup("Match history"){matches}.modifier(ProfileCard(theme:theme)).modifier(ProfileArrival(delay:0.51,x:0,y:0,pop:true))}
@@ -925,6 +930,8 @@ private struct ProfileAppearanceEditor:View {
 struct VisitorProfileView:View {
     @ObservedObject var accounts:AccountStore
     let member:MPMember
+    var social:SocialStore?=nil
+    var onSocialInvite:((String)->Void)?=nil
     @Environment(\.dismiss) private var dismiss
     @State private var profile:AccountProfile?
     @State private var stats:AccountStats?
@@ -954,6 +961,7 @@ struct VisitorProfileView:View {
                 if let profile {
                     Text("@"+profile.username).foregroundStyle(appearance.accent(palette)).modifier(ProfileArrival(delay:0.04))
                     Text("Joined "+Date(timeIntervalSince1970:profile.createdMs/1000).formatted(date:.abbreviated,time:.omitted)).font(.caption).foregroundStyle(.secondary).modifier(ProfileArrival(delay:0.06))
+                    if let social{SocialProfileActions(store:social,accounts:accounts,profile:profile,accent:appearance.accent(palette),invite:onSocialInvite)}
                     if let stats{ProfileSummary(stats:stats,accent:appearance.accent(palette)).padding(.top,15)}
                 }else if error.isEmpty{ProgressView()}else{Text(error).font(.caption).foregroundStyle(.secondary)}
             }.padding(20).frame(maxWidth:580).frame(maxWidth:.infinity)

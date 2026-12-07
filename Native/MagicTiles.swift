@@ -1388,6 +1388,9 @@ struct ContentView: View {
     @StateObject private var onlineGame = Game()
     @StateObject private var multiplayer = MultiplayerClient()
     @StateObject private var accounts = AccountStore()
+    @StateObject private var social = SocialStore()
+    @State private var socialPage:SocialPage?
+    @State private var pendingFriendInvite:String?
     @State private var profileSheet=false
     @State private var profileAnchor:CGRect = .zero
     @State private var profileSource:CGRect = .zero
@@ -1506,11 +1509,46 @@ struct ContentView: View {
     @Environment(\.scenePhase) private var phase
     @Environment(\.accessibilityReduceMotion) private var reduced
 
+    private func openSocial(_ page:SocialPage){
+        guard !game.playing,!profileTransitioning else{return}
+        if accounts.signedIn{social.message="";socialPage=page}
+        else if !profileSheet{showProfile(from:profileAnchor)}
+    }
+    private func inviteFriend(_ id:String){
+        guard accounts.signedIn,!game.playing else{return}
+        if let room=multiplayer.room{
+            guard multiplayer.host,room.phase=="lobby",room.members.count<4 else{social.message="Open your own available room to invite friends.";return}
+            Task{await social.perform(accounts,"invite",SocialPayload(target:id,code:room.code),success:"Invitation sent.")}
+        }else{
+            guard !multiplayer.active,!multiplayer.busy else{social.message="Wait until your room is connected.";return}
+            pendingFriendInvite=id;socialPage=nil;social.message=""
+            if profileSheet{hideProfile()}
+            multiplayerOpen=true
+            multiplayer.enter(server:MultiplayerClient.defaultServer,code:nil)
+        }
+    }
+    private func joinInvitation(_ notice:SocialNotice){
+        guard !game.playing,notice.pending,let code=notice.roomCode else{social.message="Invitation expired.";return}
+        guard !multiplayer.active,!multiplayer.busy else{social.message="Leave your current room before joining.";return}
+        socialPage=nil;social.banner=nil
+        if profileSheet{hideProfile()}
+        multiplayerOpen=true
+        multiplayer.enter(server:MultiplayerClient.defaultServer,code:code,invitation:notice.id)
+    }
+    private func respondToBanner(_ notice:SocialNotice,accept:Bool){
+        if notice.kind=="invite" && accept{joinInvitation(notice);return}
+        social.banner=nil
+        Task{
+            if notice.kind=="invite"{await social.perform(accounts,"dismiss-invite",SocialPayload(id:notice.id))}
+            else{await social.perform(accounts,accept ? "accept":"decline",SocialPayload(target:notice.actor.id))}
+        }
+    }
+
     var body: some View {
         ZStack {
             LinearGradient(colors:ThemeStyle.menu(theme),startPoint:.topLeading,endPoint:.bottomTrailing).ignoresSafeArea().allowsHitTesting(false)
             if multiplayerOpen && !onlineGame.playing {
-                MultiplayerLobby(client:multiplayer,game:soloGame,accounts:accounts,openProfile:{showProfile(from:profileAnchor)},close:{withAnimation(reduced ? nil:.easeInOut(duration:0.25)){multiplayerOpen=false}},profileFlying:profileFlying,profilePresented:profileSheet).transition(.opacity.combined(with:.offset(x:16)))
+                MultiplayerLobby(client:multiplayer,game:soloGame,accounts:accounts,social:social,openFriends:{openSocial(multiplayer.room == nil ? .friends:.invite)},inviteFriend:inviteFriend,openProfile:{showProfile(from:profileAnchor)},close:{withAnimation(reduced ? nil:.easeInOut(duration:0.25)){multiplayerOpen=false}},profileFlying:profileFlying,profilePresented:profileSheet).transition(.opacity.combined(with:.offset(x:16)))
             } else if game.playing { playScreen.frame(maxWidth:UIDevice.current.userInterfaceIdiom == .pad ? 650:.infinity) } else { menu.frame(maxWidth:UIDevice.current.userInterfaceIdiom == .pad ? 850:.infinity) }
         }
         .onPreferenceChange(AvatarAnchorKey.self){if !profileSheet && !$0.isEmpty && profileAnchor != $0{profileAnchor=$0}}
@@ -1526,7 +1564,7 @@ struct ContentView: View {
                     ZStack{
                         ProfileView(accounts:accounts,game:soloGame,closeProfile:hideProfile,
                                     transitionInProgress:profileTransitioning,initialPalette:profilePalette,
-                                    entranceProgress:profileClosing ? 1:progress,heroInFlight:profileFlying)
+                                    entranceProgress:profileClosing ? 1:progress,heroInFlight:profileFlying,openFriends:{openSocial(.friends)})
                             .onPreferenceChange(ProfileDestinationKey.self){rect in
                                 guard !rect.isEmpty,(!profileTransitioning || profileOpening) else{return}
                                 if profileDestination != rect{profileDestination=rect}
@@ -1544,6 +1582,14 @@ struct ContentView: View {
                 .transition(.identity)
                 .zIndex(20)
             }
+        }
+        .overlay(alignment:.top){
+            ZStack{
+                if !game.playing,!profileSheet,socialPage==nil,let notice=social.banner{
+                    SocialBannerView(notice:notice,accent:ThemeStyle.accent(theme),open:{social.banner=nil;openSocial(.notifications)},close:{social.banner=nil},respond:{respondToBanner(notice,accept:$0)})
+                        .transition(.move(edge:.top).combined(with:.opacity)).zIndex(25)
+                }
+            }.animation(reduced ? nil:.easeOut(duration:0.22),value:social.banner?.id)
         }
         .background {
             if multiplayer.active { MPBridge(client:multiplayer).frame(width:1,height:1).allowsHitTesting(false).accessibilityHidden(true) }
@@ -1577,6 +1623,10 @@ struct ContentView: View {
         .alert("Could not delete",isPresented:Binding(get:{!deleteError.isEmpty},set:{if !$0{deleteError=""}})){Button("OK",role:.cancel){deleteError=""}}message:{Text(deleteError)}
         .onChange(of:game.playlists.map{$0.id}){ids in if let id=playlistFilter,!ids.contains(id){playlistFilter=nil;filter="All"}}
         .sheet(isPresented:$editorSheet){MapEditor(game:game)}
+        .sheet(item:$socialPage){page in
+            SocialHub(store:social,accounts:accounts,client:multiplayer,page:page,onInvite:inviteFriend,onJoin:joinInvitation)
+                .presentationDragIndicator(.visible)
+        }
         .task(id:profilePaletteIdentity){prepareProfilePalette()}
         .onAppear { multiplayer.game=soloGame;multiplayer.matchGame=onlineGame;multiplayer.accounts=accounts;accounts.start(game:soloGame);soloGame.refreshMetadata();soloGame.syncProgress() }
         .task {
@@ -1585,7 +1635,31 @@ struct ContentView: View {
                 if !Task.isCancelled && phase == .active && !game.playing { await accounts.sync() }
             }
         }
-        .onChange(of:accounts.owner){value in if value==nil && multiplayer.active {multiplayer.leave()} }
+        .task(id:(accounts.owner ?? "")+"|"+String(phase == .active)+"|"+String(game.playing)){
+            social.bind(accounts.owner)
+            guard accounts.signedIn,phase == .active else{return}
+            while !Task.isCancelled{
+                if game.playing{await social.pulse(accounts)}
+                else{await social.refresh(accounts)}
+                if Task.isCancelled{return}
+                try? await Task.sleep(nanoseconds:game.playing ? 45_000_000_000:15_000_000_000)
+            }
+        }
+        .onChange(of:accounts.owner){value in
+            social.bind(value);socialPage=nil;pendingFriendInvite=nil
+            if value==nil && multiplayer.active {multiplayer.leave()}
+        }
+        .onChange(of:game.playing){playing in if playing{socialPage=nil;social.banner=nil}}
+        .onChange(of:multiplayer.room?.code){code in
+            guard let code,let id=pendingFriendInvite,multiplayer.host else{return}
+            pendingFriendInvite=nil
+            Task{await social.perform(accounts,"invite",SocialPayload(target:id,code:code),success:"Invitation sent.")}
+        }
+        .onChange(of:multiplayer.busy){busy in
+            if !busy && !multiplayer.active && pendingFriendInvite != nil{
+                pendingFriendInvite=nil;social.message="Could not create an invitation room."
+            }
+        }
         .onReceive(NotificationCenter.default.publisher(for:NSUbiquitousKeyValueStore.didChangeExternallyNotification)){_ in if !game.playing{game.syncProgress()}}
     }
     var filteredTracks: [SavedTrack] {
@@ -1612,7 +1686,7 @@ struct ContentView: View {
     var libraryMenu: some View {
         ScrollView(showsIndicators:false) {
             VStack(alignment:.leading,spacing:22) {
-                HStack(alignment:.center) {
+                HStack(alignment:.center,spacing:8) {
                     Button { showProfile(from:profileAnchor) } label: {
                         HStack(spacing:12){
                             ProfileAvatar(symbol:accounts.profile?.avatar ?? "person.crop.circle",jpeg:accounts.profile?.avatarJpeg,size:60,nickname:accounts.profile?.nickname,accountID:accounts.profile?.id).avatarAnchor().opacity(profileFlying ? 0:1)
@@ -1625,7 +1699,9 @@ struct ContentView: View {
                             Image(systemName:"chevron.right").font(.caption.bold()).foregroundStyle(ThemeStyle.accent(theme))
                         }
                     }.buttonStyle(RippleButtonStyle(color:ThemeStyle.accent(theme))).accessibilityLabel("Open profile")
-                    Spacer()
+                    Spacer(minLength:0)
+                    SocialToolbarButton(symbol:"person.2.fill",label:"Friends",accent:ThemeStyle.accent(theme),action:{openSocial(.friends)})
+                    SocialToolbarButton(symbol:"bell",label:"Notifications",accent:ThemeStyle.accent(theme),count:social.snapshot.unread,action:{openSocial(.notifications)})
                     Button { settingsSheet=true } label: {
                         Image(systemName:"slider.horizontal.3").font(.system(size:25,weight:.medium))
                             .foregroundStyle(ThemeStyle.accent(theme)).frame(width:52,height:52)
@@ -1714,7 +1790,7 @@ struct ContentView: View {
                             Image(systemName:"person.2.fill").font(.title2).foregroundStyle(ThemeStyle.accent(theme))
                             VStack(alignment:.leading,spacing:3){
                                 Text("Multiplayer").font(.headline).foregroundStyle(.white)
-                                Text("Play with friends").font(.caption).foregroundStyle(.secondary)
+                                Text(social.snapshot.online>0 ? "\(social.snapshot.online) friends online":"Play with friends").font(.caption).foregroundStyle(.secondary)
                             }
                             Spacer()
                             Image(systemName:"chevron.right").font(.caption.bold()).foregroundStyle(ThemeStyle.accent(theme))

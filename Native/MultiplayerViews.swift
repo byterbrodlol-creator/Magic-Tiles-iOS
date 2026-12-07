@@ -26,6 +26,9 @@ struct MultiplayerLobby: View {
     @ObservedObject var client: MultiplayerClient
     @ObservedObject var game: Game
     @ObservedObject var accounts: AccountStore
+    @ObservedObject var social:SocialStore
+    let openFriends:()->Void
+    let inviteFriend:(String)->Void
     let openProfile: ()->Void
     let close: ()->Void
     var profileFlying=false
@@ -116,6 +119,7 @@ struct MultiplayerLobby: View {
                     else if lobbyStage==1 { connectingCard.transition(reduced ? .identity:.roomArrival) }
                     else { entry.transition(reduced ? .identity:.roomArrival) }
                 }.animation(reduced ? nil:.linear(duration:0.32),value:lobbyStage)
+                if !social.message.isEmpty {Text(social.message).font(.caption).foregroundStyle(accent)}
                 if !client.status.isEmpty && (client.room != nil || (!client.active && !client.busy && !entryPending)) {
                     Text(client.status).font(.subheadline).foregroundStyle(.secondary)
                 }
@@ -141,7 +145,7 @@ struct MultiplayerLobby: View {
         .onChange(of:client.room?.code){_ in chosen=nil;pendingTrack=nil;resetCopy()}
         .onChange(of:client.active){active in if !active{resetCopy()}}
         .onDisappear{resetCopy();connectTask?.cancel();entryPending=false;createPending=false}
-        .fullScreenCover(item:$visiting){member in VisitorProfileView(accounts:accounts,member:member)}
+        .fullScreenCover(item:$visiting){member in VisitorProfileView(accounts:accounts,member:member,social:social,onSocialInvite:inviteFriend)}
         .sheet(isPresented:$songPicker,onDismiss:{
             if pendingTrack != nil {sharing=true}
         }){
@@ -248,6 +252,8 @@ struct MultiplayerLobby: View {
                             Image(systemName:"chevron.right").foregroundStyle(accent)
                         }
                     }.buttonStyle(.plain)
+                    Button(action:openFriends){HStack{Label("Friends",systemImage:"person.2.fill");Spacer();Text("\(social.snapshot.online) online").font(.caption);Image(systemName:"chevron.right").font(.caption)}}
+                        .font(.headline).foregroundStyle(accent).padding(12).background(accent.opacity(0.12),in:RoundedRectangle(cornerRadius:12)).buttonStyle(RippleButtonStyle(color:accent))
                     Button {beginEntry(code:nil)} label:{
                         VStack(alignment:.leading,spacing:10){
                             Image(systemName:"person.badge.plus").font(.title)
@@ -323,13 +329,15 @@ struct MultiplayerLobby: View {
                                 memberRow(member,room:room).id(member.id)
                                     .transition(reduced ? .identity:.roomArrival)
                             }else{
-                                VStack(spacing:9){
-                                    Image(systemName:"person.badge.plus").font(.title2)
-                                    Text("Empty slot").font(.caption)
-                                }.foregroundStyle(.secondary).frame(maxWidth:.infinity).frame(height:132)
-                                 .background(panel,in:RoundedRectangle(cornerRadius:12))
-                                 .overlay{RoundedRectangle(cornerRadius:12).strokeBorder(accent.opacity(0.18),lineWidth:1)}
-                                 .transition(reduced ? .identity:.roomArrival)
+                                Button(action:openFriends){
+                                    VStack(spacing:9){
+                                        Image(systemName:"person.badge.plus").font(.title2)
+                                        Text(client.host && room.phase=="lobby" ? "Invite friend":"Empty slot").font(.caption)
+                                    }.foregroundStyle(client.host && room.phase=="lobby" ? accent:Color.secondary).frame(maxWidth:.infinity).frame(height:132)
+                                     .background(panel,in:RoundedRectangle(cornerRadius:12))
+                                     .overlay{RoundedRectangle(cornerRadius:12).strokeBorder(accent.opacity(0.18),lineWidth:1)}
+                                }.buttonStyle(RippleButtonStyle(radius:12,color:accent))
+                                 .disabled(!client.host || room.phase != "lobby").transition(reduced ? .identity:.roomArrival)
                             }
                         }.frame(height:132)
                          .animation(reduced ? nil:.linear(duration:0.28),value:member?.id)

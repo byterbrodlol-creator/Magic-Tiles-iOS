@@ -3,6 +3,7 @@ import { pbkdf2 } from "@noble/hashes/pbkdf2.js";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { avatarNames, integer, number, record } from "./protocol";
 import type { Env } from "./index";
+import { socialRoute, blockedBetween } from "./social";
 import { displayNameRestricted, moderationVersion, restrictedName, usernameRestricted } from "./moderation";
 
 const accessTTL=15*60_000, refreshTTL=30*24*60*60_000;
@@ -348,10 +349,12 @@ export async function accountRoute(request:Request,env:Env,path:string):Promise<
         const done=await env.PASSWORD_AUTH.getByName(username).execute({action,username,data,owner:who?.profile.id,session:who?.sessionId});
         return new Response(done.body,{status:done.status,headers:{"Content-Type":"application/json","Cache-Control":"no-store","X-Content-Type-Options":"nosniff"}});
     }
+    if(action.startsWith("social-"))return socialRoute(env,who!,action,data);
     if(action==="sync")return sync(db,who!,data);
     if(action==="public-profile"){
         if(typeof data.id!=="string"||!uuidPattern.test(data.id))return fail("Invalid profile.");
         if(!(await env.AUTH_LIMIT.limit({key:"profile:"+who!.profile.id})).success)return fail("Too many requests.",429);
+        if(await blockedBetween(db,who!.profile.id,data.id))return fail("Profile not found.",404);
         const row=await db.prepare("SELECT id,username,nickname,avatar,avatar_jpeg,created_ms,profile_revision,appearance_json,username_rename_required,nickname_rename_required FROM accounts WHERE id=?")
             .bind(data.id).first<UserRow>();
         if(!row)return fail("Profile not found.",404);
