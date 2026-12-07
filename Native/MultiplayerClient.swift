@@ -133,7 +133,7 @@ private struct MPServerError: LocalizedError {
                 request.httpMethod="POST"
                 request.setValue("application/json",forHTTPHeaderField:"Content-Type")
                 request.setValue("Bearer "+(try await accounts.token(for:url)),forHTTPHeaderField:"Authorization")
-                var entry:[String:Any]=["v":1,"chartFormat":ChartEngine.previewEnabled ? 2:1]
+                var entry:[String:Any]=["v":1,"chartFormat":ChartEngine.previewEnabled ? 3:1]
                 if let invitation{entry["invitation"]=invitation}
                 request.httpBody=try JSONSerialization.data(withJSONObject:entry)
                 let (data,response)=try await accounts.roomData(request)
@@ -247,6 +247,8 @@ private struct MPServerError: LocalizedError {
             if resumed && receiving { dial() }
             if next.song?.id != selection, !host {
                 await changeSong(next.song)
+            }else if host,next.song==nil,material?.song.mode == .ensemble,!busy {
+                await changeSong(nil)
             }
             if next.phase=="match" {
                 startIfPossible()
@@ -384,14 +386,19 @@ private struct MPServerError: LocalizedError {
         if engine == .phonon, room?.members.contains(where:{($0.maxChartFormat ?? 1)<2}) == true{
             status="Every player needs a Phonon-compatible build.";return
         }
-        let map=game.multiplayerMap(for:track,difficulty:difficulty,engine:engine)
+        let players=room?.members.map(\.id) ?? []
+        if mode == .ensemble && (engine != .phonon || players.count<2 || room?.members.contains(where:{($0.maxChartFormat ?? 1)<3})==true) {
+            status="Ensemble requires 2–4 players on the latest build and Phonon.";return
+        }
+        let map=mode == .ensemble ? nil:game.multiplayerMap(for:track,difficulty:difficulty,engine:engine)
         busy=true;status="Preparing shared song…"
         preparation=Task {
             defer { busy=false }
             do {
                 let item=try await files.host(track:track,audio:audio,artwork:Game.displayCoverURL(track),
-                                              difficulty:difficulty,engine:engine,mode:mode,selectedNotes:map)
+                                              difficulty:difficulty,engine:engine,mode:mode,selectedNotes:map,players:players)
                 guard active, connected, !Task.isCancelled else { return }
+                if mode == .ensemble && Set(room?.members.map(\.id) ?? []) != Set(players) {status="Players changed. Prepare Ensemble again.";verified=false;return}
                 guard let payload=try JSONSerialization.jsonObject(with:JSONEncoder().encode(item.song)) as? [String:Any] else { return }
                 queueRTC("","closeAll","");selection=item.song.id;material=item;verified=true;exportURL=nil
                 status="";send("song",["song":payload])
@@ -553,7 +560,7 @@ private struct MPServerError: LocalizedError {
         lastRound=room.round
         let start=(room.start-sample.offset)/1000
         do {
-            try game.startMultiplayer(material,at:start) { [weak self] stats in
+            try game.startMultiplayer(material,at:start,playerID:id) { [weak self] stats in
                 self?.outbound.append(stats)
                 self?.latestStats=stats
                 self?.flushStats()

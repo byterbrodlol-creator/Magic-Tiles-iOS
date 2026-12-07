@@ -67,6 +67,21 @@ enum PhononV3 {
         catch {return fallbackResult(base,progress:progress)}
     }
 
+    @available(iOS 17.0, macOS 14.0, *)
+    static func instruments(_ url:URL,fingerprint:String,token:PhononCancellation)throws->InstrumentAnalysis {
+        try withSeparationLock(token:token){
+            let cache=PhononDiskCache(fingerprint)
+            if let stored:Stored=cache.read("instruments",revision),stored.instruments.revision==3 {return stored.instruments}
+            if let stored:InstrumentAnalysis=cache.read("parts",revision),stored.revision==3 {return stored}
+            guard ProcessInfo.processInfo.physicalMemory>=3_000_000_000,
+                  let model=Bundle.main.url(forResource:"PhononDemucs",withExtension:"mlmodelc"),
+                  let basic=Bundle.main.url(forResource:"PhononBasicPitch",withExtension:"mlmodelc") else{throw MPFileError.instrumentUnavailable}
+            let parts=try StemAnalysis.prepare(url,demucsURL:model,basicPitchURL:basic,token:token){_,_ in}
+            cache.write(parts,"parts",revision)
+            return parts
+        }
+    }
+
     private static func fallback(_ url:URL,fingerprint:String,token:PhononCancellation,
                                  progress:(PhononStage,Double)->Void)throws->MusicAnalysis {
         let base=try PhononAudio.prepare(url,fingerprint:fingerprint,token:token,progress:progress)

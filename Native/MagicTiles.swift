@@ -910,14 +910,15 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         library.insert(track,at:0);persistLibrary()
     }
 
-    func startMultiplayer(_ item: MPMaterial,at start: Double,event:@escaping (MPStats)->Void) throws {
+    func startMultiplayer(_ item: MPMaterial,at start: Double,playerID:String,event:@escaping (MPStats)->Void) throws {
+        guard let assigned=item.chart.notes(for:playerID),!assigned.isEmpty else{throw MPFileError.invalid}
         let p=try AVAudioPlayer(contentsOf:item.audio)
         try AVAudioSession.sharedInstance().setCategory(.playback,mode:.default)
         try AVAudioSession.sharedInstance().setActive(true)
         player=p;p.delegate=self;p.enableRate=true;p.volume=Float(GamePreferences.volume)
-        duration=item.song.duration;notes=item.chart.notes;title=item.song.title
+        duration=item.song.duration;notes=assigned;title=item.song.title
         difficulty=Difficulty(rawValue:item.song.difficulty) ?? .normal
-        rawChart=MusicAnalysis(events:item.chart.notes.map{MusicEvent(time:$0.time,strength:0.6)},bpm:item.chart.bpm)
+        rawChart=MusicAnalysis(events:assigned.map{MusicEvent(time:$0.time,strength:0.6)},bpm:item.chart.bpm)
         detectedBPM=item.chart.bpm
         lyricTicker=LyricTimeline(item.chart.lyrics)
         backgroundSeed=BackdropVariation.seed(item.song.audio.sha)
@@ -941,7 +942,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
     }
 
     func continueMultiplayer() {
-        guard playing,multiplayerContinuePending,multiplayerMode != .survival else { return }
+        guard playing,multiplayerContinuePending,multiplayerMode != .survival,multiplayerMode != .ensemble else { return }
         multiplayerContinuePending=false;multiplayerContinues+=1
         score=max(0,score-50);combo=0;perfectChain=0
         shieldRemaining=2;shieldLastHost=CACurrentMediaTime()
@@ -972,7 +973,8 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
             completeHold(id,partial:!valid || clock<hold.end)
         }
         if multiplayerMode != nil {
-            if multiplayerMode == .survival && notes.contains(where:{!successful.contains($0.id)}) {
+            guard playing else{return}
+            if (multiplayerMode == .survival || multiplayerMode == .ensemble) && notes.contains(where:{!successful.contains($0.id)}) {
                 fail(notes.first(where:{!successful.contains($0.id)})?.id);return
             }
             for note in notes where !successful.contains(note.id) { skipNote(note.id) }
@@ -1227,7 +1229,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
             for held in Array(holds.keys) { skipNote(held) }
             fingers=[:];suspendedHolds=[:]
             if GamePreferences.vibration>0 { UINotificationFeedbackGenerator().notificationOccurred(.error) }
-            if mode == .survival { endMultiplayer("eliminated") }
+            if mode == .survival || mode == .ensemble { endMultiplayer("eliminated") }
             else {
                 multiplayerContinuePending=true;multiplayerState="continue"
                 multiplayerEvent?(multiplayerStats())
@@ -1361,6 +1363,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         let quality=min(held,accuracy)
         let bonus = Int(Double(max(2,Int(note.hold*4)))*min(fraction,held)*accuracy)
         if !HoldRules.qualifies(quality) {
+            if multiplayerMode == .ensemble {fail(id);return}
             removed.insert(id);successful.insert(id)
             score+=bonus;combo=0;perfectChain=0
             registerMiss(id)

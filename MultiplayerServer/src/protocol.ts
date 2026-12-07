@@ -1,11 +1,12 @@
 export const version = 1;
-export const modes = ["Score Battle", "Accuracy Battle", "Survival"] as const;
+export const modes = ["Score Battle", "Accuracy Battle", "Survival", "Ensemble"] as const;
 export type Mode = typeof modes[number];
 export const avatarNames = ["music.note", "star.fill", "bolt.fill", "moon.fill", "heart.fill", "flame.fill"];
 export const limits = { audio: 80 * 1024 * 1024, map: 4 * 1024 * 1024, cover: 2 * 1024 * 1024 };
 export type Part = { sha: string; size: number };
+export type Role = { player:string; stems:string[]; count:number };
 export type Song = { id: string; title: string; artist: string; ext: string; duration: number; count: number;
-    difficulty: string; engine: string; mode: Mode; format: number; audio: Part; map: Part; cover?: Part };
+    difficulty: string; engine: string; mode: Mode; format: number; audio: Part; map: Part; cover?: Part; roles?: Role[] };
 export type Stats = { score: number; combo: number; perfect: number; great: number; cool: number; miss: number;
     progress: number; state: "playing" | "continue" | "eliminated" | "finished" | "left"; continues: number };
 export const initialStats = (): Stats => ({
@@ -21,18 +22,36 @@ export const record = (x: unknown): x is Record<string, unknown> => !!x && typeo
 export const terminal = (s: Stats) => ["eliminated", "finished", "left"].includes(s.state);
 const part = (x: unknown, max: number) => record(x) && typeof x.sha === "string" &&
     /^[a-f0-9]{64}$/.test(x.sha) && integer(x.size, 1, max);
+export function rolesValid(x:unknown,count:unknown):x is Role[] {
+    if(!Array.isArray(x)||x.length<2||x.length>4)return false;
+    const ids=new Set<string>(),stems=new Set<string>();
+    let max=0;
+    for(const role of x){
+        if(!record(role)||typeof role.player!=="string"||!/^[a-f0-9-]{36}$/i.test(role.player)||ids.has(role.player)||
+           !integer(role.count,1,20000)||!Array.isArray(role.stems)||!role.stems.length||role.stems.length>4)return false;
+        ids.add(role.player);max=Math.max(max,role.count);
+        for(const stem of role.stems){
+            if(typeof stem!=="string"||!["vocals","drums","bass","other"].includes(stem)||stems.has(stem))return false;
+            stems.add(stem);
+        }
+    }
+    return max===count;
+}
 export function songValid(x: unknown): x is Song {
     return record(x) && str(x.id, 36) && /^[a-f0-9-]{36}$/i.test(x.id) && str(x.title, 160) &&
         typeof x.artist === "string" && x.artist.length <= 160 && ["mp3","wav","m4a","aac","aiff","caf","flac","mp4"].includes(String(x.ext)) &&
         number(x.duration, 1, 1800) && integer(x.count, 1, 20000) &&
         ((x.format === 1 && ["Classic", "Adaptive"].includes(String(x.engine))) ||
-         (x.format === 2 && x.engine === "Phonon")) && ["Easy","Normal","Hard","Expert"].includes(String(x.difficulty)) &&
+         ((x.format===2 || x.format===3) && x.engine === "Phonon")) &&
+        (x.mode==="Ensemble" ? x.format===3 && rolesValid(x.roles,x.count) : x.format!==3 && x.roles===undefined) && ["Easy","Normal","Hard","Expert"].includes(String(x.difficulty)) &&
         modes.includes(x.mode as Mode) && part(x.audio, limits.audio) && part(x.map, limits.map) &&
         (x.cover === undefined || part(x.cover, limits.cover));
 }
-export function statsValid(x: unknown, previous: Stats, song: Song, elapsed: number): x is Stats {
+export function statsValid(x: unknown, previous: Stats, song: Song, elapsed: number, player?:string): x is Stats {
     if (!record(x) || terminal(previous)) return false;
-    const count = song.count;
+    const role=song.mode==="Ensemble" ? song.roles?.find(r=>r.player===player):undefined;
+    if(song.mode==="Ensemble" && !role)return false;
+    const count = role?.count ?? song.count;
     if (!integer(x.score, 0, count * 500) || !integer(x.combo, 0, count) ||
         !integer(x.continues, previous.continues, previous.continues + 1) ||
         !number(x.progress, previous.progress, Math.min(1, (Math.max(0,elapsed) + 2) / song.duration))) return false;
@@ -42,7 +61,9 @@ export function statsValid(x: unknown, previous: Stats, song: Song, elapsed: num
     if (s.perfect + s.great + s.cool > count || s.combo > s.perfect + s.great + s.cool ||
         !["playing","continue","eliminated","finished","left"].includes(s.state)) return false;
     if (s.state === "finished" && elapsed + 2 < song.duration) return false;
-    if (s.state === "continue" && song.mode === "Survival" || s.state === "eliminated" && song.mode !== "Survival") return false;
+    if (s.state === "continue" && ["Survival","Ensemble"].includes(song.mode) || s.state === "eliminated" && !["Survival","Ensemble"].includes(song.mode)) return false;
+    if(song.mode==="Ensemble" && (s.continues!==0 || (s.state==="finished" && (s.miss!==0 || s.perfect+s.great+s.cool!==count)) ||
+        (s.state==="eliminated" && s.miss===0)))return false;
     if (s.continues > previous.continues) {
         return previous.state === "continue" && s.state === "playing" && s.combo === 0 &&
             s.score === Math.max(0, previous.score - 50);
@@ -55,6 +76,7 @@ export function accuracy(s: Stats, count: number) {
         Math.max(1, 3 * Math.max(count, s.perfect + s.great + s.cool + s.miss));
 }
 export function compare(a: Stats, b: Stats, song: Song) {
+    if(song.mode==="Ensemble")return 0;
     if (a.state === "left" || b.state === "left") return Number(a.state === "left") - Number(b.state === "left");
     const quality = accuracy(b, song.count) - accuracy(a, song.count);
     if (song.mode === "Survival") {

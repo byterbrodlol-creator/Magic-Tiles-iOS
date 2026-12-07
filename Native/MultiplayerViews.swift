@@ -306,15 +306,19 @@ struct MultiplayerLobby: View {
                 }.buttonStyle(RippleButtonStyle(color:accent)).accessibilityLabel("Copy room code")
             }.padding(14).background(panel,in:RoundedRectangle(cornerRadius:13))
             if room.phase=="results", let song=room.song {
-                Text("Results").font(.title2.bold())
+                Text(song.mode == .ensemble ? (room.members.allSatisfy{$0.stats.state=="finished" && $0.stats.miss==0} ? "Ensemble cleared":"Ensemble failed"):"Results").font(.title2.bold())
+                if song.mode == .ensemble {
+                    Text("Team score · \(room.members.reduce(0){$0+$1.stats.score})").font(.title3.bold()).foregroundStyle(accent)
+                    Text("One miss ends the entire match.").font(.caption).foregroundStyle(.secondary)
+                }
                 ForEach(room.members) { member in
                     HStack {
-                        Text("#\(member.rank)").monospacedDigit().foregroundStyle(accent)
+                        Text(song.mode == .ensemble ? (song.role(member.id)?.title ?? "Part"):"#\(member.rank)").font(.caption).monospacedDigit().foregroundStyle(accent)
                         ProfileAvatar(symbol:member.avatar,jpeg:member.avatarJpeg,size:30,nickname:member.name,accountID:member.id)
                         Text(member.name).lineLimit(1)
                         Spacer()
                         Text(member.stats.score.formatted()).bold().monospacedDigit()
-                        Text(member.stats.accuracy(song.count).formatted(.percent.precision(.fractionLength(1))))
+                        Text(member.stats.accuracy(song.noteCount(member.id)).formatted(.percent.precision(.fractionLength(1))))
                             .foregroundStyle(.secondary).monospacedDigit()
                     }.padding(12).background(panel,in:RoundedRectangle(cornerRadius:10))
                 }
@@ -379,7 +383,7 @@ struct MultiplayerLobby: View {
                 Circle().fill(member.ready ? Color.mint:Color.white.opacity(0.4)).frame(width:5,height:5)
                 Text(!member.online ? "Reconnecting":member.ready ? "Ready":member.download>0 && !member.loaded ? "Downloading":"Not ready")
             }.font(.caption2).foregroundStyle(member.ready ? Color.mint:Color.white.opacity(0.65)).lineLimit(1)
-            Text(member.online ? "\(member.ping) ms":"Offline").font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
+            Text(room.song?.role(member.id)?.title ?? (member.online ? "\(member.ping) ms":"Offline")).font(.caption2.monospacedDigit()).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.7)
         }.frame(maxWidth:.infinity).frame(height:132)
          .background{
              ProfileBackdrop(palette:memberPalette,appearance:memberAppearance,seed:BackdropVariation.seed(member.id),
@@ -437,7 +441,7 @@ struct MultiplayerLobby: View {
                     caption("CHART ENGINE")
                     HStack(spacing:6){
                         ForEach(ChartEngine.selectable){value in
-                            choice(value.rawValue,selected:engine==value){withAnimation(motion){engine=value};republish()}
+                            choice(value.rawValue,selected:engine==value){withAnimation(motion){engine=value;if mode == .ensemble && value != .phonon {mode = .score}};republish()}
                         }
                     }
                 }else if let song=room.song{
@@ -460,7 +464,7 @@ struct MultiplayerLobby: View {
         VStack(alignment:.leading,spacing:14){
             caption("GAME MODE")
             HStack(spacing:7){
-                ForEach([MPMode.score,.survival,.accuracy]){value in
+                ForEach([MPMode.score,.survival,.accuracy,.ensemble]){value in
                     modeButton(value)
                 }
             }
@@ -469,9 +473,9 @@ struct MultiplayerLobby: View {
 
     private func modeButton(_ value:MPMode)->some View {
         let selected=mode==value
-        let icon=value == .score ? "trophy":value == .survival ? "heart.fill":"scope"
-        let label=value == .score ? "Score":value == .survival ? "Survival":"Accuracy"
-        return Button{withAnimation(motion){mode=value};republish()}label:{
+        let icon=value == .ensemble ? "music.note.list":value == .score ? "trophy":value == .survival ? "heart.fill":"scope"
+        let label=value == .ensemble ? "Ensemble":value == .score ? "Score":value == .survival ? "Survival":"Accuracy"
+        return Button{withAnimation(motion){mode=value;if value == .ensemble {engine = .phonon}};republish()}label:{
             VStack(spacing:8){
                 Image(systemName:icon)
                     .font(.system(size:value == .survival ? 29:25,weight:.regular))
@@ -677,15 +681,21 @@ struct MultiplayerHUD: View {
                     if scoreMode { return $0.stats.score>$1.stats.score }
                     return $0.stats.accuracy(song.count)>$1.stats.accuracy(song.count)
                 }
+                if song.mode == .ensemble {
+                    let teamScore=room.members.reduce(0){$0+$1.stats.score}
+                    let teamCombo=room.members.reduce(0){$0+$1.stats.perfect+$1.stats.great+$1.stats.cool}
+                    Text("TEAM \(teamScore) · \(teamCombo) COMBO").font(.caption.bold()).monospacedDigit().padding(6).background(ThemeStyle.panel(theme),in:Capsule())
+                    Text(song.role(client.id)?.title ?? "Ensemble").font(.caption.bold()).foregroundStyle(ThemeStyle.accent(theme))
+                }
                 HStack(spacing:6) {
                     ForEach(ordered.filter{$0.id != client.id}) { member in
                         HStack(spacing:4) {
-                            if member.id==ordered.first?.id{Image(systemName:"crown.fill").foregroundStyle(ThemeStyle.accent(theme))}
+                            if song.mode != .ensemble && member.id==ordered.first?.id{Image(systemName:"crown.fill").foregroundStyle(ThemeStyle.accent(theme))}
                             else{ProfileAvatar(symbol:member.avatar,jpeg:member.avatarJpeg,size:16,nickname:member.name,accountID:member.id)}
                             Text(member.name).lineLimit(1)
                             Text(member.stats.state=="eliminated" ? "OUT":
                                  scoreMode ? member.stats.score.formatted():
-                                 member.stats.accuracy(song.count).formatted(.percent.precision(.fractionLength(0))))
+                                 member.stats.accuracy(song.noteCount(member.id)).formatted(.percent.precision(.fractionLength(0))))
                                 .bold().monospacedDigit()
                         }.font(.caption2).padding(6).background(ThemeStyle.panel(theme),in:Capsule())
                     }

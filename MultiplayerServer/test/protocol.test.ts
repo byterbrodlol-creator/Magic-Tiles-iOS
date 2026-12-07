@@ -39,3 +39,19 @@ test("all modes and shared places", () => {
     assert.equal(compare(a,a,song),0);
     assert.equal(statsValid({...initialStats(),state:"finished"},initialStats(),song,5),false);
 });
+
+
+test("Ensemble validates exclusive roles and individual chart counts, disallows continues",()=>{
+    const a=crypto.randomUUID(),b=crypto.randomUUID();
+    const ensemble:Song={...song,engine:"Phonon",format:3,mode:"Ensemble",count:50,roles:[
+        {player:a,stems:["vocals","other"],count:20},{player:b,stems:["drums","bass"],count:50}]};
+    assert.equal(songValid(ensemble),true);
+    assert.equal(songValid({...ensemble,format:2}),false);
+    assert.equal(songValid({...ensemble,roles:[{player:a,stems:["drums"],count:20},{player:b,stems:["drums"],count:50}]}),false);
+    assert.equal(statsValid({...initialStats(),perfect:21},initialStats(),ensemble,5,a),false);
+    assert.equal(statsValid({...initialStats(),state:"continue",miss:1},initialStats(),ensemble,5,a),false);
+    assert.equal(statsValid({...initialStats(),state:"eliminated",miss:1},initialStats(),ensemble,5,a),true);
+    assert.equal(statsValid({...initialStats(),state:"finished",perfect:20,combo:20,progress:1},initialStats(),ensemble,30,a),true);
+    assert.equal(statsValid({...initialStats(),state:"finished",perfect:19,combo:19,progress:1},initialStats(),ensemble,30,a),false);
+    assert.equal(statsValid(initialStats(),initialStats(),ensemble,5,"unknown"),false);
+});

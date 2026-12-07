@@ -4,7 +4,7 @@ import AVFoundation
 import ImageIO
 
 enum MPMode: String, Codable, CaseIterable, Identifiable {
-    case score = "Score Battle", accuracy = "Accuracy Battle", survival = "Survival"
+    case score = "Score Battle", accuracy = "Accuracy Battle", survival = "Survival", ensemble = "Ensemble"
     var id: String { rawValue }
 }
 
@@ -17,6 +17,16 @@ struct MPPart: Codable, Equatable {
     }
 }
 
+struct MPRole: Codable, Equatable {
+    let player:String
+    let stems:[String]
+    let count:Int
+    var title:String {stems.map{$0.capitalized}.joined(separator:" + ")}
+}
+struct MPRoleChart: Codable {
+    let player:String
+    let notes:[Note]
+}
 struct MPSong: Codable, Equatable {
     let id: String
     let title: String
@@ -31,14 +41,25 @@ struct MPSong: Codable, Equatable {
     let audio: MPPart
     let map: MPPart
     let cover: MPPart?
+    var roles:[MPRole]? = nil
+    func noteCount(_ player:String)->Int {role(player)?.count ?? count}
+    func role(_ player:String)->MPRole? {roles?.first(where:{$0.player==player})}
     static let extensions = ["mp3","wav","m4a","aac","aiff","caf","flac","mp4"]
     var valid: Bool {
         UUID(uuidString:id) != nil && Self.extensions.contains(ext) &&
-        ((format == 1 && engine != "Phonon") || (format == 2 && engine == "Phonon" && ChartEngine.previewEnabled)) &&
+        ((format == 1 && engine != "Phonon") || ([2,3].contains(format) && engine == "Phonon" && ChartEngine.previewEnabled)) &&
+        ((mode == .ensemble && format == 3 && validRoles) || (mode != .ensemble && format != 3 && roles == nil)) &&
         (1...1800).contains(duration) && (1...20000).contains(count) &&
         Difficulty(rawValue:difficulty) != nil && ChartEngine(rawValue:engine) != nil &&
         audio.valid(max:80*1024*1024) && map.valid(max:4*1024*1024) &&
         (cover?.valid(max:2*1024*1024) ?? true)
+    }
+    private var validRoles:Bool {
+        guard let roles,(2...4).contains(roles.count),Set(roles.map(\.player)).count==roles.count,
+              roles.allSatisfy({UUID(uuidString:$0.player) != nil && (1...20000).contains($0.count) && !$0.stems.isEmpty}),
+              roles.map(\.count).max()==count else{return false}
+        let stems=roles.flatMap(\.stems)
+        return stems.count==Set(stems).count && stems.allSatisfy{["vocals","drums","bass","other"].contains($0)}
     }
 }
 
@@ -49,6 +70,8 @@ struct MPChart: Codable {
     let lyrics: String
     let bpm: Double?
     let notes: [Note]
+    var roleCharts:[MPRoleChart]? = nil
+    func notes(for player:String)->[Note]? {version==3 ? roleCharts?.first(where:{$0.player==player})?.notes:notes}
 }
 
 struct MPMaterial {
@@ -58,13 +81,14 @@ struct MPMaterial {
     let cover: URL?
 }
 enum MPFileError: LocalizedError {
-    case invalid, tooLarge, corrupt, missing
+    case invalid, tooLarge, corrupt, missing, instrumentUnavailable
     var errorDescription: String? {
         switch self {
         case .invalid: return "Unsupported audio or invalid tile map."
         case .tooLarge: return "File exceeds the multiplayer size limit."
         case .corrupt: return "File checksum failed. Retry the transfer."
         case .missing: return "Song file is unavailable."
+        case .instrumentUnavailable: return "Ensemble needs Phonon 3 and enough distinct playable instrument parts for every player."
         }
     }
 }
@@ -128,13 +152,27 @@ actor MPFiles {
         return dir
     }
     func host(track: SavedTrack, audio: URL, artwork: URL?, difficulty: Difficulty, engine: ChartEngine, mode: MPMode,
-              selectedNotes: [Note]?) throws -> MPMaterial {
+              selectedNotes: [Note]?, players:[String]=[]) throws -> MPMaterial {
         reset()
         let ext=audio.pathExtension.lowercased()
         guard MPSong.extensions.contains(ext) else { throw MPFileError.invalid }
         let media=try Self.part(audio,max:80*1024*1024)
         let player=try AVAudioPlayer(contentsOf:audio)
+        var roles:[MPRole]?=nil
+        var roleCharts:[MPRoleChart]?=nil
         let analysis:MusicAnalysis
+        if mode == .ensemble {
+            #if canImport(CPhonon)
+            guard #available(iOS 17.0,macOS 14.0,*),engine == .phonon,(2...4).contains(players.count),
+                  Set(players).count==players.count else{throw MPFileError.instrumentUnavailable}
+            let parts=try PhononV3.instruments(audio,fingerprint:media.sha,token:PhononCancellation())
+            let plan=try Self.ensemble(parts:parts,players:players.sorted(),difficulty:difficulty,duration:player.duration,seed:UInt64(media.sha.prefix(16),radix:16) ?? 0)
+            roles=plan.0;roleCharts=plan.1
+            analysis=MusicAnalysis(events:[],bpm:track.bpm)
+            #else
+            throw MPFileError.instrumentUnavailable
+            #endif
+        }else{
         #if canImport(CPhonon)
         if selectedNotes==nil && engine == .phonon {
             analysis=try PhononV3.prepare(audio,fingerprint:media.sha,token:PhononCancellation(),progress:{_,_ in})
@@ -144,9 +182,10 @@ actor MPFiles {
         #else
         analysis=try selectedNotes==nil ? Game.analyze(audio,progress:{_ in}):MusicAnalysis(events:[],bpm:track.bpm)
         #endif
-        let notes=selectedNotes ?? TileRules.chart(analysis,duration:player.duration,difficulty:difficulty,engine:engine)
-        let format=engine == .phonon ? 2:1
-        let chart=MPChart(version:format,generator:format == 2 ? 1:nil,phononRevision:format == 2 && selectedNotes == nil ? (analysis.phonon?.mode == "Neural separation 3.0" ? 3:2):nil,lyrics:track.displayLyrics,bpm:analysis.bpm,notes:notes)
+        }
+        let notes=roleCharts?.first?.notes ?? selectedNotes ?? TileRules.chart(analysis,duration:player.duration,difficulty:difficulty,engine:engine)
+        let format=mode == .ensemble ? 3:engine == .phonon ? 2:1
+        let chart=MPChart(version:format,generator:format>=2 ? 1:nil,phononRevision:format == 3 ? 3:format == 2 && selectedNotes == nil ? (analysis.phonon?.mode == "Neural separation 3.0" ? 3:2):nil,lyrics:track.displayLyrics,bpm:analysis.bpm,notes:notes,roleCharts:roleCharts)
         let dir=try folder()
         let map=dir.appendingPathComponent("chart.json")
         try JSONEncoder().encode(chart).write(to:map,options:.atomic)
@@ -158,13 +197,38 @@ actor MPFiles {
             coverURL=dest; coverPart=item
         }
         let song=MPSong(id:UUID().uuidString,title:String(track.displayTitle.prefix(80)),artist:String(track.artist.prefix(80)),
-                        ext:ext,duration:player.duration,count:notes.count,difficulty:difficulty.rawValue,engine:engine.rawValue,
-                        mode:mode,format:format,audio:media,map:try Self.part(map,max:4*1024*1024),cover:coverPart)
+                        ext:ext,duration:player.duration,count:roles?.map(\.count).max() ?? notes.count,difficulty:difficulty.rawValue,engine:engine.rawValue,
+                        mode:mode,format:format,audio:media,map:try Self.part(map,max:4*1024*1024),cover:coverPart,roles:roles)
         sources=[.audio:audio,.map:map]
         sources[.cover]=coverURL
         files=sources
         return try material(song)
     }
+    #if canImport(CPhonon)
+    private static func ensemble(parts:InstrumentAnalysis,players:[String],difficulty:Difficulty,duration:Double,seed:UInt64)throws->([MPRole],[MPRoleChart]) {
+        let active=StemKind.allCases.compactMap{stem -> (StemKind,Int)? in
+            let notes=parts.chart(for:[stem],difficulty:difficulty,seed:seed)
+            guard !notes.isEmpty,ChartReport.inspect(notes,duration:duration,mode:difficulty,analysis:MusicAnalysis(events:[],bpm:nil)).valid else{return nil}
+            return (stem,notes.count)
+        }.sorted{a,b in a.1==b.1 ? a.0.rawValue<b.0.rawValue:a.1>b.1}
+        guard active.count>=players.count else{throw MPFileError.instrumentUnavailable}
+        var groups=[[StemKind]](repeating:[],count:players.count)
+        var weights=[Int](repeating:0,count:players.count)
+        for (stem,weight) in active {
+            let i=weights.indices.min{a,b in weights[a]==weights[b] ? a<b:weights[a]<weights[b]}!
+            groups[i].append(stem);weights[i]+=weight
+        }
+        var roles=[MPRole](),charts=[MPRoleChart]()
+        for i in players.indices {
+            let notes=parts.chart(for:Set(groups[i]),difficulty:difficulty,seed:seed &+ UInt64(i))
+            guard !notes.isEmpty,notes.count<=20000,ChartReport.inspect(notes,duration:duration,mode:difficulty,analysis:MusicAnalysis(events:[],bpm:nil)).valid else{throw MPFileError.instrumentUnavailable}
+            roles.append(MPRole(player:players[i],stems:groups[i].map(\.rawValue),count:notes.count))
+            charts.append(MPRoleChart(player:players[i],notes:notes))
+        }
+        return (roles,charts)
+    }
+    #endif
+
     func useLocal(_ candidates: [URL], song: MPSong) -> Bool {
         for url in candidates {
             if let part=try? Self.part(url,max:80*1024*1024), part==song.audio {
@@ -283,10 +347,20 @@ actor MPFiles {
         guard song.valid, let audio=files[.audio], let map=files[.map], song.cover == nil || files[.cover] != nil,
               let difficulty=Difficulty(rawValue:song.difficulty) else { throw MPFileError.invalid }
         let chart=try JSONDecoder().decode(MPChart.self,from:Data(contentsOf:map))
-        guard chart.version==song.format, (song.format==1 || chart.generator==1), chart.notes.count==song.count, chart.lyrics.utf8.count<=512*1024,
-              chart.notes.allSatisfy({$0.bends.count<=32 && $0.hold<=120}),
-              ChartReport.inspect(chart.notes,duration:song.duration,mode:difficulty,analysis:MusicAnalysis(events:[],bpm:chart.bpm)).valid,
+        func valid(_ notes:[Note],count:Int)->Bool{
+            notes.count==count && notes.allSatisfy{$0.bends.count<=32 && $0.hold<=120} &&
+            ChartReport.inspect(notes,duration:song.duration,mode:difficulty,analysis:MusicAnalysis(events:[],bpm:chart.bpm)).valid
+        }
+        guard chart.version==song.format, (song.format==1 || chart.generator==1), chart.lyrics.utf8.count<=512*1024,
               abs(try AVAudioPlayer(contentsOf:audio).duration-song.duration)<0.075 else { throw MPFileError.invalid }
+        if song.mode == .ensemble {
+            guard chart.phononRevision==3,let roles=song.roles,let charts=chart.roleCharts,
+                  charts.count==roles.count,Set(charts.map(\.player))==Set(roles.map(\.player)),
+                  roles.allSatisfy({role in charts.first(where:{$0.player==role.player}).map{valid($0.notes,count:role.count)} ?? false}),
+                  let first=charts.first,valid(chart.notes,count:first.notes.count) else{throw MPFileError.invalid}
+        }else{
+            guard chart.roleCharts==nil,valid(chart.notes,count:song.count) else{throw MPFileError.invalid}
+        }
         if let cover=files[.cover] {
             guard let image=CGImageSourceCreateWithURL(cover as CFURL,nil),
                   let info=CGImageSourceCopyPropertiesAtIndex(image,0,nil) as? [String:Any],

@@ -89,7 +89,7 @@ export default {
         }
         for (let attempt = 0; attempt < (create ? 8 : 1); attempt++) {
             const code = route?.[1] ?? roomCode();
-            const result = await env.ROOM.getByName(roomKey(code)).enter(code, name, avatar, create,user?.profile, user && input.chartFormat===2 ? 2:1,invitation ? {instance:invitation.instance,host:invitation.actor}:undefined);
+            const result = await env.ROOM.getByName(roomKey(code)).enter(code, name, avatar, create,user?.profile, user && input.chartFormat===3 ? 3:user && input.chartFormat===2 ? 2:1,invitation ? {instance:invitation.instance,host:invitation.actor}:undefined);
             if(result.status===200 && invitation && user)await consumeInvitation(env.DB,invitation.id,user.profile.id).catch(()=>{});
             if (!create || result.status !== 409) return json(result.value, result.status);
         }
@@ -184,6 +184,7 @@ export class Room extends DurableObject<Env> {
             await this.schedule();
             return { status:200,value:{code,id,token,v:version} };
         }
+        if(r.song?.mode==="Ensemble")return {status:409,value:{error:"Host must choose a new song before additional players join."}};
         if (r.phase !== "lobby" || r.members.length >= 4) return { status: 409, value: { error: "Room full or match in progress" } };
         r.members.push({ id, token:digest, name, avatar, ready:false, loaded:false, download:0,
             ping:0, seq:0, last:now, stats:initialStats(),account:!!user,maxChartFormat,avatarJpeg:user?.avatarJpeg ?? undefined });
@@ -261,7 +262,11 @@ export class Room extends DurableObject<Env> {
         }
         case "song":
             if (!host || r.phase !== "lobby" || !songValid(x.song)) return;
-            const format=x.song.format;
+            const offered=x.song;
+            const format=offered.format;
+            if(offered.mode==="Ensemble" && (offered.roles?.length!==r.members.length || !r.members.every(p=>offered.roles?.some(role=>role.player===p.id)))){
+                this.send(ws,"error",{message:"Ensemble players changed. Prepare the song again."});return;
+            }
             if (r.members.some(p=>(p.maxChartFormat ?? 1)<format)) {
                 this.send(ws,"error",{message:"Every player needs a Phonon-compatible build."});
                 return;
@@ -281,7 +286,7 @@ export class Room extends DurableObject<Env> {
             break;
         case "start":
             if (!host || !r.song || r.phase !== "lobby" || r.members.length < 2 ||
-                !r.members.every(p => p.loaded && p.ready && this.connected(p.id))) {
+                !r.members.every(p => p.loaded && p.ready && this.connected(p.id)) || (r.song.mode==="Ensemble" && (r.song.roles?.length!==r.members.length || !r.members.every(p=>r.song?.roles?.some(role=>role.player===p.id))))) {
                 this.send(ws,"error",{message:"All players must be connected, verified and ready."}); return;
             }
             r.round++; r.matchId=uid(); r.resultsPending=false; r.start=now+5000; r.end=r.start+Math.ceil(r.song.duration*1000)+15_000; r.phase="match";
@@ -289,7 +294,7 @@ export class Room extends DurableObject<Env> {
             break;
         case "stats":
             if (r.phase !== "match" || !r.song || x.round !== r.round || now < r.start-1000 ||
-                !statsValid(x.stats,m.stats,r.song,(now-r.start)/1000)) return;
+                !statsValid(x.stats,m.stats,r.song,(now-r.start)/1000,m.id)) return;
             if (x.stats.state === m.stats.state && x.stats.continues === m.stats.continues && now-meta.stats<180) return;
             meta.stats=now; ws.serializeAttachment(meta);
             m.stats=x.stats;
@@ -306,6 +311,7 @@ export class Room extends DurableObject<Env> {
             if(r.resultsPending){this.send(ws,"error",{message:"Saving match results. Try again shortly."});return;}
             r.phase="lobby"; r.start=0;
             r.members=r.members.filter(p => p.stats.state!=="left" && this.connected(p.id));
+            if(r.song?.mode==="Ensemble" && r.song.roles?.length!==r.members.length){r.song=undefined;for(const p of r.members)p.loaded=false;}
             for (const p of r.members) { p.ready=false; p.stats=initialStats(); }
             break;
         case "kick":
@@ -323,6 +329,11 @@ export class Room extends DurableObject<Env> {
     private finishIfNeeded(now: number) {
         const r = this.room!;
         if (r.phase !== "match") return false;
+        if(r.song?.mode==="Ensemble" && r.members.some(p=>p.stats.miss>0 || p.stats.state==="eliminated" || p.stats.state==="left")){
+            for(const p of r.members)if(p.stats.state!=="left")p.stats.state="eliminated";
+            r.phase="results";r.resultsPending=r.members.some(m=>m.account)&&!!r.matchId;
+            return true;
+        }
         if (r.song?.mode === "Survival" && r.members.length > 1 &&
             r.members.filter(p => !terminal(p.stats)).length <= 1 &&
             r.members.some(p => p.stats.state === "eliminated" || p.stats.state === "left")) {
@@ -332,6 +343,9 @@ export class Room extends DurableObject<Env> {
         if (now >= r.end || r.members.every(p => terminal(p.stats))) {
             for (const p of r.members) if (!terminal(p.stats)) {
                 p.stats.state = r.song?.mode === "Survival" && this.connected(p.id) ? "finished" : "left";
+            }
+            if(r.song?.mode==="Ensemble" && !r.members.every(p=>p.stats.state==="finished" && p.stats.miss===0)){
+                for(const p of r.members)if(p.stats.state!=="left")p.stats.state="eliminated";
             }
             r.phase="results"; r.resultsPending=r.members.some(m=>m.account) && !!r.matchId; return true;
         }
@@ -347,8 +361,8 @@ export class Room extends DurableObject<Env> {
             if(!m.account)return [];
             return [this.env.DB.prepare(`INSERT OR IGNORE INTO account_match_results
                 SELECT id,?,?,?,?,?,?,?,?,?,?,?,? FROM accounts WHERE id=?`).bind(r.matchId!,r.start,song.mode,
-                song.difficulty,m.stats.score,accuracy(m.stats,song.count),rank,sorted.length,
-                +(rank===1 && m.stats.state!=="left" && sorted.some(v=>v.id!==m.id && v.stats.state!=="left")),
+                song.difficulty,m.stats.score,accuracy(m.stats,song.roles?.find(role=>role.player===m.id)?.count ?? song.count),rank,sorted.length,
+                +(song.mode==="Ensemble" ? sorted.every(v=>v.stats.state==="finished" && v.stats.miss===0) : rank===1 && m.stats.state!=="left" && sorted.some(v=>v.id!==m.id && v.stats.state!=="left")),
                 +(m.stats.state==="finished" && m.stats.progress>=0.99),m.maxCombo ?? 0,
                 Math.round(m.stats.progress*song.duration),m.id)];
         });
@@ -371,7 +385,12 @@ export class Room extends DurableObject<Env> {
             if (!terminal(member.stats)) member.stats.state="left";
             member.token="";
             this.finishIfNeeded(Date.now());
-        } else r.members=r.members.filter(p => p.id!==id);
+        } else {
+            r.members=r.members.filter(p => p.id!==id);
+            if(r.phase==="lobby" && r.song?.mode==="Ensemble"){
+                r.song=undefined;for(const p of r.members){p.ready=false;p.loaded=false;p.download=0;}
+            }
+        }
     }
     private clear() { this.room=undefined; this.sql.exec("DELETE FROM room"); }
     private async expire() {
