@@ -1,0 +1,233 @@
+# Full native iOS pipeline; independent of GitHub-hosted macOS runners.
+# Builds an unsigned device IPA for external signing, not an App Store upload.
+workflows:
+  magic-tiles-ios:
+    name: Magic Tiles iOS - Full IPA
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    environment:
+      xcode: latest
+    triggering:
+      events:
+        - push
+      branch_patterns:
+        - pattern: main
+          include: true
+          source: true
+      cancel_previous_builds: true
+    scripts:
+      - name: Prepare build environment
+        script: |
+          set -euo pipefail
+          export RUNNER_TEMP="$CM_BUILD_DIR/.codemagic-work"
+          mkdir -p "$RUNNER_TEMP"
+          if ! command -v python3.11 >/dev/null 2>&1; then
+            brew install python@3.11
+            export PATH="$(brew --prefix python@3.11)/bin:$PATH"
+          fi
+          python3.11 -m venv "$RUNNER_TEMP/build-venv"
+          source "$RUNNER_TEMP/build-venv/bin/activate"
+          python --version
+          xcodebuild -version
+          if ! git cat-file -e 1cf3ed37a54b0181cbb7dd5b79e8d997bbcaf9fe^{commit} 2>/dev/null; then
+            if [[ "$(git rev-parse --is-shallow-repository)" == true ]]; then
+              git fetch --unshallow origin main
+            else
+              git fetch origin main
+            fi
+          fi
+          git cat-file -e 1cf3ed37a54b0181cbb7dd5b79e8d997bbcaf9fe^{commit}
+      - name: Test portable Phonon core
+        script: |
+          set -euo pipefail
+          export RUNNER_TEMP="$CM_BUILD_DIR/.codemagic-work"
+          source "$RUNNER_TEMP/build-venv/bin/activate"
+          cmake -S PhononCore -B "$RUNNER_TEMP/phonon" -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON
+          cmake --build "$RUNNER_TEMP/phonon" --parallel 2
+          ctest --test-dir "$RUNNER_TEMP/phonon" --output-on-failure
+      - name: Validate ONNX inference and synthetic timing
+        script: |
+          set -euo pipefail
+          export RUNNER_TEMP="$CM_BUILD_DIR/.codemagic-work"
+          source "$RUNNER_TEMP/build-venv/bin/activate"
+          set -o pipefail
+          python -m pip install --disable-pip-version-check 'numpy==2.2.6' 'onnxruntime==1.23.2'
+          python PhononCore/Models/fetch.py onnx "$RUNNER_TEMP/model"
+          mkdir -p "$RUNNER_TEMP/phonon1"
+          git archive 1cf3ed37a54b0181cbb7dd5b79e8d997bbcaf9fe PhononCore | tar -x -C "$RUNNER_TEMP/phonon1"
+          c++ -std=c++17 -O3 -dynamiclib -fPIC -I "$RUNNER_TEMP/phonon1/PhononCore/include" "$RUNNER_TEMP"/phonon1/PhononCore/src/*.cpp -o "$RUNNER_TEMP/phonon1/libphonon.dylib"
+          python PhononCore/Benchmarks/measure.py --baseline "$RUNNER_TEMP/phonon1/libphonon.dylib" --library "$RUNNER_TEMP/phonon/libphonon.dylib" --model "$RUNNER_TEMP/model/nmp.onnx" --require-quality --fixtures "$RUNNER_TEMP/fixtures" | tee "$RUNNER_TEMP/fixtures-results.json"
+          cp "$RUNNER_TEMP/fixtures-results.json" "$RUNNER_TEMP/fixtures/results.json"
+      - name: Test overlap scheduler
+        script: |
+          set -euo pipefail
+          export RUNNER_TEMP="$CM_BUILD_DIR/.codemagic-work"
+          source "$RUNNER_TEMP/build-venv/bin/activate"
+          swiftc -O Experiments/Phonon3/StemWindow.swift Experiments/Phonon3/StemWindowTests.swift -o "$RUNNER_TEMP/stem-window-test"
+          "$RUNNER_TEMP/stem-window-test"
+      - name: Convert actual HTDemucs weights to Core ML FP16
+        script: |
+          set -euo pipefail
+          export RUNNER_TEMP="$CM_BUILD_DIR/.codemagic-work"
+          source "$RUNNER_TEMP/build-venv/bin/activate"
+          source "$RUNNER_TEMP/demucs/venv/bin/activate"
+          python Experiments/Phonon3/validate-model.py "$RUNNER_TEMP/demucs"
+      - name: Independently compare Core ML and original PyTorch
+        script: |
+          set -euo pipefail
+          export RUNNER_TEMP="$CM_BUILD_DIR/.codemagic-work"
+          source "$RUNNER_TEMP/build-venv/bin/activate"
+          source "$RUNNER_TEMP/demucs/venv/bin/activate"
+          python Experiments/Phonon3/validate-model.py "$RUNNER_TEMP/demucs"
+      - name: Compile Basic Pitch and portable core
+        script: |
+          set -euo pipefail
+          export RUNNER_TEMP="$CM_BUILD_DIR/.codemagic-work"
+          source "$RUNNER_TEMP/build-venv/bin/activate"
+          set -euo pipefail
+          python PhononCore/Models/fetch.py coreml "$RUNNER_TEMP/basic-pitch"
+          mkdir -p "$RUNNER_TEMP/native"
+          xcrun coremlcompiler compile "$RUNNER_TEMP/basic-pitch/nmp.mlpackage" "$RUNNER_TEMP/native"
+          for source in PhononCore/src/*.cpp; do
+            xcrun clang++ -O3 -std=c++17 -I PhononCore/include -c "$source" -o "$RUNNER_TEMP/native/$(basename "$source" .cpp).o"
+          done
+      - name: Real native inference to instrument charts
+        script: |
+          set -euo pipefail
+          export RUNNER_TEMP="$CM_BUILD_DIR/.codemagic-work"
+          source "$RUNNER_TEMP/build-venv/bin/activate"
+          set -euo pipefail
+          xcrun swiftc -O -D PHONON_PREVIEW -I PhononCore/include -Xlinker -lc++ \
+            Native/PhononAudio.swift Native/PhononData.swift Native/MusicAnalysis.swift Native/TileRules.swift Native/ChartDiagnostics.swift Native/ProgressModels.swift \
+            Experiments/Phonon3/StemWindow.swift Experiments/Phonon3/DemucsInference.swift Experiments/Phonon3/StemAnalysis.swift Experiments/Phonon3/StemNativeTests.swift \
+            "$RUNNER_TEMP/native/"*.o -o "$RUNNER_TEMP/native/stem-test"
+          "$RUNNER_TEMP/native/stem-test" "$RUNNER_TEMP/demucs/PhononDemucs.mlmodelc" "$RUNNER_TEMP/native/nmp.mlmodelc" "$RUNNER_TEMP/demucs/fixture.wav"
+      - name: Record actual compiled model size
+        script: |
+          set -euo pipefail
+          export RUNNER_TEMP="$CM_BUILD_DIR/.codemagic-work"
+          source "$RUNNER_TEMP/build-venv/bin/activate"
+          du -sk "$RUNNER_TEMP/demucs/PhononDemucs.mlmodelc" | tee "$RUNNER_TEMP/demucs/compiled-size-kib.txt"
+      - name: Stage validated model and reports
+        script: |
+          set -euo pipefail
+          export RUNNER_TEMP="$CM_BUILD_DIR/.codemagic-work"
+          source "$RUNNER_TEMP/build-venv/bin/activate"
+          mkdir -p "$RUNNER_TEMP/phonon3-artifact"
+          cp -R "$RUNNER_TEMP/demucs/PhononDemucs.mlmodelc" "$RUNNER_TEMP/phonon3-artifact/"
+          cp "$RUNNER_TEMP/demucs/"{validation.json,compiled-sha256.txt,compiled-size-kib.txt} "$RUNNER_TEMP/phonon3-artifact/"
+          cp Experiments/Phonon3/*LICENSE.txt "$RUNNER_TEMP/phonon3-artifact/"
+      - name: Prepare offline semantic lexicon
+        script: |
+          set -euo pipefail
+          export RUNNER_TEMP="$CM_BUILD_DIR/.codemagic-work"
+          source "$RUNNER_TEMP/build-venv/bin/activate"
+          python -m pip install --disable-pip-version-check 'numpy<2' 'lemminflect==0.2.3' 'pymorphy3==2.0.4' 'pymorphy3-dicts-ru==2.4.417150.4580142'
+          python Native/build_semantic_lexicon.py Native/SemanticLexicon.json "$RUNNER_TEMP/SemanticLexicon.json"
+          python Native/build_semantic_colors.py Native/SemanticColors.json "$RUNNER_TEMP/SemanticColors.json"
+      - name: Verify tile spacing and lane patterns
+        script: |
+          set -euo pipefail
+          export RUNNER_TEMP="$CM_BUILD_DIR/.codemagic-work"
+          source "$RUNNER_TEMP/build-venv/bin/activate"
+          swiftc -O Native/MusicAnalysis.swift Native/PhononData.swift Native/TileRules.swift Native/ChartDiagnostics.swift Native/ProgressModels.swift Native/SemanticHighlighting.swift Native/EnsembleRolePlanner.swift Tests/TileRulesTests.swift -o /tmp/tile-rules-tests
+          MT_SEMANTIC_LEXICON="$RUNNER_TEMP/SemanticLexicon.json" MT_COLOR_LEXICON="$RUNNER_TEMP/SemanticColors.json" /tmp/tile-rules-tests
+      - name: Prepare local validation artifacts
+        script: |
+          set -euo pipefail
+          export RUNNER_TEMP="$CM_BUILD_DIR/.codemagic-work"
+          source "$RUNNER_TEMP/build-venv/bin/activate"
+          mkdir -p "$RUNNER_TEMP/phonon-fixtures" "$RUNNER_TEMP/phonon3-release"
+          cp -R "$RUNNER_TEMP/fixtures/." "$RUNNER_TEMP/phonon-fixtures/"
+          cp -R "$RUNNER_TEMP/phonon3-artifact/." "$RUNNER_TEMP/phonon3-release/"
+      - name: Compare legacy engines byte for byte with 0.40.9
+        script: |
+          set -euo pipefail
+          export RUNNER_TEMP="$CM_BUILD_DIR/.codemagic-work"
+          source "$RUNNER_TEMP/build-venv/bin/activate"
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/legacy"
+          for file in MusicAnalysis PhononData TileRules; do
+            git show "1cf3ed37a54b0181cbb7dd5b79e8d997bbcaf9fe:Native/$file.swift" > "$RUNNER_TEMP/legacy/$file.swift"
+          done
+          swiftc -O "$RUNNER_TEMP"/legacy/*.swift Tests/LegacyChartSnapshot.swift -o "$RUNNER_TEMP/legacy/before"
+          swiftc -O Native/MusicAnalysis.swift Native/PhononData.swift Native/TileRules.swift Tests/LegacyChartSnapshot.swift -o "$RUNNER_TEMP/legacy/after"
+          "$RUNNER_TEMP/legacy/before" "$RUNNER_TEMP/phonon-fixtures" "$RUNNER_TEMP/legacy/before.json"
+          "$RUNNER_TEMP/legacy/after" "$RUNNER_TEMP/phonon-fixtures" "$RUNNER_TEMP/legacy/after.json"
+          cmp "$RUNNER_TEMP/legacy/before.json" "$RUNNER_TEMP/legacy/after.json"
+          python -c 'import json,sys; print(len(json.load(open(sys.argv[1]))), "identical legacy charts")' "$RUNNER_TEMP/legacy/after.json"
+      - name: Test native Phonon audio conversion and Core ML
+        script: |
+          set -euo pipefail
+          export RUNNER_TEMP="$CM_BUILD_DIR/.codemagic-work"
+          source "$RUNNER_TEMP/build-venv/bin/activate"
+          set -euo pipefail
+          python PhononCore/Models/fetch.py coreml "$RUNNER_TEMP/phonon-model"
+          mkdir -p "$RUNNER_TEMP/phonon-bundle" "$RUNNER_TEMP/phonon-native"
+          xcrun coremlcompiler compile "$RUNNER_TEMP/phonon-model/nmp.mlpackage" "$RUNNER_TEMP/phonon-bundle"
+          for source in PhononCore/src/*.cpp; do
+            xcrun clang++ -O3 -std=c++17 -I PhononCore/include -c "$source" -o "$RUNNER_TEMP/phonon-native/$(basename "$source" .cpp).o"
+          done
+          xcrun swiftc -O -D PHONON_PREVIEW -I PhononCore/include -Xlinker -lc++ Native/PhononAudio.swift Native/PhononData.swift Native/MusicAnalysis.swift Native/TileRules.swift Native/ChartDiagnostics.swift Native/ProgressModels.swift Tests/PhononNativeTests.swift "$RUNNER_TEMP"/phonon-native/*.o -o "$RUNNER_TEMP/phonon-native/test"
+          "$RUNNER_TEMP/phonon-native/test" "$RUNNER_TEMP/phonon-bundle/nmp.mlmodelc" "$RUNNER_TEMP/phonon-fixtures"
+      - name: Compile native SwiftUI application
+        script: |
+          set -euo pipefail
+          export RUNNER_TEMP="$CM_BUILD_DIR/.codemagic-work"
+          source "$RUNNER_TEMP/build-venv/bin/activate"
+          export MULTIPLAYER_SERVER="${MULTIPLAYER_SERVER:-https://magic-tiles-multiplayer.x8k4v9m2q7n6r3w5z1c8t4p6.workers.dev}"
+          set -euo pipefail
+          mkdir -p Payload/MagicTiles.app
+          SDK=$(xcrun --sdk iphoneos --show-sdk-path)
+          mkdir -p "$RUNNER_TEMP/phonon-ios"
+          for source in PhononCore/src/*.cpp; do
+            xcrun --sdk iphoneos clang++ -O3 -std=c++17 -target arm64-apple-ios16.0 -isysroot "$SDK" -I PhononCore/include -c "$source" -o "$RUNNER_TEMP/phonon-ios/$(basename "$source" .cpp).o"
+          done
+          xcrun --sdk iphoneos swiftc -swift-version 5 -D PHONON_PREVIEW -parse-as-library -O -module-name MagicTiles -target arm64-apple-ios16.0 -sdk "$SDK" -I PhononCore/include -Xlinker -lc++ Native/MagicTiles.swift Native/PhononV3.swift Native/PhononVocal.swift Experiments/Phonon3/StemWindow.swift Experiments/Phonon3/DemucsInference.swift Experiments/Phonon3/StemAnalysis.swift Native/PhononAudio.swift Native/PhononData.swift Native/TileRules.swift Native/RhythmPolish.swift Native/MusicAnalysis.swift Native/ChartDiagnostics.swift Native/LibraryTools.swift Native/ProgressModels.swift Native/ExtraScreens.swift Native/LibraryInteractions.swift Native/InterfacePolish.swift Native/TrackLookup.swift Native/SemanticHighlighting.swift Native/EnsembleRolePlanner.swift Native/MultiplayerClient.swift Native/MultiplayerFiles.swift Native/MultiplayerViews.swift Native/Accounts.swift Native/ProfileView.swift Native/Social.swift "$RUNNER_TEMP"/phonon-ios/*.o -o Payload/MagicTiles.app/MagicTiles
+          cp "$RUNNER_TEMP/SemanticLexicon.json" Payload/MagicTiles.app/SemanticLexicon.json
+          cp "$RUNNER_TEMP/SemanticColors.json" Payload/MagicTiles.app/SemanticColors.json
+          cp -R "$RUNNER_TEMP/phonon-bundle/nmp.mlmodelc" Payload/MagicTiles.app/PhononBasicPitch.mlmodelc
+          cp -R "$RUNNER_TEMP/phonon3-release/PhononDemucs.mlmodelc" Payload/MagicTiles.app/
+          cp "$RUNNER_TEMP/phonon3-release/"*LICENSE.txt Payload/MagicTiles.app/
+          cp PhononCore/Models/BasicPitch-{LICENSE,NOTICE}.txt Payload/MagicTiles.app/
+          cp PhononCore/Resources/PhononIcon.jpg Payload/MagicTiles.app/PhononIcon.jpg
+          cp Native/MultiplayerRTC.html Payload/MagicTiles.app/MultiplayerRTC.html
+          cp Native/AppIcon180.png Payload/MagicTiles.app/AppIcon60x60@3x.png
+          sips -z 120 120 Native/AppIcon180.png --out Payload/MagicTiles.app/AppIcon60x60@2x.png
+          cat > Payload/MagicTiles.app/Info.plist <<'PLIST'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+          <key>CFBundleExecutable</key><string>MagicTiles</string>
+          <key>CFBundleIdentifier</key><string>com.byterbrod.magictiles</string>
+          <key>CFBundleName</key><string>MagicTiles</string>
+          <key>CFBundleDisplayName</key><string>Magic Tiles</string>
+          <key>CFBundleIcons</key><dict><key>CFBundlePrimaryIcon</key><dict><key>CFBundleIconFiles</key><array><string>AppIcon60x60</string></array><key>UIPrerenderedIcon</key><true/></dict></dict>
+          <key>CFBundlePackageType</key><string>APPL</string>
+          <key>CFBundleVersion</key><string>98</string>
+          <key>CFBundleShortVersionString</key><string>0.42.7</string>
+          <key>NSSpeechRecognitionUsageDescription</key><string>Recognize lyrics from your imported audio locally when you request it.</string>
+          <key>MinimumOSVersion</key><string>16.0</string>
+          <key>LSRequiresIPhoneOS</key><true/>
+          <key>CADisableMinimumFrameDurationOnPhone</key><true/>
+          <key>CFBundleSupportedPlatforms</key><array><string>iPhoneOS</string></array>
+          <key>UIDeviceFamily</key><array><integer>1</integer><integer>2</integer></array>
+          <key>UISupportedInterfaceOrientations~ipad</key><array><string>UIInterfaceOrientationPortrait</string><string>UIInterfaceOrientationPortraitUpsideDown</string><string>UIInterfaceOrientationLandscapeLeft</string><string>UIInterfaceOrientationLandscapeRight</string></array>
+          <key>UISupportedInterfaceOrientations</key><array><string>UIInterfaceOrientationPortrait</string></array>
+          <key>UILaunchScreen</key><dict/>
+          </dict></plist>
+          PLIST
+          if [[ -n "$MULTIPLAYER_SERVER" ]]; then
+            /usr/libexec/PlistBuddy -c "Add :MultiplayerServer string $MULTIPLAYER_SERVER" Payload/MagicTiles.app/Info.plist
+          fi
+          plutil -lint Payload/MagicTiles.app/Info.plist
+          zip -qry Magic-Tiles.ipa Payload
+          unzip -t Magic-Tiles.ipa
+          du -h Magic-Tiles.ipa
+          du -sh Payload/MagicTiles.app
+    artifacts:
+      - Magic-Tiles.ipa
+      - .codemagic-work/phonon3-artifact/validation.json
+      - .codemagic-work/phonon3-artifact/compiled-sha256.txt
+      - .codemagic-work/phonon3-artifact/compiled-size-kib.txt
+      - .codemagic-work/fixtures/results.json
