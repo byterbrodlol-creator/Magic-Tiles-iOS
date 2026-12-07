@@ -66,6 +66,16 @@ enum ProfileMotion {
         let t=clamp(value)-1
         return 1+2.1*t*t*t+1.1*t*t
     }
+    // Zero initial velocity avoids a large visible disk on the first frame.
+    static func portal(_ value:Double)->Double{
+        let t=clamp(value)
+        return t*t*(3-2*t)
+    }
+    // Velocity-like envelope: stretch early in flight and settle before handoff.
+    static func stretch(_ value:Double)->Double{
+        let t=clamp(value)
+        return min(1, max(0, 6.75*t*(1-t)*(1-t)))
+    }
 }
 struct ProfilePortalMask:AnimatableModifier {
     let source:CGRect
@@ -79,9 +89,15 @@ struct ProfilePortalMask:AnimatableModifier {
                 let x=origin.x-frame.minX,y=origin.y-frame.minY
                 let dx=max(abs(x),abs(geo.size.width-x)),dy=max(abs(y),abs(geo.size.height-y))
                 let limit=sqrt(dx*dx+dy*dy)+8
-                let start=min(limit,max(1,source.width/2))
-                let radius=start+(limit-start)*CGFloat(ProfileMotion.ease(progress/0.92))
-                Circle().fill(Color.white).frame(width:radius*2,height:radius*2).position(x:x,y:y)
+                let t=ProfileMotion.clamp(progress)
+                let start=min(limit,max(0,source.width/2-2))
+                // At phase zero even the starting disk is covered by the avatar;
+                // fade it in over the first small fraction, then grow continuously.
+                let radius=start+(limit-start)*CGFloat(ProfileMotion.portal(t/0.96))
+                Circle().fill(Color.white)
+                    .frame(width:radius*2,height:radius*2)
+                    .opacity(ProfileMotion.portal(t/0.075))
+                    .position(x:x,y:y)
             }.ignoresSafeArea()
         }
     }
@@ -102,11 +118,24 @@ struct ProfileHeroFlight:View,Animatable{
             let x=source.midX+(destination.midX-source.midX)*t-frame.minX
             let y=source.midY+(destination.midY-source.midY)*t-frame.minY
             let diameter=max(1,source.width+(destination.width-source.width)*t)
+            let dx=destination.midX-source.midX,dy=destination.midY-source.midY
+            let distance=sqrt(dx*dx+dy*dy)
+            let direction=Angle(radians:Double(atan2(dy,dx)))
+            let elastic=CGFloat(ProfileMotion.stretch(progress))*min(1,distance/80)
+            // Stretch along the flight vector, not the screen axes. Undo the
+            // rotation before scaling so the avatar artwork stays upright.
+            // A small backward displacement makes the stretched edge trail
+            // behind the leading edge. Both endpoints remain exact circles.
+            let trailing=diameter*0.13*elastic
+            let ux=distance>0 ? dx/distance:0,uy=distance>0 ? dy/distance:0
             ProfileAvatar(symbol:profile.avatar,jpeg:profile.avatarJpeg,size:112,nickname:profile.nickname,accountID:profile.id)
                 .padding(5)
                 .background{ProfileAvatarRing(accent:accent,progress:progress)}
+                .rotationEffect(.radians(-direction.radians))
+                .scaleEffect(x:1+0.65*elastic,y:1-0.15*elastic)
+                .rotationEffect(direction)
                 .scaleEffect(diameter/112)
-                .position(x:x,y:y)
+                .position(x:x-ux*trailing,y:y-uy*trailing)
         }
     }
 }
@@ -574,6 +603,15 @@ private struct ProfileJoinedDate:View,Animatable{
     var body:some View{
         let value=date.formatted(date:.abbreviated,time:.omitted)
         let letters=Array(value)
+        // Group contiguous numeric/non-numeric characters so the localized
+        // month moves as one word, not as a sequence of individual letters.
+        let chunks=letters.reduce(into:[String]()){parts,letter in
+            let numeric=letter.wholeNumberValue != nil
+            if let last=parts.last,let first=last.first,(first.wholeNumberValue != nil)==numeric{
+                parts[parts.count-1].append(letter)
+            }else{parts.append(String(letter))}
+        }
+        let lastNumber=chunks.lastIndex(where:{$0.first?.wholeNumberValue != nil}) ?? 0
         let labelPhase=ProfileMotion.clamp((progress-0.20)/0.45)
         let datePhase=ProfileMotion.clamp((progress-0.27)/0.64)
         HStack(spacing:4){
@@ -581,13 +619,26 @@ private struct ProfileJoinedDate:View,Animatable{
                 .opacity(ProfileMotion.ease(labelPhase))
                 .offset(x:-22*CGFloat(1-ProfileMotion.bounce(labelPhase)))
             HStack(spacing:0){
-                ForEach(letters.indices,id:\.self){index in
-                    if let digit=letters[index].wholeNumberValue,(0...9).contains(digit){
-                        let delay=Double(min(index,12))*0.009
-                        let t=ProfileMotion.ease((datePhase-delay)/max(0.01,1-delay))
-                        ProfileCalendarDigit(digit:digit,position:Double(digit)-10*(1-t))
+                ForEach(chunks.indices,id:\.self){index in
+                    let chunk=chunks[index]
+                    if chunk.first?.wholeNumberValue != nil{
+                        let digits=Array(chunk)
+                        HStack(spacing:0){
+                            ForEach(digits.indices,id:\.self){j in
+                                if let digit=digits[j].wholeNumberValue,(0...9).contains(digit){
+                                    let delay=Double(min(j,4))*0.035
+                                    let t=ProfileMotion.ease((datePhase-delay)/max(0.01,1-delay))
+                                    ProfileCalendarDigit(digit:digit,position:Double(digit)*t)
+                                }else{Text(String(digits[j])).font(.caption)}
+                            }
+                        }
+                    }else if index<lastNumber && chunk.contains(where:{$0.isLetter}){
+                        let t=ProfileMotion.clamp((progress-0.23)/0.55)
+                        Text(chunk).font(.caption)
+                            .opacity(ProfileMotion.ease(t))
+                            .offset(x:22*CGFloat(1-ProfileMotion.bounce(t)))
                     }else{
-                        Text(String(letters[index])).font(.caption)
+                        Text(chunk).font(.caption)
                     }
                 }
             }.opacity(ProfileMotion.ease(datePhase/0.4))

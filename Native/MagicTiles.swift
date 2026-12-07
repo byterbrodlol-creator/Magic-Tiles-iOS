@@ -1428,7 +1428,15 @@ struct ContentView: View {
         profileSheet=true
         guard !reduced else{profileDidOpen();return}
         profileMotionTask=Task { @MainActor in
-            try? await Task.sleep(nanoseconds:32_000_000)
+            // Give SwiftUI a rendered zero-phase frame before animating.
+            // Preference delivery can happen during the mounting transaction,
+            // so starting there could coalesce zero and one into a single frame.
+            try? await Task.sleep(nanoseconds:16_000_000)
+            for _ in 0..<2 {
+                guard !Task.isCancelled,profileOpening else{return}
+                if !profileFlying || !profileDestination.isEmpty{break}
+                try? await Task.sleep(nanoseconds:12_000_000)
+            }
             guard !Task.isCancelled,profileOpening else{return}
             if profileDestination.isEmpty{profileFlying=false}
             beginProfileReveal()
@@ -1500,7 +1508,6 @@ struct ContentView: View {
                     .onPreferenceChange(ProfileDestinationKey.self){rect in
                         guard !rect.isEmpty,(!profileTransitioning || profileOpening) else{return}
                         if profileDestination != rect{profileDestination=rect}
-                        if profileOpening{beginProfileReveal()}
                     }
                     .modifier(ProfilePortalMask(source:profileSource,progress:profileProgress))
                     .allowsHitTesting(!profileTransitioning)
