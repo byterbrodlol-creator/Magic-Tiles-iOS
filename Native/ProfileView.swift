@@ -71,10 +71,13 @@ enum ProfileMotion {
         let t=clamp(value)
         return t*t*(3-2*t)
     }
-    // Velocity-like envelope: stretch early in flight and settle before handoff.
+    // A brief, C1-continuous impulse, independent of the longer portal.
+    // Peak after ~36 ms; the shape is round again after ~130 ms.
     static func stretch(_ value:Double)->Double{
         let t=clamp(value)
-        return min(1, max(0, 6.75*t*(1-t)*(1-t)))
+        if t<0.10{return portal(t/0.10)}
+        if t<0.36{return 1-portal((t-0.10)/0.26)}
+        return 0
     }
 }
 struct ProfilePortalMask:AnimatableModifier {
@@ -110,10 +113,11 @@ struct ProfileHeroFlight:View,Animatable{
     let destination:CGRect
     var progress:Double
     let accent:Color
+    var closing=false
     var animatableData:Double{get{progress}set{progress=newValue}}
     var body:some View{
         GeometryReader{geo in
-            let t=CGFloat(ProfileMotion.ease(progress))
+            let t=CGFloat(closing ? ProfileMotion.portal(progress):ProfileMotion.ease(progress))
             let frame=geo.frame(in:.global)
             let x=source.midX+(destination.midX-source.midX)*t-frame.minX
             let y=source.midY+(destination.midY-source.midY)*t-frame.minY
@@ -121,21 +125,20 @@ struct ProfileHeroFlight:View,Animatable{
             let dx=destination.midX-source.midX,dy=destination.midY-source.midY
             let distance=sqrt(dx*dx+dy*dy)
             let direction=Angle(radians:Double(atan2(dy,dx)))
-            let elastic=CGFloat(ProfileMotion.stretch(progress))*min(1,distance/80)
-            // Stretch along the flight vector, not the screen axes. Undo the
-            // rotation before scaling so the avatar artwork stays upright.
-            // A small backward displacement makes the stretched edge trail
-            // behind the leading edge. Both endpoints remain exact circles.
-            let trailing=diameter*0.13*elastic
-            let ux=distance>0 ? dx/distance:0,uy=distance>0 ? dy/distance:0
+            let impulse=closing ? 0.45*ProfileMotion.stretch(1-progress):ProfileMotion.stretch(progress)
+            let elastic=CGFloat(impulse)*min(1,distance/80)
+            // Brief directional stretch with nearly conserved area. No
+            // extra position offset: the avatar follows the measured path.
+            let stretch=1+0.29*elastic
+            let squash=1/stretch
             ProfileAvatar(symbol:profile.avatar,jpeg:profile.avatarJpeg,size:112,nickname:profile.nickname,accountID:profile.id)
                 .padding(5)
                 .background{ProfileAvatarRing(accent:accent,progress:progress)}
                 .rotationEffect(.radians(-direction.radians))
-                .scaleEffect(x:1+0.65*elastic,y:1-0.15*elastic)
+                .scaleEffect(x:stretch,y:squash)
                 .rotationEffect(direction)
                 .scaleEffect(diameter/112)
-                .position(x:x-ux*trailing,y:y-uy*trailing)
+                .position(x:x,y:y)
         }
     }
 }

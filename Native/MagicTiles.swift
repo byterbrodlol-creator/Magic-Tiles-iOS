@@ -1395,6 +1395,9 @@ struct ContentView: View {
     @State private var profileOpening=false
     @State private var profileFlying=false
     @State private var profileProgress=0.0
+    // Entry motion is one-way; closing only drives the portal and hero.
+    @State private var profileContentProgress=0.0
+    @State private var profileClosing=false
     @State private var profileDestination:CGRect = .zero
     @State private var profilePalette=ThemeStyle.fallbackAdaptive
     @State private var profileMotionTask:Task<Void,Never>?
@@ -1421,6 +1424,8 @@ struct ContentView: View {
         profileSource=rect;profileDestination = .zero
         if GamePreferences.vibration>0{profileHaptic.prepare()}
         profileProgress=reduced ? 1:0
+        profileContentProgress=reduced ? 1:0
+        profileClosing=false
         profileTransitioning = !reduced;profileOpening = !reduced
         profileFlying = !reduced && accounts.profile != nil && !rect.isEmpty
         // Mount the destination at its final layout first. A single linear
@@ -1446,7 +1451,10 @@ struct ContentView: View {
         guard profileOpening else{return}
         profileOpening=false
         profileMotionTask?.cancel()
-        withAnimation(.linear(duration:ProfileMotion.openDuration)){profileProgress=1}
+        withAnimation(.linear(duration:ProfileMotion.openDuration)){
+            profileProgress=1
+            profileContentProgress=1
+        }
         profileMotionTask=Task { @MainActor in
             try? await Task.sleep(nanoseconds:UInt64((ProfileMotion.openDuration+0.012)*1_000_000_000))
             guard !Task.isCancelled,profileSheet else{return}
@@ -1456,7 +1464,8 @@ struct ContentView: View {
     private func hideProfile(){
         guard profileSheet,!profileTransitioning else{return}
         profileMotionTask?.cancel()
-        if reduced{profileSheet=false;profileProgress=0;return}
+        if reduced{profileSheet=false;profileProgress=0;profileContentProgress=0;return}
+        profileClosing=true
         profileTransitioning=true
         profileFlying=accounts.profile != nil && !profileSource.isEmpty &&
             !profileDestination.isEmpty && UIScreen.main.bounds.intersects(profileDestination)
@@ -1467,7 +1476,12 @@ struct ContentView: View {
             withAnimation(.linear(duration:ProfileMotion.closeDuration)){profileProgress=0}
             try? await Task.sleep(nanoseconds:UInt64((ProfileMotion.closeDuration+0.012)*1_000_000_000))
             guard !Task.isCancelled else{return}
-            profileSheet=false;profileFlying=false;profileTransitioning=false
+            var transaction=Transaction(animation:nil)
+            transaction.disablesAnimations=true
+            withTransaction(transaction){
+                profileSheet=false;profileFlying=false;profileTransitioning=false
+                profileClosing=false;profileContentProgress=0
+            }
         }
     }
     @State private var multiplayerOpen=false
@@ -1504,7 +1518,7 @@ struct ContentView: View {
             if profileSheet{
                 ProfileView(accounts:accounts,game:soloGame,closeProfile:hideProfile,
                             transitionInProgress:profileTransitioning,initialPalette:profilePalette,
-                            entranceProgress:profileProgress,heroInFlight:profileFlying)
+                            entranceProgress:profileContentProgress,heroInFlight:profileFlying)
                     .onPreferenceChange(ProfileDestinationKey.self){rect in
                         guard !rect.isEmpty,(!profileTransitioning || profileOpening) else{return}
                         if profileDestination != rect{profileDestination=rect}
@@ -1519,7 +1533,7 @@ struct ContentView: View {
             if profileFlying,let profile=accounts.profile{
                 ProfileHeroFlight(profile:profile,source:profileSource,
                                   destination:profileDestination.isEmpty ? profileSource:profileDestination,
-                                  progress:profileProgress,accent:ProfileAppearance.decode(profile.appearance).simplified.accent(profilePalette))
+                                  progress:profileProgress,accent:ProfileAppearance.decode(profile.appearance).simplified.accent(profilePalette),closing:profileClosing)
                     .allowsHitTesting(false).accessibilityHidden(true).transition(.identity)
             }
         }
