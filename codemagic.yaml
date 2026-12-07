@@ -42,7 +42,9 @@ workflows:
           set -euo pipefail
           export RUNNER_TEMP="$CM_BUILD_DIR/.codemagic-work"
           source "$RUNNER_TEMP/build-venv/bin/activate"
-          cmake -S PhononCore -B "$RUNNER_TEMP/phonon" -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON
+          ARCH="$(python -c 'import platform; print(platform.machine())')"
+          echo "Python/native benchmark architecture: $ARCH"
+          cmake -S PhononCore -B "$RUNNER_TEMP/phonon" -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON -DCMAKE_OSX_ARCHITECTURES="$ARCH"
           cmake --build "$RUNNER_TEMP/phonon" --parallel 2
           ctest --test-dir "$RUNNER_TEMP/phonon" --output-on-failure
       - name: Validate ONNX inference and synthetic timing
@@ -55,8 +57,11 @@ workflows:
           python PhononCore/Models/fetch.py onnx "$RUNNER_TEMP/model"
           mkdir -p "$RUNNER_TEMP/phonon1"
           git archive 1cf3ed37a54b0181cbb7dd5b79e8d997bbcaf9fe PhononCore | tar -x -C "$RUNNER_TEMP/phonon1"
-          c++ -std=c++17 -O3 -dynamiclib -fPIC -I "$RUNNER_TEMP/phonon1/PhononCore/include" "$RUNNER_TEMP"/phonon1/PhononCore/src/*.cpp -o "$RUNNER_TEMP/phonon1/libphonon.dylib"
-          python PhononCore/Benchmarks/measure.py --baseline "$RUNNER_TEMP/phonon1/libphonon.dylib" --library "$RUNNER_TEMP/phonon/libphonon.dylib" --model "$RUNNER_TEMP/model/nmp.onnx" --require-quality --fixtures "$RUNNER_TEMP/fixtures" | tee "$RUNNER_TEMP/fixtures-results.json"
+          ARCH="$(python -c 'import platform; print(platform.machine())')"
+          xcrun clang++ -arch "$ARCH" -std=c++17 -O3 -dynamiclib -fPIC -I "$RUNNER_TEMP/phonon1/PhononCore/include" "$RUNNER_TEMP"/phonon1/PhononCore/src/*.cpp -o "$RUNNER_TEMP/phonon1/libphonon.dylib"
+          file "$RUNNER_TEMP/phonon1/libphonon.dylib" "$RUNNER_TEMP/phonon/libphonon.dylib"
+          python -c 'import platform, numpy, onnxruntime; print(platform.machine(), numpy.__version__, onnxruntime.__version__)'
+          python -X faulthandler PhononCore/Benchmarks/measure.py --baseline "$RUNNER_TEMP/phonon1/libphonon.dylib" --library "$RUNNER_TEMP/phonon/libphonon.dylib" --model "$RUNNER_TEMP/model/nmp.onnx" --require-quality --fixtures "$RUNNER_TEMP/fixtures" | tee "$RUNNER_TEMP/fixtures-results.json"
           cp "$RUNNER_TEMP/fixtures-results.json" "$RUNNER_TEMP/fixtures/results.json"
       - name: Test overlap scheduler
         script: |
@@ -70,8 +75,7 @@ workflows:
           set -euo pipefail
           export RUNNER_TEMP="$CM_BUILD_DIR/.codemagic-work"
           source "$RUNNER_TEMP/build-venv/bin/activate"
-          source "$RUNNER_TEMP/demucs/venv/bin/activate"
-          python Experiments/Phonon3/validate-model.py "$RUNNER_TEMP/demucs"
+          bash Experiments/Phonon3/prepare-model.sh "$RUNNER_TEMP/demucs"
       - name: Independently compare Core ML and original PyTorch
         script: |
           set -euo pipefail
