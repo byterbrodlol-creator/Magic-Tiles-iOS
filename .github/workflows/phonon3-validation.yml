@@ -1,0 +1,64 @@
+name: Phonon 3 model validation
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - Experiments/Phonon3/**
+      - .github/workflows/phonon3-validation.yml
+permissions:
+  contents: read
+concurrency:
+  group: phonon3-validation
+  cancel-in-progress: true
+jobs:
+  model:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Test overlap scheduler
+        run: |
+          swiftc -O Experiments/Phonon3/StemWindow.swift Experiments/Phonon3/StemWindowTests.swift -o "$RUNNER_TEMP/stem-window-test"
+          "$RUNNER_TEMP/stem-window-test"
+      - name: Convert actual HTDemucs weights to Core ML FP16
+        run: bash Experiments/Phonon3/prepare-model.sh "$RUNNER_TEMP/demucs"
+      - name: Independently compare Core ML and original PyTorch
+        run: |
+          source "$RUNNER_TEMP/demucs/venv/bin/activate"
+          python Experiments/Phonon3/validate-model.py "$RUNNER_TEMP/demucs"
+      - name: Compile Basic Pitch and portable core
+        run: |
+          set -euo pipefail
+          python PhononCore/Models/fetch.py coreml "$RUNNER_TEMP/basic-pitch"
+          mkdir -p "$RUNNER_TEMP/native"
+          xcrun coremlcompiler compile "$RUNNER_TEMP/basic-pitch/nmp.mlpackage" "$RUNNER_TEMP/native"
+          for source in PhononCore/src/*.cpp; do
+            xcrun clang++ -O3 -std=c++17 -I PhononCore/include -c "$source" -o "$RUNNER_TEMP/native/$(basename "$source" .cpp).o"
+          done
+      - name: Real native inference to instrument charts
+        run: |
+          set -euo pipefail
+          xcrun swiftc -O -D PHONON_PREVIEW -I PhononCore/include -Xlinker -lc++ \
+            Native/PhononAudio.swift Native/PhononData.swift Native/MusicAnalysis.swift Native/TileRules.swift Native/ChartDiagnostics.swift Native/ProgressModels.swift \
+            Experiments/Phonon3/StemWindow.swift Experiments/Phonon3/DemucsInference.swift Experiments/Phonon3/StemAnalysis.swift Experiments/Phonon3/StemNativeTests.swift \
+            "$RUNNER_TEMP/native/"*.o -o "$RUNNER_TEMP/native/stem-test"
+          "$RUNNER_TEMP/native/stem-test" "$RUNNER_TEMP/demucs/PhononDemucs.mlmodelc" "$RUNNER_TEMP/native/nmp.mlmodelc" "$RUNNER_TEMP/demucs/fixture.wav"
+      - name: Record actual compiled model size
+        run: |
+          du -sk "$RUNNER_TEMP/demucs/PhononDemucs.mlmodelc" | tee "$RUNNER_TEMP/demucs/compiled-size-kib.txt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Phonon3-validated-model
+          retention-days: 7
+          path: |
+            ${{ runner.temp }}/demucs/PhononDemucs.mlmodelc
+            ${{ runner.temp }}/demucs/validation.json
+            ${{ runner.temp }}/demucs/compiled-sha256.txt
+            ${{ runner.temp }}/demucs/compiled-size-kib.txt
+            Experiments/Phonon3/*LICENSE.txt

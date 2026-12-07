@@ -1,6 +1,6 @@
 # Phonon 3.0 — Neural Music Separation (development)
 
-Status: first experimental component, **not included in production IPA**. The production Phonon 2.0 and Adaptive paths are unchanged. No model or songs are included in Git. This is intentionally outside release-trigger paths until the model has passed real inference and device tests.
+Status: experimental separator and native stem-to-chart integration, **not included in production IPA**. The production Phonon 2.0 and Adaptive paths are unchanged. No model or songs are included in Git. This is intentionally outside release-trigger paths until the model has passed real inference and device tests.
 
 The adapter uses the HTDemucs v4 Core ML conversion at https://github.com/dexxdean/htdemucs-coreml/tree/d6fe735f2c485f88cce9db123f4bacc3a9d3f02a, with FP16 weights, 7.8 s segments, 44.1 kHz stereo input and four output groups (vocals, drums, bass, other). The upstream converter requires iOS 17 / macOS 14; iOS 16 must retain the existing hybrid analyzer. CPU+GPU avoids assuming ANE support. The 200 MB target is not yet a measured package size.
 
@@ -18,7 +18,7 @@ bash Experiments/Phonon3/prepare-model.sh /tmp/phonon3-model
 xcrun swiftc -typecheck Experiments/Phonon3/StemWindow.swift Experiments/Phonon3/DemucsInference.swift
 ```
 
-The conversion downloads official Demucs weights via the pinned demucs package. Review conversion validation output; the upstream script may skip validation and a successful exit alone is insufficient. Verify against original PyTorch, real recordings, check output order and silent stems before production. Model conversion and macOS typecheck have **not** been run here.
+The conversion downloads official Demucs weights via the pinned demucs package. Review conversion validation output; the upstream script may skip validation and a successful exit alone is insufficient. Verify against original PyTorch, real recordings, check output order and silent stems before production. Model conversion and native validation are now scheduled by the standalone Phonon 3 model validation workflow on pushes to this directory. The workflow must succeed before claiming successful inference.
 
 The Swift adapter decodes bounded stereo blocks, uses a fixed model window and linear overlap crossfade, emits eight planar channels with no full-song buffers, supports cancellation between chunks and reports progress. Its scheduler was tested with an identity predictor for every length 0–128 and malformed predictions on Linux. This does not test neural inference.
 
@@ -30,3 +30,9 @@ The Swift adapter decodes bounded stereo blocks, uses a fixed model window and l
 4. Bundle only validated model and licenses, add a native integration smoke test to existing CI, guard iOS 16 fallback, version bump from latest main, publish only after checks succeed. No release from this experimental commit.
 
 Licenses: official Demucs and conversion notices included alongside this document. The conversion script remains upstream; no third-party weights are currently redistributed.
+
+## Native instrument pipeline and CI
+
+StemAnalysis streams four stereo stems into temporary CAF files, closes the model before sequentially calling the existing Basic Pitch + DSP analyzer for each active stem, and removes all temporary data on success or error. Its experimental duration cap is ten minutes. It returns compact instrument event maps, not saved audio, and can generate distinct or combined charts with the existing geometry guard. Combined charts currently remove per-stem silence annotations rather than implement cross-stem leakage suppression. This is not yet a production fusion algorithm or a network mode.
+
+The separate macOS Actions workflow converts the actual weights, independently compares Core ML with the original PyTorch model on synthetic audio and silence (preliminary RMS thresholds), compiles the native integration and tests two or more playable instrument maps. It uploads the validated compiled model only if all steps pass. The model size and runtime are measured on the runner, not on an iPhone. No new IPA is released by this workflow. The 200 MB package goal, musical separation quality, memory/thermal limits and Ensemble networking still need validation.
