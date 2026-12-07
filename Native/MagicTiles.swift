@@ -1395,8 +1395,9 @@ struct ContentView: View {
     @State private var profileOpening=false
     @State private var profileFlying=false
     @State private var profileProgress=0.0
-    // Entry motion is one-way; closing only drives the portal and hero.
-    @State private var profileContentProgress=0.0
+    // Only the profile overlay reads the display clock. The menu and
+    // network lobby do not receive per-frame state mutations.
+    @State private var profileMotionStart:Date?
     @State private var profileClosing=false
     @State private var profileDestination:CGRect = .zero
     @State private var profilePalette=ThemeStyle.fallbackAdaptive
@@ -1424,7 +1425,7 @@ struct ContentView: View {
         profileSource=rect;profileDestination = .zero
         if GamePreferences.vibration>0{profileHaptic.prepare()}
         profileProgress=reduced ? 1:0
-        profileContentProgress=reduced ? 1:0
+        profileMotionStart=nil
         profileClosing=false
         profileTransitioning = !reduced;profileOpening = !reduced
         profileFlying = !reduced && accounts.profile != nil && !rect.isEmpty
@@ -1451,22 +1452,21 @@ struct ContentView: View {
         guard profileOpening else{return}
         profileOpening=false
         profileMotionTask?.cancel()
-        // One animation transaction, with independently evaluated
-        // curves for the portal, hero and each content channel.
-        withAnimation(.linear(duration:ProfileMotion.openDuration)){
-            profileProgress=1
-            profileContentProgress=1
-        }
+        // A single display timeline computes actual presentation values;
+        // never nest implicit animation transactions inside the transition.
+        profileMotionStart=Date()
         profileMotionTask=Task { @MainActor in
             try? await Task.sleep(nanoseconds:UInt64((ProfileMotion.openDuration+0.012)*1_000_000_000))
             guard !Task.isCancelled,profileSheet else{return}
+            profileProgress=1
+            profileMotionStart=nil
             profileDidOpen()
         }
     }
     private func hideProfile(){
         guard profileSheet,!profileTransitioning else{return}
         profileMotionTask?.cancel()
-        if reduced{profileSheet=false;profileProgress=0;profileContentProgress=0;return}
+        if reduced{profileSheet=false;profileProgress=0;profileMotionStart=nil;return}
         profileClosing=true
         profileTransitioning=true
         profileFlying=accounts.profile != nil && !profileSource.isEmpty &&
@@ -1475,14 +1475,14 @@ struct ContentView: View {
             // Show the travelling avatar at its exact destination before reversing.
             await Task.yield()
             guard !Task.isCancelled else{return}
-            withAnimation(.linear(duration:ProfileMotion.closeDuration)){profileProgress=0}
+            profileMotionStart=Date()
             try? await Task.sleep(nanoseconds:UInt64((ProfileMotion.closeDuration+0.012)*1_000_000_000))
             guard !Task.isCancelled else{return}
             var transaction=Transaction(animation:nil)
             transaction.disablesAnimations=true
             withTransaction(transaction){
                 profileSheet=false;profileFlying=false;profileTransitioning=false
-                profileClosing=false;profileContentProgress=0
+                profileClosing=false;profileProgress=0;profileMotionStart=nil
             }
         }
     }
@@ -1518,25 +1518,31 @@ struct ContentView: View {
         .allowsHitTesting(!profileSheet && !profileTransitioning)
         .overlay{
             if profileSheet{
-                ProfileView(accounts:accounts,game:soloGame,closeProfile:hideProfile,
-                            transitionInProgress:profileTransitioning,initialPalette:profilePalette,
-                            entranceProgress:profileContentProgress,heroInFlight:profileFlying)
-                    .onPreferenceChange(ProfileDestinationKey.self){rect in
-                        guard !rect.isEmpty,(!profileTransitioning || profileOpening) else{return}
-                        if profileDestination != rect{profileDestination=rect}
+                TimelineView(.animation(minimumInterval:1.0/120,paused:profileMotionStart==nil)){timeline in
+                    let elapsed=profileMotionStart.map{max(0,timeline.date.timeIntervalSince($0))}
+                    let duration=profileClosing ? ProfileMotion.closeDuration:ProfileMotion.openDuration
+                    let fraction=elapsed.map{ProfileMotion.clamp($0/duration)}
+                    let progress=fraction.map{profileClosing ? 1-$0:$0} ?? profileProgress
+                    ZStack{
+                        ProfileView(accounts:accounts,game:soloGame,closeProfile:hideProfile,
+                                    transitionInProgress:profileTransitioning,initialPalette:profilePalette,
+                                    entranceProgress:profileClosing ? 1:progress,heroInFlight:profileFlying)
+                            .onPreferenceChange(ProfileDestinationKey.self){rect in
+                                guard !rect.isEmpty,(!profileTransitioning || profileOpening) else{return}
+                                if profileDestination != rect{profileDestination=rect}
+                            }
+                            .modifier(ProfilePortalMask(source:profileSource,progress:progress,closing:profileClosing))
+                            .allowsHitTesting(!profileTransitioning)
+                        if profileFlying,let profile=accounts.profile{
+                            ProfileHeroFlight(profile:profile,source:profileSource,
+                                              destination:profileDestination.isEmpty ? profileSource:profileDestination,
+                                              progress:progress,accent:ProfileAppearance.decode(profile.appearance).simplified.accent(profilePalette),closing:profileClosing)
+                                .allowsHitTesting(false).accessibilityHidden(true).transition(.identity)
+                        }
                     }
-                    .modifier(ProfilePortalMask(source:profileSource,progress:profileProgress,closing:profileClosing))
-                    .allowsHitTesting(!profileTransitioning)
-                    .transition(.identity)
-                    .zIndex(20)
-            }
-        }
-        .overlay{
-            if profileFlying,let profile=accounts.profile{
-                ProfileHeroFlight(profile:profile,source:profileSource,
-                                  destination:profileDestination.isEmpty ? profileSource:profileDestination,
-                                  progress:profileProgress,accent:ProfileAppearance.decode(profile.appearance).simplified.accent(profilePalette),closing:profileClosing)
-                    .allowsHitTesting(false).accessibilityHidden(true).transition(.identity)
+                }
+                .transition(.identity)
+                .zIndex(20)
             }
         }
         .background {

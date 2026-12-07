@@ -56,9 +56,9 @@ extension View {
 enum ProfileMotion {
     // One finite choreography clock; hero and mask finish before the
     // last card settles. The close clock is separate from all entrances.
-    static let openDuration=0.42
-    static let portalDuration=0.30
-    static let closeDuration=0.25
+    static let openDuration=0.46
+    static let portalDuration=0.25
+    static let closeDuration=0.27
     static func flightPhase(_ value:Double,closing:Bool)->Double{
         clamp(closing ? value:value*openDuration/portalDuration)
     }
@@ -68,16 +68,13 @@ enum ProfileMotion {
         let t=1-clamp(value)
         return 1-t*t*t
     }
-    // Underdamped unit-step response, with a smooth final taper to the
-    // exact endpoint. Evaluating it on a linear clock keeps staggered
-    // channels synchronized and avoids stacking implicit animations.
-    // Inspired by Apple WWDC23 "Animate with springs"; iOS 16 compatible.
-    static func spring(_ value:Double,damping:Double=6.4,frequency:Double=11)->Double{
+    // A single, deliberate overshoot rather than several oscillations
+    // compressed into a handful of display frames. Both segments meet
+    // with zero velocity and the final transform is exactly identity.
+    static func spring(_ value:Double,overshoot:Double=0.16)->Double{
         let t=clamp(value)
-        if t==0{return 0}
-        if t==1{return 1}
-        let residual=exp(-damping*t)*(cos(frequency*t)+damping/frequency*sin(frequency*t))
-        return 1-residual*(1-portal((t-0.78)/0.22))
+        if t<0.58{return (1+overshoot)*portal(t/0.58)}
+        return 1+overshoot*(1-portal((t-0.58)/0.42))
     }
     static func bounce(_ value:Double)->Double{
         spring(value)
@@ -91,16 +88,15 @@ enum ProfileMotion {
     // Peak after ~36 ms; the shape is round again after ~130 ms.
     static func stretch(_ value:Double)->Double{
         let t=clamp(value)
-        if t<0.10{return portal(t/0.10)}
-        if t<0.36{return 1-portal((t-0.10)/0.26)}
+        if t<0.18{return portal(t/0.18)}
+        if t<0.48{return 1-portal((t-0.18)/0.30)}
         return 0
     }
 }
-struct ProfilePortalMask:AnimatableModifier {
+struct ProfilePortalMask:ViewModifier {
     let source:CGRect
     var progress:Double
     var closing=false
-    var animatableData:Double {get{progress}set{progress=newValue}}
     func body(content:Content)->some View{
         content.mask{
             GeometryReader{geo in
@@ -114,28 +110,30 @@ struct ProfilePortalMask:AnimatableModifier {
                 // At phase zero even the starting disk is covered by the avatar;
                 // fade it in over the first small fraction, then grow continuously.
                 let radius=start+(limit-start)*CGFloat(ProfileMotion.portal(t/0.96))
-                Circle().fill(Color.white)
-                    .frame(width:radius*2,height:radius*2)
+                // Draw the clip directly in fixed screen coordinates:
+                // no changing frame dimensions or layout per display tick.
+                Path { path in
+                    if t>=0.96{path.addRect(CGRect(origin:.zero,size:geo.size))}
+                    else if t>0{path.addEllipse(in:CGRect(x:x-radius,y:y-radius,width:radius*2,height:radius*2))}
+                }.fill(Color.white)
                     .opacity(ProfileMotion.portal(t/0.075))
-                    .position(x:x,y:y)
             }.ignoresSafeArea()
         }
     }
 }
 // Draw above the masked screen. Interpolate the actual measured avatar
 // frames, not a second implicit position animation or a guessed target.
-struct ProfileHeroFlight:View,Animatable{
+struct ProfileHeroFlight:View{
     let profile:AccountProfile
     let source:CGRect
     let destination:CGRect
     var progress:Double
     let accent:Color
     var closing=false
-    var animatableData:Double{get{progress}set{progress=newValue}}
     var body:some View{
         GeometryReader{geo in
             let flight=ProfileMotion.flightPhase(progress,closing:closing)
-            let t=CGFloat(closing ? ProfileMotion.portal(flight):ProfileMotion.ease(flight))
+            let t=CGFloat(ProfileMotion.portal(flight))
             let frame=geo.frame(in:.global)
             let x=source.midX+(destination.midX-source.midX)*t-frame.minX
             let y=source.midY+(destination.midY-source.midY)*t-frame.minY
@@ -147,7 +145,7 @@ struct ProfileHeroFlight:View,Animatable{
             let elastic=CGFloat(impulse)*min(1,distance/80)
             // Brief directional stretch with nearly conserved area. No
             // extra position offset: the avatar follows the measured path.
-            let stretch=1+0.29*elastic
+            let stretch=1+0.22*elastic
             let squash=1/stretch
             ProfileAvatar(symbol:profile.avatar,jpeg:profile.avatarJpeg,size:112,nickname:profile.nickname,accountID:profile.id)
                 .padding(5)
@@ -276,9 +274,9 @@ struct ProfileView: View {
                     overview(profile)
                     if let s=accounts.stats{stats(s)}
                     if !accounts.recoveryCodes.isEmpty{codes.modifier(ProfileArrival(delay:0.10))}
-                    if !accounts.records.isEmpty{DisclosureGroup("Records"){records}.modifier(ProfileCard(theme:theme)).modifier(ProfileArrival(delay:0.51,x:0,y:0,pop:true))}
-                    if !accounts.matches.isEmpty{DisclosureGroup("Match history"){matches}.modifier(ProfileCard(theme:theme)).modifier(ProfileArrival(delay:0.55,x:0,y:0,pop:true))}
-                    DisclosureGroup("Account settings",isExpanded:$securityExpanded){securityCard}.modifier(ProfileCard(theme:theme)).modifier(ProfileArrival(delay:0.60,x:0,y:0,pop:true))
+                    if !accounts.records.isEmpty{DisclosureGroup("Records"){records}.modifier(ProfileCard(theme:theme)).modifier(ProfileArrival(delay:0.47,x:0,y:0,pop:true))}
+                    if !accounts.matches.isEmpty{DisclosureGroup("Match history"){matches}.modifier(ProfileCard(theme:theme)).modifier(ProfileArrival(delay:0.51,x:0,y:0,pop:true))}
+                    DisclosureGroup("Account settings",isExpanded:$securityExpanded){securityCard}.modifier(ProfileCard(theme:theme)).modifier(ProfileArrival(delay:0.55,x:0,y:0,pop:true))
                     }.transition(.offset(x:-18,y:0).combined(with:.opacity))
                     }
                 }else{entry.modifier(ProfileArrival(delay:0.04))}
@@ -457,7 +455,7 @@ struct ProfileView: View {
                     metric("Average accuracy",s.accuracy.formatted(.percent.precision(.fractionLength(1))))
                     metric("Best combo",s.bestCombo.formatted())
                 }.padding(.top,8)
-            }.modifier(ProfileCard(theme:theme)).modifier(ProfileArrival(delay:0.43,x:0,y:0,pop:true))
+            }.modifier(ProfileCard(theme:theme)).modifier(ProfileArrival(delay:0.39,x:0,y:0,pop:true))
         }
     }
     private func elapsed(_ seconds:Int)->String{
@@ -578,14 +576,14 @@ private struct ProfileGlyphReveal:View,Animatable{
             layer.translateBy(x:(size.width-width*scale)/2,y:(size.height-height*scale)/2)
             layer.scaleBy(x:scale,y:scale)
             var x:CGFloat=0
-            let spread=min(0.24,Double(max(0,letters.count-1))*0.038)
+            let spread=min(0.21,Double(max(0,letters.count-1))*0.032)
             for i in letters.indices{
                 let start=delay+spread*Double(i)/Double(max(1,letters.count-1))
-                let t=ProfileMotion.clamp((progress-start)/0.48)
+                let t=ProfileMotion.clamp((progress-start)/0.43)
                 if t>0{
                     var glyph=layer
                     glyph.opacity=ProfileMotion.ease(t/0.60)
-                    let motion=ProfileMotion.spring(t,damping:6.6,frequency:10.8)
+                    let motion=ProfileMotion.spring(t,overshoot:0.09)
                     let lift=CGFloat(1-motion)*(height+6)
                     glyph.draw(letters[i],at:CGPoint(x:x,y:(height-sizes[i].height)/2+lift),anchor:.topLeading)
                 }
@@ -680,12 +678,12 @@ struct ProfileArrivalFrame:AnimatableModifier{
         if shared{
             // Fixed-layout transforms only: quick reveal, a visible
             // overshoot, then a short damped settle. Alpha is monotonic.
-            let span=min(pop ? 0.40:0.55,1-delay)
+            let span=min(pop ? 0.50:0.49,1-delay)
             let phase=ProfileMotion.clamp((progress-delay)/max(0.01,span))
-            let lift=pop ? ProfileMotion.spring(phase,damping:4.9,frequency:10.8):ProfileMotion.spring(phase,damping:6.0,frequency:10.8)
+            let lift=ProfileMotion.spring(phase,overshoot:pop ? 0.20:0.12)
             let travel=CGFloat(1-lift)
-            content.opacity(ProfileMotion.portal(phase/0.32))
-                .scaleEffect(pop ? 1-0.22*travel:1-0.045*travel)
+            content.opacity(ProfileMotion.portal(phase/0.58))
+                .scaleEffect(pop ? 1-0.18*travel:1-0.035*travel)
                 .offset(x:x*travel,y:y*travel)
         }else{
             let t=KineticMotion.curve(progress)
@@ -970,6 +968,29 @@ struct VisitorProfileView:View {
     }
 }
 
+// Own-profile counters use the transition phase directly. Other screens
+// retain their original RollingNumber behavior.
+private struct ProfileRollingValue:View{
+    let value:Int
+    var grouped=false
+    let delay:Double
+    @Environment(\.profileSharedProgress) private var progress
+    var body:some View{
+        if let progress{
+            let digits=Array(String(max(0,value)).reversed()).compactMap{$0.wholeNumberValue}
+            HStack(spacing:0){
+                ForEach(Array(digits.indices.reversed()),id:\.self){i in
+                    let start=delay+0.07+Double(min(5,i))*0.018
+                    let t=ProfileMotion.portal((progress-start)/max(0.01,min(0.43,1-start)))
+                    RollingDigit(position:Double(digits[i])*t,size:17)
+                    if grouped && i>0 && i%3==0{Text(",").font(.system(size:17,weight:.heavy,design:.rounded))}
+                }
+            }.fixedSize(horizontal:true,vertical:false)
+        }else{
+            RollingNumber(value:value,size:17,grouped:grouped,animateEntry:true)
+        }
+    }
+}
 private struct ProfileSummary:View {
     let stats:AccountStats
     let accent:Color
@@ -978,25 +999,25 @@ private struct ProfileSummary:View {
     }
     var body:some View {
         HStack(spacing:8){
-            cell("clock",time,"Play time",delay:0.22,x:-34,y:0){
+            cell("clock",time,"Play time",delay:0.23,x:-28,y:0){
                 HStack(spacing:1){
                     if stats.seconds>=3600{
                         let tenths=Int((Double(stats.seconds)/360).rounded())
-                        RollingNumber(value:tenths/10,size:17,animateEntry:true)
+                        ProfileRollingValue(value:tenths/10,delay:0.23)
                         Text(".").font(.system(size:17,weight:.heavy,design:.rounded))
-                        RollingNumber(value:tenths%10,size:17,animateEntry:true)
+                        ProfileRollingValue(value:tenths%10,delay:0.23)
                         Text(" h").font(.system(size:14,weight:.bold))
                     }else{
-                        RollingNumber(value:max(0,stats.seconds/60),size:17,animateEntry:true)
+                        ProfileRollingValue(value:max(0,stats.seconds/60),delay:0.23)
                         Text(" min").font(.system(size:14,weight:.bold))
                     }
                 }
             }
-            cell("music.note",stats.played.formatted(),"Played",delay:0.29,x:0,y:30){
-                RollingNumber(value:stats.played,size:17,grouped:true,animateEntry:true)
+            cell("music.note",stats.played.formatted(),"Played",delay:0.29,x:0,y:24){
+                ProfileRollingValue(value:stats.played,grouped:true,delay:0.29)
             }
-            cell("trophy",stats.wins.formatted(),"Online wins",delay:0.36,x:34,y:0){
-                RollingNumber(value:stats.wins,size:17,grouped:true,animateEntry:true)
+            cell("trophy",stats.wins.formatted(),"Online wins",delay:0.35,x:28,y:0){
+                ProfileRollingValue(value:stats.wins,grouped:true,delay:0.35)
             }
         }
     }
