@@ -29,7 +29,7 @@ function splitPart(value:unknown):{index:number;total:number}|null {
     const index=Number(match[1]),total=Number(match[2]);
     return index<=total?{index,total}:null;
 }
-export function rolesValid(x:unknown,count:unknown):x is Role[] {
+export function rolesValid(x:unknown,count:unknown,allowSplit=true):x is Role[] {
     if(!Array.isArray(x)||x.length<2||x.length>4)return false;
     const ids=new Set<string>(),owners=new Map<string,Role[]>();
     let max=0;
@@ -50,7 +50,7 @@ export function rolesValid(x:unknown,count:unknown):x is Role[] {
             if(assigned[0].part!==undefined)return false;
             continue;
         }
-        if(assigned.length>4||assigned.some(role=>role.stems.length!==1))return false;
+        if(!allowSplit||assigned.length>4||assigned.some(role=>role.stems.length!==1))return false;
         const parts=assigned.map(role=>splitPart(role.part));
         if(parts.some(part=>part===null))return false;
         const validParts=parts as {index:number;total:number}[];
@@ -67,7 +67,7 @@ export function songValid(x: unknown): x is Song {
         number(x.duration, 1, 1800) && integer(x.count, 1, 20000) &&
         ((x.format === 1 && ["Classic", "Adaptive"].includes(String(x.engine))) ||
          ((x.format===2 || x.format===3 || x.format===4) && x.engine === "Phonon")) &&
-        (x.mode==="Ensemble" ? (x.format===3 || x.format===4) && rolesValid(x.roles,x.count) : x.format!==3 && x.format!==4 && x.roles===undefined) && ["Easy","Normal","Hard","Expert"].includes(String(x.difficulty)) &&
+        (x.mode==="Ensemble" ? (x.format===3 || x.format===4) && rolesValid(x.roles,x.count,x.format===4) : x.format!==3 && x.format!==4 && x.roles===undefined) && ["Easy","Normal","Hard","Expert"].includes(String(x.difficulty)) &&
         modes.includes(x.mode as Mode) && part(x.audio, limits.audio) && part(x.map, limits.map) &&
         (x.cover === undefined || part(x.cover, limits.cover));
 }

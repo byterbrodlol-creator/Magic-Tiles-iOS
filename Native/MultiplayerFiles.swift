@@ -75,7 +75,7 @@ struct MPSong: Codable, Equatable {
                 if assigned[0].part != nil{return false}
                 continue
             }
-            guard assigned.count<=4,assigned.allSatisfy({$0.stems.count==1}) else{return false}
+            guard format>=4,assigned.count<=4,assigned.allSatisfy({$0.stems.count==1}) else{return false}
             let parsed=assigned.compactMap{Self.splitPart($0.part)}
             guard parsed.count==assigned.count,let total=parsed.first?.total,total==assigned.count,
                   Set(parsed.map{$0.total}).count==1,Set(parsed.map{$0.index})==Set(1...total) else{return false}
