@@ -16,6 +16,7 @@ on:
       - .github/workflows/multiplayer.yml
 permissions:
   contents: write
+  actions: read
 jobs:
   multiplayer:
     uses: ./.github/workflows/multiplayer.yml
@@ -53,12 +54,53 @@ jobs:
         with:
           name: Phonon-synthetic-benchmark
           path: ${{ runner.temp }}/fixtures
+  model_source:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      run_id: ${{ steps.resolve.outputs.run_id }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Find a previously validated identical model
+        id: resolve
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "run_id=" >> "$GITHUB_OUTPUT"
+          # Only reuse an unexpired model from a successful main-branch push
+          # in this repository with identical tracked validation inputs.
+          candidates=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/artifacts?name=Phonon3-validated-model&per_page=100" --jq '.artifacts[] | select(.expired == false and .workflow_run.head_branch == "main") | [.workflow_run.id,.workflow_run.head_sha] | @tsv') || exit 0
+          while IFS=$'\t' read -r run sha; do
+            [[ -n "$run" && "$run" != "$GITHUB_RUN_ID" && "$sha" =~ ^[0-9a-f]{40}$ ]] || continue
+            git cat-file -e "$sha^{commit}" 2>/dev/null || continue
+            git diff --quiet "$sha" "$GITHUB_SHA" -- . ':!Native/ProfileView.swift' ':!Native/MagicTiles.swift' ':!.github/workflows/ios.yml' || continue
+            result=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq '[.conclusion,.event,.head_branch,.head_sha,.path] | @tsv') || continue
+            IFS=$'\t' read -r conclusion event branch validated_sha workflow <<< "$result"
+            [[ "$conclusion" == success && "$event" == push && "$branch" == main && "$validated_sha" == "$sha" && "$workflow" == .github/workflows/ios.yml* ]] || continue
+            echo "run_id=$run" >> "$GITHUB_OUTPUT"
+            echo "Reusing validated Phonon 3 model from run $run ($sha)" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          done <<< "$candidates"
+          echo "No matching validated artifact; full model validation required." >> "$GITHUB_STEP_SUMMARY"
   separation:
+    needs: model_source
+    if: ${{ needs.model_source.outputs.run_id == '' }}
     uses: ./.github/workflows/phonon3-validation.yml
   ipa:
-    needs: [multiplayer, phonon, separation]
-    # Preview IPA may compile even if the server runner cannot start. Production remains gated.
-    if: ${{ always() && (needs.phonon.result == 'success' && needs.separation.result == 'success' && (needs.multiplayer.result == 'success' || (github.event_name == 'pull_request' && needs.multiplayer.result == 'failure'))) }}
+    needs: [multiplayer, phonon, model_source, separation]
+    # Never package an unvalidated or mismatched model.
+    if: ${{ always() && needs.phonon.result == 'success' && needs.model_source.result == 'success' && (needs.separation.result == 'success' || (needs.separation.result == 'skipped' && needs.model_source.outputs.run_id != '')) && (needs.multiplayer.result == 'success' || (github.event_name == 'pull_request' && needs.multiplayer.result == 'failure')) }}
+    permissions:
+      contents: write
+      actions: read
     runs-on: macos-latest
     timeout-minutes: 15
     steps:
@@ -106,9 +148,17 @@ jobs:
           xcrun swiftc -O -D PHONON_PREVIEW -I PhononCore/include -Xlinker -lc++ Native/PhononAudio.swift Native/PhononData.swift Native/MusicAnalysis.swift Native/TileRules.swift Native/ChartDiagnostics.swift Native/ProgressModels.swift Tests/PhononNativeTests.swift "$RUNNER_TEMP"/phonon-native/*.o -o "$RUNNER_TEMP/phonon-native/test"
           "$RUNNER_TEMP/phonon-native/test" "$RUNNER_TEMP/phonon-bundle/nmp.mlmodelc" "$RUNNER_TEMP/phonon-fixtures"
       - uses: actions/download-artifact@v4
+        if: ${{ needs.model_source.outputs.run_id == '' }}
         with:
           name: Phonon3-validated-model
           path: ${{ runner.temp }}/phonon3-release
+      - uses: actions/download-artifact@v4
+        if: ${{ needs.model_source.outputs.run_id != '' }}
+        with:
+          name: Phonon3-validated-model
+          path: ${{ runner.temp }}/phonon3-release
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.model_source.outputs.run_id }}
       - name: Compile native SwiftUI application
         env:
           MULTIPLAYER_SERVER: ${{ needs.multiplayer.outputs.server || 'https://magic-tiles-multiplayer.x8k4v9m2q7n6r3w5z1c8t4p6.workers.dev' }}
