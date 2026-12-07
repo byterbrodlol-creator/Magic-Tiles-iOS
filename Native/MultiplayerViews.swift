@@ -29,6 +29,7 @@ struct MultiplayerLobby: View {
     let openProfile: ()->Void
     let close: ()->Void
     var profileFlying=false
+    var profilePresented=false
     @AppStorage("MT.theme") private var theme="Classic"
     private var server:String{MultiplayerClient.defaultServer}
     @Environment(\.accessibilityReduceMotion) private var reduced
@@ -58,7 +59,34 @@ struct MultiplayerLobby: View {
     @State private var pendingTrack:UUID?
     @State private var palette=ThemeStyle.fallbackAdaptive
     @State private var leaving=false
-
+    private struct MemberStyle {
+        let appearance:ProfileAppearance
+        let palette:ThemeStyle.Palette
+    }
+    @State private var memberStyles:[String:MemberStyle]=[:]
+    private var memberStyleKey:String{
+        guard let room=client.room else{return ""}
+        return room.code+"|"+room.members.map(\.id).sorted().joined(separator:"|")
+    }
+    @MainActor private func loadMemberStyles() async{
+        guard let room=client.room else{memberStyles=[:];return}
+        let ids=Set(room.members.map(\.id))
+        memberStyles=memberStyles.filter{ids.contains($0.key)}
+        for member in room.members where member.id != accounts.owner && memberStyles[member.id] == nil{
+            guard !Task.isCancelled else{return}
+            do{
+                let result=try await accounts.visitorProfile(member.id)
+                guard !Task.isCancelled,client.room?.members.contains(where:{$0.id==member.id}) == true else{return}
+                let p=result.profile
+                let style=MemberStyle(appearance:ProfileAppearance.decode(p.appearance).simplified,
+                                      palette:ThemeStyle.profilePalette(symbol:p.avatar,jpeg:p.avatarJpeg,accountID:p.id))
+                memberStyles[member.id]=style
+            }catch{
+                // Failed public-profile lookups keep the safe default card.
+                if Task.isCancelled{return}
+            }
+        }
+    }
     private var appearance:ProfileAppearance{ProfileAppearance.decode(accounts.profile?.appearance).simplified}
     private var accent: Color {appearance.accent(palette)}
     private var connectionInk:Color{client.connected ? Color.white.opacity(0.86):Color.white.opacity(0.58)}
@@ -109,6 +137,7 @@ struct MultiplayerLobby: View {
         .task(id:(accounts.profile?.id ?? "")+"|"+(accounts.profile?.avatarJpeg ?? "")){
             palette=ThemeStyle.profilePalette(symbol:accounts.profile?.avatar ?? "music.note",jpeg:accounts.profile?.avatarJpeg,accountID:accounts.profile?.id)
         }
+        .task(id:memberStyleKey){await loadMemberStyles()}
         .onChange(of:client.room?.code){_ in chosen=nil;pendingTrack=nil;resetCopy()}
         .onChange(of:client.active){active in if !active{resetCopy()}}
         .onDisappear{resetCopy();connectTask?.cancel();entryPending=false;createPending=false}
@@ -218,7 +247,7 @@ struct MultiplayerLobby: View {
                             Spacer()
                             Image(systemName:"chevron.right").foregroundStyle(accent)
                         }
-                    }.buttonStyle(RippleButtonStyle(color:accent))
+                    }.buttonStyle(.plain)
                     Button {beginEntry(code:nil)} label:{
                         VStack(alignment:.leading,spacing:10){
                             Image(systemName:"person.badge.plus").font(.title)
@@ -227,7 +256,7 @@ struct MultiplayerLobby: View {
                         }.frame(maxWidth:.infinity,alignment:.leading).padding(18)
                          .foregroundStyle(.black).background(LinearGradient(colors:[.white,accent],startPoint:.topLeading,endPoint:.bottomTrailing),in:RoundedRectangle(cornerRadius:14))
                     }.buttonStyle(RippleButtonStyle(radius:14,color:accent))
-                     .overlay{SelectedSongOutline(theme:theme,radius:18).allowsHitTesting(false).accessibilityHidden(true)}
+                     .overlay{SelectedSongOutline(theme:theme,radius:18,paused:profilePresented).allowsHitTesting(false).accessibilityHidden(true)}
 
                     VStack(alignment:.leading,spacing:10){
                         Text("Join room").font(.title3.bold())
@@ -319,29 +348,37 @@ struct MultiplayerLobby: View {
     }
 
     private func memberRow(_ member: MPMember,room: MPRoom) -> some View {
-        VStack(spacing:5){
+        let mine=member.id==accounts.owner
+        let memberAppearance=mine ? appearance:(memberStyles[member.id]?.appearance ?? ProfileAppearance())
+        let memberPalette=mine ? palette:(memberStyles[member.id]?.palette ?? ThemeStyle.fallbackAdaptive)
+        let memberAccent=memberAppearance.accent(memberPalette)
+        return VStack(spacing:5){
             Button {
                 if member.id==accounts.owner{openProfile()}else{visiting=member}
             }label:{
                 VStack(spacing:5){
                     ProfileAvatar(symbol:member.avatar,jpeg:member.avatarJpeg,size:49,nickname:member.name,accountID:member.id)
                         .background(GeometryReader{geo in Color.clear.preference(key:AvatarAnchorKey.self,value:member.id==accounts.owner ? geo.frame(in:.global):.zero)})
-                        .opacity(profileFlying && member.id==accounts.owner ? 0:1)
-                        .padding(2).overlay{Circle().strokeBorder(member.ready ? Color.mint:accent.opacity(0.5),lineWidth:1.5)}
+                        .padding(2).overlay{Circle().strokeBorder(member.ready ? Color.mint:memberAccent.opacity(0.5),lineWidth:1.5)}
+                        .opacity(profileFlying && mine ? 0:1)
                     HStack(spacing:4){
                         Text(member.name).font(.subheadline.bold()).foregroundStyle(.white).lineLimit(1)
                         if member.id==room.host{Image(systemName:"crown.fill").font(.caption2).foregroundStyle(accent)}
                     }
                 }
-            }.buttonStyle(RippleButtonStyle(color:accent))
+            }.buttonStyle(.plain)
             HStack(spacing:4){
                 Circle().fill(member.ready ? Color.mint:Color.white.opacity(0.4)).frame(width:5,height:5)
                 Text(!member.online ? "Reconnecting":member.ready ? "Ready":member.download>0 && !member.loaded ? "Downloading":"Not ready")
             }.font(.caption2).foregroundStyle(member.ready ? Color.mint:Color.white.opacity(0.65)).lineLimit(1)
             Text(member.online ? "\(member.ping) ms":"Offline").font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
         }.frame(maxWidth:.infinity).frame(height:132)
-         .background(panel,in:RoundedRectangle(cornerRadius:12))
-         .overlay{RoundedRectangle(cornerRadius:12).strokeBorder(member.ready ? Color.mint.opacity(0.5):accent.opacity(0.18),lineWidth:1)}
+         .background{
+             ProfileBackdrop(palette:memberPalette,appearance:memberAppearance,seed:BackdropVariation.seed(member.id),
+                             motionPaused:profilePresented || visiting != nil,compact:true)
+                 .clipShape(RoundedRectangle(cornerRadius:12))
+         }
+         .overlay{RoundedRectangle(cornerRadius:12).strokeBorder(member.ready ? Color.mint.opacity(0.5):memberAccent.opacity(0.28),lineWidth:1)}
          .overlay(alignment:.topTrailing){
              if client.host && member.id != client.id && room.phase=="lobby" {
                  Button(role:.destructive){client.kick(member.id)}label:{Image(systemName:"xmark").font(.caption.bold()).frame(width:32,height:32)}

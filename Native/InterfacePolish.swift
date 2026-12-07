@@ -259,10 +259,11 @@ struct SelectedSongOutline:View {
     var colors:[Color]?=nil
     var radius:CGFloat=21
     var activated=false
+    var paused=false
     @Environment(\.accessibilityReduceMotion) var reduced
     @State private var entered=false
     var body:some View{
-        TimelineView(.animation(minimumInterval:1.0/30,paused:reduced)){timeline in
+        TimelineView(.animation(minimumInterval:1.0/30,paused:reduced || paused)){timeline in
             let angle=reduced ? 0:timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy:7)/7*360
             RoundedRectangle(cornerRadius:radius).stroke(AngularGradient(colors:colors ?? ThemeStyle.ring(theme),center:.center,angle:.degrees(angle)),lineWidth:activated ? 2.4:1.8).padding(activated && !reduced ? -8:-4)
         }

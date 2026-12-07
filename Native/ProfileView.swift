@@ -104,10 +104,24 @@ struct ProfileHeroFlight:View,Animatable{
             let diameter=max(1,source.width+(destination.width-source.width)*t)
             ProfileAvatar(symbol:profile.avatar,jpeg:profile.avatarJpeg,size:112,nickname:profile.nickname,accountID:profile.id)
                 .padding(5)
-                .overlay{Circle().strokeBorder(accent.opacity(0.85*Double(t)),lineWidth:1.5)}
+                .background{ProfileAvatarRing(accent:accent,progress:progress)}
                 .scaleEffect(diameter/112)
                 .position(x:x,y:y)
         }
+    }
+}
+// The ring starts inside the opaque avatar, then emerges from underneath it.
+// Both the travelling avatar and its resting counterpart use identical geometry.
+private struct ProfileAvatarRing:View,Animatable{
+    let accent:Color
+    var progress:Double
+    var animatableData:Double{get{progress}set{progress=newValue}}
+    var body:some View{
+        let t=ProfileMotion.clamp((progress-0.18)/0.56)
+        Circle().strokeBorder(accent.opacity(0.85*ProfileMotion.ease(t)),lineWidth:1.5)
+            .scaleEffect(0.82+0.18*CGFloat(ProfileMotion.bounce(t)))
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 }
 private struct AvatarPhotoViewer:View {
@@ -212,9 +226,9 @@ struct ProfileView: View {
                     overview(profile)
                     if let s=accounts.stats{stats(s)}
                     if !accounts.recoveryCodes.isEmpty{codes.modifier(ProfileArrival(delay:0.10))}
-                    if !accounts.records.isEmpty{DisclosureGroup("Records"){records}.modifier(ProfileCard(theme:theme)).modifier(ProfileArrival(delay:0.12))}
-                    if !accounts.matches.isEmpty{DisclosureGroup("Match history"){matches}.modifier(ProfileCard(theme:theme)).modifier(ProfileArrival(delay:0.14))}
-                    DisclosureGroup("Account settings",isExpanded:$securityExpanded){securityCard}.modifier(ProfileCard(theme:theme)).modifier(ProfileArrival(delay:0.16))
+                    if !accounts.records.isEmpty{DisclosureGroup("Records"){records}.modifier(ProfileCard(theme:theme)).modifier(ProfileArrival(delay:0.44,x:0,y:0,pop:true))}
+                    if !accounts.matches.isEmpty{DisclosureGroup("Match history"){matches}.modifier(ProfileCard(theme:theme)).modifier(ProfileArrival(delay:0.52,x:0,y:0,pop:true))}
+                    DisclosureGroup("Account settings",isExpanded:$securityExpanded){securityCard}.modifier(ProfileCard(theme:theme)).modifier(ProfileArrival(delay:0.60,x:0,y:0,pop:true))
                     }.transition(.offset(x:-18,y:0).combined(with:.opacity))
                     }
                 }else{entry.modifier(ProfileArrival(delay:0.04))}
@@ -328,23 +342,21 @@ struct ProfileView: View {
             Button{showAvatar(true)}label:{
                 ProfileAvatar(symbol:activeAvatar,jpeg:activePhoto,size:112,nickname:p.nickname,accountID:p.id)
                     .background(GeometryReader{geo in Color.clear.preference(key:ProfileDestinationKey.self,value:geo.frame(in:.global))})
-                    .padding(5).overlay{Circle().strokeBorder(activeAppearance.accent(palette).opacity(0.85),lineWidth:1.5)}
+                    .padding(5).background{ProfileAvatarRing(accent:activeAppearance.accent(palette),progress:reduced ? 1:(entranceProgress ?? 1))}
                     .opacity(heroInFlight ? 0:1)
             }.buttonStyle(RippleButtonStyle(radius:61,color:accent)).accessibilityLabel("View avatar")
             ProfileGlyphReveal(value:p.nickname,font:.custom("AvenirNext-Heavy",size:32),ink:.white,lineHeight:42,
                                progress:reduced ? 1:(entranceProgress ?? 1),delay:0.09)
             ProfileGlyphReveal(value:"@"+p.username,font:.subheadline,ink:activeAppearance.accent(palette),lineHeight:24,
                                progress:reduced ? 1:(entranceProgress ?? 1),delay:0.19)
-            Text("Joined "+Date(timeIntervalSince1970:p.createdMs/1000).formatted(date:.abbreviated,time:.omitted))
-                .font(.caption).foregroundStyle(.secondary)
-                .modifier(ProfileArrival(delay:0.06))
+            ProfileJoinedDate(date:Date(timeIntervalSince1970:p.createdMs/1000),progress:reduced ? 1:(entranceProgress ?? 1))
             if !editing {
                 Button {
                     editNickname=p.nickname;chosenAvatar=p.avatar;chosenPhoto=p.avatarJpeg;editingRevision=p.revision
                     appearance=savedAppearance;avatarError="";photo=nil;setEditing(true)
                 }label:{Label("Edit profile",systemImage:"pencil").padding(.horizontal,12)}
                     .buttonStyle(ProfileButton(theme:theme,primary:false))
-                    .modifier(ProfileArrival(delay:0.08))
+                    .modifier(ProfileArrival(delay:0.24,x:-24,y:0))
             }
         }.frame(maxWidth:.infinity).padding(.vertical,15)
     }
@@ -395,7 +407,7 @@ struct ProfileView: View {
                     metric("Average accuracy",s.accuracy.formatted(.percent.precision(.fractionLength(1))))
                     metric("Best combo",s.bestCombo.formatted())
                 }.padding(.top,8)
-            }.modifier(ProfileCard(theme:theme)).modifier(ProfileArrival(delay:0.12))
+            }.modifier(ProfileCard(theme:theme)).modifier(ProfileArrival(delay:0.28,x:0,y:0,pop:true))
         }
     }
     private func elapsed(_ seconds:Int)->String{
@@ -532,18 +544,72 @@ private struct ProfileGlyphReveal:View,Animatable{
          .accessibilityElement(children:.ignore).accessibilityLabel(Text(value))
     }
 }
+// Calendar text retains the system's localized date. Only numeric glyphs
+// roll through a fixed-height window; punctuation and month names stay intact.
+private struct ProfileCalendarDigit:View,Animatable{
+    let digit:Int
+    var position:Double
+    var animatableData:Double{get{position}set{position=newValue}}
+    var body:some View{
+        let base=Int(floor(position))
+        let fraction=position-Double(base)
+        Text(String(digit)).font(.caption.monospacedDigit()).opacity(0)
+            .overlay{
+                GeometryReader{geo in
+                    ZStack{
+                        ForEach(-1...1,id:\.self){step in
+                            Text(String(((base+step)%10+10)%10)).font(.caption.monospacedDigit())
+                                .frame(width:geo.size.width,height:geo.size.height)
+                                .offset(y:CGFloat(Double(step)-fraction)*geo.size.height)
+                        }
+                    }.frame(width:geo.size.width,height:geo.size.height).clipped()
+                }
+            }
+    }
+}
+private struct ProfileJoinedDate:View,Animatable{
+    let date:Date
+    var progress:Double
+    var animatableData:Double{get{progress}set{progress=newValue}}
+    var body:some View{
+        let value=date.formatted(date:.abbreviated,time:.omitted)
+        let letters=Array(value)
+        let labelPhase=ProfileMotion.clamp((progress-0.20)/0.45)
+        let datePhase=ProfileMotion.clamp((progress-0.27)/0.64)
+        HStack(spacing:4){
+            Text("Joined").font(.caption)
+                .opacity(ProfileMotion.ease(labelPhase))
+                .offset(x:-22*CGFloat(1-ProfileMotion.bounce(labelPhase)))
+            HStack(spacing:0){
+                ForEach(letters.indices,id:\.self){index in
+                    if let digit=letters[index].wholeNumberValue,(0...9).contains(digit){
+                        let delay=Double(min(index,12))*0.009
+                        let t=ProfileMotion.ease((datePhase-delay)/max(0.01,1-delay))
+                        ProfileCalendarDigit(digit:digit,position:Double(digit)-10*(1-t))
+                    }else{
+                        Text(String(letters[index])).font(.caption)
+                    }
+                }
+            }.opacity(ProfileMotion.ease(datePhase/0.4))
+        }.foregroundStyle(.secondary)
+         .accessibilityElement(children:.ignore).accessibilityLabel(Text("Joined "+value))
+    }
+}
 struct ProfileArrivalFrame:AnimatableModifier{
     var progress:Double
     var delay:Double=0
     var shared=false
     var x:CGFloat=0
     var y:CGFloat=18
+    var pop=false
     var animatableData:Double{get{progress}set{progress=newValue}}
     func body(content:Content)->some View{
         if shared{
-            let phase=ProfileMotion.clamp((progress-delay)/0.66)
+            let phase=ProfileMotion.clamp((progress-delay)/(pop ? 0.38:0.66))
             let travel=CGFloat(1-ProfileMotion.bounce(phase))
-            content.opacity(ProfileMotion.ease(phase/0.70)).offset(x:x*travel,y:y*travel)
+            content.opacity(ProfileMotion.ease(phase/0.70))
+                .scaleEffect(pop ? 1-0.16*travel:1)
+                .offset(x:x*travel,y:y*travel)
         }else{
             let t=KineticMotion.curve(progress)
             content.opacity(t).offset(y:CGFloat(1-t)*10)
@@ -561,11 +627,12 @@ struct ProfileArrival:ViewModifier {
     var delay:Double=0
     var x:CGFloat=0
     var y:CGFloat=18
+    var pop=false
     @Environment(\.accessibilityReduceMotion) private var reduced
     @Environment(\.profileSharedProgress) private var sharedProgress
     @State private var entered=0.0
     func body(content:Content)->some View{
-        content.modifier(ProfileArrivalFrame(progress:reduced ? 1:(sharedProgress ?? entered),delay:sharedProgress == nil ? 0:delay,shared:sharedProgress != nil,x:x,y:y))
+        content.modifier(ProfileArrivalFrame(progress:reduced ? 1:(sharedProgress ?? entered),delay:sharedProgress == nil ? 0:delay,shared:sharedProgress != nil,x:x,y:y,pop:pop))
             .animation(reduced || sharedProgress != nil ? nil:.linear(duration:0.30).delay(delay),value:entered)
             .onAppear{if sharedProgress == nil && entered==0{entered=1}}
     }
@@ -648,11 +715,12 @@ struct ProfileAppearance:Codable,Equatable {
         return Color(red:Double(r+(1-r)*mix),green:Double(g+(1-g)*mix),blue:Double(b+(1-b)*mix))
     }
 }
-private struct ProfileBackdrop:View {
+struct ProfileBackdrop:View {
     let palette:ThemeStyle.Palette
     let appearance:ProfileAppearance
     let seed:Int
     var motionPaused=false
+    var compact=false
     @Environment(\.accessibilityReduceMotion) private var reduced
     @Environment(\.scenePhase) private var phase
     var body:some View {
@@ -663,20 +731,20 @@ private struct ProfileBackdrop:View {
             LinearGradient(colors:[ProfileAppearance.color(appearance.primary) ?? palette.accent,second,palette.screen],startPoint:.topLeading,endPoint:.bottomTrailing)
             Color.black.opacity(0.68)
             if appearance.preset != "Off" && appearance.density>0 && appearance.opacity>0 {
-                TimelineView(.animation(minimumInterval:1.0/60,paused:motionPaused || reduced || phase != .active || appearance.speed==0)){timeline in
+                TimelineView(.animation(minimumInterval:compact ? 1.0/30:1.0/60,paused:motionPaused || reduced || phase != .active || appearance.speed==0)){timeline in
                     let time=reduced ? 0:max(0,timeline.date.timeIntervalSince(ProfileMotion.backgroundEpoch))*appearance.speed*2
                     Canvas{ctx,size in
                         var layer=ctx
                         layer.opacity=appearance.opacity
-                        let scale=0.55+appearance.size*0.9
+                        let scale=(0.55+appearance.size*0.9)*(compact ? 0.65:1)
                         let backdrop=TileBackdrop(clock:time,progress:0,combo:0,effect:nil,beatPulse:0,particleSeed:seed,
-                            previewPreset:appearance.preset,previewTheme:"Classic",profileDensity:appearance.density,
+                            previewPreset:appearance.preset,previewTheme:"Classic",profileDensity:appearance.density*(compact ? 0.65:1),
                             profileTint:ProfileAppearance.color(appearance.particleColor) ?? accent,profileSize:scale)
                         backdrop.drawParticles(layer,size:size,time:time,theme:"Classic")
                     }
                 }
             }
-        }.ignoresSafeArea().allowsHitTesting(false).accessibilityHidden(true)
+        }.ignoresSafeArea(edges:compact ? []:.all).allowsHitTesting(false).accessibilityHidden(true)
     }
 }
 private struct ProfileAppearanceEditor:View {
