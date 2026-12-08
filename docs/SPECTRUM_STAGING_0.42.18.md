@@ -18,3 +18,8 @@ Base: 8be0683977de784e95fc8035064047db36beab55. The old accumulation branch is r
 - Chart analysis uses actual ChartReport fields, one difficulty at a time, density comparison, pattern diagrams, lane distribution and original validation details.
 - Settings retain all original bindings and available engine choices. Stable selection cards spring and sweep their labels; short highlight runs only on selection. Hit color has a custom expandable selector with actual color swatches, including Judgment. No demo test tile is added.
 - Audio timing retains real metronome/offset logic. Account screens remain pending; no IPA/CI run requested. Native device validation and compile remain pending.
+
+## Account and recovery codes follow-up
+- Compact Spectrum sign-in, registration and recovery fields, no decorative account banners. Existing login and private profile routes retained. Account settings and password/recovery/delete actions use Spectrum transitions, actual AccountStore calls, and existing destructive confirmation.
+- Automatically presents a non-interactively-dismissible recovery screen when server-issued codes arrive (registration or replacement), even in public profile preview. Uses actual code count, no mock codes. TXT, paginated PDF and PNG generated in memory; system Files export, local-only expiring clipboard; explicit acknowledgement required before clearing codes. No new server requests or persistent secret caches. Exported files contain unencrypted credentials and must be kept private. Legacy remains available with its original inline code display.
+- All eleven design groups implemented or staged; native compilation, device validation and earlier documented Vion live-preview gap remain pending. No IPA build requested.
