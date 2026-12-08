@@ -561,6 +561,14 @@ struct ProfileView: View {
     private var editor:some View{
         VStack(alignment:.leading,spacing:22){
             VStack(spacing:10){
+                HStack(spacing:12){
+                    if SpectrumStyle.enabled{
+                        VStack(alignment:.leading,spacing:6){
+                            Text("PLAYER PROFILE").font(.caption2.bold()).tracking(1).foregroundStyle(.secondary)
+                            Text(editNickname.isEmpty ? "Your nickname":editNickname).font(.custom("AvenirNext-Heavy",size:25)).lineLimit(2)
+                            Text("@"+editUsername).font(.caption).foregroundStyle(.secondary)
+                        }.frame(maxWidth:.infinity,alignment:.leading)
+                    }
                 PhotosPicker(selection:$photo,matching:.images){
                     ZStack(alignment:.bottomTrailing){
                         ProfileAvatar(symbol:chosenAvatar,jpeg:chosenPhoto,size:112,nickname:editNickname,accountID:accounts.profile?.id)
@@ -568,9 +576,12 @@ struct ProfileView: View {
                         Image(systemName:"camera.fill").font(.system(size:15,weight:.semibold))
                             .foregroundStyle(.black).frame(width:34,height:34).background(accent,in:Circle())
                     }
-                }.buttonStyle(.plain).accessibilityLabel("Change avatar")
-                Text(editNickname.isEmpty ? "Your nickname":editNickname).font(.custom("AvenirNext-Heavy",size:28)).lineLimit(1)
-                Text("Change avatar").font(.caption.bold()).foregroundStyle(accent)
+                }.buttonStyle(MenuMotionButtonStyle()).accessibilityLabel("Change avatar")
+                }.padding(SpectrumStyle.enabled ? 16:0)
+                    .background{
+                        if SpectrumStyle.enabled{ProfileBackdrop(palette:palette,appearance:appearance,seed:0,compact:true)}
+                    }
+                if !SpectrumStyle.enabled{Text(editNickname.isEmpty ? "Your nickname":editNickname).font(.custom("AvenirNext-Heavy",size:28)).lineLimit(1)}
                 if loadingImage{ProgressView()}
                 if !avatarError.isEmpty{Text(avatarError).font(.caption).foregroundStyle(.secondary)}
             }.frame(maxWidth:.infinity).padding(.vertical,8)
@@ -602,9 +613,10 @@ struct ProfileView: View {
             Button{
                 accounts.saveProfile(username:editUsername,nickname:editNickname,avatar:chosenAvatar,photo:chosenPhoto,revision:editingRevision,appearance:appearance)
             }label:{
-                Text("Save changes").font(.headline).frame(maxWidth:.infinity).padding(15)
-                    .foregroundStyle(.black).background(accent,in:RoundedRectangle(cornerRadius:12))
-            }.buttonStyle(RippleButtonStyle(color:accent)).disabled(accounts.busy || loadingImage || editUsername.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || editNickname.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
+                if SpectrumStyle.enabled{SpectrumReadyLabel(title:"SAVE CHANGES",accent:SpectrumStyle.accent(accent),animateOnAppear:false)}
+                else{Text("Save changes").font(.headline).frame(maxWidth:.infinity).padding(15)
+                    .foregroundStyle(.black).background(accent,in:RoundedRectangle(cornerRadius:12))}
+            }.buttonStyle(MenuMotionButtonStyle()).disabled(accounts.busy || loadingImage || editUsername.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || editNickname.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
         }.disabled(accounts.busy)
     }
     private func stats(_ s:AccountStats)->some View{
@@ -888,8 +900,8 @@ private struct ProfileField: ViewModifier {
     @Environment(\.profileAccent) private var profileAccent
     func body(content:Content)->some View{
         content.font(.body.weight(.medium)).padding(.horizontal,13).padding(.vertical,12)
-            .background((profileAccent ?? ThemeStyle.accent(theme)).opacity(0.10),in:RoundedRectangle(cornerRadius:10))
-            .overlay {RoundedRectangle(cornerRadius:10).strokeBorder((profileAccent ?? ThemeStyle.accent(theme)).opacity(0.26))}
+            .background(SpectrumStyle.enabled ? SpectrumStyle.surface:(profileAccent ?? ThemeStyle.accent(theme)).opacity(0.10),in:RoundedRectangle(cornerRadius:SpectrumStyle.enabled ? 0:10))
+            .overlay {RoundedRectangle(cornerRadius:SpectrumStyle.enabled ? 0:10).strokeBorder((profileAccent ?? ThemeStyle.accent(theme)).opacity(0.26))}
     }
 }
 private struct ProfileButton: ButtonStyle {
@@ -995,7 +1007,14 @@ private struct ProfileAppearanceEditor:View {
     private let swatches=["#8BCBE7","#A98CF2","#ECA1C6","#9AD9AF","#EBC58B","#B6C5DA"]
     var body:some View{
         VStack(alignment:.leading,spacing:10){
-            Text("Appearance").font(.title3.bold())
+            Text(SpectrumStyle.enabled ? "APPEARANCE":"Appearance").font(.title3.bold()).modifier(SpectrumConditionalItalic(enabled:SpectrumStyle.enabled))
+            if SpectrumStyle.enabled{
+                SpectrumSegments(labels:["Adaptive","Custom colors"],icons:[],selected:automatic ? 0:1,accent:SpectrumStyle.accent(accent),height:52){i in
+                    if i==0{appearance.primary=nil;appearance.secondary=nil}
+                    else{appearance.primary=appearance.primary ?? ProfileAppearance.hex(palette.accent);appearance.secondary=appearance.secondary ?? ProfileAppearance.hex(palette.accentDeep)}
+                }
+                Text(automatic ? "Colors from your avatar":"Choose your own palette").font(.caption).foregroundStyle(.secondary)
+            }else{
             option("Adaptive","Colors from your avatar","wand.and.stars",automatic){
                 appearance.primary=nil;appearance.secondary=nil
             }
@@ -1003,13 +1022,14 @@ private struct ProfileAppearanceEditor:View {
                 appearance.primary=appearance.primary ?? ProfileAppearance.hex(palette.accent)
                 appearance.secondary=appearance.secondary ?? ProfileAppearance.hex(palette.accentDeep)
             }
+            }
             if !automatic{
                 HStack(spacing:8){
                     ForEach(swatches,id:\.self){hex in
                         Button{appearance.primary=hex;appearance.secondary=nil}label:{
                             Circle().fill(ProfileAppearance.color(hex) ?? .white).frame(width:33,height:33).padding(2)
                                 .overlay{Circle().strokeBorder(appearance.primary==hex ? Color.white:.clear,lineWidth:2)}
-                        }.buttonStyle(.plain).accessibilityLabel(hex)
+                        }.buttonStyle(MenuMotionButtonStyle()).accessibilityLabel(hex)
                     }
                 }.frame(maxWidth:.infinity)
                 ColorPicker("Primary color",selection:Binding(get:{ProfileAppearance.color(appearance.primary) ?? palette.accent},set:{appearance.primary=ProfileAppearance.hex($0)}),supportsOpacity:false)
@@ -1044,12 +1064,17 @@ private struct ProfileAppearanceEditor:View {
                                             TileBackdrop(clock:9.4,progress:0,combo:0,effect:nil,beatPulse:0,particleSeed:preset=="Auto" ? 11:0,previewPreset:preset,previewTheme:"Classic",profileDensity:0.6,profileTint:accent)
                                             if preset=="Auto"{Image(systemName:"shuffle").font(.headline).foregroundStyle(.white)}
                                         }
-                                    }.frame(height:54).clipShape(RoundedRectangle(cornerRadius:7)).allowsHitTesting(false)
-                                    Text(preset).font(.caption2.bold()).lineLimit(1).foregroundStyle(appearance.preset==preset ? accent:.white)
-                                }.padding(3).overlay{
-                                    RoundedRectangle(cornerRadius:9).strokeBorder(appearance.preset==preset ? accent:Color.white.opacity(0.08),lineWidth:appearance.preset==preset ? 1.5:1)
+                                    }.frame(height:54).clipShape(RoundedRectangle(cornerRadius:SpectrumStyle.enabled ? 0:7)).allowsHitTesting(false)
+                                    Text(preset).font(.caption2.bold()).lineLimit(1)
+                                        .foregroundStyle(SpectrumStyle.enabled && appearance.preset==preset ? SpectrumStyle.ink(SpectrumStyle.accent(accent)):appearance.preset==preset ? accent:.white)
+                                        .frame(maxWidth:.infinity).padding(.vertical,5)
+                                        .background{
+                                            if SpectrumStyle.enabled && appearance.preset==preset{SpectrumSlant(left:0,right:0.15).fill(SpectrumStyle.accent(accent))}
+                                        }
+                                }.padding(3).background(SpectrumStyle.enabled ? SpectrumStyle.surface:Color.clear).overlay{
+                                    RoundedRectangle(cornerRadius:SpectrumStyle.enabled ? 0:9).strokeBorder(appearance.preset==preset ? accent:Color.white.opacity(0.08),lineWidth:appearance.preset==preset ? 1.5:1)
                                 }
-                            }.buttonStyle(RippleButtonStyle(radius:9,color:accent))
+                            }.buttonStyle(MenuMotionButtonStyle())
                              .accessibilityAddTraits(appearance.preset==preset ? .isSelected:[])
                         }
                     }.transition(.opacity.combined(with:.offset(y:-6)))
@@ -1062,7 +1087,7 @@ private struct ProfileAppearanceEditor:View {
                         LabeledContent("Opacity",value:"\(Int(appearance.opacity*100))%");Slider(value:$appearance.opacity,in:0...1)
                     }.tint(accent)
                 }
-            }.padding(13).background(Color.black.opacity(0.24),in:RoundedRectangle(cornerRadius:12))
+            }.padding(13).background(SpectrumStyle.enabled ? SpectrumStyle.surface:Color.black.opacity(0.24),in:RoundedRectangle(cornerRadius:SpectrumStyle.enabled ? 0:12))
 
         }
     }

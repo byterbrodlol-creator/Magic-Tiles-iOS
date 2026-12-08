@@ -321,7 +321,7 @@ struct MapEditor:View {
         _dirty=State(initialValue:recovered != nil)
         _draftStatus=State(initialValue:recovered != nil ? "Draft recovered":"Saved")
     }
-    private var accent:Color{ThemeStyle.current.accent}
+    private var accent:Color{SpectrumStyle.enabled ? SpectrumStyle.accent(ThemeStyle.current.accent):ThemeStyle.current.accent}
     private var bpm:Double{VionTempoGrid.segment(at:time,points:tempo,fallback:game.detectedBPM ?? 120).bpm}
     private var duration:Double{max(0.01,game.duration)}
     private var visibleSpan:Double{min(8,max(1,span))}
@@ -341,15 +341,19 @@ struct MapEditor:View {
     var body:some View {
         VStack(spacing:8) {
             header
-            Picker("Studio",selection:$tab){Text("Chart").tag(0);Text("Lyrics").tag(1);Text("Vion").tag(2)}
-                .pickerStyle(.segmented).padding(.horizontal,12)
+            if SpectrumStyle.enabled{
+                SpectrumSegments(labels:["Chart","Lyrics","Vion"],icons:[],selected:tab,accent:accent,height:48){tab=$0}.padding(.horizontal,12)
+            }else{
+                Picker("Studio",selection:$tab){Text("Chart").tag(0);Text("Lyrics").tag(1);Text("Vion").tag(2)}
+                    .pickerStyle(.segmented).padding(.horizontal,12)
+            }
             if tab==0 {chartPage}
             else if tab==1 {lyricsPage}
             else {exportPage}
             if !message.isEmpty{Text(message).font(.caption).foregroundStyle(.secondary).lineLimit(3).padding(.horizontal,12)}
         }
         .padding(.vertical,8).frame(maxWidth:.infinity,maxHeight:.infinity)
-        .background(ThemeStyle.current.screen).tint(accent)
+        .background(SpectrumStyle.enabled ? SpectrumStyle.base:ThemeStyle.current.screen).tint(accent)
         .onReceive(Timer.publish(every:1.0/60,on:.main,in:.common).autoconnect()){_ in
             if playing,let p=preview {
                 if p.isPlaying{time=p.currentTime}else{playing=false}
@@ -428,11 +432,14 @@ struct MapEditor:View {
         HStack(spacing:8){
             Button{stopPreview();flushDraft();dismiss()}label:{Image(systemName:"chevron.left").font(.system(size:20,weight:.semibold)).frame(width:44,height:44)}.accessibilityLabel("Close Studio")
             VStack(alignment:.leading,spacing:4){
-                Text("Studio").font(.title2.bold())
+                Text(SpectrumStyle.enabled ? "VION STUDIO":"Studio").font(.custom("AvenirNext-Heavy",size:24)).modifier(SpectrumConditionalItalic(enabled:SpectrumStyle.enabled))
                 Text(game.title+" · "+game.difficulty.rawValue).font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer(minLength:4)
-            Button("Save"){save()}.font(.subheadline.bold()).buttonStyle(.borderedProminent).controlSize(.large).disabled(!dirty || !valid)
+            if SpectrumStyle.enabled{
+                Button{save()}label:{Text("SAVE").font(.subheadline.weight(.heavy)).italic().frame(width:66,height:44).foregroundStyle(SpectrumStyle.ink(accent)).background(SpectrumSlant(left:0,right:0.2).fill(accent))}
+                    .buttonStyle(MenuMotionButtonStyle()).disabled(!dirty || !valid).opacity(dirty && valid ? 1:0.4)
+            }else{Button("Save"){save()}.font(.subheadline.bold()).buttonStyle(.borderedProminent).controlSize(.large).disabled(!dirty || !valid)}
         }.padding(.horizontal,12)
     }
     private var chartPage:some View {
@@ -754,9 +761,9 @@ struct MapEditor:View {
         Button{choose(item)}label:{
             VStack(spacing:4){Image(systemName:item.icon).font(.system(size:20));Text(item.rawValue).font(.caption2).lineLimit(1)}
                 .frame(minWidth:56,minHeight:52)
-                .background(tool==item ? accent.opacity(0.23):Color.clear,in:RoundedRectangle(cornerRadius:8))
+                .background(tool==item ? accent.opacity(0.23):Color.clear,in:RoundedRectangle(cornerRadius:SpectrumStyle.enabled ? 0:8))
                 .overlay(alignment:.bottom){if tool==item{Capsule().fill(accent).frame(width:24,height:2)}}
-        }.buttonStyle(.plain).accessibilityAddTraits(tool==item ? .isSelected:[])
+        }.buttonStyle(MenuMotionButtonStyle()).accessibilityAddTraits(tool==item ? .isSelected:[])
     }
     private var inspector:some View {
         VStack(alignment:.leading,spacing:4){
@@ -801,11 +808,11 @@ struct MapEditor:View {
                 Spacer()
                 icon("trash","Delete selection"){deleteSelection()}.foregroundStyle(.red)
             }
-        }.padding(.horizontal,12).padding(.vertical,4).background(ThemeStyle.current.panel,in:RoundedRectangle(cornerRadius:12)).padding(.horizontal,12)
+        }.padding(.horizontal,12).padding(.vertical,4).background(SpectrumStyle.enabled ? SpectrumStyle.surface:ThemeStyle.current.panel,in:RoundedRectangle(cornerRadius:SpectrumStyle.enabled ? 0:12)).padding(.horizontal,12)
     }
     private func icon(_ symbol:String,_ title:String,action:@escaping ()->Void)->some View {
         Button(action:action){Image(systemName:symbol).font(.system(size:18,weight:.medium)).frame(width:44,height:44)}
-            .buttonStyle(.plain).accessibilityLabel(title)
+            .buttonStyle(MenuMotionButtonStyle()).accessibilityLabel(title)
     }
     private func selectNext(){
         if let note=draft.first(where:{$0.time>time+0.0001}){seek(note.time);selected=group(note)}

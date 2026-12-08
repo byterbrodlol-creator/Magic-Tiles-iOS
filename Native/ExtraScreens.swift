@@ -49,6 +49,8 @@ struct GameSettings:View {
     @AppStorage("MT.hitColor") private var hitColor="White"
     @AppStorage("MT.rollingScore") private var rollingScore=true
     @AppStorage("MT.floatingPoints") private var floatingPoints=true
+    @AppStorage("MT.pauseBeforeCrowns") private var pauseBeforeCrowns=true
+    @AppStorage("MT.pauseBeforeEndless") private var pauseBeforeEndless=true
     @AppStorage("MT.volume") private var volume=1.0
     @AppStorage("MT.vibration") private var vibration=1.0
     @AppStorage("MT.fps") private var fps=0
@@ -391,6 +393,11 @@ struct GameSettings:View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
+            Section("Stage transitions") {
+                Toggle("Pause before Crown Mode",isOn:$pauseBeforeCrowns)
+                Toggle("Pause before Endless Mode",isOn:$pauseBeforeEndless)
+                Text("Skip the optional three-second break. The normal approach, medals and speed progression remain unchanged.").font(.caption).foregroundStyle(.secondary)
+            }
             Section("Gameplay feedback") {
                 Toggle("Impact flashes",isOn:$flashes)
                 Picker("Tile hit color",selection:$hitColor) {
@@ -547,7 +554,9 @@ struct GameThemeEditor:View {
                 }
                 Text("\(saved.count)/40 · Saved on this device").font(.caption).foregroundStyle(.secondary)
             }
-        }.navigationTitle("Theme editor")
+        }.scrollContentBackground(SpectrumStyle.enabled ? .hidden:.automatic)
+        .background(SpectrumStyle.enabled ? SpectrumStyle.base:ThemeStyle.current.screen)
+        .navigationTitle(SpectrumStyle.enabled ? "THEME STUDIO":"Theme editor")
         .sheet(item:$draft){item in
             GameThemeDraftScreen(initial:item){updated,apply in
                 var next=saved
@@ -591,7 +600,7 @@ private struct GameThemePreview:View {
             for (r,colors) in [(tile,palette.tile),(hold,palette.hold),(slide,palette.slide)]{
                 ctx.fill(Path(r),with:.linearGradient(Gradient(colors:colors),startPoint:CGPoint(x:r.midX,y:r.minY),endPoint:CGPoint(x:r.midX,y:r.maxY)))
             }
-        }.clipShape(RoundedRectangle(cornerRadius:8)).accessibilityHidden(true)
+        }.clipShape(RoundedRectangle(cornerRadius:SpectrumStyle.enabled ? 0:8)).accessibilityHidden(true)
     }
 }
 
@@ -635,7 +644,9 @@ private struct GameThemeDraftScreen:View {
                     Button("Save & apply"){save(true)}.disabled(draft.name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
                     Button("Save without applying"){save(false)}.disabled(draft.name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
                 }
-            }.navigationTitle("Edit theme")
+            }.scrollContentBackground(SpectrumStyle.enabled ? .hidden:.automatic)
+                .background(SpectrumStyle.enabled ? SpectrumStyle.base:ThemeStyle.current.screen)
+                .navigationTitle(SpectrumStyle.enabled ? "EDIT THEME":"Edit theme")
             .toolbar{ToolbarItem(placement:.cancellationAction){Button("Cancel"){dismiss()}}}
             .alert("Could not save theme",isPresented:$error){Button("OK",role:.cancel){}}
         }
@@ -678,8 +689,17 @@ struct ResultsDetail:View {
         VStack(spacing:8) {
             Text(record.title).font(.headline).lineLimit(2).multilineTextAlignment(.center)
             Text(record.mode.uppercased()+" · "+(record.engine.flatMap{ChartEngine(rawValue:$0)}?.title ?? "LEGACY")+(record.custom ? " · CUSTOM":"")).font(.caption.bold()).foregroundStyle(ThemeStyle.accent(GamePreferences.theme)).padding(.horizontal,12).padding(.vertical,5).background(ThemeStyle.accent(GamePreferences.theme).opacity(0.15),in:RoundedRectangle(cornerRadius:6))
-            RollingNumber(value:record.score,size:36,grouped:true,animateEntry:true).foregroundStyle(ThemeStyle.medal)
-            Text(String(format:"%.1f%% ACCURACY",record.accuracy)).font(.headline).foregroundStyle(ThemeStyle.complete)
+            if SpectrumStyle.enabled{
+                VStack(alignment:.leading,spacing:5){
+                    Text("FINAL SCORE").font(.caption2.bold()).tracking(1).foregroundStyle(Color(white:0.27))
+                    RollingNumber(value:record.score,size:48,grouped:true,animateEntry:true).italic().foregroundStyle(Color.black)
+                    Text(String(format:"%.1f%% ACCURACY",record.accuracy)).font(.subheadline.bold()).foregroundStyle(Color.black)
+                }.frame(maxWidth:.infinity,alignment:.leading).padding(12)
+                    .background(SpectrumSlant(left:0,right:0.10).fill(Color(red:0.941,green:0.937,blue:0.906)))
+            }else{
+                RollingNumber(value:record.score,size:36,grouped:true,animateEntry:true).foregroundStyle(ThemeStyle.medal)
+                Text(String(format:"%.1f%% ACCURACY",record.accuracy)).font(.headline).foregroundStyle(ThemeStyle.complete)
+            }
             HStack { ForEach(0..<6){i in MedalMark(crown:i>=3,earned:i<3 ? i<record.stars:i-3<record.crowns)} }
             HStack { metric("PERFECT",record.perfect,ThemeStyle.perfect);metricDivider;metric("GREAT",record.great,ThemeStyle.great);metricDivider;metric("COOL",record.cool,ThemeStyle.cool) }
             Divider()
@@ -702,6 +722,9 @@ struct StatsScreen:View {
             ScrollView {
                 VStack(alignment:.leading,spacing:16) {
                     let records=game.history
+                    if SpectrumStyle.enabled{
+                        SpectrumStatsStrip(values:[("SESSIONS",String(records.count)),("SONGS CLEARED",String(game.library.filter{$0.completions>0}.count)),("HOURS",String(format:"%.1f",records.reduce(0){$0+$1.seconds}/3600))])
+                    }else{
                     HStack(spacing:8){
                         summary(String(records.count),"sessions")
                         divider
@@ -709,6 +732,7 @@ struct StatsScreen:View {
                         divider
                         summary(String(format:"%.1f h",records.reduce(0){$0+$1.seconds}/3600),"hours played")
                     }.padding(.vertical,16).padding(.horizontal,6).referenceCard()
+                    }
                     if records.isEmpty { Text("Play a song to collect statistics.").foregroundStyle(.secondary) }
                     else {
                         Text("Recent accuracy").font(.title3.bold())
@@ -750,7 +774,7 @@ struct StatsScreen:View {
                         }.padding(.top,3)
                     }
                 }.padding(16)
-            }.background(ThemeStyle.current.screen.ignoresSafeArea())
+            }.background((SpectrumStyle.enabled ? SpectrumStyle.base:ThemeStyle.current.screen).ignoresSafeArea())
             .navigationTitle("Statistics").navigationBarTitleDisplayMode(.large)
             .toolbar{ToolbarItem(placement:.confirmationAction){Button("Done"){dismiss()}.font(.subheadline.bold())}}
         }.tint(ThemeStyle.accent(GamePreferences.theme))

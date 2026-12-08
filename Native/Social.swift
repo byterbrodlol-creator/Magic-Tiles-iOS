@@ -204,7 +204,7 @@ struct SocialHub:View{
     @State private var searching=false
     @State private var searchError=""
     @State private var visiting:SocialPerson?
-    private var accent:Color{presentationPalette?.accent ?? ThemeStyle.accent(theme)}
+    private var accent:Color{let raw=presentationPalette?.accent ?? ThemeStyle.accent(theme);return SpectrumStyle.enabled ? SpectrumStyle.accent(raw):raw}
     // The native sheet owns presentation and the interactive dismissal gesture.
     // Header and tab indicator remain outside the scrolling content.
     private var friendTabs:[String]{["Friends","Add","Requests","Blocked"]}
@@ -244,7 +244,7 @@ struct SocialHub:View{
                     Button{dismiss()}label:{
                         Image(systemName:"chevron.left").font(.headline).frame(width:44,height:44)
                     }.buttonStyle(RippleButtonStyle(radius:12,color:accent)).accessibilityLabel("Close")
-                    Text(page.rawValue).font(.custom("AvenirNext-Heavy",size:27,relativeTo:.title)).foregroundStyle(.primary)
+                    Text(SpectrumStyle.enabled ? page.rawValue.uppercased():page.rawValue).font(.custom("AvenirNext-Heavy",size:27,relativeTo:.title)).modifier(SpectrumConditionalItalic(enabled:SpectrumStyle.enabled)).foregroundStyle(.primary)
                         .accessibilityAddTraits(.isHeader)
                     Spacer(minLength:2)
                     if page == .friends{
@@ -286,7 +286,10 @@ struct SocialHub:View{
             }
             .refreshable{await refresh()}
         }
-        .background{LinearGradient(colors:presentationPalette?.menu ?? ThemeStyle.menu(theme),startPoint:.topLeading,endPoint:.bottomTrailing).ignoresSafeArea()}
+        .background{
+            if SpectrumStyle.enabled{SpectrumStyle.base.ignoresSafeArea()}
+            else{LinearGradient(colors:presentationPalette?.menu ?? ThemeStyle.menu(theme),startPoint:.topLeading,endPoint:.bottomTrailing).ignoresSafeArea()}
+        }
         .preferredColorScheme(.dark).tint(accent)
         .task(id:accounts.owner){await refresh()}
         .sheet(item:$visiting){p in VisitorProfileView(accounts:accounts,member:p.member,social:store,onSocialInvite:onInvite)}
@@ -294,13 +297,19 @@ struct SocialHub:View{
     private func smallButton(_ title:String,primary:Bool=false,action:@escaping ()->Void)->some View{
         Button(action:action){Text(title).font(.caption.bold()).lineLimit(1).minimumScaleFactor(0.8)
             .foregroundStyle(primary ? Color.black:accent).padding(.horizontal,11).frame(minHeight:44)
-            .background(primary ? accent:accent.opacity(0.15),in:RoundedRectangle(cornerRadius:10))
-        }.buttonStyle(RippleButtonStyle(radius:10,color:primary ? .black:accent)).disabled(store.working)
+            .background{
+                if SpectrumStyle.enabled{SpectrumSlant(left:0,right:primary ? 0.16:0).fill(primary ? accent:SpectrumStyle.surface)}
+                else{RoundedRectangle(cornerRadius:10).fill(primary ? accent:accent.opacity(0.15))}
+            }
+        }.buttonStyle(MenuMotionButtonStyle()).disabled(store.working)
     }
     private func action(_ name:String,_ person:SocialPerson,success:String=""){
         Task{await store.perform(accounts,name,SocialPayload(target:person.id),success:success)}
     }
-    private func tabs(_ options:[String],selection:Binding<String>)->some View{
+    @ViewBuilder private func tabs(_ options:[String],selection:Binding<String>)->some View{
+        if SpectrumStyle.enabled{
+            SpectrumSegments(labels:options.map{$0=="Requests" && store.snapshot.incoming>0 ? "Requests \(store.snapshot.incoming)":$0},icons:[],selected:options.firstIndex(of:selection.wrappedValue) ?? 0,accent:accent,height:52){i in changeTab(options[i],selection:selection,options:options)}
+        }else{
         HStack(spacing:3){
             ForEach(options,id:\.self){option in
                 let selected=selection.wrappedValue==option
@@ -321,6 +330,7 @@ struct SocialHub:View{
             }
         }.padding(4).background(.black.opacity(0.16),in:RoundedRectangle(cornerRadius:10))
             .animation(tabAnimation,value:selection.wrappedValue)
+        }
     }
     private func personCard(_ p:SocialPerson,inviteOnly:Bool=false)->some View{
         let relationship=store.loaded ? store.relationship(p.id):p.relationship
@@ -342,7 +352,12 @@ struct SocialHub:View{
             }else if !inviteOnly{
                 smallButton("+ Add",primary:true){action("request",p,success:"Friend request sent.")}
             }
-        }.padding(12).background((presentationPalette?.panel ?? ThemeStyle.panel(theme)),in:RoundedRectangle(cornerRadius:10))
+        }.padding(12).background{
+            if SpectrumStyle.enabled{
+                let personal=ThemeStyle.profilePalette(symbol:p.avatar,jpeg:p.avatarJpeg,accountID:p.id)
+                LinearGradient(colors:[personal.accentDeep.opacity(0.45),SpectrumStyle.surface],startPoint:.leading,endPoint:.trailing)
+            }else{RoundedRectangle(cornerRadius:10).fill(presentationPalette?.panel ?? ThemeStyle.panel(theme))}
+        }
             .transition(reduced ? .identity:.opacity.combined(with:.offset(y:5)))
     }
     private var friendsContent:some View{
