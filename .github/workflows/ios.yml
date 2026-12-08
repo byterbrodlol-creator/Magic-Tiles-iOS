@@ -223,8 +223,8 @@ jobs:
             </dict>
           </dict></array>
           <key>LSSupportsOpeningDocumentsInPlace</key><true/>
-          <key>CFBundleVersion</key><string>106</string>
-          <key>CFBundleShortVersionString</key><string>0.42.15</string>
+          <key>CFBundleVersion</key><string>107</string>
+          <key>CFBundleShortVersionString</key><string>0.42.16</string>
           <key>NSSpeechRecognitionUsageDescription</key><string>Recognize lyrics from your imported audio locally when you request it.</string>
           <key>MinimumOSVersion</key><string>16.0</string>
           <key>LSRequiresIPhoneOS</key><true/>
@@ -253,8 +253,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if gh release view native-v0.42.15 >/dev/null 2>&1; then
-            gh release upload native-v0.42.15 Magic-Tiles.ipa --clobber
+          if gh release view native-v0.42.16 >/dev/null 2>&1; then
+            gh release upload native-v0.42.16 Magic-Tiles.ipa --clobber
           else
-            gh release create native-v0.42.15 Magic-Tiles.ipa --target "$GITHUB_SHA" --title "Magic Tiles iOS 0.42.15" --notes "Spectrum inset selection markers and reversed track-banner stripe reveal (right to left, bottom to top). Existing hit targets and gameplay preserved. Unsigned IPA."
+            gh release create native-v0.42.16 Magic-Tiles.ipa --target "$GITHUB_SHA" --title "Magic Tiles iOS 0.42.16" --notes "Spectrum banner stripes originate at the top-right corner and extend diagonally down-left, staggered right to left. Existing hit targets and gameplay preserved. Unsigned IPA."
           fi
