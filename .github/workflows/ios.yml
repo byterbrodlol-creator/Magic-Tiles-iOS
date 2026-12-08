@@ -91,7 +91,10 @@ jobs:
           while IFS=$'\t' read -r run sha; do
             [[ -n "$run" && "$run" != "$GITHUB_RUN_ID" && "$sha" =~ ^[0-9a-f]{40}$ ]] || continue
             git cat-file -e "$sha^{commit}" 2>/dev/null || continue
-            git diff --quiet "$sha" "$GITHUB_SHA" -- . ':!Native/ProfileView.swift' ':!Native/MagicTiles.swift' ':!.github/workflows/ios.yml' || continue
+            # Keep all model sources, validation code, native inference tests
+            # and their dependencies identical. These UI/build-only files are
+            # not compiled by the model-validation workflow.
+            git diff --quiet "$sha" "$GITHUB_SHA" -- . ':!Native/ProfileView.swift' ':!Native/MagicTiles.swift' ':!Native/InterfacePolish.swift' ':!.github/workflows/ios.yml' ':!codemagic.yaml' || continue
             result=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq '[.conclusion,.event,.head_branch,.head_sha,.path] | @tsv') || continue
             IFS=$'\t' read -r conclusion event branch validated_sha workflow <<< "$result"
             [[ "$conclusion" == success && "$event" == push && "$branch" == main && "$validated_sha" == "$sha" && "$workflow" == .github/workflows/ios.yml* ]] || continue
