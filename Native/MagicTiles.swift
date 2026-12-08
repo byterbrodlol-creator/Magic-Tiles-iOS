@@ -406,6 +406,13 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
     var chartPlayable: Bool { !notes.isEmpty && chartReports.first(where:{$0.mode==difficulty.rawValue})?.valid != false }
     var lyricTime:Double{clock+clockCorrection}
     private var clockCorrection: Double { TimingRules.correction(runOffsetMS,rate:playbackRate) }
+    // Presentation only: a pending selection never replaces the playable chart.
+    @Published private(set) var pendingTrack:SavedTrack?
+    @Published private(set) var pendingTitle:String?
+    @Published private(set) var pendingArtist:String?
+    @Published private(set) var pendingCover:UIImage?
+    @Published private(set) var pendingPalette:ThemeStyle.Palette?
+    @Published private(set) var analysisEngine:ChartEngine?
     @Published private(set) var analysisProgress: Double = 0
     @Published private(set) var detectedBPM: Double? = nil
     func changeDifficulty(_ mode: Difficulty) {
@@ -606,7 +613,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
     func loadMany(_ urls: [URL]) {
         guard !loading, !urls.isEmpty else { return }
         stop()
-        loading=true; status="Copying selected audio files…"
+        loading=true; analysisProgress=0; status="Copying selected audio files…"
         var errors: [String]=[]
         for url in urls {
             let access=url.startAccessingSecurityScopedResource()
@@ -632,6 +639,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         prepare(item.0,existing:nil,importedTitle:item.1)
     }
     private func finishLoading() {
+        pendingTrack=nil;pendingTitle=nil;pendingArtist=nil;pendingCover=nil;pendingPalette=nil;analysisEngine=nil
         loading=false
         #if canImport(CPhonon)
         phononCancellation=nil
@@ -645,6 +653,8 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         analysisProgress = 0
         let previousDifficulty=difficulty
         let engine=engineOverride ?? chartEngine
+        pendingTrack=existing;pendingTitle=existing?.displayTitle ?? importedTitle
+        pendingArtist=existing?.artist;pendingCover=nil;pendingPalette=nil;analysisEngine=engine
         let cached=engine==chartEngine ? existing.flatMap{preparedCache[$0.fingerprint]}:nil
         #if canImport(CPhonon)
         let token=engine == .phonon ? PhononCancellation():nil
@@ -652,14 +662,25 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         #endif
         let librarySnapshot=library
         let legacyProgress:(Double)->Void = {value in
-            guard existing==nil else{return}
             DispatchQueue.main.async {
-                self.analysisProgress=value*0.86
+                self.analysisProgress=max(self.analysisProgress,min(0.86,value*0.86))
                 self.status=value<0.25 ? "Reading audio…" : value<0.84 ? "Analyzing musical attacks…" : "Mapping tempo and sustained notes…"
             }
         }
         DispatchQueue.global(qos: .userInitiated).async {
+            let tempCover=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString+".jpg")
             do {
+                // Read artwork and metadata before the expensive analysis; reuse them at commit.
+                var metadata=existing?.metadata ?? TrackMetadata.read(url,cover:tempCover)
+                let previewURL=existing.flatMap{Self.displayCoverURL($0)} ?? tempCover
+                let previewPalette=ThemeStyle.coverPalette(previewURL)
+                let previewImage=CoverCache.shared.image(previewURL)
+                let previewTitle=existing?.displayTitle ?? metadata.title ?? importedTitle
+                let previewArtist=existing?.artist ?? metadata.artist
+                DispatchQueue.main.async {
+                    self.pendingTitle=previewTitle;self.pendingArtist=previewArtist
+                    self.pendingCover=previewImage;self.pendingPalette=previewPalette
+                }
                 let fingerprint = try existing?.fingerprint ?? Self.fingerprint(url)
                 let chart:MusicAnalysis
                 if let cached {chart=cached.analysis}
@@ -668,7 +689,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
                     if let token {
                         chart=try PhononV3.prepare(url,fingerprint:fingerprint,token:token){stage,value in
                             DispatchQueue.main.async {
-                                self.analysisProgress=value*0.85
+                                self.analysisProgress=max(self.analysisProgress,min(0.85,value*0.85))
                                 self.status=stage.rawValue
                             }
                         }
@@ -701,16 +722,14 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
                         let report=ChartReport.inspect(map,duration:measuredDuration,mode:mode,analysis:chart)
                         maps[mode.rawValue]=report.valid || engine != .phonon ? map:[]
                         reports.append(report)
-                        if existing==nil || engine == .phonon {DispatchQueue.main.async {
-                            self.analysisProgress=0.86+Double(index+1)*0.025
+                        DispatchQueue.main.async {
+                            self.analysisProgress=max(self.analysisProgress,min(0.99,0.86+Double(index+1)*0.025))
                             if engine != .phonon {self.status="Checking \(mode.rawValue) chart…"}
-                        }}
+                        }
                     }
                 }
                 preparedPlayer.enableRate=true;preparedPlayer.rate=1
                 if existing != nil{preparedPlayer.prepareToPlay()}
-                let tempCover=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString+".jpg")
-                var metadata=existing?.metadata ?? TrackMetadata.read(url,cover:tempCover)
                 if metadata.lyrics==nil{metadata.lyrics=TrackMetadata.readLyrics(url)}
                 let keys=cached?.keys ?? Dictionary(uniqueKeysWithValues:Difficulty.allCases.map{($0.rawValue,Self.recordKey(maps[$0.rawValue] ?? [],engine:engine,mode:$0,phononRevision:chart.phonon?.mode == "Neural separation 3.0" ? 3:2))})
                 let artworkTrack=existing ?? librarySnapshot.first(where:{$0.fingerprint==fingerprint})
@@ -795,6 +814,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
                     }
                 }
             } catch {
+                try? FileManager.default.removeItem(at:tempCover)
                 if existing == nil { try? FileManager.default.removeItem(at:url) }
                 DispatchQueue.main.async { self.status = error is CancellationError ? "Analysis cancelled.":error.localizedDescription; self.finishLoading() }
             }
@@ -1402,6 +1422,61 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
 
 }
 
+// Menu-only motion tokens; avoid applying avatar elasticity to ordinary controls.
+private struct MenuMotionButtonStyle:ButtonStyle {
+    var scale:CGFloat=0.965
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    func makeBody(configuration:Configuration)->some View{
+        configuration.label
+            .scaleEffect(configuration.isPressed && !reduced ? scale:1)
+            .opacity(configuration.isPressed ? 0.90:1)
+            .animation(reduced ? nil : (configuration.isPressed ? .easeOut(duration:0.14):.spring(response:0.26,dampingFraction:0.76)),value:configuration.isPressed)
+            .contentShape(Rectangle())
+    }
+}
+private struct MenuAnalysisProgress:View {
+    let engine:ChartEngine?
+    let status:String
+    let progress:Double
+    let accent:Color
+    let canCancel:Bool
+    let cancel:()->Void
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    private var fraction:Double {progress.isFinite ? min(1,max(0,progress)):0}
+    var body:some View {
+        VStack(alignment:.leading,spacing:8){
+            HStack(spacing:9){
+                if let engine {
+                    EngineArtwork(engine:engine).frame(width:29,height:29).clipShape(RoundedRectangle(cornerRadius:6))
+                }else{Image(systemName:"music.note").frame(width:29,height:29)}
+                VStack(alignment:.leading,spacing:2){
+                    Text(status).font(.caption.bold()).lineLimit(2)
+                        .id(status).transition(reduced ? .opacity:.asymmetric(insertion:.offset(y:4).combined(with:.opacity),removal:.offset(y:-4).combined(with:.opacity)))
+                        .animation(reduced ? nil:.easeInOut(duration:0.22),value:status)
+                    if let engine{Text(engine.title).font(.caption2).foregroundStyle(.secondary)}
+                }.frame(maxWidth:.infinity,alignment:.leading)
+                if engine != nil{Text("\(Int(fraction*100))%").font(.caption.monospacedDigit()).foregroundStyle(accent)}
+                if canCancel{
+                    Button(action:cancel){Image(systemName:"xmark").font(.caption.bold()).frame(width:44,height:34)}
+                        .buttonStyle(MenuMotionButtonStyle(scale:0.92)).accessibilityLabel("Cancel analysis")
+                }
+            }.frame(height:36)
+            if engine == nil{
+                ProgressView().tint(accent).frame(maxWidth:.infinity)
+            }else{
+                GeometryReader{geo in
+                    ZStack(alignment:.leading){
+                        Capsule().fill(.white.opacity(0.12))
+                        Capsule().fill(accent).frame(width:geo.size.width*CGFloat(fraction))
+                            .animation(reduced ? nil:.easeOut(duration:0.15),value:fraction)
+                    }
+                }.frame(height:4)
+                    .accessibilityLabel("Analysis progress").accessibilityValue("\(Int(fraction*100)) percent")
+            }
+        }
+    }
+}
+
 struct ContentView: View {
     @StateObject private var soloGame = Game()
     @StateObject private var onlineGame = Game()
@@ -1529,6 +1604,22 @@ struct ContentView: View {
             withAnimation(.linear(duration:ProfileMotion.closeDuration)){profileProgress=0}
         }
     }
+    @State private var artworkExpanded=false
+    @Namespace private var difficultyMotion
+    private var menuAccent:Color {
+        if theme=="Adaptive",let palette=game.pendingPalette{return palette.accent}
+        return ThemeStyle.accent(theme)
+    }
+    private var displayedTrack:SavedTrack? {
+        if game.loading && game.pendingTitle != nil{return game.pendingTrack}
+        return game.library.first(where:{$0.id==game.selectedTrackID})
+    }
+    private var displayedTitle:String {game.pendingTitle ?? game.title}
+    private var displayedArtist:String {game.pendingTitle != nil ? (game.pendingArtist ?? "") : (displayedTrack?.artist ?? "Import or select a song")}
+    private func toggleArtwork(_ expanded:Bool){
+        guard !expanded || displayedTrack != nil || game.pendingTitle != nil else{return}
+        withAnimation(reduced ? nil : .spring(response:expanded ? 0.42:0.32,dampingFraction:expanded ? 0.88:1,blendDuration:0)){artworkExpanded=expanded}
+    }
     @State private var multiplayerOpen=false
     private var game: Game { onlineGame.playing ? onlineGame:soloGame }
     @State private var importing = false
@@ -1586,7 +1677,7 @@ struct ContentView: View {
 
     var body: some View {
         ZStack {
-            LinearGradient(colors:ThemeStyle.menu(theme),startPoint:.topLeading,endPoint:.bottomTrailing).ignoresSafeArea().allowsHitTesting(false)
+            LinearGradient(colors:theme=="Adaptive" && !game.playing ? (game.pendingPalette?.menu ?? ThemeStyle.menu(theme)) : ThemeStyle.menu(theme),startPoint:.topLeading,endPoint:.bottomTrailing).ignoresSafeArea().allowsHitTesting(false)
             if multiplayerOpen && !onlineGame.playing {
                 MultiplayerLobby(client:multiplayer,game:soloGame,accounts:accounts,social:social,openFriends:{openSocial(multiplayer.room == nil ? .friends:.invite)},inviteFriend:inviteFriend,openProfile:{showProfile(from:profileAnchor)},close:{withAnimation(reduced ? nil:.easeInOut(duration:0.25)){multiplayerOpen=false}},profileFlying:profileFlying,profilePresented:profileSheet).transition(.opacity.combined(with:.offset(x:16)))
             } else if game.playing { playScreen.frame(maxWidth:UIDevice.current.userInterfaceIdiom == .pad ? 650:.infinity) } else { menu.frame(maxWidth:UIDevice.current.userInterfaceIdiom == .pad ? 850:.infinity) }
@@ -1689,7 +1780,7 @@ struct ContentView: View {
             social.bind(value);socialPage=nil;pendingFriendInvite=nil
             if value==nil && multiplayer.active {multiplayer.leave()}
         }
-        .onChange(of:game.playing){playing in if playing{socialPage=nil;social.banner=nil}}
+        .onChange(of:game.playing){playing in if playing{socialPage=nil;social.banner=nil;artworkExpanded=false}}
         .onChange(of:multiplayer.room?.code){code in
             guard let code,let id=pendingFriendInvite,multiplayer.host else{return}
             pendingFriendInvite=nil
@@ -1724,8 +1815,19 @@ struct ContentView: View {
     var menu: some View { libraryMenu }
 
     var libraryMenu: some View {
+        GeometryReader { geo in
+        ScrollViewReader { reader in
         ScrollView(showsIndicators:false) {
             VStack(alignment:.leading,spacing:22) {
+                if artworkExpanded {
+                    HStack {
+                        Button {toggleArtwork(false)}label:{
+                            Image(systemName:"chevron.down").font(.headline).frame(width:44,height:44)
+                        }.buttonStyle(MenuMotionButtonStyle(scale:0.90)).accessibilityLabel("Collapse artwork")
+                        Spacer()
+                    }.transition(.opacity)
+                }
+                if !artworkExpanded {
                 HStack(alignment:.center,spacing:8) {
                     HStack(spacing:12){
                         ElasticProfileAvatar(action:{showProfile(from:profileAnchor)}) {
@@ -1760,7 +1862,8 @@ struct ContentView: View {
                             .foregroundStyle(ThemeStyle.accent(theme)).frame(width:56,height:65).background(ThemeStyle.accent(theme).opacity(0.10),in:RoundedRectangle(cornerRadius:16))
                     }.buttonStyle(RippleButtonStyle())
                 }
-                if game.finished {
+                }
+                if game.finished && !artworkExpanded {
                     HStack {
                         Image(systemName:"trophy.fill").font(.system(size:30)).foregroundStyle(ThemeStyle.medal)
                         VStack(alignment:.leading,spacing:4) {
@@ -1772,58 +1875,75 @@ struct ContentView: View {
                     }.padding(16).background(.white.opacity(0.09),in:RoundedRectangle(cornerRadius:20))
                 }
                 VStack(alignment:.leading,spacing:12) {
-                    Text("NOW PLAYING").font(.caption.bold()).tracking(2).foregroundStyle(ThemeStyle.accent(theme))
-                    HStack(spacing:12){
-                        if let track=game.library.first(where:{$0.id==game.selectedTrackID}){
-                            SongArtwork(track:track,size:62).id(track.id)
-                                .transition(.opacity.combined(with:.scale(scale:0.94)))
-                        }
-                        else{RoundedRectangle(cornerRadius:12).fill(.white.opacity(0.08)).frame(width:62,height:62).overlay{Image(systemName:"music.note")}}
-                        VStack(alignment:.leading,spacing:4){
-                            Text(game.title).font(.title3.bold()).lineLimit(2)
-                            Text(game.library.first(where:{$0.id==game.selectedTrackID})?.artist ?? "Import or select a song").font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                        };Spacer(minLength:0)
-                    }.frame(height:68,alignment:.leading)
-                    .animation(reduced ? nil:.easeOut(duration:0.22),value:game.selectedTrackID)
-                    ZStack(alignment:.leading) {
-                        VStack(alignment:.leading,spacing:6){
-                            Text(game.detectedBPM.map{"≈ \(Int($0.rounded())) BPM · \(game.notes.count) tiles"} ?? "\(game.notes.count) tiles").font(.caption.bold()).foregroundStyle(ThemeStyle.accent(theme)).lineLimit(1)
-                            Text(game.status).font(.caption).foregroundStyle(.secondary).lineLimit(2)
-                        }.opacity(game.loading ? 0:1)
-                        VStack(alignment:.leading,spacing:6){
-                            if game.canCancelAnalysis {
-                                HStack{
-                                    EngineArtwork(engine:.phonon).frame(width:24,height:24)
-                                    Button("Cancel analysis"){game.cancelAnalysis()}.font(.caption)
-                                }
+                    let layout=artworkExpanded ? AnyLayout(VStackLayout(alignment:.leading,spacing:16)):AnyLayout(HStackLayout(alignment:.center,spacing:13))
+                    layout {
+                        Button {toggleArtwork(!artworkExpanded)}label:{
+                            selectedArtwork(size:artworkExpanded ? min(geo.size.width-44,340):92)
+                                .frame(maxWidth:artworkExpanded ? .infinity:nil)
+                        }.buttonStyle(MenuMotionButtonStyle(scale:0.975))
+                            .accessibilityLabel(artworkExpanded ? "Collapse artwork":"Expand artwork")
+                            .disabled(displayedTrack==nil && game.pendingTitle==nil)
+                        VStack(alignment:.leading,spacing:5){
+                            Text(displayedTitle).font(.system(size:artworkExpanded ? 29:19,weight:.bold)).lineLimit(2)
+                            if !displayedArtist.isEmpty{Text(displayedArtist).font(.caption).foregroundStyle(.secondary).lineLimit(1)}
+                            if let track=displayedTrack{
+                                Text(track.timeLabel + (!game.loading ? (game.detectedBPM.map{" · \(Int($0.rounded())) BPM"} ?? ""):""))
+                                    .font(.caption2).foregroundStyle(.secondary)
                             }
-                            ProgressView(value:game.analysisProgress).tint(ThemeStyle.accent(theme))
-                            Text(game.status).font(.caption2).foregroundStyle(.secondary).lineLimit(2)
-                        }.opacity(game.loading ? 1:0)
-                    }.frame(height:48,alignment:.leading)
-                    HStack(spacing:12) {
-                        Button { reportSheet=true } label:{Label("Analysis",systemImage:"waveform.path")}
-                        Button { editorSheet=true } label:{Label(game.customActive ? "Custom map":"Editor",systemImage:"pencil.and.outline")}
-                        Button { statsTrack=game.library.first(where:{$0.id==game.selectedTrackID}) } label:{Label("Results",systemImage:"chart.bar")}
-                    }.font(.caption.bold()).foregroundStyle(ThemeStyle.accent(theme)).buttonStyle(RippleButtonStyle(radius:6)).disabled(game.loading || game.selectedTrackID==nil).opacity(game.selectedTrackID==nil ? 0.4:1).frame(height:23)
+                        }.frame(maxWidth:.infinity,alignment:.leading)
+                    }.id("selectedArtwork")
+                    ZStack(alignment:.leading){
+                        HStack(spacing:16) {
+                            Button { reportSheet=true } label:{Label("Analysis",systemImage:"waveform.path")}
+                            Button { editorSheet=true } label:{Label(game.customActive ? "Custom map":"Editor",systemImage:"pencil.and.outline")}
+                            Button { statsTrack=game.library.first(where:{$0.id==game.selectedTrackID}) } label:{Label("Results",systemImage:"chart.bar")}
+                        }.font(.caption.bold()).foregroundStyle(menuAccent)
+                            .buttonStyle(MenuMotionButtonStyle(scale:0.95))
+                            .frame(maxWidth:.infinity)
+                            .opacity(game.loading ? 0 : (game.selectedTrackID==nil ? 0.35:1))
+                            .disabled(game.loading || game.selectedTrackID==nil)
+                            .accessibilityHidden(game.loading)
+                        if game.loading {
+                            MenuAnalysisProgress(engine:game.analysisEngine,status:game.status,progress:game.analysisProgress,accent:menuAccent,canCancel:game.canCancelAnalysis,cancel:game.cancelAnalysis)
+                                .transition(.opacity)
+                        }
+                    }.frame(height:58,alignment:.leading)
+                        .animation(reduced ? nil:.easeInOut(duration:0.22),value:game.loading)
+                    if !game.loading && (game.selectedTrackID==nil || game.status.hasPrefix("Analysis cancelled") || game.status.hasPrefix("Audio import failed") || game.status.hasPrefix("Audio missing") || game.status.hasPrefix("Could not import")) {
+                        Text(game.status).font(.caption).foregroundStyle(.secondary)
+                    }
                     Text(!game.chartPlayable && !game.notes.isEmpty ? "Chart has structural issues. See analysis." : " ").font(.caption2).foregroundStyle(ThemeStyle.warning).lineLimit(1).frame(height:13)
-                    Text("DIFFICULTY").font(.caption.bold()).tracking(1.5).foregroundStyle(ThemeStyle.accent(theme))
-                    HStack(spacing:6) {
+                    HStack {
+                        Text("Difficulty").font(.subheadline.bold())
+                        Spacer()
+                        if !game.loading{Text("\(game.notes.count) tiles").font(.caption).foregroundStyle(.secondary)}
+                    }
+                    HStack(spacing:3) {
                         ForEach(Difficulty.allCases) { mode in
                             Button { game.changeDifficulty(mode) } label: {
                                 Text(mode.rawValue).font(.system(size:12,weight:.bold))
                                     .frame(maxWidth:.infinity).padding(.vertical,11)
                                     .foregroundStyle(game.difficulty == mode ? Color.black : Color.white)
-                                    .background(game.difficulty == mode ? ThemeStyle.accent(theme) : Color.white.opacity(0.09),in:RoundedRectangle(cornerRadius:10))
-                            }.buttonStyle(RippleButtonStyle(radius:10,color:game.difficulty==mode ? .black:ThemeStyle.accent(theme))).disabled(game.loading)
+                                    .background{
+                                        if game.difficulty==mode{
+                                            RoundedRectangle(cornerRadius:8).fill(menuAccent).matchedGeometryEffect(id:"difficulty",in:difficultyMotion)
+                                        }
+                                    }
+                            }.buttonStyle(MenuMotionButtonStyle(scale:0.96)).disabled(game.loading)
                         }
+                    }.padding(3).background(.black.opacity(0.15),in:RoundedRectangle(cornerRadius:10))
+                        .animation(reduced ? nil:.spring(response:0.26,dampingFraction:0.78),value:game.difficulty)
+                    if !game.loading {
+                        Text("\(Int((game.difficulty.scrollSpeed/TileRules.speed*100).rounded()))% scroll speed · Best \(game.best)")
+                            .font(.caption).foregroundStyle(.secondary)
                     }
-                    Text("\(game.notes.count) tiles · \(Int((game.difficulty.scrollSpeed/TileRules.speed*100).rounded()))% scroll speed · Best \(game.best)")
-                        .font(.caption).foregroundStyle(.secondary)
-                    StartRippleButton(label:"Play",radius:15,enabled:game.chartPlayable && !game.loading,accent:ThemeStyle.accent(theme),onLight:true,action:{game.start()}) {
-                        Label("PLAY",systemImage:"play.fill").font(.headline).frame(maxWidth:.infinity).padding(14)
-                            .foregroundStyle(.black).background(LinearGradient(colors:[.white,ThemeStyle.accent(theme)],startPoint:.topLeading,endPoint:.bottomTrailing),in:RoundedRectangle(cornerRadius:15))
-                    }.opacity(!game.chartPlayable || game.loading ? 0.4:1)
+                    Button {game.start()}label:{
+                        Label("Play",systemImage:"play.fill").font(.headline).frame(maxWidth:.infinity).padding(14)
+                            .foregroundStyle(.black).background(menuAccent,in:RoundedRectangle(cornerRadius:10))
+                    }.buttonStyle(MenuMotionButtonStyle(scale:0.965)).disabled(!game.chartPlayable || game.loading)
+                        .opacity(!game.chartPlayable || game.loading ? 0.32:1)
+                        .animation(reduced ? nil:.easeOut(duration:0.26),value:game.loading)
+                    if !artworkExpanded {
                     Button { importing = true } label: {
                         Label("Import music",systemImage:"plus.circle").font(.headline).frame(maxWidth:.infinity).padding(12)
                             .foregroundStyle(ThemeStyle.accent(theme)).background(ThemeStyle.accent(theme).opacity(0.10),in:RoundedRectangle(cornerRadius:15))
@@ -1840,11 +1960,12 @@ struct ContentView: View {
                             Image(systemName:"chevron.right").font(.caption.bold()).foregroundStyle(ThemeStyle.accent(theme))
                         }.padding(13).background(ThemeStyle.accent(theme).opacity(0.10),in:RoundedRectangle(cornerRadius:12))
                     }.buttonStyle(RippleButtonStyle())
-                }.padding(18).background(ThemeStyle.panel(theme),in:RoundedRectangle(cornerRadius:22))
-                    .overlay(RoundedRectangle(cornerRadius:22).strokeBorder(.white.opacity(0.13),lineWidth:1))
+                    }
+                }
+                if !artworkExpanded {
                 VStack(alignment:.leading,spacing:12) {
                     HStack {
-                        Text("MY LIBRARY").font(.title2.bold())
+                        Text("Library").font(.title2.bold())
                         Spacer()
                         Menu {
                             Picker("Sort",selection:$sort) {
@@ -1880,7 +2001,23 @@ struct ContentView: View {
                     LazyVStack(spacing:10) { ForEach(filteredTracks) { track in trackRow(track) } }
                 }
                 Text("Audio and records are saved on this device.").font(.caption2).foregroundStyle(.secondary).frame(maxWidth:.infinity)
+                }
             }.padding(.horizontal,22).padding(.vertical,24)
+        }
+        .onChange(of:artworkExpanded){expanded in
+            if expanded {withAnimation(reduced ? nil:.easeOut(duration:0.24)){reader.scrollTo("selectedArtwork",anchor:.top)}}
+        }
+        }
+        }
+    }
+    @ViewBuilder private func selectedArtwork(size:CGFloat)->some View {
+        if let track=displayedTrack {
+            SongArtwork(track:track,size:size).id(track.id)
+        }else if let image=game.pendingCover{
+            Image(uiImage:image).resizable().scaledToFill().frame(width:size,height:size).clipShape(RoundedRectangle(cornerRadius:12))
+        }else{
+            RoundedRectangle(cornerRadius:12).fill(menuAccent.opacity(0.10)).frame(width:size,height:size)
+                .overlay{Image(systemName:"music.note").font(.title2).foregroundStyle(menuAccent)}
         }
     }
     func libraryStat(_ label:String,value:String,symbol:String,tint:Color) -> some View {
@@ -1894,7 +2031,7 @@ struct ContentView: View {
         }.padding(13).frame(maxWidth:.infinity).background(ThemeStyle.panel(theme),in:RoundedRectangle(cornerRadius:18))
     }
     func trackRow(_ track:SavedTrack)->some View {
-        LibrarySongRow(track:track,selected:game.selectedTrackID==track.id,busy:game.loading,select:{game.select(track)},favorite:{game.toggleFavorite(track)},stats:{statsTrack=track},remove:{deleteTrack=track},addPlaylist:{playlistTrack=track})
+        LibrarySongRow(track:track,selected:(game.pendingTrack?.id ?? game.selectedTrackID)==track.id,busy:game.loading,select:{game.select(track)},favorite:{game.toggleFavorite(track)},stats:{statsTrack=track},remove:{deleteTrack=track},addPlaylist:{playlistTrack=track})
     }
     var playScreen: some View {
         GeometryReader { geo in
