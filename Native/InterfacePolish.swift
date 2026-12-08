@@ -2,7 +2,6 @@ import SwiftUI
 import UIKit
 import QuartzCore
 import UIKit.UIGestureRecognizerSubclass
-import CoreMotion
 
 struct CrownMark:Shape {
     func path(in r:CGRect)->Path {
@@ -121,6 +120,7 @@ enum SongMenuMotion {
     static let filter=Animation.spring(response:0.32,dampingFraction:0.86)
     static let palette=Animation.easeInOut(duration:0.42)
     static let content=Animation.easeInOut(duration:0.22)
+    static let difficulty=Animation.spring(response:0.26,dampingFraction:0.78)
 }
 private enum RipplePainter {
     static func play(on parent:CALayer,bounds:CGRect,at location:CGPoint,color:UIColor,radius:CGFloat,reduced:Bool){
@@ -240,20 +240,22 @@ private struct RippleProbe:UIViewRepresentable {
 struct RippleButtonStyle:ButtonStyle {
     var radius:CGFloat=12
     var color:Color?=nil
+    var springRelease=false
     func makeBody(configuration:Configuration)->some View {
-        RippleButtonBody(configuration:configuration,radius:radius,color:color ?? ThemeStyle.accent(GamePreferences.theme))
+        RippleButtonBody(configuration:configuration,radius:radius,color:color ?? ThemeStyle.accent(GamePreferences.theme),springRelease:springRelease)
     }
 }
 private struct RippleButtonBody:View {
     let configuration:ButtonStyle.Configuration
     let radius:CGFloat
     let color:Color
+    let springRelease:Bool
     @Environment(\.accessibilityReduceMotion) var reduced
     @Environment(\.isEnabled) var enabled
     var body:some View {
         configuration.label
             .scaleEffect(configuration.isPressed && !reduced ? 0.96:1)
-            .animation(.easeOut(duration:0.12),value:configuration.isPressed)
+            .animation(reduced ? nil:(springRelease ? ProfileMotion.pressAnimation(configuration.isPressed):.easeOut(duration:0.12)),value:configuration.isPressed)
             .contentShape(Rectangle())
             .overlay {
                 ZStack{
@@ -262,6 +264,25 @@ private struct RippleButtonBody:View {
                 }.clipShape(RoundedRectangle(cornerRadius:radius))
                     .allowsHitTesting(false).accessibilityHidden(true)
             }
+    }
+}
+// The fill and border are a single matched-geometry element. Only the
+// gradient rotates; the label and hit region remain stable.
+struct DifficultySelectionHighlight:View {
+    let accent:Color
+    let colors:[Color]
+    var paused=false
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @Environment(\.scenePhase) private var phase
+    var body:some View {
+        RoundedRectangle(cornerRadius:8).fill(accent)
+            .overlay {
+                TimelineView(.animation(minimumInterval:1.0/30,paused:paused || reduced || phase != .active)){timeline in
+                    let angle=reduced ? 0:timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy:7)/7*360
+                    RoundedRectangle(cornerRadius:8)
+                        .strokeBorder(AngularGradient(colors:colors,center:.center,angle:.degrees(angle)),lineWidth:1.8)
+                }
+            }.allowsHitTesting(false).accessibilityHidden(true)
     }
 }
 struct SelectedSongOutline:View {
@@ -1783,58 +1804,5 @@ struct AmbientMenuBackdrop:View {
             }
             LinearGradient(colors:[.clear,.black.opacity(0.17)],startPoint:.top,endPoint:.bottom)
         }.clipped().allowsHitTesting(false)
-    }
-}
-private final class ArtworkMotionSensor:ObservableObject {
-    private let manager=CMMotionManager()
-    @Published private(set) var tilt=CGSize.zero
-    private var origin:CGSize?
-    func start(){
-        guard manager.isDeviceMotionAvailable,!manager.isDeviceMotionActive else{return}
-        origin=nil;manager.deviceMotionUpdateInterval=1.0/30
-        manager.startDeviceMotionUpdates(to:.main){[weak self] motion,_ in
-            guard let self,let a=motion?.attitude else{return}
-            let point=CGSize(width:CGFloat(a.roll),height:CGFloat(a.pitch))
-            if self.origin==nil{self.origin=point}
-            let base=self.origin ?? point
-            let x=max(-1,min(1,(point.width-base.width)*2.5))
-            let y=max(-1,min(1,(point.height-base.height)*2.5))
-            self.tilt=CGSize(width:self.tilt.width*0.72+x*0.28,height:self.tilt.height*0.72+y*0.28)
-        }
-    }
-    func stop(){manager.stopDeviceMotionUpdates();origin=nil;tilt = .zero}
-    deinit{manager.stopDeviceMotionUpdates()}
-}
-struct ArtworkDepthEffect:ViewModifier {
-    let active:Bool
-    @Environment(\.accessibilityReduceMotion) private var reduced
-    @Environment(\.scenePhase) private var phase
-    @StateObject private var motion=ArtworkMotionSensor()
-    @GestureState private var touch=CGSize.zero
-    @GestureState private var pressing=false
-    private var enabled:Bool{active && !reduced && phase == .active}
-    func body(content:Content)->some View {
-        let x=enabled ? max(-1,min(1,motion.tilt.width+touch.width/100)):0
-        let y=enabled ? max(-1,min(1,motion.tilt.height+touch.height/100)):0
-        content
-            .scaleEffect(enabled && pressing ? 0.985:1)
-            .rotation3DEffect(.degrees(Double(-y)*9),axis:(x:1,y:0,z:0),perspective:0.65)
-            .rotation3DEffect(.degrees(Double(x)*9),axis:(x:0,y:1,z:0),perspective:0.65)
-            .overlay{
-                if enabled{
-                    RoundedRectangle(cornerRadius:12)
-                        .fill(LinearGradient(colors:[.white.opacity(Double(abs(x)+abs(y))*0.045+(pressing ? 0.04:0)),.clear],startPoint:x>0 ? .topLeading:.topTrailing,endPoint:x>0 ? .bottomTrailing:.bottomLeading))
-                        .allowsHitTesting(false)
-                }
-            }
-            .animation(reduced ? nil:.spring(response:0.30,dampingFraction:0.82),value:pressing)
-            .animation(reduced ? nil:.spring(response:0.30,dampingFraction:0.82),value:touch == .zero)
-            .simultaneousGesture(DragGesture(minimumDistance:0)
-                .updating($pressing){_,state,_ in state=enabled}
-                .updating($touch){value,state,_ in if enabled{state=value.translation}},
-                including:enabled ? .all:.none)
-            .onAppear{if enabled{motion.start()}}
-            .onChange(of:enabled){value in if value{motion.start()}else{motion.stop()}}
-            .onDisappear{motion.stop()}
     }
 }

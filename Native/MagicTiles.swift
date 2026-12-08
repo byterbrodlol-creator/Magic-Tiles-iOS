@@ -1618,7 +1618,11 @@ struct ContentView: View {
         profileThemeRevision += 1
     }
     private func profileDidOpen(){
-        profileFlying=false;profileTransitioning=false
+        var transaction=Transaction(animation:nil)
+        transaction.disablesAnimations=true
+        withTransaction(transaction){
+            profileFlying=false;profileTransitioning=false;profileOpening=false
+        }
         if GamePreferences.vibration>0{
             profileHaptic.impactOccurred(intensity:CGFloat(GamePreferences.vibration))
         }
@@ -1638,13 +1642,9 @@ struct ContentView: View {
         profileSheet=true
         guard !reduced else{profileDidOpen();return}
         profileMotionTask=Task { @MainActor in
-            // Give SwiftUI a rendered zero-phase frame before animating.
-            // Preference delivery can happen during the mounting transaction,
-            // so starting there could coalesce zero and one into a single frame.
-            await Task.yield()
-            if profileFlying && profileDestination.isEmpty {
-                try? await Task.sleep(nanoseconds:16_000_000)
-            }
+            // Preference delivery starts the reveal as soon as the real
+            // destination is laid out. This is a one-frame fallback only.
+            try? await Task.sleep(nanoseconds:16_000_000)
             guard !Task.isCancelled,profileOpening else{return}
             if profileDestination.isEmpty{profileFlying=false}
             beginProfileReveal()
@@ -1805,6 +1805,12 @@ struct ContentView: View {
                             .onPreferenceChange(ProfileDestinationKey.self){rect in
                                 guard !rect.isEmpty,(!profileTransitioning || profileOpening) else{return}
                                 if profileDestination != rect{profileDestination=rect}
+                                if profileOpening{
+                                    Task { @MainActor in
+                                        guard profileOpening,profileSheet else{return}
+                                        beginProfileReveal()
+                                    }
+                                }
                             }
                             .modifier(ProfilePortalMask(source:profileSource,progress:profileProgress,closing:profileClosing))
                             .allowsHitTesting(!profileClosing)
@@ -2003,14 +2009,13 @@ struct ContentView: View {
                 VStack(alignment:.leading,spacing:12) {
                     let layout=artworkExpanded ? AnyLayout(VStackLayout(alignment:.leading,spacing:16)):AnyLayout(HStackLayout(alignment:.center,spacing:13))
                     layout {
-                        selectedArtwork(size:artworkExpanded ? max(1,min(geo.size.width-44,340)):92)
-                            .modifier(ArtworkDepthEffect(active:artworkExpanded && !profileSheet && socialPage==nil && !game.playing && !reportSheet && !editorSheet && statsTrack==nil && !importing))
-                            .frame(maxWidth:artworkExpanded ? .infinity:nil)
-                            .contentShape(Rectangle())
-                            .onTapGesture{if !artworkExpanded{toggleArtwork(true)}}
-                            .accessibilityAddTraits(.isButton)
-                            .accessibilityLabel(artworkExpanded ? "Album artwork":"Expand artwork")
-                            .accessibilityAction{if !artworkExpanded{toggleArtwork(true)}else{toggleArtwork(false)}}
+                        Button{toggleArtwork(!artworkExpanded)}label:{
+                            selectedArtwork(size:artworkExpanded ? max(1,min(geo.size.width-44,340)):92)
+                                .frame(maxWidth:artworkExpanded ? .infinity:nil)
+                                .contentShape(Rectangle())
+                        }.buttonStyle(MenuMotionButtonStyle(scale:0.975))
+                            .accessibilityLabel(artworkExpanded ? "Collapse artwork":"Expand artwork")
+                            .disabled(displayedTrack==nil && game.pendingTitle==nil)
                         VStack(alignment:.leading,spacing:5){
                             Text(displayedTitle).font(.system(size:artworkExpanded ? 29:19,weight:.bold)).lineLimit(2)
                                 .contentTransition(.opacity)
@@ -2063,20 +2068,20 @@ struct ContentView: View {
                             Button { game.changeDifficulty(mode) } label: {
                                 Text(mode.rawValue).font(.system(size:12,weight:.bold))
                                     .frame(maxWidth:.infinity,minHeight:44)
-                                    .foregroundStyle(game.difficulty == mode ? menuAccent : Color.white)
-                                    .background(RoundedRectangle(cornerRadius:8).fill(menuAccent.opacity(game.difficulty==mode ? 0.13:0)))
-                                    .overlay{
+                                    .foregroundStyle(game.difficulty == mode ? Color.black : Color.white)
+                                    .background{
                                         if game.difficulty==mode{
-                                            SelectedSongOutline(theme:theme,colors:menuPalette.ring,radius:8,paused:profileSheet || artworkExpanded==false && multiplayerOpen)
-                                                .padding(5).allowsHitTesting(false)
+                                            DifficultySelectionHighlight(accent:menuAccent,colors:menuPalette.ring,paused:profileSheet || socialPage != nil || settingsSheet || editorSheet)
+                                                .matchedGeometryEffect(id:"difficulty",in:difficultyMotion,properties:reduced ? .position:.frame)
+                                                .transition(.identity)
                                         }
                                     }
                                     .contentShape(Rectangle())
-                            }.buttonStyle(RippleButtonStyle(radius:8,color:menuAccent)).disabled(game.loading)
+                            }.buttonStyle(RippleButtonStyle(radius:8,color:game.difficulty==mode ? .black:menuAccent,springRelease:true)).disabled(game.loading)
                                 .accessibilityAddTraits(game.difficulty==mode ? .isSelected:[])
                         }
                     }.padding(3).background(.black.opacity(0.15),in:RoundedRectangle(cornerRadius:10))
-                        .animation(reduced ? nil:.easeOut(duration:0.16),value:game.difficulty)
+                        .animation(reduced ? nil:SongMenuMotion.difficulty,value:game.difficulty)
                     Text("\(Int((game.difficulty.scrollSpeed/TileRules.speed*100).rounded()))% scroll speed · Best \(game.best)")
                         .font(.caption).foregroundStyle(.secondary).opacity(game.loading ? 0:1)
                         .accessibilityHidden(game.loading)

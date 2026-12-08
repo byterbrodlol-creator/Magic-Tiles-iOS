@@ -169,10 +169,16 @@ enum ProfileMotion {
     static func bounce(_ value:Double)->Double{
         spring(value)
     }
-    // Zero initial velocity avoids a large visible disk on the first frame.
+    // General smoothstep is used by local opacity and spring phases.
     static func portal(_ value:Double)->Double{
         let t=clamp(value)
         return t*t*(3-2*t)
+    }
+    // Shared hero/portal geometry: immediate travel, then a short soft
+    // settle. Unlike smoothstep, it does not spend the first frames waiting.
+    static func reveal(_ value:Double)->Double{
+        let t=clamp(value)
+        return 1-pow(1-t,2.1)
     }
     // A brief, C1-continuous impulse, independent of the longer portal.
     // Peak after ~36 ms; the shape is round again after ~130 ms.
@@ -194,7 +200,7 @@ struct ProfilePortalMask:AnimatableModifier {
                 let frame=geo.frame(in:.global)
                 let origin=source.isEmpty ? CGPoint(x:frame.midX,y:frame.midY):CGPoint(x:source.midX,y:source.midY)
                 let x=origin.x-frame.minX,y=origin.y-frame.minY
-                let t=CGFloat(ProfileMotion.portal(progress))
+                let t=CGFloat(ProfileMotion.reveal(progress))
                 let start=max(1,source.width)
                 let w=start+(geo.size.width-start)*t
                 let h=start+(geo.size.height-start)*t
@@ -202,7 +208,7 @@ struct ProfilePortalMask:AnimatableModifier {
                 let cy=y+(geo.size.height/2-y)*t
                 let rect=CGRect(x:cx-w/2,y:cy-h/2,width:w,height:h)
                 Path(roundedRect:rect,cornerRadius:start/2*(1-t))
-                    .fill(Color.white).opacity(min(1,Double(t)*2.5))
+                    .fill(Color.white).opacity(ProfileMotion.portal(Double(t)/0.24))
             }.ignoresSafeArea()
         }
     }
@@ -220,18 +226,18 @@ struct ProfileHeroFlight:View,Animatable{
     var body:some View{
         GeometryReader{geo in
             let flight=ProfileMotion.flightPhase(progress,closing:closing)
-            let t=CGFloat(ProfileMotion.portal(flight))
+            let t=CGFloat(ProfileMotion.reveal(flight))
             let frame=geo.frame(in:.global)
             let x=source.midX+(destination.midX-source.midX)*t-frame.minX
             let y=source.midY+(destination.midY-source.midY)*t-frame.minY
             let diameter=max(1,source.width+(destination.width-source.width)*t)
             // Keep the photograph circular and undistorted. A tiny, continuous
             // size impulse gives the travelling container a soft elastic feel.
-            let elastic=CGFloat(sin(Double.pi*flight)*sin(Double.pi*flight))
+            let elastic=closing ? 0:CGFloat(sin(Double.pi*flight)*sin(Double.pi*flight))
             ProfileAvatar(symbol:profile.avatar,jpeg:profile.avatarJpeg,size:112,nickname:profile.nickname,accountID:profile.id)
                 .padding(5)
                 .background{ProfileAvatarRing(accent:accent,progress:flight)}
-                .scaleEffect((diameter/112)*(1+0.012*elastic))
+                .scaleEffect((diameter/112)*(1+0.028*elastic))
                 .position(x:x,y:y)
         }
     }
@@ -408,7 +414,7 @@ struct ProfileView: View {
         }
         .background {
             if accounts.profile != nil {
-                ProfileBackdrop(palette:palette,appearance:activeAppearance,seed:BackdropVariation.seed(accounts.profile?.id ?? "profile"),motionPaused:transitionInProgress || viewingAvatar)
+                ProfileBackdrop(palette:palette,appearance:activeAppearance,seed:BackdropVariation.seed(accounts.profile?.id ?? "profile"),motionPaused:viewingAvatar)
             }else{
                 ZStack{
                     Color.black
@@ -717,10 +723,10 @@ private struct ProfileGlyphReveal:View,Animatable{
             layer.translateBy(x:(size.width-width*scale)/2,y:(size.height-height*scale)/2)
             layer.scaleBy(x:scale,y:scale)
             var x:CGFloat=0
-            let spread=min(0.21,Double(max(0,letters.count-1))*0.032)
+            let spread=min(0.15,Double(max(0,letters.count-1))*0.022)
             for i in letters.indices{
-                let start=delay+spread*Double(i)/Double(max(1,letters.count-1))
-                let t=ProfileMotion.clamp((progress-start)/0.43)
+                let start=delay*0.72+spread*Double(i)/Double(max(1,letters.count-1))
+                let t=ProfileMotion.clamp((progress-start)/0.40)
                 if t>0{
                     var glyph=layer
                     glyph.opacity=ProfileMotion.ease(t/0.60)
@@ -819,8 +825,9 @@ struct ProfileArrivalFrame:AnimatableModifier{
         if shared{
             // Fixed-layout transforms only: quick reveal, a visible
             // overshoot, then a short damped settle. Alpha is monotonic.
-            let span=min(pop ? 0.50:0.49,1-delay)
-            let phase=ProfileMotion.clamp((progress-delay)/max(0.01,span))
+            let start=delay*0.72
+            let span=min(pop ? 0.43:0.40,1-start)
+            let phase=ProfileMotion.clamp((progress-start)/max(0.01,span))
             let lift=ProfileMotion.spring(phase,overshoot:pop ? 0.20:0.12)
             let travel=CGFloat(1-lift)
             content.opacity(ProfileMotion.portal(phase/0.58))
