@@ -779,7 +779,7 @@ struct PausePanel:View{
     }
     private var legacyBody:some View{
         let palette=ThemeStyle.current
-        VStack(alignment:.leading,spacing:17){
+        return VStack(alignment:.leading,spacing:17){
             HStack(spacing:13){
                 if let track=track{SongArtwork(track:track,size:60)}
                 VStack(alignment:.leading,spacing:5){
@@ -1126,7 +1126,7 @@ struct StageTransitionPanel:View{
     private var legacyBody:some View{
         let accent=ThemeStyle.current.accent
         let progress=max(0,min(1,1-remaining/3))
-        VStack(spacing:15){
+        return VStack(spacing:15){
             if lap==1{MedalMark(crown:true,earned:true,size:40)}
             else{Image(systemName:"infinity").font(.system(size:39,weight:.heavy)).foregroundStyle(accent)}
             Text(lap==1 ? "CROWN MODE":"ENDLESS MODE")
