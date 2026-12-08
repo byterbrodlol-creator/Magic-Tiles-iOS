@@ -80,7 +80,15 @@ int main(){
         PhNote pair[2]{};
         check(ph_chart(&event,1,2'000'000,o,pair,2)==2,"polyphonic chord");
         check(pair[0].hold_us==740000 && pair[1].hold_us==740000 &&
-              pair[0].bend_count==3 && pair[1].bend_count==3,"paired musical slide");
+              pair[0].bend_count==0 && pair[1].bend_count==0,"no invented bends on a sustained chord");
+        check(ph_validate(pair,2,2'000'000,o),"paired hold guard");
+        std::vector<PhEvent> moving{event};
+        const int contour[]{67,67,68,70,70,69,68,67,67};
+        for(int i=0;i<9;++i)moving.push_back({500000+i*80000,0,.9f,.92f,0,-1,
+            PH_SUSTAINED_NOTE,contour[i],-1,0,-1,PH_SOURCE_DSP,0});
+        check(ph_chart(moving.data(),int(moving.size()),2'000'000,o,pair,2)==2,"paired measured reversal");
+        check(pair[0].bend_count==3 && pair[0].bend1==1 && pair[0].bend2==0 &&
+              pair[1].bend_count==3 && pair[1].bend1==1,"paired zigzag follows measured direction");
         check(ph_validate(pair,2,2'000'000,o),"paired slide guard");
         PhEvent silence{450000,300000,0,1,0,-1,PH_SILENCE,-1,-1,0,-1,PH_SOURCE_DSP,0};
         const PhEvent blocked[]{silence,event};
@@ -102,6 +110,76 @@ int main(){
         int recalled=0;
         for(int i=0;i<4;++i)recalled+=expected[i].lane==expected[8+i].lane;
         check(recalled>=3,"transposed motif recalls its contour with a legal boundary variation");
+    }
+    {
+        // A non-monotonic melody is mapped from its own pitches rather than
+        // looping a four-lane template. The same seed remains reproducible.
+        const PhChartOptions o{3,1.25,.225,42};
+        const int pitches[]{48,55,62,69,62,55,48,55};
+        std::vector<PhEvent> events;
+        for(int i=0;i<8;++i)events.push_back({500000+i*420000,0,.9f,.93f,.95f,.48f,
+            PH_MELODY_ONSET,pitches[i],3,0,-1,PH_SOURCE_NEURAL,1});
+        PhNote chart[8]{},again[8]{};
+        check(ph_chart(events.data(),8,5'000'000,o,chart,8)==8,"procedural melody rows");
+        check(ph_chart(events.data(),8,5'000'000,o,again,8)==8,"procedural deterministic rows");
+        check(ph_validate(chart,8,5'000'000,o),"procedural melody guard");
+        int matching=0;
+        for(int i=0;i<8;++i){
+            check(chart[i].lane==again[i].lane && chart[i].time_us==events[i].time_us,
+                  "procedural melody deterministic and event aligned");
+            if(i>0)matching+=(chart[i].lane-chart[i-1].lane)*(pitches[i]-pitches[i-1])>0;
+        }
+        check(matching>=6,"lane movement follows a changing melodic contour");
+        check(chart[3].lane>chart[0].lane && chart[3].lane>chart[6].lane,
+              "melody reverses direction within one phrase");
+        // Identical rhythm with a different spectral register should not
+        // produce the same lane schedule for unpitched attacks.
+        for(auto& e:events){e.pitch=-1;e.type=PH_PERCUSSION;e.band=0;e.sources=PH_SOURCE_DSP;}
+        PhNote bass[8]{},treble[8]{};
+        check(ph_chart(events.data(),8,5'000'000,o,bass,8)==8,"bass chart");
+        for(auto& e:events)e.band=5;
+        check(ph_chart(events.data(),8,5'000'000,o,treble,8)==8,"treble chart");
+        check(ph_validate(bass,8,5'000'000,o)&&ph_validate(treble,8,5'000'000,o),"spectral charts guard");
+        int bassSum=0,trebleSum=0;
+        for(int i=0;i<8;++i){bassSum+=bass[i].lane;trebleSum+=treble[i].lane;}
+        check(bassSum<trebleSum,"spectral register influences procedural lanes");
+    }
+    {
+        const PhChartOptions o{3,1.25,.225,42};
+        const int contours[][9]={{60,60,60,60,60,60,60,60,60},
+            {60,60,61,62,63,64,65,65,65},{65,65,64,63,62,61,60,60,60},
+            {60,60,61,63,63,62,61,60,60},{65,65,64,62,62,63,64,65,65},
+            {60,61,60,61,60,61,60,61,60}};
+        const int counts[]{0,2,2,3,3,0},directions[]{0,1,-1,1,-1,0};
+        for(int k=0;k<6;++k){
+            std::vector<PhEvent> events{{500000,740000,.9f,.92f,.9f,.03f,
+                PH_MELODY_ONSET,contours[k][0],3,0,-1,PH_SOURCE_DSP,1}};
+            for(int i=0;i<9;++i)events.push_back({500000+i*80000,0,.9f,.92f,0,-1,
+                PH_SUSTAINED_NOTE,contours[k][i],-1,0,-1,PH_SOURCE_DSP,0});
+            PhNote note{};
+            check(ph_chart(events.data(),int(events.size()),2'000'000,o,&note,1)==1,
+                  "pitch observations are not playable attacks");
+            check(note.hold_us>=440000 && note.bend_count==counts[k] &&
+                  note.bend1==directions[k],"hold shape follows measured pitch");
+            check(ph_validate(&note,1,2'000'000,o),"measured hold geometry");
+            if(k==3){
+                auto interrupted=events;
+                for(size_t i=5;i<interrupted.size();++i)interrupted[i].time_us+=200000;
+                check(ph_chart(interrupted.data(),int(interrupted.size()),2'000'000,o,&note,1)==1 &&
+                      note.bend_count==0,"no extrapolated slide through a pitch gap");
+                const PhChartOptions easy{0,.43,.225,42};
+                check(ph_chart(events.data(),int(events.size()),2'000'000,easy,&note,1)==1 &&
+                      note.bend_count==0,"easy remains straight");
+            }
+        }
+        // Verify that the DSP actually exports the pitch observations.
+        std::vector<float> tone(rate,0);
+        for(int i=0;i<rate;++i)tone[i]=float(.3*std::sin(6.28318530718*440*i/rate));
+        const auto observed=analyze(tone,257,bpm);
+        check(std::any_of(observed.begin(),observed.end(),[](const auto& e){
+            return e.type==PH_SUSTAINED_NOTE && e.duration_us==0 && e.voices==0 &&
+                std::abs(e.pitch-69)<=1;
+        }),"DSP exports real pitch observations");
     }
     {
         Analysis corrupt(ph_create(),ph_destroy);

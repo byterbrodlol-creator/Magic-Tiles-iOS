@@ -112,6 +112,15 @@ enum RippleSpec {
     static let duration=0.48
     static let strength=0.44
 }
+
+enum SongMenuMotion {
+    static let press=Animation.spring(response:0.18,dampingFraction:0.78)
+    static let selection=Animation.spring(response:0.34,dampingFraction:0.84)
+    static let favorite=Animation.spring(response:0.26,dampingFraction:0.58)
+    static let filter=Animation.spring(response:0.32,dampingFraction:0.86)
+    static let palette=Animation.easeInOut(duration:0.42)
+    static let content=Animation.easeInOut(duration:0.22)
+}
 private enum RipplePainter {
     static func play(on parent:CALayer,bounds:CGRect,at location:CGPoint,color:UIColor,radius:CGFloat,reduced:Bool){
         guard bounds.width>0,bounds.height>0 else{return}

@@ -189,6 +189,11 @@ struct SocialHub:View{
     let onInvite:(String)->Void
     let onJoin:(SocialNotice)->Void
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @Namespace private var tabMotion
+    @State private var tabDirection:CGFloat=1
+    @State private var refreshing=false
+    @State private var refreshTurns=0.0
     @AppStorage("MT.theme") private var theme="Classic"
     @State private var section="Friends"
     @State private var filter="All"
@@ -199,40 +204,95 @@ struct SocialHub:View{
     @State private var searchError=""
     @State private var visiting:SocialPerson?
     private var accent:Color{ThemeStyle.accent(theme)}
+    // The native sheet owns presentation and the interactive dismissal gesture.
+    // Header and tab indicator remain outside the scrolling content.
+    private var friendTabs:[String]{["Friends","Add","Requests","Blocked"]}
+    private var noticeTabs:[String]{["All","Requests","Invites"]}
+    private var tabAnimation:Animation?{reduced ? nil:.spring(response:0.32,dampingFraction:0.84)}
+    private var contentAnimation:Animation?{reduced ? nil:.easeInOut(duration:0.22)}
+    private var contentTransition:AnyTransition {
+        reduced ? .identity:.asymmetric(
+            insertion:.opacity.combined(with:.offset(x:tabDirection*10)),
+            removal:.opacity.combined(with:.offset(x:-tabDirection*10)))
+    }
+    private func changeTab(_ option:String,selection:Binding<String>,options:[String]){
+        guard selection.wrappedValue != option else{return}
+        let old=options.firstIndex(of:selection.wrappedValue) ?? 0
+        let next=options.firstIndex(of:option) ?? 0
+        tabDirection=next>=old ? 1:-1
+        withAnimation(tabAnimation){selection.wrappedValue=option}
+    }
+    private func changeFriendTab(_ option:String){changeTab(option,selection:$section,options:friendTabs)}
+    private func refresh()async{
+        await store.refresh(accounts,quiet:false)
+        if page == .notifications{await store.markRead(accounts)}
+    }
+    private func refreshFromButton(){
+        guard !refreshing else{return}
+        refreshing=true
+        withAnimation(reduced ? nil:.easeInOut(duration:0.42)){refreshTurns+=1}
+        Task{
+            defer{refreshing=false}
+            await refresh()
+        }
+    }
     var body:some View{
-        ScrollView{
-            VStack(alignment:.leading,spacing:15){
-                HStack{
-                    Button{dismiss()}label:{Image(systemName:"chevron.left").font(.headline).frame(width:44,height:44)}
-                        .buttonStyle(RippleButtonStyle(radius:12,color:accent)).accessibilityLabel("Close")
-                    Text(page.rawValue).font(.custom("AvenirNext-Heavy",size:27)).accessibilityAddTraits(.isHeader)
+        VStack(spacing:0){
+            VStack(alignment:.leading,spacing:14){
+                HStack(spacing:8){
+                    Button{dismiss()}label:{
+                        Image(systemName:"chevron.left").font(.headline).frame(width:44,height:44)
+                    }.buttonStyle(RippleButtonStyle(radius:12,color:accent)).accessibilityLabel("Close")
+                    Text(page.rawValue).font(.custom("AvenirNext-Heavy",size:27,relativeTo:.title)).foregroundStyle(.primary)
+                        .accessibilityAddTraits(.isHeader)
                     Spacer(minLength:2)
                     if page == .friends{
-                        Button{section="Add"}label:{Image(systemName:"person.badge.plus").font(.title2).frame(width:44,height:44)}
-                            .buttonStyle(RippleButtonStyle(radius:12,color:accent)).accessibilityLabel("Add friends")
+                        Button{changeFriendTab("Add")}label:{
+                            Image(systemName:"person.badge.plus").font(.title2).frame(width:44,height:44)
+                        }.buttonStyle(RippleButtonStyle(radius:12,color:accent)).accessibilityLabel("Add friends")
                     }else{
-                        Button{Task{await store.refresh(accounts,quiet:false);if page == .notifications{await store.markRead(accounts)}}}label:{
-                            Image(systemName:"arrow.clockwise").frame(width:44,height:44)
-                        }.buttonStyle(RippleButtonStyle(radius:12,color:accent)).accessibilityLabel("Refresh")
+                        Button{refreshFromButton()}label:{
+                            Image(systemName:"arrow.clockwise")
+                                .rotationEffect(.degrees(reduced ? 0:refreshTurns*360))
+                                .frame(width:44,height:44)
+                        }.buttonStyle(RippleButtonStyle(radius:12,color:accent))
+                            .disabled(refreshing).accessibilityLabel("Refresh")
                     }
                 }.foregroundStyle(accent)
-                if !accounts.signedIn{Text("Sign in to use friends.").foregroundStyle(.secondary)}
-                else if page == .notifications{notifications}
-                else if page == .invite{inviteList}
-                else{friendsContent}
-                if !store.loaded{ProgressView().frame(maxWidth:.infinity)}
-                if !store.message.isEmpty{Text(store.message).font(.caption).foregroundStyle(accent).frame(maxWidth:.infinity,alignment:.leading)}
-            }.padding(18).frame(maxWidth:580).frame(maxWidth:.infinity)
+                if accounts.signedIn {
+                    if page == .friends{tabs(friendTabs,selection:$section)}
+                    else if page == .notifications{tabs(noticeTabs,selection:$filter)}
+                }
+            }.padding(.horizontal,18).padding(.top,12).padding(.bottom,10)
+                .frame(maxWidth:580).frame(maxWidth:.infinity)
+            ScrollView{
+                VStack(alignment:.leading,spacing:14){
+                    if !accounts.signedIn{Text("Sign in to use friends.").foregroundStyle(.secondary)}
+                    else if page == .notifications{notifications}
+                    else if page == .invite{inviteList}
+                    else{
+                        ZStack(alignment:.topLeading){
+                            friendsContent.id(section).transition(contentTransition)
+                        }.animation(contentAnimation,value:section)
+                    }
+                    if !store.loaded && accounts.signedIn{ProgressView().frame(maxWidth:.infinity)}
+                    if !store.message.isEmpty{
+                        Text(store.message).font(.caption).foregroundStyle(accent)
+                            .frame(maxWidth:.infinity,alignment:.leading)
+                    }
+                }.padding(.horizontal,18).padding(.top,9).padding(.bottom,24)
+                    .frame(maxWidth:580).frame(maxWidth:.infinity)
+            }
+            .refreshable{await refresh()}
         }
         .background{LinearGradient(colors:ThemeStyle.menu(theme),startPoint:.topLeading,endPoint:.bottomTrailing).ignoresSafeArea()}
         .preferredColorScheme(.dark).tint(accent)
-        .refreshable{await store.refresh(accounts,quiet:false);if page == .notifications{await store.markRead(accounts)}}
-        .task(id:accounts.owner){await store.refresh(accounts,quiet:false);if page == .notifications{await store.markRead(accounts)}}
+        .task(id:accounts.owner){await refresh()}
         .sheet(item:$visiting){p in VisitorProfileView(accounts:accounts,member:p.member,social:store,onSocialInvite:onInvite)}
     }
     private func smallButton(_ title:String,primary:Bool=false,action:@escaping ()->Void)->some View{
         Button(action:action){Text(title).font(.caption.bold()).lineLimit(1).minimumScaleFactor(0.8)
-            .foregroundStyle(primary ? Color.black:accent).padding(.horizontal,11).frame(minHeight:36)
+            .foregroundStyle(primary ? Color.black:accent).padding(.horizontal,11).frame(minHeight:44)
             .background(primary ? accent:accent.opacity(0.15),in:RoundedRectangle(cornerRadius:10))
         }.buttonStyle(RippleButtonStyle(radius:10,color:primary ? .black:accent)).disabled(store.working)
     }
@@ -240,16 +300,26 @@ struct SocialHub:View{
         Task{await store.perform(accounts,name,SocialPayload(target:person.id),success:success)}
     }
     private func tabs(_ options:[String],selection:Binding<String>)->some View{
-        HStack(spacing:6){
+        HStack(spacing:3){
             ForEach(options,id:\.self){option in
-                Button{selection.wrappedValue=option}label:{
+                let selected=selection.wrappedValue==option
+                Button{changeTab(option,selection:selection,options:options)}label:{
                     Text(option=="Requests" && store.snapshot.incoming>0 ? "Requests \(store.snapshot.incoming)":option)
-                        .font(.caption.bold()).lineLimit(1).minimumScaleFactor(0.75).frame(maxWidth:.infinity).padding(.vertical,11)
-                        .foregroundStyle(selection.wrappedValue==option ? Color.black:accent)
-                        .background(selection.wrappedValue==option ? accent:accent.opacity(0.12),in:RoundedRectangle(cornerRadius:10))
-                }.buttonStyle(RippleButtonStyle(radius:10,color:accent))
+                        .font(.caption.bold()).lineLimit(1).minimumScaleFactor(0.75)
+                        .frame(maxWidth:.infinity).frame(minHeight:44)
+                        .foregroundStyle(selected ? Color.black:accent)
+                        .background {
+                            if selected{
+                                RoundedRectangle(cornerRadius:7).fill(accent)
+                                    .matchedGeometryEffect(id:"social-tab-indicator",in:tabMotion)
+                            }
+                        }
+                        .contentShape(Rectangle())
+                }.buttonStyle(RippleButtonStyle(radius:7,color:selected ? .black:accent))
+                    .accessibilityAddTraits(selected ? .isSelected:[])
             }
-        }
+        }.padding(4).background(.black.opacity(0.16),in:RoundedRectangle(cornerRadius:10))
+            .animation(tabAnimation,value:selection.wrappedValue)
     }
     private func personCard(_ p:SocialPerson,inviteOnly:Bool=false)->some View{
         let relationship=store.loaded ? store.relationship(p.id):p.relationship
@@ -271,23 +341,25 @@ struct SocialHub:View{
             }else if !inviteOnly{
                 smallButton("+ Add",primary:true){action("request",p,success:"Friend request sent.")}
             }
-        }.padding(12).background(ThemeStyle.panel(theme),in:RoundedRectangle(cornerRadius:13))
+        }.padding(12).background(ThemeStyle.panel(theme),in:RoundedRectangle(cornerRadius:10))
+            .transition(reduced ? .identity:.opacity.combined(with:.offset(y:5)))
     }
     private var friendsContent:some View{
         VStack(alignment:.leading,spacing:13){
-            tabs(["Friends","Add","Requests","Blocked"],selection:$section)
             if section=="Friends"{
-                Button{section="Add"}label:{
+                Button{changeFriendTab("Add")}label:{
                     HStack{Image(systemName:"magnifyingglass");Text("Find players by @username");Spacer();Image(systemName:"chevron.right").font(.caption)}
                         .foregroundStyle(accent).padding(14).background(accent.opacity(0.12),in:RoundedRectangle(cornerRadius:13))
                 }.buttonStyle(RippleButtonStyle(radius:13,color:accent))
                 if store.snapshot.incoming>0{
-                    Button{section="Requests"}label:{
+                    Button{changeFriendTab("Requests")}label:{
                         HStack{Image(systemName:"person.badge.plus");Text("Friend requests");Spacer();Text(String(store.snapshot.incoming)).bold();Image(systemName:"chevron.right").font(.caption)}
                             .padding(13).foregroundStyle(accent).background(accent.opacity(0.12),in:RoundedRectangle(cornerRadius:13))
                     }.buttonStyle(RippleButtonStyle(radius:13,color:accent))
                 }
-                if store.snapshot.friends.isEmpty && store.loaded{empty("No friends yet","Find a player by username and send a request.")}
+                if store.snapshot.friends.isEmpty && store.loaded{
+                    empty("No friends yet","Find a player by username and send a request.",symbol:"person.2",actionTitle:"Find friends",action:{changeFriendTab("Add")})
+                }
                 ForEach(["Online","Playing","Offline"],id:\.self){status in
                     let group=store.snapshot.friends.filter{$0.presence==status}
                     if !group.isEmpty{
@@ -315,16 +387,19 @@ struct SocialHub:View{
                     ForEach(group){p in personCard(p)}
                 }
             }else{
-                if store.snapshot.blocked.isEmpty{empty("No blocked players","Blocked players cannot send you requests or invitations.")}
+                if store.snapshot.blocked.isEmpty && store.loaded{empty("No blocked players","Blocked players cannot send you requests or invitations.",symbol:"person.crop.circle.badge.xmark")}
                 ForEach(store.snapshot.blocked){p in personCard(p)}
             }
         }
+        .animation(contentAnimation,value:store.snapshot.people)
+        .animation(contentAnimation,value:store.snapshot.blocked)
+        .animation(contentAnimation,value:results)
     }
     private var inviteList:some View{
         VStack(alignment:.leading,spacing:12){
             Text("Invite an online friend to your room.").font(.subheadline).foregroundStyle(.secondary)
             let available=store.snapshot.friends.filter{p in p.presence=="Online" && !(client.room?.members.contains(where:{$0.id==p.id}) ?? false)}
-            if available.isEmpty{empty("No available friends","Ask a friend to open Magic Tiles.")}
+            if available.isEmpty && store.loaded{empty("No available friends","Ask a friend to open Magic Tiles.")}
             ForEach(available){p in personCard(p,inviteOnly:true)}
         }
     }
@@ -337,20 +412,28 @@ struct SocialHub:View{
             do{
                 let found=try await store.search(accounts,username:term)
                 guard query.trimmingCharacters(in:.whitespacesAndNewlines)==term else{return}
-                results=found;searched=true
+                withAnimation(contentAnimation){results=found;searched=true}
             }catch{if query.trimmingCharacters(in:.whitespacesAndNewlines)==term{searchError=error.localizedDescription}}
         }
     }
-    private func empty(_ title:String,_ detail:String)->some View{
-        VStack(spacing:9){
-            Image(systemName:page == .notifications ? "bell.slash":"person.2").font(.system(size:30,weight:.light)).foregroundStyle(accent)
-            Text(title).font(.headline)
-            Text(detail).font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
-        }.padding(24).frame(maxWidth:.infinity)
+    private func empty(_ title:String,_ detail:String,symbol:String?=nil,actionTitle:String?=nil,action:(()->Void)?=nil)->some View{
+        VStack(spacing:10){
+            Image(systemName:symbol ?? (page == .notifications ? "bell.slash":"person.2"))
+                .font(.system(size:30,weight:.light)).foregroundStyle(accent)
+                .frame(width:58,height:58)
+                .background(accent.opacity(0.08),in:RoundedRectangle(cornerRadius:17))
+                .accessibilityHidden(true)
+            Text(title).font(.title3.bold())
+            Text(detail).font(.subheadline).foregroundStyle(.secondary)
+                .multilineTextAlignment(.center).fixedSize(horizontal:false,vertical:true)
+            if let actionTitle,let action{
+                smallButton(actionTitle,primary:true,action:action).padding(.top,6)
+            }
+        }.padding(.horizontal,20).padding(.vertical,32).frame(maxWidth:.infinity)
+            .transition(reduced ? .identity:.opacity.combined(with:.offset(y:5)))
     }
     private var notifications:some View{
         VStack(alignment:.leading,spacing:13){
-            tabs(["All","Requests","Invites"],selection:$filter)
             let notices=store.snapshot.notices.filter{filter=="All" || (filter=="Requests" && $0.kind != "invite") || (filter=="Invites" && $0.kind=="invite")}
             if notices.isEmpty && store.loaded{empty("You're all caught up","Friend requests and invitations appear here.")}
             ForEach(notices){n in
@@ -378,10 +461,13 @@ struct SocialHub:View{
                             }
                         }
                     }
-                }.padding(13).background(ThemeStyle.panel(theme),in:RoundedRectangle(cornerRadius:13))
+                }.padding(13).background(ThemeStyle.panel(theme),in:RoundedRectangle(cornerRadius:10))
+                    .transition(reduced ? .identity:.opacity.combined(with:.offset(y:5)))
             }
             if store.snapshot.unread>0{smallButton("Mark all as read"){Task{await store.markRead(accounts)}}}
         }
+        .animation(contentAnimation,value:store.snapshot.notices)
+        .animation(contentAnimation,value:filter)
     }
 }
 

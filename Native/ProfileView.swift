@@ -38,6 +38,86 @@ private enum ProfileAvatarCache {
         return image
     }
 }
+// A stable hit region owns the gesture; only the visual avatar deforms.
+// Velocity is measured after rubber-banding, in visual points per second.
+struct ElasticProfileAvatar<Label:View>: View {
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @State private var offset: CGSize = .zero
+    @State private var pressed = false
+    @State private var dragged = false
+    @State private var sampleTime: Date?
+    @State private var sampleOffset: CGSize = .zero
+    @State private var velocity: CGSize = .zero
+    let action: () -> Void
+    @ViewBuilder var label: () -> Label
+
+    private var distance: CGFloat { hypot(offset.width, offset.height) }
+    private var angle: Angle { .radians(Double(atan2(offset.height, offset.width))) }
+    private var stretch: CGFloat { distance / (distance + 18) }
+    private var base: CGFloat { pressed ? 1.13 : 1 }
+
+    var body: some View {
+        label()
+            .rotationEffect(-angle)
+            .scaleEffect(x: reduced ? 1 : base + 0.16 * stretch,
+                         y: reduced ? 1 : base - 0.07 * stretch)
+            .rotationEffect(angle)
+            .offset(reduced ? .zero : offset)
+            .allowsHitTesting(false)
+            .overlay {
+                Rectangle().fill(.clear).contentShape(Rectangle())
+                    .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .global)
+                        .onChanged(update).onEnded(finish))
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Open profile")
+            .accessibilityAddTraits(.isButton)
+            .accessibilityAction(action)
+    }
+
+    private func update(_ value: DragGesture.Value) {
+        if !pressed {
+            dragged = false; velocity = .zero
+            sampleTime = value.time; sampleOffset = offset
+            withAnimation(reduced ? nil : .easeOut(duration: 0.10)) { pressed = true }
+        }
+        let d = hypot(value.translation.width, value.translation.height)
+        if d > 4 { dragged = true }
+        guard dragged else { return }
+        let factor = d > 0 ? 28 * (1 - exp(-d / 48)) / d : 0
+        let next = CGSize(width: value.translation.width * factor, height: value.translation.height * factor)
+        if let time = sampleTime {
+            let dt = value.time.timeIntervalSince(time)
+            if dt >= 0.008 {
+                let cap: (CGFloat) -> CGFloat = { min(650, max(-650, $0)) }
+                velocity = CGSize(width: cap((next.width - sampleOffset.width) / dt),
+                                  height: cap((next.height - sampleOffset.height) / dt))
+                sampleTime = value.time; sampleOffset = next
+            }
+        }
+        var transaction = Transaction(animation: nil)
+        transaction.disablesAnimations = true
+        withTransaction(transaction) { offset = next }
+    }
+
+    private func finish(_ value: DragGesture.Value) {
+        let tap = !dragged && hypot(value.translation.width, value.translation.height) <= 4
+        let age = sampleTime.map { max(0, value.time.timeIntervalSince($0)) } ?? 1
+        let decay = CGFloat(exp(-max(0, age - 0.035) / 0.028))
+        let vx = velocity.width * decay, vy = velocity.height * decay
+        // UIKit spring velocity is normalized by remaining displacement.
+        // Project the release onto the return direction for SwiftUI's scalar
+        // interpolating spring; outward releases have negative initial velocity.
+        let squared = offset.width * offset.width + offset.height * offset.height
+        let initial = squared > 1 ? -(vx * offset.width + vy * offset.height) / squared : 0
+        let animation = Animation.interpolatingSpring(mass: 1, stiffness: 361, damping: 21.66,
+                                                       initialVelocity: Double(min(20, max(-20, initial))))
+        withAnimation(reduced ? nil : animation) { offset = .zero; pressed = false }
+        dragged = false; sampleTime = nil; velocity = .zero
+        if tap { action() }
+    }
+}
+
 struct ProfileDestinationKey:PreferenceKey{
     static var defaultValue:CGRect = .zero
     static func reduce(value:inout CGRect,nextValue:()->CGRect){let next=nextValue();if !next.isEmpty{value=next}}
@@ -56,7 +136,7 @@ extension View {
 enum ProfileMotion {
     // One finite choreography clock; hero and mask finish before the
     // last card settles. The close clock is separate from all entrances.
-    static let openDuration=0.42
+    static let openDuration=0.38
     static let closeDuration=0.32
     static let pressDuration=0.14
     static let releaseDuration=0.26
@@ -124,7 +204,7 @@ struct ProfilePortalMask:AnimatableModifier {
                     if t>=1{path.addRect(CGRect(origin:.zero,size:geo.size))}
                     else if t>0{path.addEllipse(in:CGRect(x:x-radius,y:y-radius,width:radius*2,height:radius*2))}
                 }.fill(Color.white)
-                    .opacity(ProfileMotion.portal(t/0.075))
+                    .opacity(ProfileMotion.portal(t))
             }.ignoresSafeArea()
         }
     }

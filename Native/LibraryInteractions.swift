@@ -418,6 +418,7 @@ struct LibrarySongRow:View {
     let track:SavedTrack
     let selected:Bool
     let busy:Bool
+    let selectionNamespace:Namespace.ID
     var select:()->Void
     var favorite:()->Void
     var stats:()->Void
@@ -429,6 +430,7 @@ struct LibrarySongRow:View {
     @State private var fill:CGFloat=0
     @State private var offset:CGFloat=0
     @State private var holdingArtwork=false
+    @State private var touching=false
     @State private var holdStarted=Date()
     var body:some View {
         ZStack(alignment:.trailing) {
@@ -441,7 +443,7 @@ struct LibrarySongRow:View {
                         SongArtwork(track:track,size:56)
                             .rotationEffect(.degrees(angle))
                             .scaleEffect(holdingArtwork && !reduced ? 1.035:1)
-                            .animation(.easeOut(duration:0.12),value:holdingArtwork)
+                            .animation(reduced ? nil:.easeOut(duration:0.12),value:holdingArtwork)
                     }
                     VStack(alignment:.leading,spacing:4){
                         WavySongTitle(title:track.displayTitle,selected:selected).foregroundStyle(.white)
@@ -453,6 +455,7 @@ struct LibrarySongRow:View {
                 }.frame(maxWidth:.infinity,alignment:.leading).contentShape(Rectangle())
                 .overlay {
                     SongRowGestures(tap:{if !busy{select()}},pressing:{ active,point in
+                        touching=active && !busy
                         if active && !busy {
                             let wave=PressWave(point:CGPoint(x:point.x+12,y:point.y+12),time:Date())
                             waves.append(wave);if waves.count>6{waves.removeFirst()}
@@ -478,26 +481,65 @@ struct LibrarySongRow:View {
                         stats()
                     }},drag:{value in if !busy{offset=value}},swiped:{left in if !busy{if left{remove()}else{addPlaylist()}}})
                 }
-                Button(action:favorite){Image(systemName:track.favorite==true ? "heart.fill":"heart").foregroundStyle(track.favorite==true ? ThemeStyle.accent(theme):Color.secondary).font(.system(size:20))}.buttonStyle(RippleButtonStyle(radius:10))
+                Button {
+                    guard !busy else{return}
+                    if GamePreferences.vibration>0 {
+                        UIImpactFeedbackGenerator(style:.light).impactOccurred(intensity:CGFloat(min(1,GamePreferences.vibration)*0.45))
+                    }
+                    withAnimation(reduced ? nil:SongMenuMotion.favorite){favorite()}
+                } label: {
+                    ZStack {
+                        if track.favorite==true {
+                            Image(systemName:"heart.fill").foregroundStyle(ThemeStyle.accent(theme))
+                                .transition(.scale(scale:0.68).combined(with:.opacity))
+                        }else{
+                            Image(systemName:"heart").foregroundStyle(Color.secondary)
+                                .transition(.scale(scale:0.84).combined(with:.opacity))
+                        }
+                    }
+                    .font(.system(size:20,weight:.medium))
+                    .frame(width:44,height:44)
+                    .contentShape(Rectangle())
+                    .animation(reduced ? nil:SongMenuMotion.favorite,value:track.favorite)
+                }
+                .buttonStyle(RippleButtonStyle(radius:12))
+                .accessibilityLabel(track.favorite==true ? "Remove from favorites":"Add to favorites")
             }.padding(12).frame(height:104)
             .background {
                 GeometryReader{geo in
                     ZStack(alignment:.leading){
                         RoundedRectangle(cornerRadius:17).fill(ThemeStyle.card(theme))
+                        RoundedRectangle(cornerRadius:17).fill(ThemeStyle.accent(theme).opacity(selected ? 0.045:0))
                         Rectangle().fill(ThemeStyle.accent(theme).opacity(0.22)).frame(width:geo.size.width*fill)
                     }.clipShape(RoundedRectangle(cornerRadius:17))
                 }
             }.overlay{RippleLayer(waves:waves,color:ThemeStyle.accent(theme),reduced:reduced).clipShape(RoundedRectangle(cornerRadius:17)).allowsHitTesting(false).accessibilityHidden(true)}
-            .overlay{Group{if selected && offset==0{SelectedSongOutline(theme:theme)}}.allowsHitTesting(false).accessibilityHidden(true)}
-            .offset(x:offset).animation(.easeOut(duration:0.38),value:offset==0)
+            .overlay {
+                Group {
+                    if selected && offset==0 {
+                        SelectedSongOutline(theme:theme)
+                            .matchedGeometryEffect(id:"library-selected-song-outline",in:selectionNamespace)
+                    }
+                }
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+            }
+            .scaleEffect(touching && !reduced ? 0.986:(selected ? 1.006:1))
+            .animation(reduced ? nil:SongMenuMotion.press,value:touching)
+            .animation(reduced ? nil:SongMenuMotion.selection,value:selected)
+            .animation(reduced ? nil:SongMenuMotion.content,value:track.favorite)
+            .offset(x:offset).animation(reduced ? nil:.easeOut(duration:0.38),value:offset==0)
         }.clipShape(RoundedRectangle(cornerRadius:17).inset(by:-6)).accessibilityElement(children:.combine)
-        .onChange(of:busy){value in if value{holdingArtwork=false;withAnimation(.easeOut(duration:0.12)){fill=0}}}
-        .onDisappear{holdingArtwork=false;fill=0}
+        .onChange(of:busy){value in if value{touching=false;holdingArtwork=false;withAnimation(reduced ? nil:.easeOut(duration:0.12)){fill=0}}}
+        .onDisappear{touching=false;holdingArtwork=false;fill=0}
         .accessibilityAddTraits(.isButton)
         .accessibilityAction{if !busy{select()}}
         .accessibilityAction(named:Text("Song statistics")){stats()}
         .accessibilityAction(named:Text("Delete song")){if !busy{remove()}}
-        .accessibilityAction(named:Text("Favorite")){favorite()}
+        .accessibilityAction(named:Text(track.favorite==true ? "Remove from favorites":"Add to favorites")){
+            guard !busy else{return}
+            withAnimation(reduced ? nil:SongMenuMotion.favorite){favorite()}
+        }
         .accessibilityAction(named:Text("Add to playlist")){if !busy{addPlaylist()}}
     }
 }
