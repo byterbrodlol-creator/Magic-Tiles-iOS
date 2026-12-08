@@ -386,11 +386,19 @@ struct ProfileView: View {
                     } label:{Image(systemName:"chevron.left").font(.headline).frame(width:44,height:44)}
                         .buttonStyle(RippleButtonStyle(radius:12,color:accent)).accessibilityLabel(editing ? "Cancel editing":"Close profile")
                         .disabled(editing && accounts.busy)
-                    Spacer()
-                    Text(editing ? "Edit profile":accounts.profile == nil && SpectrumStyle.enabled ? "ACCOUNT":publicPreview && !privateControls ? "Public profile":"Profile").font(.title2.bold())
-                        .accessibilityAddTraits(.isHeader)
-                    Spacer()
-                    Color.clear.frame(width:44,height:44).accessibilityHidden(true)
+                    if SpectrumStyle.enabled && accounts.profile != nil && !editing{
+                        VStack(alignment:.leading,spacing:5){
+                            Text("MAGIC TILES / SPECTRUM").font(.caption2.bold()).tracking(1).foregroundStyle(.secondary)
+                            Text(publicPreview && !privateControls ? "PUBLIC PROFILE":"PROFILE").font(.custom("AvenirNext-Heavy",size:25)).italic().accessibilityAddTraits(.isHeader)
+                        }
+                        Spacer(minLength:0)
+                    }else{
+                        Spacer()
+                        Text(editing ? "Edit profile":accounts.profile == nil && SpectrumStyle.enabled ? "ACCOUNT":publicPreview && !privateControls ? "Public profile":"Profile").font(.title2.bold())
+                            .accessibilityAddTraits(.isHeader)
+                        Spacer()
+                        Color.clear.frame(width:44,height:44).accessibilityHidden(true)
+                    }
                 }.modifier(ProfileArrival())
                 if let profile=accounts.profile {
                     if editing { editor.transition(.offset(x:18,y:0).combined(with:.opacity)) }else{
@@ -400,8 +408,14 @@ struct ProfileView: View {
                         if publicPreview && !privateControls{ProfileSummary(stats:s,accent:accent)}else{stats(s)}
                     }
                     if publicPreview && !privateControls{
-                        Text("View as others · account controls are private").font(.caption).foregroundStyle(.secondary)
-                        Button{withAnimation(reduced ? nil:.easeOut(duration:0.2)){privateControls=true}}label:{Label("Manage account",systemImage:"lock").font(.headline)}.buttonStyle(ProfileButton(theme:theme,primary:false))
+                        if SpectrumStyle.enabled{
+                            Button{withAnimation(reduced ? nil:.easeOut(duration:0.2)){privateControls=true}}label:{accountRow("Manage account",symbol:"lock")}
+                                .buttonStyle(MenuMotionButtonStyle()).modifier(ProfileArrival(delay:0.42,x:0,y:8))
+                            Text("View as others · account controls are private").font(.caption).foregroundStyle(.secondary)
+                        }else{
+                            Text("View as others · account controls are private").font(.caption).foregroundStyle(.secondary)
+                            Button{withAnimation(reduced ? nil:.easeOut(duration:0.2)){privateControls=true}}label:{Label("Manage account",systemImage:"lock").font(.headline)}.buttonStyle(ProfileButton(theme:theme,primary:false))
+                        }
                     }
                     if !publicPreview || privateControls{
                     if let openFriends{
@@ -603,7 +617,53 @@ struct ProfileView: View {
         }.modifier(ProfileCard(theme:theme))
     }
 
-    private func overview(_ p:AccountProfile)->some View {
+    @ViewBuilder private func overview(_ p:AccountProfile)->some View {
+        if SpectrumStyle.enabled{editorialOverview(p)}else{legacyOverview(p)}
+    }
+    private func editorialOverview(_ p:AccountProfile)->some View{
+        let ink=SpectrumStyle.accent(activeAppearance.accent(palette))
+        let phase=reduced ? 1:(entranceProgress ?? 1)
+        return VStack(alignment:.leading,spacing:10){
+            HStack(alignment:.center,spacing:12){
+                VStack(alignment:.leading,spacing:5){
+                    ProfileGlyphReveal(value:p.nickname,font:.custom("AvenirNext-Heavy",size:40).italic(),ink:.white,lineHeight:48,
+                                       progress:phase,delay:0.09,leading:true)
+                    ProfileGlyphReveal(value:"@"+p.username,font:.subheadline,ink:ink,lineHeight:23,
+                                       progress:phase,delay:0.19,leading:true)
+                    ViewThatFits(in:.horizontal){
+                        ProfileJoinedDate(date:Date(timeIntervalSince1970:p.createdMs/1000),progress:phase)
+                        Text("Joined "+Date(timeIntervalSince1970:p.createdMs/1000).formatted(date:.abbreviated,time:.omitted))
+                            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+                    }
+                    if !editing{
+                        Button{
+                            editUsername=p.username;editNickname=p.nickname;chosenAvatar=p.avatar;chosenPhoto=p.avatarJpeg;editingRevision=p.revision
+                            appearance=savedAppearance;avatarError="";photo=nil;setEditing(true)
+                        }label:{
+                            Label("EDIT PROFILE",systemImage:"pencil").font(.caption.weight(.heavy)).italic()
+                                .foregroundStyle(SpectrumStyle.ink(ink)).padding(.horizontal,13).frame(minHeight:44)
+                                .background{SpectrumSlant(left:0,right:0.13).fill(ink)}
+                        }.buttonStyle(MenuMotionButtonStyle())
+                            .modifier(ProfileArrival(delay:0.24,x:-24,y:0))
+                    }
+                }.frame(maxWidth:.infinity,alignment:.leading).layoutPriority(1)
+                Button{showAvatar(true)}label:{
+                    ProfileAvatar(symbol:activeAvatar,jpeg:activePhoto,size:112,nickname:p.nickname,accountID:p.id)
+                        .background(GeometryReader{geo in Color.clear.preference(key:ProfileDestinationKey.self,value:geo.frame(in:.global))})
+                        .padding(5).background{ProfileAvatarRing(accent:activeAppearance.accent(palette),progress:phase)}
+                        .opacity(heroInFlight ? 0:1)
+                }.buttonStyle(RippleButtonStyle(radius:61,color:accent)).accessibilityLabel("View avatar")
+            }
+            if p.usernameRenameRequired == true || p.displayNameRenameRequired == true {
+                Text(p.usernameRenameRequired == true
+                     ? (p.displayNameRenameRequired == true ? "Choose a new username and display name." : "Choose a new username.")
+                     : "Choose a new display name.")
+                    .font(.subheadline).foregroundStyle(.secondary)
+            }
+            Rectangle().fill(Color.white.opacity(0.18)).frame(height:1).padding(.top,10)
+        }.padding(.vertical,10)
+    }
+    private func legacyOverview(_ p:AccountProfile)->some View {
         VStack(spacing:9){
             Button{showAvatar(true)}label:{
                 ProfileAvatar(symbol:activeAvatar,jpeg:activePhoto,size:112,nickname:p.nickname,accountID:p.id)
@@ -911,6 +971,7 @@ private struct ProfileGlyphReveal:View,Animatable{
     let lineHeight:CGFloat
     var progress:Double
     let delay:Double
+    var leading=false
     var animatableData:Double{get{progress}set{progress=newValue}}
     var body:some View{
         Canvas{context,size in
@@ -922,7 +983,7 @@ private struct ProfileGlyphReveal:View,Animatable{
             let scale=min(1,size.width/width)
             var layer=context
             layer.clip(to:Path(CGRect(origin:.zero,size:size)))
-            layer.translateBy(x:(size.width-width*scale)/2,y:(size.height-height*scale)/2)
+            layer.translateBy(x:leading ? 0:(size.width-width*scale)/2,y:(size.height-height*scale)/2)
             layer.scaleBy(x:scale,y:scale)
             var x:CGFloat=0
             let spread=min(0.15,Double(max(0,letters.count-1))*0.022)
@@ -1300,23 +1361,53 @@ struct VisitorProfileView:View {
     private func showAvatar(_ value:Bool){
         withAnimation(reduced ? nil:.easeInOut(duration:0.24)){viewingAvatar=value}
     }
-    var body:some View {
-        let appearance=ProfileAppearance.decode(profile?.appearance).simplified
-        ScrollView{
-            VStack(spacing:15){
-                HStack{
-                    Button{if let onClose{onClose()}else{dismiss()}}label:{Image(systemName:"chevron.left").frame(width:44,height:44)}.buttonStyle(MenuMotionButtonStyle())
-                    Spacer()
-                    Text("PLAYER PROFILE").font(.caption.bold()).tracking(2)
-                    Spacer()
-                    Color.clear.frame(width:44,height:44)
-                }.modifier(ProfileArrival())
+    private func visitorAvatar(_ appearance:ProfileAppearance)->some View{
                 Button{showAvatar(true)}label:{
                     ProfileAvatar(symbol:profile?.avatar ?? member.avatar,jpeg:profile == nil ? member.avatarJpeg:profile?.avatarJpeg,size:112,nickname:profile?.nickname ?? member.name,accountID:member.id)
                         .padding(5).overlay{Circle().strokeBorder(appearance.accent(palette),lineWidth:1.5)}
                         .background{GeometryReader{geo in Color.clear.preference(key:ProfileDestinationKey.self,value:geo.frame(in:.global))}}
                         .opacity(heroInFlight ? 0:1)
                 }.buttonStyle(RippleButtonStyle(radius:61,color:appearance.accent(palette),springRelease:true)).accessibilityLabel("View avatar").modifier(ProfileArrival())
+    }
+    var body:some View {
+        let appearance=ProfileAppearance.decode(profile?.appearance).simplified
+        ScrollView{
+            VStack(spacing:15){
+                HStack{
+                    Button{if let onClose{onClose()}else{dismiss()}}label:{Image(systemName:"chevron.left").frame(width:44,height:44)}.buttonStyle(MenuMotionButtonStyle())
+                    if SpectrumStyle.enabled{
+                        VStack(alignment:.leading,spacing:5){
+                            Text("MAGIC TILES / SPECTRUM").font(.caption2.bold()).tracking(1).foregroundStyle(.secondary)
+                            Text("PLAYER PROFILE").font(.custom("AvenirNext-Heavy",size:25)).italic()
+                        };Spacer(minLength:0)
+                    }else{
+                        Spacer()
+                        Text("PLAYER PROFILE").font(.caption.bold()).tracking(2)
+                        Spacer()
+                        Color.clear.frame(width:44,height:44)
+                    }
+                }.modifier(ProfileArrival())
+                if SpectrumStyle.enabled{
+                    HStack(alignment:.center,spacing:12){
+                        VStack(alignment:.leading,spacing:7){
+                            Text(profile?.nickname ?? member.name).font(.custom("AvenirNext-Heavy",size:40)).italic()
+                                .lineLimit(2).minimumScaleFactor(0.55).modifier(ProfileArrival(delay:0.03,x:-18,y:0))
+                            if let profile{
+                                Text("@"+profile.username).font(.subheadline).foregroundStyle(SpectrumStyle.accent(appearance.accent(palette)))
+                                    .lineLimit(1).minimumScaleFactor(0.65).modifier(ProfileArrival(delay:0.04))
+                                Text("Joined "+Date(timeIntervalSince1970:profile.createdMs/1000).formatted(date:.abbreviated,time:.omitted))
+                                    .font(.caption).foregroundStyle(.secondary).modifier(ProfileArrival(delay:0.06))
+                            }
+                        }.frame(maxWidth:.infinity,alignment:.leading).layoutPriority(1)
+                        visitorAvatar(appearance)
+                    }.padding(.vertical,10)
+                    Rectangle().fill(Color.white.opacity(0.18)).frame(height:1)
+                    if let profile{
+                        if let stats{ProfileSummary(stats:stats,accent:appearance.accent(palette))}
+                        if let social{SocialProfileActions(store:social,accounts:accounts,profile:profile,accent:appearance.accent(palette),invite:onSocialInvite)}
+                    }else if error.isEmpty{ProgressView()}else{Text(error).font(.caption).foregroundStyle(.secondary)}
+                }else{
+                visitorAvatar(appearance)
                 Text(profile?.nickname ?? member.name).font(.custom("AvenirNext-Heavy",size:32)).modifier(ProfileArrival(delay:0.03))
                 if let profile {
                     Text("@"+profile.username).foregroundStyle(appearance.accent(palette)).modifier(ProfileArrival(delay:0.04))
@@ -1324,6 +1415,7 @@ struct VisitorProfileView:View {
                     if let social{SocialProfileActions(store:social,accounts:accounts,profile:profile,accent:appearance.accent(palette),invite:onSocialInvite)}
                     if let stats{ProfileSummary(stats:stats,accent:appearance.accent(palette)).padding(.top,15)}
                 }else if error.isEmpty{ProgressView()}else{Text(error).font(.caption).foregroundStyle(.secondary)}
+                }
             }.padding(20).frame(maxWidth:580).frame(maxWidth:.infinity)
         }.background{ProfileBackdrop(palette:palette,appearance:appearance,seed:BackdropVariation.seed(member.id),motionPaused:viewingAvatar)}
                 .accessibilityHidden(viewingAvatar)
@@ -1354,12 +1446,13 @@ private struct ProfileRollingValue:View{
     let value:Int
     var grouped=false
     let delay:Double
+    private var size:CGFloat{SpectrumStyle.enabled ? 25:17}
     @Environment(\.profileSharedProgress) private var progress
     var body:some View{
         if let progress{
-            ProfileRollingFrame(value:value,grouped:grouped,delay:delay,progress:progress)
+            ProfileRollingFrame(value:value,grouped:grouped,delay:delay,progress:progress,size:size)
         }else{
-            RollingNumber(value:value,size:17,grouped:grouped,animateEntry:true)
+            RollingNumber(value:value,size:size,grouped:grouped,animateEntry:true)
         }
     }
 }
@@ -1368,6 +1461,7 @@ private struct ProfileRollingFrame:View,Animatable{
     let grouped:Bool
     let delay:Double
     var progress:Double
+    var size:CGFloat=17
     var animatableData:Double{get{progress}set{progress=newValue}}
     var body:some View{
             let digits=Array(String(max(0,value)).reversed()).compactMap{$0.wholeNumberValue}
@@ -1375,8 +1469,8 @@ private struct ProfileRollingFrame:View,Animatable{
                 ForEach(Array(digits.indices.reversed()),id:\.self){i in
                     let start=delay+0.07+Double(min(5,i))*0.018
                     let t=ProfileMotion.portal((progress-start)/max(0.01,min(0.43,1-start)))
-                    RollingDigit(position:Double(digits[i])*t,size:17)
-                    if grouped && i>0 && i%3==0{Text(",").font(.system(size:17,weight:.heavy,design:.rounded))}
+                    RollingDigit(position:Double(digits[i])*t,size:size)
+                    if grouped && i>0 && i%3==0{Text(",").font(.system(size:size,weight:.heavy,design:.rounded))}
                 }
             }.fixedSize(horizontal:true,vertical:false)
              .transaction{$0.animation=nil}
@@ -1388,21 +1482,23 @@ private struct ProfileSummary:View {
     private var time:String{
         stats.seconds>=3600 ? String(format:"%.1f h",Double(stats.seconds)/3600):"\(stats.seconds/60) min"
     }
+    private var editorial:Bool{SpectrumStyle.enabled}
     var body:some View {
         VStack(spacing:10){
             if let xp=stats.xp{ProfileLevelCard(xp:xp,today:stats.xpToday,accent:accent)}
-            HStack(spacing:8){
+            let layout:AnyLayout=editorial ? AnyLayout(VStackLayout(spacing:0)):AnyLayout(HStackLayout(spacing:8))
+            layout{
             cell("clock",time,"Play time",delay:0.23,x:-28,y:0){
                 HStack(spacing:1){
                     if stats.seconds>=3600{
                         let tenths=Int((Double(stats.seconds)/360).rounded())
                         ProfileRollingValue(value:tenths/10,delay:0.23)
-                        Text(".").font(.system(size:17,weight:.heavy,design:.rounded))
+                        Text(".").font(.system(size:editorial ? 25:17,weight:.heavy,design:.rounded))
                         ProfileRollingValue(value:tenths%10,delay:0.23)
-                        Text(" h").font(.system(size:14,weight:.bold))
+                        Text(" h").font(.system(size:editorial ? 17:14,weight:.bold))
                     }else{
                         ProfileRollingValue(value:max(0,stats.seconds/60),delay:0.23)
-                        Text(" min").font(.system(size:14,weight:.bold))
+                        Text(" min").font(.system(size:editorial ? 17:14,weight:.bold))
                     }
                 }
             }
@@ -1412,10 +1508,29 @@ private struct ProfileSummary:View {
             cell("trophy",stats.wins.formatted(),"Online wins",delay:0.35,x:28,y:0){
                 ProfileRollingValue(value:stats.wins,grouped:true,delay:0.35)
             }
-            }
+            }.padding(.horizontal,editorial ? 12:0).padding(.vertical,editorial ? 6:0)
+                .background(editorial ? Color(red:0.941,green:0.937,blue:0.906):Color.clear)
         }
     }
-    private func cell<Value:View>(_ icon:String,_ value:String,_ title:String,delay:Double,x:CGFloat,y:CGFloat,@ViewBuilder number:()->Value)->some View {
+    @ViewBuilder private func cell<Value:View>(_ icon:String,_ value:String,_ title:String,delay:Double,x:CGFloat,y:CGFloat,@ViewBuilder number:()->Value)->some View {
+        if editorial{
+            let dark=Color(red:0.067,green:0.075,blue:0.063)
+            HStack(spacing:12){
+                SpectrumIcon(symbol:icon,size:19).foregroundStyle(dark).frame(width:22)
+                Text(title.uppercased()).font(.caption.weight(.semibold))
+                    .foregroundStyle(Color(red:0.27,green:0.29,blue:0.25)).lineLimit(1).minimumScaleFactor(0.8)
+                Spacer(minLength:4)
+                ViewThatFits(in:.horizontal){
+                    number()
+                    Text(value).font(.system(size:25,weight:.heavy)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.5)
+                }.foregroundStyle(dark)
+            }.frame(minHeight:55)
+                .overlay(alignment:.bottom){
+                    if icon != "trophy"{Rectangle().fill(dark.opacity(0.13)).frame(height:1)}
+                }
+                .accessibilityElement(children:.ignore).accessibilityLabel(title+": "+value)
+                .modifier(ProfileArrival(delay:delay,x:16,y:0))
+        }else{
         VStack(spacing:7){
             Image(systemName:icon).font(.headline).foregroundStyle(accent)
             ViewThatFits(in:.horizontal){
@@ -1428,6 +1543,7 @@ private struct ProfileSummary:View {
          .overlay{RoundedRectangle(cornerRadius:13).strokeBorder(.white.opacity(0.10))}
          .accessibilityElement(children:.ignore).accessibilityLabel(title+": "+value)
          .modifier(ProfileArrival(delay:delay,x:x,y:y))
+        }
     }
 }
 
@@ -1436,6 +1552,14 @@ private struct ProfileLevelCard:View {
     let xp:Int
     let today:Int?
     let accent:Color
+    @Environment(\.profileSharedProgress) private var sharedProgress
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @State private var entered=false
+    private var displayedFraction:Double{
+        guard SpectrumStyle.enabled && !reduced else{return fraction}
+        if let sharedProgress{return fraction*ProfileMotion.ease(max(0,min(1,(sharedProgress-0.16)/0.70)))}
+        return entered ? fraction:0
+    }
     private var level:Int{PlayerLevel.level(xp)}
     private var start:Int{PlayerLevel.threshold(level)}
     private var end:Int{PlayerLevel.threshold(min(100,level+1))}
@@ -1443,25 +1567,40 @@ private struct ProfileLevelCard:View {
     var body:some View {
         VStack(alignment:.leading,spacing:9){
             HStack{
-                Label("LEVEL \(level)",systemImage:"bolt.fill").font(.headline.weight(.heavy)).foregroundStyle(accent)
+                if SpectrumStyle.enabled{
+                    Text("LEVEL "+String(format:"%02d",level)).font(.custom("AvenirNext-Heavy",size:22)).italic()
+                        .foregroundStyle(SpectrumStyle.accent(accent))
+                }else{Label("LEVEL \(level)",systemImage:"bolt.fill").font(.headline.weight(.heavy)).foregroundStyle(accent)}
                 Spacer()
                 Text("\(xp.formatted()) XP").font(.subheadline.bold().monospacedDigit())
             }
             GeometryReader{geo in
                 ZStack(alignment:.leading){
-                    Capsule().fill(Color.white.opacity(0.12))
-                    Capsule().fill(LinearGradient(colors:[accent.opacity(0.55),accent],startPoint:.leading,endPoint:.trailing))
-                        .frame(width:geo.size.width*CGFloat(fraction))
+                    if SpectrumStyle.enabled{
+                        Rectangle().fill(SpectrumStyle.base)
+                        SpectrumSlant(left:0,right:0.12).fill(SpectrumStyle.accent(accent))
+                            .frame(width:geo.size.width*CGFloat(displayedFraction))
+                    }else{
+                        Capsule().fill(Color.white.opacity(0.12))
+                        Capsule().fill(LinearGradient(colors:[accent.opacity(0.55),accent],startPoint:.leading,endPoint:.trailing))
+                            .frame(width:geo.size.width*CGFloat(fraction))
+                    }
                 }
-            }.frame(height:7)
+            }.frame(height:SpectrumStyle.enabled ? 8:7)
             HStack{
                 Text(level>=100 ? "Maximum level":"\(max(0,end-xp).formatted()) XP to level \(level+1)")
                 Spacer()
                 if let today{Text("\(today)/600 today")}
             }.font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-        }.padding(14).background(Color.black.opacity(0.32),in:RoundedRectangle(cornerRadius:13))
-        .overlay{RoundedRectangle(cornerRadius:13).strokeBorder(.white.opacity(0.10))}
+        }.padding(14)
+        .background(SpectrumStyle.enabled ? SpectrumStyle.surface:Color.black.opacity(0.32),in:RoundedRectangle(cornerRadius:SpectrumStyle.enabled ? 0:13))
+        .overlay{if !SpectrumStyle.enabled{RoundedRectangle(cornerRadius:13).strokeBorder(.white.opacity(0.10))}}
         .modifier(ProfileArrival(delay:0.21,x:0,y:8))
+        .onAppear{
+            guard SpectrumStyle.enabled && sharedProgress == nil && !reduced else{entered=true;return}
+            withAnimation(SpectrumStyle.motion(0.70)){entered=true}
+        }
+        .animation(SpectrumStyle.enabled && sharedProgress == nil && !reduced ? SpectrumStyle.motion(0.35):nil,value:fraction)
     }
 }
 
