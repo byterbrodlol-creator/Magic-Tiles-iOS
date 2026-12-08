@@ -12,3 +12,9 @@ Base: 8be0683977de784e95fc8035064047db36beab55. The old accumulation branch is r
 - Social visitor opening now uses measured source and destination frames, ProfilePortalMask and SpectrumFlight, with the original native sheet retained for Legacy. Verify interactive behavior and remote appearance arrival on device.
 - Theme studio uses custom Spectrum layout and every existing color group. Vion transport, tool panel and real export state styled; avatar crop geometry/gestures unchanged with new surface and buttons. Exact visual parity and a timed-lyric preview in Vion remain unverified/not implemented. No new appearance/server settings.
 - Complete remaining playlists, analysis, settings and account screens before final IPA.
+
+## Playlist, Analysis and Settings follow-up
+- Spectrum playlist management and add-to-playlist screens reuse persisted fingerprints. Two songs use diagonal covers plus theme accent cells; 0–4 have dedicated layouts, larger playlists render all existing covers into a 384px local cached mosaic. No server/schema changes. At very high counts the finite-resolution cells become too small to distinguish.
+- Chart analysis uses actual ChartReport fields, one difficulty at a time, density comparison, pattern diagrams, lane distribution and original validation details.
+- Settings retain all original bindings and available engine choices. Stable selection cards spring and sweep their labels; short highlight runs only on selection. Hit color has a custom expandable selector with actual color swatches, including Judgment. No demo test tile is added.
+- Audio timing retains real metronome/offset logic. Account screens remain pending; no IPA/CI run requested. Native device validation and compile remain pending.

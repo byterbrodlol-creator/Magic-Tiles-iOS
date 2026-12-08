@@ -133,7 +133,7 @@ struct GameSettings:View {
     private func spectrumDestination<V:View>(_ symbol:String,_ title:String,_ detail:String,@ViewBuilder destination:()->V)->some View{
         NavigationLink{destination().toolbar(.visible,for:.navigationBar)}label:{
             spectrumCategory(symbol,title,detail)
-        }.buttonStyle(.plain)
+        }.buttonStyle(MenuMotionButtonStyle())
     }
     private func spectrumSection(_ title:String)->some View{
         Text(title).font(.caption2.bold()).tracking(1.3).foregroundStyle(.secondary).padding(.top,8)
@@ -155,20 +155,36 @@ struct GameSettings:View {
                 spectrumSection("GAMEPLAY")
                 spectrumDestination("square.grid.3x3.fill","Gameplay",engineSummary+" engine and hit feedback"){gameplaySettings}
                 spectrumDestination("speaker.wave.2","Audio & haptics","Volume, vibration and calibration"){audioSettings}
-                Button{playlists=true}label:{spectrumCategory("music.note.list","Library","Manage playlists and saved music")}.buttonStyle(.plain)
+                Button{playlists=true}label:{spectrumCategory("music.note.list","Library","Manage playlists and saved music")}.buttonStyle(MenuMotionButtonStyle())
                 spectrumSection("SYSTEM")
                 spectrumDestination("speedometer","Performance",fps==0 ? "Automatic frame rate":"\(fps) FPS"){performanceSettings}
                 spectrumDestination("icloud","iCloud",cloudSummary){cloudSettings}
             }.padding(16)
         }.background(SpectrumStyle.base)
     }
+    @ViewBuilder private func settingsForm<Content:View>(@ViewBuilder content:()->Content)->some View {
+        if spectrumSettings{
+            ScrollView(showsIndicators:false){VStack(alignment:.leading,spacing:12){content()}.padding(16).frame(maxWidth:620).frame(maxWidth:.infinity)}
+                .background(SpectrumStyle.base.ignoresSafeArea()).toggleStyle(SpectrumToggleStyle(accent:spectrumInk))
+        }else{Form{content()}}
+    }
+    @ViewBuilder private func settingsSection<Content:View>(_ title:String,@ViewBuilder content:()->Content)->some View {
+        if spectrumSettings{
+            VStack(alignment:.leading,spacing:8){
+                Text(title.uppercased()).font(.headline.weight(.heavy)).italic().foregroundStyle(.white).padding(.top,5)
+                VStack(alignment:.leading,spacing:10){content()}.padding(12).frame(maxWidth:.infinity,alignment:.leading).background(SpectrumStyle.surface)
+            }
+        }else{Section(title){content()}}
+    }
     private var appearanceSettings:some View {
-        Form {
-            Section("Interface style") {
-                Picker("Style",selection:$interfaceStyle){Text("Spectrum").tag("Spectrum");Text("Legacy").tag("Legacy")}
+        settingsForm {
+            settingsSection("Interface style") {
+                if spectrumSettings{
+                    SpectrumSegments(labels:["Spectrum","Legacy"],icons:[],selected:interfaceStyle=="Spectrum" ? 0:1,accent:spectrumInk,height:52){i in interfaceStyle=i==0 ? "Spectrum":"Legacy"}
+                }else{Picker("Style",selection:$interfaceStyle){Text("Spectrum").tag("Spectrum");Text("Legacy").tag("Legacy")}}
                 Text("Spectrum changes menu geometry and motion independently of the tile theme.").font(.caption).foregroundStyle(.secondary)
             }
-            Section("Tile theme") {
+            settingsSection("Tile theme") {
                 LazyVGrid(columns:[GridItem(.adaptive(minimum:91),spacing:10)],spacing:12) {
                     ForEach(themeKeys,id:\.self){name in
                         Button {
@@ -181,11 +197,14 @@ struct GameSettings:View {
                                     RhythmPolish.tile(context:ctx,rect:CGRect(x:size.width*0.25,y:10,width:size.width*0.5,height:size.height-20),done:false,long:false,theme:name)
                                 }
                                 .frame(height:70)
-                                .clipShape(RoundedRectangle(cornerRadius:8))
+                                .clipShape(RoundedRectangle(cornerRadius:spectrumSettings ? 0:8))
                                 .overlay {
                                     RoundedRectangle(cornerRadius:9)
-                                        .strokeBorder(theme==name ? ThemeStyle.accent(name):Color.clear,lineWidth:2)
+                                        .strokeBorder(!spectrumSettings && theme==name ? ThemeStyle.accent(name):Color.clear,lineWidth:2)
                                 }
+                                if spectrumSettings{
+                                    SpectrumSettingCaption(title:ThemeStyle.title(name),selected:theme==name,accent:spectrumInk)
+                                }else{
                                 HStack(spacing:4) {
                                     Text(ThemeStyle.title(name)).font(.caption.weight(.medium)).lineLimit(1)
                                     if theme==name {
@@ -194,11 +213,13 @@ struct GameSettings:View {
                                     }
                                 }
                                 .foregroundStyle(.primary)
+                                }
                             }
                             .frame(maxWidth:.infinity)
+                            .modifier(SpectrumSettingsCardModifier(selected:theme==name,accent:spectrumInk,spectrum:spectrumSettings))
                             .contentShape(Rectangle())
                         }
-                        .buttonStyle(RippleButtonStyle(radius:9))
+                        .buttonStyle(MenuMotionButtonStyle())
                         .accessibilityLabel(ThemeStyle.title(name)+" theme")
                         .accessibilityAddTraits(theme==name ? .isSelected:[])
                     }
@@ -210,7 +231,7 @@ struct GameSettings:View {
                 Text("Adaptive follows the song cover. Profile Adaptive follows your saved profile colors. Save a song palette in Theme editor to keep it permanently.")
                     .font(.caption).foregroundStyle(.secondary)
             }
-            Section("Background & particles") {
+            settingsSection("Background & particles") {
                 VStack(alignment:.leading,spacing:8) {
                     LabeledContent("Particle density",value:"\(Int(particles*100))%")
                     Slider(value:$particles,in:0...1,step:0.1)
@@ -227,22 +248,27 @@ struct GameSettings:View {
                                     }
                                 }
                                 .frame(height:78)
-                                .clipShape(RoundedRectangle(cornerRadius:8))
+                                .clipShape(RoundedRectangle(cornerRadius:spectrumSettings ? 0:8))
                                 .overlay {
                                     RoundedRectangle(cornerRadius:9)
-                                        .strokeBorder(particlePreset==preset ? ThemeStyle.accent(theme):Color.clear,lineWidth:2)
+                                        .strokeBorder(!spectrumSettings && particlePreset==preset ? ThemeStyle.accent(theme):Color.clear,lineWidth:2)
                                 }
+                                if spectrumSettings{
+                                    SpectrumSettingCaption(title:preset,selected:particlePreset==preset,accent:spectrumInk)
+                                }else{
                                 HStack(spacing:4) {
                                     Text(preset).font(.caption.weight(.medium))
                                     if particlePreset==preset {
                                         Image(systemName:"checkmark.circle.fill").font(.caption2).foregroundStyle(ThemeStyle.accent(theme))
                                     }
                                 }.foregroundStyle(.primary)
+                                }
                             }
                             .frame(maxWidth:.infinity)
+                            .modifier(SpectrumSettingsCardModifier(selected:particlePreset==preset,accent:spectrumInk,spectrum:spectrumSettings))
                             .contentShape(Rectangle())
                         }
-                        .buttonStyle(RippleButtonStyle(radius:9))
+                        .buttonStyle(MenuMotionButtonStyle())
                         .accessibilityLabel(preset+" particles")
                         .accessibilityAddTraits(particlePreset==preset ? .isSelected:[])
                     }
@@ -258,8 +284,8 @@ struct GameSettings:View {
     }
 
     private var lyricsSettings:some View {
-        Form {
-            Section("Lyrics") {
+        settingsForm {
+            settingsSection("Lyrics") {
                 Toggle("Background lyrics",isOn:Binding(get:{lyricWave},set:{value in
                     withAnimation(reduceMotion ? nil:.easeInOut(duration:0.26)){lyricWave=value}
                 }))
@@ -274,22 +300,27 @@ struct GameSettings:View {
                                     VStack(spacing:7) {
                                         LyricStyleIllustration(style:style)
                                             .frame(height:78)
-                                            .clipShape(RoundedRectangle(cornerRadius:8))
+                                            .clipShape(RoundedRectangle(cornerRadius:spectrumSettings ? 0:8))
                                             .overlay {
                                                 RoundedRectangle(cornerRadius:9)
-                                                    .strokeBorder(lyricStyle==style ? ThemeStyle.accent(theme):Color.clear,lineWidth:2)
+                                                    .strokeBorder(!spectrumSettings && lyricStyle==style ? ThemeStyle.accent(theme):Color.clear,lineWidth:2)
                                             }
+                                if spectrumSettings{
+                                    SpectrumSettingCaption(title:style,selected:lyricStyle==style,accent:spectrumInk)
+                                }else{
                                         HStack(spacing:4) {
                                             Text(style).font(.caption.weight(.medium))
                                             if lyricStyle==style {
                                                 Image(systemName:"checkmark.circle.fill").font(.caption2).foregroundStyle(ThemeStyle.accent(theme))
                                             }
                                         }.foregroundStyle(.primary)
+                                }
                                     }
                                     .frame(maxWidth:.infinity)
-                                    .contentShape(Rectangle())
+                                    .modifier(SpectrumSettingsCardModifier(selected:lyricStyle==style,accent:spectrumInk,spectrum:spectrumSettings))
+                            .contentShape(Rectangle())
                                 }
-                                .buttonStyle(RippleButtonStyle(radius:9))
+                                .buttonStyle(MenuMotionButtonStyle())
                                 .accessibilityLabel(style+" lyrics")
                                 .accessibilityAddTraits(lyricStyle==style ? .isSelected:[])
                             }
@@ -299,7 +330,7 @@ struct GameSettings:View {
                 }
             }
             if lyricWave {
-                Section("Text & highlights") {
+                settingsSection("Text & highlights") {
                     if lyricStyle=="Kinetic" || lyricStyle=="Cinematic" {
                         Toggle("Sync to word timestamps",isOn:$lyricWords)
                     }
@@ -327,7 +358,7 @@ struct GameSettings:View {
                 }
             }
             if lyricWave && lyricStyle=="Kinetic" {
-                Section("Kinetic typography") {
+                settingsSection("Kinetic typography") {
                     Picker("Transition",selection:Binding(get:{KineticTransition.normalizedSelection(kineticTransition)},set:{kineticTransition=$0})) {
                         ForEach(KineticTransition.choices,id:\.self){name in Text(name).tag(name)}
                     }
@@ -341,7 +372,7 @@ struct GameSettings:View {
                 }
             }
             if lyricWave && lyricStyle=="Cinematic" {
-                Section("Cinematic typography") {
+                settingsSection("Cinematic typography") {
                     Picker("Text effect",selection:$cinematicEffect) {
                         ForEach(CinematicEffect.choices,id:\.self){name in Text(name).tag(name)}
                     }
@@ -357,29 +388,29 @@ struct GameSettings:View {
     }
 
     private var gameplaySettings:some View {
-        Form {
-            Section("Chart engine") {
+        settingsForm {
+            settingsSection("Chart engine") {
                 HStack(alignment:.top,spacing:18) {
                     ForEach(ChartEngine.selectable){engine in
                         VStack(alignment:.leading,spacing:8) {
                             Button {game.setChartEngine(engine)} label: {
-                                EngineArtwork(engine:engine)
-                                    .frame(maxWidth:112)
-                                    .aspectRatio(1,contentMode:.fit)
-                                    .clipShape(RoundedRectangle(cornerRadius:12))
-                                    .padding(5)
-                                    .overlay {
-                                        RoundedRectangle(cornerRadius:16)
-                                            .strokeBorder(game.chartEngine==engine ? ThemeStyle.accent(theme):Color.clear,lineWidth:2)
-                                            .allowsHitTesting(false)
-                                    }
-                                    .frame(maxWidth:.infinity)
+                                VStack(spacing:4){
+                                    EngineArtwork(engine:engine)
+                                        .frame(maxWidth:112).aspectRatio(1,contentMode:.fit)
+                                        .clipShape(RoundedRectangle(cornerRadius:spectrumSettings ? 0:12))
+                                        .padding(5)
+                                        .overlay{
+                                            if !spectrumSettings{RoundedRectangle(cornerRadius:16).strokeBorder(game.chartEngine==engine ? ThemeStyle.accent(theme):Color.clear,lineWidth:2)}
+                                        }
+                                        .frame(maxWidth:.infinity)
+                                    if spectrumSettings{SpectrumSettingCaption(title:engine.rawValue,selected:game.chartEngine==engine,accent:spectrumInk,large:true)}
+                                }.modifier(SpectrumSettingsCardModifier(selected:game.chartEngine==engine,accent:spectrumInk,spectrum:spectrumSettings))
                             }
-                            .buttonStyle(RippleButtonStyle())
+                            .buttonStyle(MenuMotionButtonStyle())
                             .disabled(game.loading || game.playing)
                             .accessibilityLabel(engine.rawValue)
                             .accessibilityAddTraits(game.chartEngine==engine ? .isSelected:[])
-                            Text(engine.rawValue).font(.subheadline.weight(.semibold)).lineLimit(2)
+                            if !spectrumSettings{Text(engine.rawValue).font(.subheadline.weight(.semibold)).lineLimit(2)}
                             Text(engine.description).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
                         }
                         .frame(maxWidth:.infinity,alignment:.leading)
@@ -393,15 +424,18 @@ struct GameSettings:View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
-            Section("Stage transitions") {
+            settingsSection("Stage transitions") {
                 Toggle("Pause before Crown Mode",isOn:$pauseBeforeCrowns)
                 Toggle("Pause before Endless Mode",isOn:$pauseBeforeEndless)
                 Text("Skip the optional three-second break. The normal approach, medals and speed progression remain unchanged.").font(.caption).foregroundStyle(.secondary)
             }
-            Section("Gameplay feedback") {
+            settingsSection("Gameplay feedback") {
                 Toggle("Impact flashes",isOn:$flashes)
-                Picker("Tile hit color",selection:$hitColor) {
-                    ForEach(["White","Theme","Blue","Green","Violet","Gold","Judgment"],id:\.self){name in Text(name).tag(name)}
+                if spectrumSettings{SpectrumHitColorPicker(selection:$hitColor,accent:spectrumInk)}
+                else{
+                    Picker("Tile hit color",selection:$hitColor) {
+                        ForEach(["White","Theme","Blue","Green","Violet","Gold","Judgment"],id:\.self){name in Text(name).tag(name)}
+                    }
                 }
                 Text("Tile flashes and particles are independent of score judgments.")
                     .font(.caption).foregroundStyle(.secondary)
@@ -416,8 +450,8 @@ struct GameSettings:View {
     }
 
     private var audioSettings:some View {
-        Form {
-            Section("Levels") {
+        settingsForm {
+            settingsSection("Levels") {
                 VStack(alignment:.leading,spacing:8) {
                     LabeledContent("Music volume",value:"\(Int(volume*100))%")
                     Slider(value:$volume,in:0...1)
@@ -427,7 +461,7 @@ struct GameSettings:View {
                     Slider(value:$vibration,in:0...1,step:0.1)
                 }
             }
-            Section("Audio timing") {
+            settingsSection("Audio timing") {
                 Button {timing=true} label: {
                     Label("Calibrate audio timing",systemImage:"headphones")
                 }
@@ -440,12 +474,16 @@ struct GameSettings:View {
     }
 
     private var performanceSettings:some View {
-        Form {
-            Section("Frame rate") {
-                Picker("Frame rate",selection:$fps) {
-                    Text("Auto").tag(0)
-                    Text("60 FPS").tag(60)
-                    Text("120 FPS").tag(120)
+        settingsForm {
+            settingsSection("Frame rate") {
+                if spectrumSettings{
+                    SpectrumSegments(labels:["Auto","60 FPS","120 FPS"],icons:[],selected:fps==60 ? 1:fps==120 ? 2:0,accent:spectrumInk,height:52){i in fps=[0,60,120][i]}
+                }else{
+                    Picker("Frame rate",selection:$fps) {
+                        Text("Auto").tag(0)
+                        Text("60 FPS").tag(60)
+                        Text("120 FPS").tag(120)
+                    }
                 }
                 Text("Actual refresh rate depends on display and iOS. Reduce Motion follows the system setting.")
                     .font(.caption).foregroundStyle(.secondary)
@@ -456,8 +494,8 @@ struct GameSettings:View {
     }
 
     private var cloudSettings:some View {
-        Form {
-            Section("iCloud progress") {
+        settingsForm {
+            settingsSection("iCloud progress") {
                 Toggle("Sync progress",isOn:$cloud)
                     .onChange(of:cloud){enabled in if enabled{game.syncProgress()}}
                 Button("Sync now"){game.syncProgress()}.disabled(!cloud)
@@ -755,7 +793,106 @@ struct PlaylistScreen:View {
     @Environment(\.dismiss) var dismiss
     @State var name=""
     @State var selected:UUID?
+    @State private var deleting:SongPlaylist?
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    private var accent:Color{SpectrumStyle.accent(ThemeStyle.current.accent)}
+    private var orderedTracks:[String:SavedTrack]{Dictionary(game.library.map{($0.fingerprint,$0)},uniquingKeysWith:{first,_ in first})}
+    private func tracks(_ list:SongPlaylist)->[SavedTrack]{let lookup=orderedTracks;return list.fingerprints.compactMap{lookup[$0]}}
+    private func go(_ id:UUID?){withAnimation(reduced ? nil:.linear(duration:0.58)){selected=id}}
+    private func header(_ title:String,back:@escaping()->Void)->some View{
+        HStack(spacing:12){
+            Button(action:back){SpectrumIcon(symbol:"chevron.left",size:20).frame(width:44,height:44).background(SpectrumStyle.surface)}.buttonStyle(MenuMotionButtonStyle()).accessibilityLabel("Back")
+            VStack(alignment:.leading,spacing:5){
+                Text("MAGIC TILES / SPECTRUM").font(.caption2.bold()).tracking(1).foregroundStyle(.secondary)
+                Text(title).font(.custom("AvenirNext-Heavy",size:28)).italic()
+            };Spacer(minLength:0)
+        }
+    }
+    private var spectrumManage:some View{
+        ScrollView{
+            LazyVStack(alignment:.leading,spacing:8){
+                header("PLAYLISTS",back:{dismiss()})
+                HStack(spacing:12){
+                    VStack(alignment:.leading,spacing:6){
+                        Text("MUSIC LIBRARY").font(.caption2.bold()).foregroundStyle(accent)
+                        Text("YOUR PLAYLISTS.").font(.custom("AvenirNext-Heavy",size:26)).italic().fixedSize(horizontal:false,vertical:true)
+                        Text("\(game.playlists.count) playlists").font(.caption).foregroundStyle(.secondary)
+                    };Spacer(minLength:4)
+                    SpectrumIcon(symbol:"music.note.list",size:36).foregroundStyle(accent).frame(width:92,height:92).background(SpectrumStyle.surface)
+                }.padding(16).background{SpectrumBannerPaint(palette:ThemeStyle.current,number:"")}
+                Text("NEW PLAYLIST").font(.headline.weight(.heavy)).italic().padding(.top,10)
+                TextField("Playlist name",text:$name).padding(12).frame(minHeight:48).background(SpectrumStyle.surface)
+                Button{
+                    let n=name.trimmingCharacters(in:.whitespacesAndNewlines)
+                    guard !n.isEmpty else{return};let id=game.createPlaylist(n);name="";go(id)
+                }label:{SpectrumReadyLabel(title:"CREATE PLAYLIST",accent:accent,animateOnAppear:false)}
+                    .buttonStyle(MenuMotionButtonStyle()).disabled(name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
+                    .opacity(name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty ? 0.4:1)
+                Text("MY PLAYLISTS").font(.headline.weight(.heavy)).italic().padding(.top,10)
+                let lookup=orderedTracks
+                ForEach(game.playlists){list in
+                    HStack(spacing:0){
+                        Button{go(list.id)}label:{SpectrumPlaylistRow(playlist:list,tracks:list.fingerprints.compactMap{lookup[$0]},accent:accent)}
+                            .buttonStyle(MenuMotionButtonStyle())
+                        Button{deleting=list}label:{SpectrumIcon(symbol:"trash",size:18).foregroundStyle(ThemeStyle.miss).frame(width:44,height:64)}
+                            .buttonStyle(MenuMotionButtonStyle()).accessibilityLabel("Delete "+list.name)
+                    }.background(SpectrumStyle.surface)
+                }
+                if game.playlists.isEmpty{Text("No playlists yet.").font(.caption).foregroundStyle(.secondary)}
+            }.padding(16)
+        }.frame(maxWidth:.infinity,maxHeight:.infinity).background(SpectrumStyle.base.ignoresSafeArea())
+    }
+    private func spectrumDetail(_ list:SongPlaylist)->some View{
+        ScrollView{
+            LazyVStack(alignment:.leading,spacing:8){
+                header("EDIT PLAYLIST",back:{go(nil)})
+                HStack(spacing:12){
+                    VStack(alignment:.leading,spacing:6){
+                        Text("PLAYLIST").font(.caption2.bold()).foregroundStyle(accent)
+                        Text(list.name.uppercased()).font(.custom("AvenirNext-Heavy",size:26)).italic().lineLimit(3)
+                    }.frame(maxWidth:.infinity,alignment:.leading)
+                    SpectrumPlaylistArtwork(tracks:tracks(list),size:96,palette:ThemeStyle.current)
+                }.padding(16).background{SpectrumBannerPaint(palette:ThemeStyle.current,number:"")}
+                SpectrumStatsStrip(values:[("TRACKS IN PLAYLIST",String(list.fingerprints.count))])
+                Text("MUSIC LIBRARY").font(.headline.weight(.heavy)).italic().padding(.top,8)
+                Text("Tap a track to add or remove it from this playlist.").font(.caption).foregroundStyle(.secondary)
+                ForEach(game.library){track in
+                    let contains=list.fingerprints.contains(track.fingerprint)
+                    Button{
+                        withAnimation(reduced ? nil:.spring(response:0.28,dampingFraction:0.80)){game.togglePlaylistTrack(list.id,track.fingerprint)}
+                    }label:{
+                        HStack(spacing:10){
+                            SongArtwork(track:track,size:48,cornerRadius:0)
+                            VStack(alignment:.leading,spacing:3){
+                                Text(track.displayTitle).font(.subheadline.bold()).lineLimit(1).foregroundStyle(.white)
+                                Text(track.artist).font(.caption).lineLimit(1).foregroundStyle(.secondary)
+                            };Spacer(minLength:4)
+                            Image(systemName:contains ? "checkmark":"plus").font(.caption.bold())
+                                .foregroundStyle(contains ? SpectrumStyle.ink(accent):accent)
+                                .frame(width:30,height:30).background{SpectrumSlant(left:0,right:0.13).fill(contains ? accent:SpectrumStyle.surface)}
+                        }.padding(.vertical,5).frame(minHeight:58).contentShape(Rectangle())
+                    }.buttonStyle(MenuMotionButtonStyle()).accessibilityAddTraits(contains ? .isSelected:[])
+                    Divider()
+                }
+                Button{go(nil)}label:{SpectrumReadyLabel(title:"DONE",accent:accent,animateOnAppear:false)}.buttonStyle(MenuMotionButtonStyle())
+            }.padding(16)
+        }.frame(maxWidth:.infinity,maxHeight:.infinity).background(SpectrumStyle.base.ignoresSafeArea())
+    }
     var body:some View {
+        if SpectrumStyle.enabled{
+            spectrumManage.accessibilityHidden(selected != nil).allowsHitTesting(selected==nil)
+                .overlay{
+                    if let list=game.playlists.first(where:{$0.id==selected}){
+                        spectrumDetail(list).transition(reduced ? .identity:.spectrumPageSweep(accent:accent))
+                    }
+                }
+                .alert("Delete playlist?",isPresented:Binding(get:{deleting != nil},set:{if !$0{deleting=nil}}),presenting:deleting){list in
+                    Button("Delete",role:.destructive){game.removePlaylist(list.id);if selected==list.id{go(nil)};deleting=nil}
+                    Button("Cancel",role:.cancel){deleting=nil}
+                }message:{list in Text(list.name+" will be removed. Songs stay in your library.")}
+        }else{legacyBody}
+    }
+    private var legacyBody:some View {
         NavigationStack {
             List {
                 Section("New playlist") {

@@ -1,3 +1,4 @@
+import ImageIO
 import SwiftUI
 import UIKit
 import QuartzCore
@@ -314,7 +315,42 @@ struct AddSongPlaylist:View {
     @ObservedObject var game:Game
     let track:SavedTrack
     @Environment(\.dismiss) var dismiss
-    var body:some View{
+    private var accent:Color{SpectrumStyle.accent(ThemeStyle.current.accent)}
+    @ViewBuilder var body:some View{
+        if SpectrumStyle.enabled{
+            ScrollView{
+                LazyVStack(alignment:.leading,spacing:8){
+                    HStack(spacing:12){
+                        Button{dismiss()}label:{SpectrumIcon(symbol:"chevron.left",size:20).frame(width:44,height:44).background(SpectrumStyle.surface)}.buttonStyle(MenuMotionButtonStyle()).accessibilityLabel("Back")
+                        VStack(alignment:.leading,spacing:5){
+                            Text("MAGIC TILES / SPECTRUM").font(.caption2.bold()).tracking(1).foregroundStyle(.secondary)
+                            Text("ADD TO PLAYLIST").font(.custom("AvenirNext-Heavy",size:26)).italic()
+                        };Spacer(minLength:0)
+                    }.padding(.bottom,8)
+                    HStack(spacing:12){
+                        VStack(alignment:.leading,spacing:5){
+                            Text("SELECTED TRACK").font(.caption2.bold()).foregroundStyle(accent)
+                            Text(track.displayTitle.uppercased()).font(.custom("AvenirNext-Heavy",size:23)).italic().lineLimit(3)
+                            Text(track.artist).font(.caption).foregroundStyle(.secondary)
+                        }.frame(maxWidth:.infinity,alignment:.leading)
+                        SongArtwork(track:track,size:80,cornerRadius:0)
+                    }.padding(16).background{SpectrumBannerPaint(palette:ThemeStyle.current,number:"")}
+                    Text("YOUR PLAYLISTS").font(.headline.weight(.heavy)).italic().padding(.top,10)
+                    let lookup=Dictionary(game.library.map{($0.fingerprint,$0)},uniquingKeysWith:{first,_ in first})
+                    ForEach(game.playlists){list in
+                        let added=list.fingerprints.contains(track.fingerprint)
+                        Button{
+                            if !added{game.togglePlaylistTrack(list.id,track.fingerprint)}
+                        }label:{SpectrumPlaylistRow(playlist:list,tracks:list.fingerprints.compactMap{lookup[$0]},accent:accent,added:added)}
+                            .buttonStyle(MenuMotionButtonStyle()).disabled(added)
+                    }
+                    if game.playlists.isEmpty{Text("Create a playlist in Settings → Manage playlists first.").font(.caption).foregroundStyle(.secondary)}
+                    Button{dismiss()}label:{SpectrumReadyLabel(title:"DONE",accent:accent,animateOnAppear:false)}.buttonStyle(MenuMotionButtonStyle())
+                }.padding(16)
+            }.background(SpectrumStyle.base.ignoresSafeArea())
+        }else{legacyBody}
+    }
+    private var legacyBody:some View{
         NavigationStack{
             List{
                 Section(track.displayTitle){
@@ -2754,5 +2790,309 @@ struct SpectrumConditionalItalic:ViewModifier {
     let enabled:Bool
     @ViewBuilder func body(content:Content)->some View {
         if enabled{content.italic()}else{content}
+    }
+}
+
+
+// SPECTRUM / Settings controls. Animate a selection, never recreate the card
+// or put an animation on the whole settings form.
+struct SpectrumSettingsChoice: ViewModifier {
+    let selected:Bool
+    let accent:Color
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @State private var scale:CGFloat=1
+    @State private var shine:CGFloat=0
+    @State private var flashing=false
+    @State private var animationTask:Task<Void,Never>?
+    func body(content:Content)->some View {
+        content
+            .padding(3)
+            .background(SpectrumStyle.surface)
+            .overlay {
+                Rectangle().strokeBorder(selected ? accent:Color.clear,lineWidth:2)
+                    .animation(reduced ? nil:.easeOut(duration:0.20),value:selected)
+            }
+            .overlay {
+                if flashing && !reduced {
+                    GeometryReader{geo in
+                        LinearGradient(colors:[.clear,.white.opacity(0.10),.white.opacity(0.54),.clear],startPoint:.leading,endPoint:.trailing)
+                            .frame(width:max(1,geo.size.width*0.55),height:geo.size.height*1.6)
+                            .rotationEffect(.degrees(18))
+                            .offset(x:(geo.size.width*1.9)*(shine-0.5),y:-geo.size.height*0.3)
+                    }.clipped().allowsHitTesting(false)
+                }
+            }
+            .scaleEffect(scale)
+            .onChange(of:selected){active in
+                animationTask?.cancel()
+                if !active || reduced {scale=1;flashing=false;return}
+                var t=Transaction(animation:nil);t.disablesAnimations=true
+                withTransaction(t){scale=0.96;shine=0;flashing=true}
+                animationTask=Task{@MainActor in
+                    try? await Task.sleep(nanoseconds:16_000_000)
+                    guard !Task.isCancelled else{return}
+                    withAnimation(.easeOut(duration:0.10)){scale=1.055}
+                    withAnimation(.easeOut(duration:0.50)){shine=1}
+                    try? await Task.sleep(nanoseconds:100_000_000)
+                    guard !Task.isCancelled else{return}
+                    withAnimation(.spring(response:0.22,dampingFraction:0.66)){scale=1}
+                    try? await Task.sleep(nanoseconds:410_000_000)
+                    guard !Task.isCancelled else{return}
+                    flashing=false
+                }
+            }
+            .onDisappear{animationTask?.cancel();scale=1;flashing=false}
+    }
+}
+struct SpectrumSettingCaption:View {
+    let title:String
+    let selected:Bool
+    let accent:Color
+    var large=false
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    var body:some View {
+        HStack(spacing:4){
+            Text(title).font(.system(size:large ? 14:10,weight:.bold)).lineLimit(1).minimumScaleFactor(0.7)
+            Spacer(minLength:0)
+            Image(systemName:"checkmark").font(.caption2.weight(.heavy))
+                .opacity(selected ? 1:0).scaleEffect(selected ? 1:0.6)
+        }.padding(.horizontal,6).frame(minHeight:large ? 34:28)
+            .foregroundStyle(selected ? SpectrumStyle.ink(accent):Color.white)
+            .background{
+                GeometryReader{geo in
+                    SpectrumSlant(left:0,right:0.18).fill(accent)
+                        .offset(x:selected ? 0:-geo.size.width)
+                }.clipped()
+            }.animation(reduced ? nil:.spring(response:0.32,dampingFraction:0.80),value:selected)
+    }
+}
+struct SpectrumSettingsCardModifier:ViewModifier {
+    let selected:Bool
+    let accent:Color
+    let spectrum:Bool
+    @ViewBuilder func body(content:Content)->some View {
+        if spectrum{content.modifier(SpectrumSettingsChoice(selected:selected,accent:accent))}
+        else{content}
+    }
+}
+struct SpectrumToggleStyle:ToggleStyle {
+    let accent:Color
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @Environment(\.isEnabled) private var enabled
+    func makeBody(configuration:Configuration)->some View {
+        Button{
+            withAnimation(reduced ? nil:.spring(response:0.26,dampingFraction:0.72)){configuration.isOn.toggle()}
+        }label:{
+            HStack(spacing:10){
+                configuration.label.font(.subheadline.weight(.medium)).foregroundStyle(.white)
+                Spacer(minLength:8)
+                ZStack(alignment:.leading){
+                    Rectangle().fill(configuration.isOn ? accent:SpectrumStyle.base)
+                    Rectangle().strokeBorder(configuration.isOn ? accent:Color.white.opacity(0.20))
+                    Rectangle().fill(configuration.isOn ? SpectrumStyle.ink(accent):Color.white.opacity(0.65))
+                        .frame(width:15,height:15).offset(x:configuration.isOn ? 23:4)
+                }.frame(width:42,height:23)
+            }.frame(maxWidth:.infinity,minHeight:44,alignment:.leading).contentShape(Rectangle())
+        }.buttonStyle(MenuMotionButtonStyle())
+        .disabled(!enabled).opacity(enabled ? 1:0.5)
+        .accessibilityValue(configuration.isOn ? "On":"Off")
+        .accessibilityAddTraits(configuration.isOn ? .isSelected:[])
+    }
+}
+struct SpectrumHitColorPicker:View {
+    @Binding var selection:String
+    let accent:Color
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @State private var expanded=false
+    private let colors=["White","Theme","Blue","Green","Violet","Gold","Judgment"]
+    private func swatch(_ value:String)->some View {
+        Group {
+            switch value{
+            case "Theme":Rectangle().fill(ThemeStyle.current.accent)
+            case "Blue":Rectangle().fill(Color(red:0.22,green:0.64,blue:1))
+            case "Green":Rectangle().fill(Color(red:0.26,green:0.95,blue:0.55))
+            case "Violet":Rectangle().fill(Color(red:0.76,green:0.46,blue:1))
+            case "Gold":Rectangle().fill(Color(red:1,green:0.76,blue:0.30))
+            case "Judgment":
+                HStack(spacing:0){
+                    Rectangle().fill(ThemeStyle.perfect);Rectangle().fill(ThemeStyle.great)
+                    Rectangle().fill(ThemeStyle.cool);Rectangle().fill(ThemeStyle.miss)
+                }
+            default:Rectangle().fill(.white)
+            }
+        }.frame(width:26,height:24).overlay{Rectangle().strokeBorder(.white.opacity(0.25))}
+            .accessibilityHidden(true)
+    }
+    var body:some View {
+        VStack(spacing:0){
+            Button{
+                withAnimation(reduced ? nil:.easeOut(duration:0.29)){expanded.toggle()}
+            }label:{
+                HStack(spacing:8){
+                    Text("Tile hit color").font(.subheadline.weight(.medium))
+                    Spacer(minLength:4);swatch(selection)
+                    Text(selection).font(.caption.bold()).lineLimit(1)
+                    SpectrumIcon(symbol:"chevron.down",size:16).rotationEffect(.degrees(expanded ? 180:0))
+                }.foregroundStyle(.white).frame(minHeight:48).contentShape(Rectangle())
+            }.buttonStyle(MenuMotionButtonStyle())
+            .accessibilityValue(selection).accessibilityHint(expanded ? "Collapse colors":"Show colors")
+            if expanded{
+                ZStack(alignment:.topLeading){
+                    SpectrumStyle.base
+                    SpectrumSlant(left:0,right:0.10).fill(accent)
+                        .frame(height:44).padding(.horizontal,4)
+                        .offset(y:4+44*CGFloat(colors.firstIndex(of:selection) ?? 0))
+                        .animation(reduced ? nil:.spring(response:0.31,dampingFraction:0.73),value:selection)
+                        .allowsHitTesting(false)
+                    VStack(spacing:0){
+                        ForEach(colors,id:\.self){value in
+                            Button{selection=value}label:{
+                                HStack(spacing:10){
+                                    swatch(value)
+                                    Text(value).font(.subheadline.weight(.semibold))
+                                    Spacer(minLength:4)
+                                    Image(systemName:"checkmark").font(.caption.bold()).opacity(selection==value ? 1:0)
+                                }.foregroundStyle(selection==value ? SpectrumStyle.ink(accent):Color.white)
+                                    .padding(.horizontal,12).frame(height:44).contentShape(Rectangle())
+                            }.buttonStyle(MenuMotionButtonStyle())
+                                .accessibilityAddTraits(selection==value ? .isSelected:[])
+                        }
+                    }.padding(.vertical,4)
+                }.clipped().transition(reduced ? .identity:.opacity.combined(with:.offset(y:-6)))
+            }
+        }
+    }
+}
+
+// Local-only playlist artwork. A single downsampled bitmap for larger lists;
+// every existing cover participates, with no view per song or network request.
+private final class SpectrumPlaylistMosaicCache {
+    static let shared=SpectrumPlaylistMosaicCache()
+    let cache=NSCache<NSString,UIImage>()
+    private init(){cache.countLimit=48;cache.totalCostLimit=16*1024*1024}
+}
+struct SpectrumPlaylistArtwork:View {
+    let tracks:[SavedTrack]
+    let size:CGFloat
+    let palette:ThemeStyle.Palette
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @State private var mosaic:UIImage?
+    @State private var renderedKey=""
+    @State private var revision=0
+    private var urls:[URL?]{tracks.map{Game.displayCoverURL($0)}}
+    private var key:String {
+        let c=[palette.accent,palette.accentDeep,palette.panel].flatMap{SpectrumStyle.components($0)}.map{String(Int(($0*255).rounded()))}.joined(separator:",")
+        return tracks.map{ $0.fingerprint }.joined(separator:"|")+"|"+urls.map{$0?.path ?? "-"}.joined(separator:"|")+"|"+c+"|"+String(revision)
+    }
+    private func artwork(_ index:Int,_ side:CGFloat)->some View{
+        SongArtwork(track:tracks[index],size:side,cornerRadius:0)
+    }
+    @ViewBuilder private func smallArtwork(_ index:Int,_ side:CGFloat)->some View{
+        if tracks.count==2{
+            if index==0{artwork(0,side)}
+            else if index==3{artwork(1,side)}
+            else if index==1{Rectangle().fill(palette.accent).frame(width:side,height:side)}
+            else{Rectangle().fill(palette.accentDeep).frame(width:side,height:side)}
+        }else if index<tracks.count{artwork(index,side)}
+        else{Rectangle().fill(palette.accent).frame(width:side,height:side)}
+    }
+    var body:some View{
+        let renderKey=key
+        ZStack{
+            SpectrumStyle.surface
+            switch tracks.count{
+            case 0:
+                SpectrumIcon(symbol:"music.note.list",size:min(size*0.42,36)).foregroundStyle(SpectrumStyle.accent(palette.accent))
+            case 1:
+                artwork(0,size)
+            case 2...4:
+                let side=(size-1)/2
+                VStack(spacing:1){
+                    HStack(spacing:1){smallArtwork(0,side);smallArtwork(1,side)}
+                    HStack(spacing:1){smallArtwork(2,side);smallArtwork(3,side)}
+                }
+            default:
+                if let image=(renderedKey==renderKey ? mosaic:nil) ?? SpectrumPlaylistMosaicCache.shared.cache.object(forKey:renderKey as NSString){
+                    Image(uiImage:image).resizable().scaledToFill()
+                        .transition(.opacity)
+                }else{SpectrumIcon(symbol:"music.note.list",size:min(size*0.42,36)).foregroundStyle(SpectrumStyle.accent(palette.accent))}
+            }
+        }.frame(width:size,height:size).clipped()
+            .animation(reduced ? nil:.spring(response:0.30,dampingFraction:0.80),value:tracks.count)
+            .accessibilityHidden(true)
+            .task(id:renderKey){
+                guard tracks.count>4 else{mosaic=nil;renderedKey="";return}
+                if let cached=SpectrumPlaylistMosaicCache.shared.cache.object(forKey:renderKey as NSString){mosaic=cached;renderedKey=renderKey;return}
+                let sources=urls
+                let shades=[UIColor(palette.accent),UIColor(palette.accentDeep),UIColor(palette.panel)]
+                let worker=Task.detached(priority:.utility){()->UIImage? in
+                    let n=max(1,Int(ceil(sqrt(Double(sources.count)))))
+                    let side:CGFloat=384
+                    let cell=side/CGFloat(n)
+                    let format=UIGraphicsImageRendererFormat();format.scale=1;format.opaque=true
+                    let image=UIGraphicsImageRenderer(size:CGSize(width:side,height:side),format:format).image{renderer in
+                        shades[2].setFill();renderer.fill(CGRect(x:0,y:0,width:side,height:side))
+                        for i in 0..<(n*n){
+                            if Task.isCancelled{break}
+                            let x=CGFloat(i%n)*cell,y=CGFloat(i/n)*cell
+                            let rect=CGRect(x:x,y:y,width:cell,height:cell)
+                            autoreleasepool{
+                                if i<sources.count,let url=sources[i],let source=CGImageSourceCreateWithURL(url as CFURL,nil),
+                                   let thumb=CGImageSourceCreateThumbnailAtIndex(source,0,[
+                                     kCGImageSourceCreateThumbnailFromImageAlways:true,
+                                     kCGImageSourceCreateThumbnailWithTransform:true,
+                                     kCGImageSourceThumbnailMaxPixelSize:max(2,Int(ceil(cell*2)))
+                                   ] as CFDictionary){
+                                    let image=UIImage(cgImage:thumb)
+                                    let factor=max(rect.width/max(1,image.size.width),rect.height/max(1,image.size.height))
+                                    let w=image.size.width*factor,h=image.size.height*factor
+                                    renderer.cgContext.saveGState();renderer.cgContext.clip(to:rect)
+                                    image.draw(in:CGRect(x:rect.midX-w/2,y:rect.midY-h/2,width:w,height:h))
+                                    renderer.cgContext.restoreGState()
+                                }else{shades[i%2].setFill();renderer.fill(rect)}
+                            }
+                        }
+                    }
+                    guard !Task.isCancelled else{return nil}
+                    SpectrumPlaylistMosaicCache.shared.cache.setObject(image,forKey:renderKey as NSString,cost:384*384*4)
+                    return image
+                }
+                let result=await withTaskCancellationHandler(operation:{await worker.value},onCancel:{worker.cancel()})
+                guard !Task.isCancelled else{return}
+                withAnimation(reduced ? nil:.easeOut(duration:0.25)){mosaic=result;renderedKey=renderKey}
+            }
+            .onReceive(NotificationCenter.default.publisher(for:CoverCache.changed)){event in
+                if let path=event.object as? String,urls.contains(where:{$0?.path==path}){
+                    // Invalidate all cached composites on a cover edit, not on normal scrolling.
+                    SpectrumPlaylistMosaicCache.shared.cache.removeAllObjects();revision+=1
+                }
+            }
+    }
+}
+struct SpectrumPlaylistRow:View {
+    let playlist:SongPlaylist
+    let tracks:[SavedTrack]
+    let accent:Color
+    var selected=false
+    var added:Bool?=nil
+    var body:some View{
+        HStack(spacing:10){
+            SpectrumPlaylistArtwork(tracks:tracks,size:62,palette:ThemeStyle.current)
+            VStack(alignment:.leading,spacing:4){
+                Text(playlist.name).font(.headline.weight(.heavy)).italic().lineLimit(2).foregroundStyle(.white)
+                Text("\(playlist.fingerprints.count) tracks").font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer(minLength:4)
+            if let added{
+                Image(systemName:added ? "checkmark":"plus").font(.system(size:14,weight:.bold))
+                    .foregroundStyle(added ? SpectrumStyle.ink(accent):accent)
+                    .frame(width:30,height:30)
+                    .background(added ? accent:SpectrumStyle.base)
+            }else{
+                SpectrumIcon(symbol:"chevron.right",size:16).foregroundStyle(accent)
+            }
+        }.padding(10).frame(minHeight:82).background(SpectrumStyle.surface)
+            .overlay(alignment:.leading){if selected{Rectangle().fill(accent).frame(width:3)}}
+            .contentShape(Rectangle())
     }
 }
