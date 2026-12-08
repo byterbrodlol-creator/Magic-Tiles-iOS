@@ -443,7 +443,7 @@ struct LibrarySongRow:View {
                         SongArtwork(track:track,size:56)
                             .rotationEffect(.degrees(angle))
                             .scaleEffect(holdingArtwork && !reduced ? 1.035:1)
-                            .animation(.easeOut(duration:0.12),value:holdingArtwork)
+                            .animation(reduced ? nil:.easeOut(duration:0.12),value:holdingArtwork)
                     }
                     VStack(alignment:.leading,spacing:4){
                         WavySongTitle(title:track.displayTitle,selected:selected).foregroundStyle(.white)
@@ -528,7 +528,7 @@ struct LibrarySongRow:View {
             .animation(reduced ? nil:SongMenuMotion.press,value:touching)
             .animation(reduced ? nil:SongMenuMotion.selection,value:selected)
             .animation(reduced ? nil:SongMenuMotion.content,value:track.favorite)
-            .offset(x:offset).animation(.easeOut(duration:0.38),value:offset==0)
+            .offset(x:offset).animation(reduced ? nil:.easeOut(duration:0.38),value:offset==0)
         }.clipShape(RoundedRectangle(cornerRadius:17).inset(by:-6)).accessibilityElement(children:.combine)
         .onChange(of:busy){value in if value{touching=false;holdingArtwork=false;withAnimation(reduced ? nil:.easeOut(duration:0.12)){fill=0}}}
         .onDisappear{touching=false;holdingArtwork=false;fill=0}
@@ -536,7 +536,10 @@ struct LibrarySongRow:View {
         .accessibilityAction{if !busy{select()}}
         .accessibilityAction(named:Text("Song statistics")){stats()}
         .accessibilityAction(named:Text("Delete song")){if !busy{remove()}}
-        .accessibilityAction(named:Text("Favorite")){favorite()}
+        .accessibilityAction(named:Text(track.favorite==true ? "Remove from favorites":"Add to favorites")){
+            guard !busy else{return}
+            withAnimation(reduced ? nil:SongMenuMotion.favorite){favorite()}
+        }
         .accessibilityAction(named:Text("Add to playlist")){if !busy{addPlaylist()}}
     }
 }
