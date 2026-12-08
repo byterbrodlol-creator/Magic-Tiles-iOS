@@ -1761,7 +1761,7 @@ struct AmbientMenuBackdrop:View {
         ZStack{
             LinearGradient(colors:palette.menu,startPoint:.topLeading,endPoint:.bottomTrailing)
             TimelineView(.animation(minimumInterval:1.0/24,paused:paused || reduced || phase != .active)){timeline in
-                let t=reduced ? 0:timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy:120)
+                let t=reduced ? 0:timeline.date.timeIntervalSinceReferenceDate
                 Canvas{ctx,size in
                     let colors=[palette.accentDeep,palette.accent,palette.ring.dropFirst().first ?? palette.accentDeep]
                     for i in 0..<3{
@@ -1773,6 +1773,12 @@ struct AmbientMenuBackdrop:View {
                         ctx.fill(Path(ellipseIn:CGRect(x:x-r,y:y-r,width:r*2,height:r*2)),
                             with:.radialGradient(Gradient(colors:[colors[i].opacity(i==1 ? 0.17:0.27),colors[i].opacity(0.06),.clear]),center:point,startRadius:0,endRadius:r))
                     }
+                    // Gemini-inspired diffuse lower glow; no hard edge or blur pass.
+                    let center=CGPoint(x:size.width*CGFloat(0.5+0.18*sin(t*0.058)),y:size.height*0.96)
+                    let radius=max(size.width,size.height)*0.46
+                    ctx.fill(Path(CGRect(origin:.zero,size:size)),with:.radialGradient(
+                        Gradient(colors:[palette.accentDeep.opacity(0.25),palette.accent.opacity(0.09),.clear]),
+                        center:center,startRadius:0,endRadius:radius))
                 }
             }
             LinearGradient(colors:[.clear,.black.opacity(0.17)],startPoint:.top,endPoint:.bottom)
@@ -1805,24 +1811,28 @@ struct ArtworkDepthEffect:ViewModifier {
     @Environment(\.scenePhase) private var phase
     @StateObject private var motion=ArtworkMotionSensor()
     @GestureState private var touch=CGSize.zero
+    @GestureState private var pressing=false
     private var enabled:Bool{active && !reduced && phase == .active}
     func body(content:Content)->some View {
         let x=enabled ? max(-1,min(1,motion.tilt.width+touch.width/100)):0
         let y=enabled ? max(-1,min(1,motion.tilt.height+touch.height/100)):0
         content
+            .scaleEffect(enabled && pressing ? 0.985:1)
             .rotation3DEffect(.degrees(Double(-y)*9),axis:(x:1,y:0,z:0),perspective:0.65)
             .rotation3DEffect(.degrees(Double(x)*9),axis:(x:0,y:1,z:0),perspective:0.65)
             .overlay{
                 if enabled{
                     RoundedRectangle(cornerRadius:12)
-                        .fill(LinearGradient(colors:[.white.opacity(Double(abs(x)+abs(y))*0.045),.clear],startPoint:x>0 ? .topLeading:.topTrailing,endPoint:x>0 ? .bottomTrailing:.bottomLeading))
+                        .fill(LinearGradient(colors:[.white.opacity(Double(abs(x)+abs(y))*0.045+(pressing ? 0.04:0)),.clear],startPoint:x>0 ? .topLeading:.topTrailing,endPoint:x>0 ? .bottomTrailing:.bottomLeading))
                         .allowsHitTesting(false)
                 }
             }
+            .animation(reduced ? nil:.spring(response:0.30,dampingFraction:0.82),value:pressing)
             .animation(reduced ? nil:.spring(response:0.30,dampingFraction:0.82),value:touch == .zero)
-            .simultaneousGesture(DragGesture(minimumDistance:0).updating($touch){value,state,_ in
-                if enabled{state=value.translation}
-            },including:enabled ? .all:.none)
+            .simultaneousGesture(DragGesture(minimumDistance:0)
+                .updating($pressing){_,state,_ in state=enabled}
+                .updating($touch){value,state,_ in if enabled{state=value.translation}},
+                including:enabled ? .all:.none)
             .onAppear{if enabled{motion.start()}}
             .onChange(of:enabled){value in if value{motion.start()}else{motion.stop()}}
             .onDisappear{motion.stop()}

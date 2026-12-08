@@ -26,14 +26,15 @@ struct ProfileAvatar: View {
     }
 }
 
-private enum ProfileAvatarCache {
+enum ProfileAvatarCache {
     static let cache:NSCache<NSString,UIImage> = {
-        let c=NSCache<NSString,UIImage>();c.countLimit=32;c.totalCostLimit=6*1024*1024;return c
+        let c=NSCache<NSString,UIImage>();c.countLimit=32;c.totalCostLimit=24*1024*1024;return c
     }()
     static func image(_ jpeg:String)->UIImage?{
         let key=jpeg as NSString
         if let image=cache.object(forKey:key){return image}
-        guard let data=Data(base64Encoded:jpeg),let image=UIImage(data:data)else{return nil}
+        guard let data=Data(base64Encoded:jpeg,options:.ignoreUnknownCharacters),let original=UIImage(data:data)else{return nil}
+        let image=original.preparingForDisplay() ?? original
         cache.setObject(image,forKey:key,cost:Int(image.size.width*image.size.height*image.scale*image.scale*4))
         return image
     }

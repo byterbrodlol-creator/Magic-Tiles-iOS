@@ -431,10 +431,11 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
     @Published private(set) var pendingCover:UIImage?
     @Published private(set) var pendingPalette:ThemeStyle.Palette?
     @Published private(set) var analysisEngine:ChartEngine?
+    private var analysisRequest=UUID()
     @Published private(set) var analysisProgress: Double = 0
     @Published private(set) var detectedBPM: Double? = nil
     func changeDifficulty(_ mode: Difficulty) {
-        guard !playing, !loading else { return }
+        guard !playing, !loading, difficulty != mode else { return }
         difficulty = mode
         if let id = selectedTrackID, let i = library.firstIndex(where: { $0.id == id }) {
             library[i].lastDifficulty = mode.rawValue
@@ -639,24 +640,36 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         guard !loading, !urls.isEmpty else { return }
         stop()
         loading=true; analysisProgress=0; status="Copying selected audio files…"
-        var errors: [String]=[]
-        for url in urls {
-            let access=url.startAccessingSecurityScopedResource()
-            defer { if access { url.stopAccessingSecurityScopedResource() } }
-            let dst=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).appendingPathExtension(url.pathExtension)
-            do {
-                var coordinationError: NSError?
-                var copyError: Error?
-                NSFileCoordinator().coordinate(readingItemAt:url,options:[],error:&coordinationError) { readable in
-                    do { try FileManager.default.copyItem(at:readable,to:dst) } catch { copyError=error }
-                }
-                if let error=coordinationError { throw error }
-                if let error=copyError { throw error }
-                pendingImports.append((dst,url.deletingPathExtension().lastPathComponent))
-            } catch { try? FileManager.default.removeItem(at:dst); errors.append(url.lastPathComponent) }
+        // File coordination can wait for a remote provider. Do not block touch
+        // delivery or the indeterminate progress indicator on the main queue.
+        DispatchQueue.global(qos:.userInitiated).async {
+            var errors:[String]=[]
+            var copied:[(URL,String)]=[]
+            for url in urls {
+                let access=url.startAccessingSecurityScopedResource()
+                defer {if access{url.stopAccessingSecurityScopedResource()}}
+                let dst=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).appendingPathExtension(url.pathExtension)
+                do{
+                    var coordinationError:NSError?
+                    var copyError:Error?
+                    NSFileCoordinator().coordinate(readingItemAt:url,options:[],error:&coordinationError){readable in
+                        do{try FileManager.default.copyItem(at:readable,to:dst)}catch{copyError=error}
+                    }
+                    if let error=coordinationError{throw error}
+                    if let error=copyError{throw error}
+                    copied.append((dst,url.deletingPathExtension().lastPathComponent))
+                }catch{try? FileManager.default.removeItem(at:dst);errors.append(url.lastPathComponent)}
+            }
+            let imported=copied
+            let failures=errors
+            DispatchQueue.main.async{
+                self.pendingImports.append(contentsOf:imported)
+                if self.pendingImports.isEmpty{
+                    self.loading=false
+                    self.status="Could not import selected files: "+failures.joined(separator:", ")
+                }else{self.nextImport()}
+            }
         }
-        if pendingImports.isEmpty { loading=false; status="Could not import selected files: "+errors.joined(separator:", "); return }
-        nextImport()
     }
     private func nextImport() {
         guard !pendingImports.isEmpty else { loading=false; return }
@@ -709,17 +722,19 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         }
     }
     private func finishLoading() {
+        analysisRequest=UUID()
         pendingTrack=nil;pendingTitle=nil;pendingArtist=nil;pendingCover=nil;pendingPalette=nil;analysisEngine=nil
-        loading=false
         #if canImport(CPhonon)
         phononCancellation=nil
         #endif
-        if !pendingImports.isEmpty { nextImport() }
+        // Keep the loading slot alive across queued imports; do not flash Play.
+        if !pendingImports.isEmpty { nextImport() }else{loading=false}
     }
     private func prepare(_ url: URL, existing: SavedTrack?, importedTitle: String? = nil, engineOverride:ChartEngine?=nil) {
         if playing{stop()}else{finished=false;player?.stop()}
         let previousDifficulty=difficulty
         let engine=engineOverride ?? chartEngine
+        let request=UUID();analysisRequest=request
         loading = true
         status = "Analyzing rhythm and frequencies…"
         analysisProgress = 0
@@ -733,6 +748,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         let librarySnapshot=library
         let legacyProgress:(Double)->Void = {value in
             DispatchQueue.main.async {
+                guard self.analysisRequest==request,value.isFinite,value*0.86>=self.analysisProgress else{return}
                 self.analysisProgress=max(self.analysisProgress,min(0.86,value*0.86))
                 self.status=value<0.25 ? "Reading audio…" : value<0.84 ? "Analyzing musical attacks…" : "Mapping tempo and sustained notes…"
             }
@@ -748,6 +764,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
                 let previewTitle=existing?.displayTitle ?? metadata.title ?? importedTitle
                 let previewArtist=existing?.artist ?? metadata.artist
                 DispatchQueue.main.async {
+                    guard self.analysisRequest==request else{return}
                     self.pendingTitle=previewTitle;self.pendingArtist=previewArtist
                     self.pendingCover=previewImage;self.pendingPalette=previewPalette
                 }
@@ -759,8 +776,9 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
                     if let token {
                         chart=try PhononV3.prepare(url,fingerprint:fingerprint,token:token){stage,value in
                             DispatchQueue.main.async {
+                                guard self.analysisRequest==request,value.isFinite else{return}
                                 self.analysisProgress=max(self.analysisProgress,min(0.85,value*0.85))
-                                self.status=stage.rawValue
+                                if self.analysisProgress<=0.85{self.status=stage.rawValue}
                             }
                         }
                     }else{
@@ -780,9 +798,9 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
                         #if canImport(CPhonon)
                         try token?.check()
                         if let events=chart.phonon,engine == .phonon {
-                            DispatchQueue.main.async {self.status=PhononStage.patterns.rawValue}
+                            DispatchQueue.main.async {if self.analysisRequest==request{self.status=PhononStage.patterns.rawValue}}
                             map=PhononAudio.chart(events,fingerprint:fingerprint,duration:measuredDuration,difficulty:mode)
-                            DispatchQueue.main.async {self.status=PhononStage.validation.rawValue}
+                            DispatchQueue.main.async {if self.analysisRequest==request{self.status=PhononStage.validation.rawValue}}
                         }else{
                             map=TileRules.chart(chart,duration:measuredDuration,difficulty:mode,engine:engine)
                         }
@@ -793,6 +811,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
                         maps[mode.rawValue]=report.valid || engine != .phonon ? map:[]
                         reports.append(report)
                         DispatchQueue.main.async {
+                            guard self.analysisRequest==request else{return}
                             self.analysisProgress=max(self.analysisProgress,min(0.99,0.86+Double(index+1)*0.025))
                             if engine != .phonon {self.status="Checking \(mode.rawValue) chart…"}
                         }
@@ -811,6 +830,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
                     var newlyCopied: URL?
                     defer { try? FileManager.default.removeItem(at:tempCover) }
                     defer { if existing == nil { try? FileManager.default.removeItem(at: url) } }
+                    guard self.analysisRequest==request else{return}
                     do {
                         #if canImport(CPhonon)
                         try token?.check()
@@ -888,7 +908,10 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
             } catch {
                 try? FileManager.default.removeItem(at:tempCover)
                 if existing == nil { try? FileManager.default.removeItem(at:url) }
-                DispatchQueue.main.async { self.status = error is CancellationError ? "Analysis cancelled.":error.localizedDescription; self.finishLoading() }
+                DispatchQueue.main.async {
+                    guard self.analysisRequest==request else{return}
+                    self.status = error is CancellationError ? "Analysis cancelled.":error.localizedDescription; self.finishLoading()
+                }
             }
         }
     }
@@ -1576,15 +1599,19 @@ struct ContentView: View {
     @State private var profileHaptic=UIImpactFeedbackGenerator(style:.soft)
     private var profilePaletteIdentity:String{
         guard let profile=accounts.profile else{return ""}
-        return profile.id+"|"+profile.avatar+"|"+(profile.avatarJpeg ?? "")+"|"+(profile.appearance ?? "")
+        return profile.id+"|"+String(profile.revision)+"|"+(profile.appearance ?? "")
     }
     private func prepareProfilePalette(){
         _ = ProfileMotion.backgroundEpoch
         if let profile=accounts.profile{
             let base=ThemeStyle.profilePalette(symbol:profile.avatar,jpeg:profile.avatarJpeg,accountID:profile.id)
-            ThemeStyle.profileGamePalette=ThemeStyle.followingProfile(base,appearance:ProfileAppearance.decode(profile.appearance))
+            let appearance=ProfileAppearance.decode(profile.appearance)
+            ThemeStyle.profileGameAppearance=appearance
+            ThemeStyle.profileGamePalette=ThemeStyle.followingProfile(base,appearance:appearance)
+            if let jpeg=profile.avatarJpeg{_ = ProfileAvatarCache.image(jpeg)}
             profilePalette=base
         }else{
+            ThemeStyle.profileGameAppearance=nil
             ThemeStyle.profileGamePalette=nil
             profilePalette=ThemeStyle.fallbackAdaptive
         }
@@ -1977,7 +2004,7 @@ struct ContentView: View {
                     let layout=artworkExpanded ? AnyLayout(VStackLayout(alignment:.leading,spacing:16)):AnyLayout(HStackLayout(alignment:.center,spacing:13))
                     layout {
                         selectedArtwork(size:artworkExpanded ? max(1,min(geo.size.width-44,340)):92)
-                            .modifier(ArtworkDepthEffect(active:artworkExpanded && !profileSheet && socialPage==nil && !game.playing))
+                            .modifier(ArtworkDepthEffect(active:artworkExpanded && !profileSheet && socialPage==nil && !game.playing && !reportSheet && !editorSheet && statsTrack==nil && !importing))
                             .frame(maxWidth:artworkExpanded ? .infinity:nil)
                             .contentShape(Rectangle())
                             .onTapGesture{if !artworkExpanded{toggleArtwork(true)}}
@@ -2790,7 +2817,9 @@ struct TileBackdrop: View {
     func drawParticles(_ ctx:GraphicsContext,size:CGSize,time:Double,theme:String){
         let w=size.width,h=size.height
         let density=profileDensity ?? (previewPreset==nil ? min(1,max(0,GamePreferences.particles)):1)
-        let preset=BackdropVariation.preset(previewPreset ?? GamePreferences.particlePreset,seed:particleSeed)
+        let requested=previewPreset ?? GamePreferences.particlePreset
+        guard requested != "Off" else{return}
+        let preset=BackdropVariation.preset(requested,seed:particleSeed)
         if preset=="Classic"{
             drawClassicParticles(ctx,size:size,time:time,theme:theme,density:density)
             return
@@ -2879,7 +2908,16 @@ struct TileBackdrop: View {
                 let symbol = Text(["◇","♪","☆"][i]).font(.system(size:w*0.13,weight:.light)).foregroundColor(.white.opacity(0.085))
                 ctx.draw(symbol,at:CGPoint(x:x,y:y))
             }
-            drawParticles(ctx,size:size,time:reduced ? 0:t,theme:theme)
+            if theme=="Profile Adaptive",previewPreset==nil,let appearance=ThemeStyle.profileGameAppearance {
+                if appearance.preset != "Off" && appearance.density>0 && appearance.opacity>0 {
+                    var layer=ctx;layer.opacity=appearance.opacity
+                    let backdrop=TileBackdrop(clock:t,progress:progress,combo:combo,effect:nil,beatPulse:0,particleSeed:particleSeed,
+                        previewPreset:appearance.preset,previewTheme:theme,profileDensity:appearance.density,
+                        profileTint:ProfileAppearance.color(appearance.particleColor) ?? ThemeStyle.accent(theme),
+                        profileSize:0.55+appearance.size*0.9)
+                    backdrop.drawParticles(layer,size:size,time:reduced ? 0:t*appearance.speed*2,theme:theme)
+                }
+            }else{drawParticles(ctx,size:size,time:reduced ? 0:t,theme:theme)}
             // Short, local colored bloom following a successful touch.
             if GamePreferences.flashes, let fx = effect {
                 let age = clock-fx.time

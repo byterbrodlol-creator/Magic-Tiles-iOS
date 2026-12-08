@@ -64,6 +64,7 @@ enum ThemeStyle {
     private static func rgb(_ r:Double,_ g:Double,_ b:Double)->Color{Color(red:r,green:g,blue:b)}
     static var adaptivePalette:Palette?
     static var profileGamePalette:Palette?
+    static var profileGameAppearance:ProfileAppearance?
     static let builtInThemes=["Classic","Neon","Glass","Minimal","Adaptive","Profile Adaptive"]
     private static let savedKey="MT.savedGameThemes.v1"
     private(set) static var savedThemes:[SavedGameTheme] = {
@@ -234,7 +235,7 @@ enum ThemeStyle {
         return Palette(accent:accent,accentDeep:second,card:dark(first,0.18),panel:dark(first,0.23),screen:screen,
             background:[first,second,base.screen],menu:[dark(first,0.32),dark(second,0.32),screen],
             ring:[accent,second,.white,accent],hold:[accent,first,second],slide:[first,second],slideFill:[accent,second],
-            tile:base.tile,longTile:base.longTile)
+            tile:[dark(first,0.14),.black],longTile:[dark(second,0.28),dark(first,0.14),.black])
     }
     private static func imagePalette(_ source:CGImageSource)->Palette {
         guard let image=CGImageSourceCreateThumbnailAtIndex(source,0,[
