@@ -112,7 +112,8 @@ jobs:
       contents: write
       actions: read
     runs-on: macos-latest
-    timeout-minutes: 15
+    # Full native tests, Core ML and optimized SwiftUI compilation need headroom.
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:
