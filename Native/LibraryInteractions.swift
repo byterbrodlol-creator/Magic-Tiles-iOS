@@ -565,8 +565,92 @@ struct LibrarySongRow:View {
 struct TrackResultsScreen:View {
     @ObservedObject var game:Game
     let trackID:UUID
+    var onClose:(()->Void)?=nil
     @Environment(\.dismiss) var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @State private var historyOpen=false
+    @State private var selectedSession:PlayRecord?
     @State private var editing=false
+    private var spectrum:Bool{SpectrumStyle.enabled}
+    private var statsAccent:Color{SpectrumStyle.accent(ThemeStyle.current.accent)}
+    private var splitFields:(String,String)? {
+        for separator in [" - "," – "," — "]{
+            if let range=name.range(of:separator){
+                let a=String(name[..<range.lowerBound]).trimmingCharacters(in:.whitespacesAndNewlines)
+                let t=String(name[range.upperBound...]).trimmingCharacters(in:.whitespacesAndNewlines)
+                if !a.isEmpty && !t.isEmpty{return (a,t)}
+            }
+        }
+        return nil
+    }
+    private func close(){if let onClose{onClose()}else{dismiss()}}
+    private func pageMotion(_ action:()->Void){withAnimation(reduced ? nil:.linear(duration:0.58)){action()}}
+    private func statsHeader(_ title:String,back:@escaping ()->Void)->some View{
+        HStack(spacing:10){
+            Button(action:back){SpectrumIcon(symbol:"chevron.left",size:20).frame(width:44,height:44).background(SpectrumStyle.surface)}
+                .buttonStyle(MenuMotionButtonStyle()).accessibilityLabel("Back")
+            VStack(alignment:.leading,spacing:4){
+                Text("MAGIC TILES / SPECTRUM").font(.caption2.bold()).tracking(1).foregroundStyle(.secondary)
+                Text(title).font(.custom("AvenirNext-Heavy",size:26)).italic().lineLimit(2)
+            }
+            Spacer(minLength:0)
+        }.foregroundStyle(.white)
+    }
+    private func statsBanner(_ track:SavedTrack)->some View{
+        HStack(spacing:12){
+            VStack(alignment:.leading,spacing:6){
+                Text("TRACK").font(.caption2.bold()).tracking(1).foregroundStyle(statsAccent)
+                Text(track.displayTitle.uppercased()).font(.custom("AvenirNext-Heavy",size:23)).italic().lineLimit(3).minimumScaleFactor(0.7)
+                Text(track.artist+" · "+track.timeLabel).font(.caption).foregroundStyle(.white.opacity(0.8))
+            }.frame(maxWidth:.infinity,alignment:.leading)
+            SongArtwork(track:track,size:88,cornerRadius:0).padding(3).overlay{SpectrumCoverBorder(accent:statsAccent,radius:0)}
+        }.padding(16).background{SpectrumBannerPaint(palette:ThemeStyle.current,number:"")}
+    }
+    private var trackRecords:[PlayRecord]{game.history.filter{$0.fingerprint==game.library.first(where:{$0.id==trackID})?.fingerprint}}
+    private func historyChart(_ records:[PlayRecord])->some View{
+        Chart(Array(records.prefix(30)).reversed()){rec in
+            LineMark(x:.value("Date",rec.date),y:.value("Accuracy",rec.accuracy)).foregroundStyle(statsAccent)
+            PointMark(x:.value("Date",rec.date),y:.value("Accuracy",rec.accuracy)).foregroundStyle(statsAccent)
+        }.chartYScale(domain:0...100).frame(height:170).padding(12).background(SpectrumStyle.surface)
+    }
+    private var historyPage:some View{
+        ScrollView{
+            VStack(alignment:.leading,spacing:12){
+                statsHeader("SESSION HISTORY"){pageMotion{historyOpen=false}}
+                if let track=game.library.first(where:{$0.id==trackID}){statsBanner(track)}
+                SpectrumStatsStrip(values:[("SESSIONS",String(trackRecords.count)),("MISSES",String(trackRecords.reduce(0){$0+$1.totalMisses}))])
+                if trackRecords.count>1{Text("RECENT ACCURACY").font(.headline.weight(.heavy)).italic();historyChart(trackRecords)}
+                Text("ALL SESSIONS").font(.headline.weight(.heavy)).italic()
+                ForEach(trackRecords.prefix(50)){rec in
+                    Button{pageMotion{selectedSession=rec}}label:{
+                        HStack{
+                            VStack(alignment:.leading,spacing:4){
+                                Text(rec.date.formatted(date:.abbreviated,time:.shortened)).font(.subheadline.bold()).foregroundStyle(.white)
+                                Text(rec.mode+" · "+(rec.engine.flatMap{ChartEngine(rawValue:$0)}?.title ?? "Legacy")).font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer(minLength:4)
+                            VStack(alignment:.trailing,spacing:3){
+                                Text(rec.score.formatted()).font(.headline.weight(.heavy)).italic().foregroundStyle(ThemeStyle.medal)
+                                Text(String(format:"%.1f%%",rec.accuracy)).font(.caption).foregroundStyle(statsAccent)
+                            }
+                            SpectrumIcon(symbol:"chevron.right",size:16).foregroundStyle(.secondary)
+                        }.padding(12).frame(minHeight:64).background(SpectrumStyle.surface)
+                    }.buttonStyle(MenuMotionButtonStyle())
+                }
+                if trackRecords.isEmpty{Text("No sessions yet.").foregroundStyle(.secondary)}
+            }.padding(16)
+        }.frame(maxWidth:.infinity,maxHeight:.infinity).background(SpectrumStyle.base.ignoresSafeArea())
+    }
+    private func sessionPage(_ rec:PlayRecord)->some View{
+        ScrollView{
+            VStack(alignment:.leading,spacing:12){
+                statsHeader("SESSION RESULTS"){pageMotion{selectedSession=nil}}
+                if let track=game.library.first(where:{$0.id==trackID}){statsBanner(track)}
+                Text(rec.date.formatted(date:.abbreviated,time:.shortened)).font(.caption).foregroundStyle(.secondary)
+                ResultsDetail(record:rec).background(SpectrumStyle.surface)
+            }.padding(16)
+        }.frame(maxWidth:.infinity,maxHeight:.infinity).background(SpectrumStyle.base.ignoresSafeArea())
+    }
     @State private var name=""
     @State private var artist=""
     @State private var lyrics=""
@@ -683,13 +767,18 @@ struct TrackResultsScreen:View {
             ScrollView {
                 if let track=game.library.first(where:{$0.id==trackID}){
                     VStack(alignment:.leading,spacing:18){
-                        HStack(spacing:16){
-                            SongArtwork(track:track,size:88)
-                            VStack(alignment:.leading,spacing:6){Text(track.displayTitle).font(.title2.bold());Text(track.artist).foregroundStyle(.secondary);Text(track.timeLabel).font(.caption)}
-                            Spacer(minLength:0)
+                        if spectrum{
+                            statsHeader("SONG STATISTICS",back:close)
+                            statsBanner(track)
+                        }else{
+                            HStack(spacing:16){
+                                SongArtwork(track:track,size:88)
+                                VStack(alignment:.leading,spacing:6){Text(track.displayTitle).font(.title2.bold());Text(track.artist).foregroundStyle(.secondary);Text(track.timeLabel).font(.caption)}
+                                Spacer(minLength:0)
+                            }
                         }
                         Button{ name=track.displayTitle;artist=track.userArtist ?? track.metadata?.artist ?? "";lyrics=track.displayLyrics;pendingCover=nil;removeCover=false;artwork=nil;error="";lookupStatus="";alternateLyrics=nil;editing=true }label:{Label("Edit song information",systemImage:"pencil").font(.subheadline.weight(.semibold)).frame(maxWidth:.infinity).padding(.vertical,13).foregroundStyle(ThemeStyle.accent(GamePreferences.theme)).referenceCard()}.buttonStyle(RippleButtonStyle())
-                        Text("Records · "+game.chartEngine.title).font(.headline)
+                        Text(spectrum ? "RECORDS / "+game.chartEngine.title.uppercased():"Records · "+game.chartEngine.title).font(.headline.weight(.heavy)).modifier(SpectrumConditionalItalic(enabled:spectrum))
                         if track.legacyBest>0 {Text("Legacy best: "+track.legacyBest.formatted()+" pts · before separate engine records").font(.caption).foregroundStyle(.secondary)}
                         VStack(spacing:0){
                             ForEach(Difficulty.allCases){mode in
@@ -703,17 +792,38 @@ struct TrackResultsScreen:View {
                             }
                         }
                         let records=game.history.filter{$0.fingerprint==track.fingerprint}
+                        if spectrum{
+                            Text("LATEST SESSION").font(.headline.weight(.heavy)).italic()
+                            SpectrumStatsStrip(values:[("SESSIONS",String(records.count)),("MISSES",String(records.reduce(0){$0+$1.totalMisses}))])
+                            if let latest=records.first{ResultsDetail(record:latest).background(SpectrumStyle.surface)}
+                            Button{pageMotion{historyOpen=true}}label:{SpectrumReadyLabel(title:"SESSION HISTORY",accent:statsAccent,animateOnAppear:false)}
+                                .buttonStyle(MenuMotionButtonStyle())
+                        }else{
                         Text("\(records.count) sessions · \(records.reduce(0){$0+$1.totalMisses}) misses").font(.headline)
                         if let latest=records.first{ResultsDetail(record:latest).referenceCard(16)}
                         if records.count>1{
                             Chart(Array(records.prefix(30)).reversed()){rec in LineMark(x:.value("Date",rec.date),y:.value("Accuracy",rec.accuracy)).foregroundStyle(ThemeStyle.current.accent);PointMark(x:.value("Date",rec.date),y:.value("Accuracy",rec.accuracy)).foregroundStyle(ThemeStyle.current.accent)}.chartYScale(domain:0...100).frame(height:170).padding(12).referenceCard()
                         }
                         ForEach(records.prefix(50)){rec in NavigationLink{ScrollView{ResultsDetail(record:rec)}.navigationTitle("Session results")}label:{HStack{Text(rec.date.formatted(date:.abbreviated,time:.shortened));Spacer();Text(rec.mode);Text(String(format:"%.1f%%",rec.accuracy)).foregroundStyle(ThemeStyle.complete)}}.font(.caption)}
+                        }
                         if records.isEmpty{Text("Detailed results will appear after playing this song. Existing best scores are preserved.").font(.caption).foregroundStyle(.secondary)}
                     }.padding(20)
                 }else{Text("Song removed").padding()}
-            }.background(ThemeStyle.current.screen.ignoresSafeArea()).navigationTitle("Song statistics").navigationBarTitleDisplayMode(.inline).toolbar{ToolbarItem(placement:.confirmationAction){Button("Done"){dismiss()}}}
-        }.sheet(isPresented:$editing){
+            }.background((spectrum ? SpectrumStyle.base:ThemeStyle.current.screen).ignoresSafeArea()).navigationTitle("Song statistics").navigationBarTitleDisplayMode(.inline)
+                .navigationBarHidden(spectrum).toolbar{ToolbarItem(placement:.confirmationAction){Button("Done"){close()}}}
+        }
+        .accessibilityHidden(historyOpen)
+        .allowsHitTesting(!historyOpen)
+        .overlay{
+            if historyOpen {
+                historyPage.accessibilityHidden(selectedSession != nil).allowsHitTesting(selectedSession == nil)
+                    .overlay{
+                        if let rec=selectedSession{sessionPage(rec).transition(reduced ? .identity:.spectrumPageSweep(accent:statsAccent))}
+                    }
+                    .transition(reduced ? .identity:.spectrumPageSweep(accent:statsAccent))
+            }
+        }
+        .sheet(isPresented:$editing){
             NavigationStack{
                 ScrollView {
                     VStack(alignment:.leading,spacing:16){
@@ -722,6 +832,15 @@ struct TrackResultsScreen:View {
                             TextField("Title",text:$name).font(.body).padding(.vertical,16)
                             Divider()
                             TextField("Artist",text:$artist).font(.body).padding(.vertical,16)
+                            if let fields=splitFields{
+                                Button{
+                                    withAnimation(reduced ? nil:.easeOut(duration:0.22)){artist=fields.0;name=fields.1}
+                                }label:{
+                                    HStack{Image(systemName:"arrow.left.arrow.right");Text("Split artist & title").font(.subheadline.bold());Spacer();SpectrumIcon(symbol:"arrow.right",size:18)}
+                                        .foregroundStyle(statsAccent).padding(10).frame(minHeight:44)
+                                        .overlay{Rectangle().strokeBorder(statsAccent.opacity(0.7))}
+                                }.buttonStyle(MenuMotionButtonStyle()).disabled(editorBusy)
+                            }
                             Divider()
                             Text("Background lyrics").font(.subheadline.bold()).padding(.top,12)
                             TextEditor(text:$lyrics).font(.subheadline).scrollContentBackground(.hidden).frame(minHeight:100,maxHeight:180)
@@ -788,7 +907,7 @@ struct TrackResultsScreen:View {
                             Text("Online lookups send only song title, artist, album and duration to metadata services. Review the match before saving. Local edits do not change the original audio file.").font(.footnote).foregroundStyle(.secondary).padding(.vertical,15)
                         }.padding(.horizontal,17).referenceCard(16)
                     }.padding(17)
-                }.background(ThemeStyle.current.screen.ignoresSafeArea()).navigationTitle("Edit song").navigationBarTitleDisplayMode(.large).toolbar{
+                }.background((spectrum ? SpectrumStyle.base:ThemeStyle.current.screen).ignoresSafeArea()).navigationTitle("Edit song").navigationBarTitleDisplayMode(.large).toolbar{
                     ToolbarItem(placement:.cancellationAction){Button("Cancel"){cancelLookup();editing=false}}
                     ToolbarItem(placement:.confirmationAction){Button("Save"){
                         error=game.updateSongInfo(trackID,title:name,artist:artist,cover:pendingCover,restoreCover:removeCover,lyrics:lyrics)
@@ -815,6 +934,8 @@ struct TrackResultsScreen:View {
 struct SpectrumSongRow:View {
     let track:SavedTrack
     let index:Int
+    var stars=0
+    var crowns=0
     let selected:Bool
     let busy:Bool
     let accent:Color
@@ -854,7 +975,11 @@ struct SpectrumSongRow:View {
                         HStack(spacing:5){
                             if let bpm=track.bpm{Text("\(Int(bpm.rounded())) BPM")}
                             Text("Best \(track.best)")
-                            if track.completions>0{SpectrumIcon(symbol:"checkmark.seal.fill",size:12).foregroundStyle(ThemeStyle.complete)}
+                            if stars>0 || crowns>0 {
+                                HStack(spacing:2){
+                                    ForEach(0..<6){i in MedalMark(crown:i>=3,earned:i<3 ? i<stars:i-3<crowns,size:10)}
+                                }.accessibilityLabel("\(stars) stars, \(crowns) crowns")
+                            }else if track.completions>0{SpectrumIcon(symbol:"checkmark.seal.fill",size:12).foregroundStyle(ThemeStyle.complete)}
                         }.font(.caption2).foregroundStyle(.secondary).lineLimit(1)
                     }.frame(maxWidth:.infinity,alignment:.leading).layoutPriority(1)
                 }.frame(maxWidth:.infinity,alignment:.leading).frame(height:68).contentShape(Rectangle())

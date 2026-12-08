@@ -185,10 +185,12 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         feedback = stageLabel
         if lap <= 2 {
             showMedal(lap*3)
-            let now=CACurrentMediaTime()
-            stageDeadline=now+3;stageRemaining=3
-            // The three-second rest precedes the ordinary approach preroll.
-            startAt=now+3+1.3
+            let key=lap==1 ? "MT.pauseBeforeCrowns":"MT.pauseBeforeEndless"
+            if UserDefaults.standard.object(forKey:key) as? Bool ?? true {
+                let now=CACurrentMediaTime()
+                stageDeadline=now+3;stageRemaining=3
+                startAt=now+3+1.3
+            } else {clearStageTransition()}
             sessionHost=nil
         }
     }
@@ -1518,7 +1520,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
 }
 
 // Menu-only motion tokens; avoid applying avatar elasticity to ordinary controls.
-private struct MenuMotionButtonStyle:ButtonStyle {
+struct MenuMotionButtonStyle:ButtonStyle {
     var scale:CGFloat=0.965
     @Environment(\.accessibilityReduceMotion) private var reduced
     func makeBody(configuration:Configuration)->some View{
@@ -1761,6 +1763,9 @@ struct ContentView: View {
     @State private var editorSheet=false
     @State private var playlistFilter:UUID?
     @State private var statsTrack:SavedTrack?
+    private func openTrackStatistics(_ track:SavedTrack?){
+        withAnimation(spectrumEnabled && !reduced ? .linear(duration:0.58):nil){statsTrack=track}
+    }
     @State private var deleteTrack:SavedTrack?
     @State private var playlistTrack:SavedTrack?
     @State private var deleteError=""
@@ -1826,8 +1831,8 @@ struct ContentView: View {
             } else if game.playing { playScreen.frame(maxWidth:UIDevice.current.userInterfaceIdiom == .pad ? 650:.infinity) } else { menu.frame(maxWidth:UIDevice.current.userInterfaceIdiom == .pad ? 850:.infinity) }
         }
         .onPreferenceChange(AvatarAnchorKey.self){if !profileSheet && !$0.isEmpty && profileAnchor != $0{profileAnchor=$0}}
-        .accessibilityHidden(profileSheet)
-        .allowsHitTesting(!profileSheet)
+        .accessibilityHidden(profileSheet || (spectrumEnabled && statsTrack != nil))
+        .allowsHitTesting(!profileSheet && (!spectrumEnabled || statsTrack == nil))
         .overlay{
             if profileSheet{
                 ZStack{
@@ -1868,6 +1873,15 @@ struct ContentView: View {
                     .animation(reduced ? nil:.easeOut(duration:0.22),value:social.banner?.id)
             }
         }
+        .overlay {
+            if spectrumEnabled,let track=statsTrack {
+                TrackResultsScreen(game:game,trackID:track.id,onClose:{openTrackStatistics(nil)})
+                    .frame(maxWidth:.infinity,maxHeight:.infinity)
+                    .background(SpectrumStyle.base.ignoresSafeArea())
+                    .transition(reduced ? .identity:.spectrumPageSweep(accent:SpectrumStyle.accent(menuAccent)))
+                    .zIndex(30)
+            }
+        }
         .background {
             if multiplayer.active { MPBridge(client:multiplayer).frame(width:1,height:1).allowsHitTesting(false).accessibilityHidden(true) }
         }
@@ -1891,7 +1905,7 @@ struct ContentView: View {
         .sheet(isPresented:$reportSheet) { ChartReportView(reports:game.chartReports,bpm:game.detectedBPM,attacks:game.detectedAttacks) }
         .sheet(isPresented:$settingsSheet){GameSettings(game:game)}
         .sheet(isPresented:$statsSheet){StatsScreen(game:game)}
-        .sheet(item:$statsTrack){track in TrackResultsScreen(game:game,trackID:track.id)}
+        .sheet(item:Binding<SavedTrack?>(get:{spectrumEnabled ? nil:statsTrack},set:{statsTrack=$0})){track in TrackResultsScreen(game:game,trackID:track.id)}
         .sheet(item:$playlistTrack){track in AddSongPlaylist(game:game,track:track)}
         .alert("Delete song?",isPresented:Binding(get:{deleteTrack != nil},set:{if !$0{deleteTrack=nil}}),presenting:deleteTrack){track in
             Button("Delete",role:.destructive){deleteError=game.deleteSong(track);deleteTrack=nil}
@@ -2057,6 +2071,10 @@ struct ContentView: View {
             }.frame(maxWidth:.infinity,alignment:.leading)
         }
     }
+    private func spectrumMedalCount(_ track:SavedTrack)->(Int,Int){
+        let records=game.history.filter{$0.fingerprint==track.fingerprint && !$0.custom}
+        return (records.map(\.stars).max() ?? 0,records.map(\.crowns).max() ?? 0)
+    }
     private var spectrumSongControls:some View{
         VStack(alignment:.leading,spacing:10){
             HStack(spacing:5){
@@ -2064,6 +2082,10 @@ struct ContentView: View {
                 spectrumMetric("BEST",game.loading ? "—":String(game.best))
                 spectrumMetric("TILES",game.loading ? "—":String(game.notes.count))
             }.padding(9).foregroundStyle(.black).background(SpectrumSlant(left:0.04,right:0.04).fill(Color(white:0.94)))
+            if let track=displayedTrack {
+                let medals=spectrumMedalCount(track)
+                SpectrumMedals(stars:medals.0,crowns:medals.1,heading:"BEST MEDALS",size:20)
+            }
             HStack{
                 Text("DIFFICULTY").font(.caption2.bold()).tracking(1.2).foregroundStyle(.secondary)
                 Spacer()
@@ -2089,7 +2111,7 @@ struct ContentView: View {
             HStack(spacing:8){
                 Button{reportSheet=true}label:{SpectrumLabel(title:"Analysis",symbol:"waveform.path").frame(maxWidth:.infinity,minHeight:44)}
                 Button{editorSheet=true}label:{SpectrumLabel(title:"Studio",symbol:"pencil.and.outline").frame(maxWidth:.infinity,minHeight:44)}
-                Button{statsTrack=game.library.first(where:{$0.id==game.selectedTrackID})}label:{SpectrumLabel(title:"Results",symbol:"chart.bar").frame(maxWidth:.infinity,minHeight:44)}
+                Button{openTrackStatistics(game.library.first(where:{$0.id==game.selectedTrackID}))}label:{SpectrumLabel(title:"Results",symbol:"chart.bar").frame(maxWidth:.infinity,minHeight:44)}
             }.font(.caption.bold()).foregroundStyle(.white.opacity(0.7)).buttonStyle(MenuMotionButtonStyle())
                 .disabled(game.loading || game.selectedTrackID==nil).opacity(game.loading || game.selectedTrackID==nil ? 0.4:1)
             if !game.loading && (game.selectedTrackID==nil || !game.status.contains(" tiles")){
@@ -2152,7 +2174,7 @@ struct ContentView: View {
             LazyVStack(spacing:0){
                 ForEach(Array(tracks.enumerated()),id:\.element.id){entry in
                     let track=entry.element
-                    SpectrumSongRow(track:track,index:entry.offset+1,selected:(game.pendingTitle != nil ? game.pendingTrack?.id:game.selectedTrackID)==track.id,busy:game.loading,accent:spectrumAccent,select:{game.select(track)},favorite:{game.toggleFavorite(track)},stats:{statsTrack=track},remove:{deleteTrack=track},addPlaylist:{playlistTrack=track})
+                    SpectrumSongRow(track:track,index:entry.offset+1,stars:spectrumMedalCount(track).0,crowns:spectrumMedalCount(track).1,selected:(game.pendingTitle != nil ? game.pendingTrack?.id:game.selectedTrackID)==track.id,busy:game.loading,accent:spectrumAccent,select:{game.select(track)},favorite:{game.toggleFavorite(track)},stats:{openTrackStatistics(track)},remove:{deleteTrack=track},addPlaylist:{playlistTrack=track})
                 }
             }
         }
@@ -2373,7 +2395,7 @@ struct ContentView: View {
                         HStack(spacing:16) {
                             Button { reportSheet=true } label:{Label("Analysis",systemImage:"waveform.path")}
                             Button { editorSheet=true } label:{Label("Studio",systemImage:"pencil.and.outline")}
-                            Button { statsTrack=game.library.first(where:{$0.id==game.selectedTrackID}) } label:{Label("Results",systemImage:"chart.bar")}
+                            Button { openTrackStatistics(game.library.first(where:{$0.id==game.selectedTrackID})) } label:{Label("Results",systemImage:"chart.bar")}
                         }.font(.caption.bold()).foregroundStyle(menuAccent)
                             .buttonStyle(MenuMotionButtonStyle(scale:0.95))
                             .frame(maxWidth:.infinity)
@@ -2538,7 +2560,7 @@ struct ContentView: View {
         }.padding(13).frame(maxWidth:.infinity).background(ThemeStyle.panel(theme),in:RoundedRectangle(cornerRadius:18))
     }
     func trackRow(_ track:SavedTrack)->some View {
-        LibrarySongRow(track:track,selected:(game.pendingTitle != nil ? game.pendingTrack?.id:game.selectedTrackID)==track.id,busy:game.loading,selectionNamespace:librarySelectionMotion,select:{game.select(track)},favorite:{game.toggleFavorite(track)},stats:{statsTrack=track},remove:{deleteTrack=track},addPlaylist:{playlistTrack=track})
+        LibrarySongRow(track:track,selected:(game.pendingTitle != nil ? game.pendingTrack?.id:game.selectedTrackID)==track.id,busy:game.loading,selectionNamespace:librarySelectionMotion,select:{game.select(track)},favorite:{game.toggleFavorite(track)},stats:{openTrackStatistics(track)},remove:{deleteTrack=track},addPlaylist:{playlistTrack=track})
             .transition(.opacity.combined(with:.offset(y:6)))
     }
     var playScreen: some View {
@@ -2627,7 +2649,7 @@ struct ContentView: View {
                         ResumeCountdown(remaining:game.resumeRemaining)
                             .frame(maxWidth:.infinity,maxHeight:.infinity)
                     }else{
-                        PausePanel(track:game.library.first(where:{$0.id==game.selectedTrackID}),title:game.title,score:game.score,mode:game.difficulty.rawValue,progress:max(0,min(1,game.clock/max(0.01,game.duration))),resume:{game.togglePause()},restart:{game.start()},quit:{game.stop()})
+                        PausePanel(track:game.library.first(where:{$0.id==game.selectedTrackID}),title:game.title,score:game.score,mode:game.difficulty.rawValue,progress:max(0,min(1,game.clock/max(0.01,game.duration))),medals:min(6,max(0,Int(game.medalProgress*6))),stage:game.stageLabel,resume:{game.togglePause()},restart:{game.start()},quit:{game.stop()})
                             .frame(maxWidth:430).padding(24).frame(maxWidth:.infinity,maxHeight:.infinity)
                     }
                 }

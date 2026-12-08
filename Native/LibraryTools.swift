@@ -103,27 +103,42 @@ struct TimingCalibrationView: View {
                 VStack(alignment:.leading,spacing:22) {
                     Label(route,systemImage:"headphones").font(.title2.bold())
                     Text("Each audio output has its own saved offset. Positive values delay the tiles to match delayed audio.").font(.subheadline).foregroundStyle(.secondary)
-                    Text(String(format:"%+.0f ms",offset)).font(.system(size:50,weight:.heavy,design:.rounded)).foregroundStyle(ThemeStyle.accent(GamePreferences.theme)).monospacedDigit()
+                    if SpectrumStyle.enabled{
+                        SpectrumStatsStrip(values:[("AUDIO OFFSET",String(format:"%+.0f ms",offset))])
+                    }else{
+                        Text(String(format:"%+.0f ms",offset)).font(.system(size:50,weight:.heavy,design:.rounded)).foregroundStyle(ThemeStyle.accent(GamePreferences.theme)).monospacedDigit()
+                    }
                     Slider(value:$offset,in:-250...350,step:5).tint(ThemeStyle.accent(GamePreferences.theme)).disabled(running)
                     HStack { Text("Earlier"); Spacer(); Text("Later") }.font(.caption).foregroundStyle(.secondary)
                     Toggle("Show EARLY / LATE",isOn:$showTiming).tint(ThemeStyle.accent(GamePreferences.theme))
                     Divider()
                     Text("RHYTHM CALIBRATION").font(.caption.bold()).tracking(2).foregroundStyle(ThemeStyle.accent(GamePreferences.theme))
                     Text(message).font(.subheadline)
-                    ProgressView(value:Double(samples.count),total:16).tint(ThemeStyle.accent(GamePreferences.theme))
+                    if SpectrumStyle.enabled{
+                        HStack(spacing:3){ForEach(0..<16){i in Rectangle().fill(i<samples.count ? SpectrumStyle.accent(ThemeStyle.current.accent):SpectrumStyle.surface).frame(height:12)}}
+                    }else{ProgressView(value:Double(samples.count),total:16).tint(ThemeStyle.accent(GamePreferences.theme))}
                     Button { running ? tap() : begin() } label: {
-                        Text(running ? "TAP · \(samples.count)/16" : "START METRONOME").font(.title3.bold())
-                            .frame(maxWidth:.infinity).frame(height:105).foregroundStyle(.black)
-                            .background(LinearGradient(colors:[.white,ThemeStyle.accent(GamePreferences.theme)],startPoint:.topLeading,endPoint:.bottomTrailing),in:RoundedRectangle(cornerRadius:22))
-                    }.buttonStyle(RippleButtonStyle(radius:22,color:.black))
+                        if SpectrumStyle.enabled{
+                            let accent=SpectrumStyle.accent(ThemeStyle.current.accent)
+                            Text(running ? "TAP · \(samples.count)/16":"START METRONOME").font(.title2.weight(.heavy)).italic()
+                                .frame(maxWidth:.infinity).frame(height:105).foregroundStyle(SpectrumStyle.ink(accent))
+                                .background(SpectrumSlant(left:0,right:0.18).fill(accent))
+                        }else{
+                            Text(running ? "TAP · \(samples.count)/16" : "START METRONOME").font(.title3.bold())
+                                .frame(maxWidth:.infinity).frame(height:105).foregroundStyle(.black)
+                                .background(LinearGradient(colors:[.white,ThemeStyle.accent(GamePreferences.theme)],startPoint:.topLeading,endPoint:.bottomTrailing),in:RoundedRectangle(cornerRadius:22))
+                        }
+                    }.buttonStyle(MenuMotionButtonStyle())
                     if running { Button("Cancel test") { stop(); message="Test cancelled." } }
                     Button("Reset to 0 ms") { offset=0 }.disabled(running)
                     Button { AudioTiming.save(offset,for:key); dismiss() } label: {
-                        Label("Save calibration",systemImage:"checkmark.circle.fill").font(.headline).frame(maxWidth:.infinity).padding(14)
-                    }.buttonStyle(.borderedProminent).tint(ThemeStyle.accent(GamePreferences.theme)).disabled(running)
+                        if SpectrumStyle.enabled{SpectrumReadyLabel(title:"SAVE CALIBRATION",accent:SpectrumStyle.accent(ThemeStyle.current.accent),animateOnAppear:false)}
+                        else{Label("Save calibration",systemImage:"checkmark.circle.fill").font(.headline).frame(maxWidth:.infinity).padding(14).background(ThemeStyle.accent(GamePreferences.theme),in:RoundedRectangle(cornerRadius:10)).foregroundStyle(.black)}
+                    }.buttonStyle(MenuMotionButtonStyle()).disabled(running).opacity(running ? 0.4:1)
                     Text("The tap test estimates combined audio and response delay; manual adjustment is available.").font(.caption).foregroundStyle(.secondary)
                 }.padding(24)
-            }.navigationTitle("Audio timing").navigationBarTitleDisplayMode(.inline)
+            }.background((SpectrumStyle.enabled ? SpectrumStyle.base:ThemeStyle.current.screen).ignoresSafeArea())
+                .navigationTitle(SpectrumStyle.enabled ? "AUDIO TIMING":"Audio timing").navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement:.cancellationAction) { Button("Close") { dismiss() } } }
         }.preferredColorScheme(.dark)
         .onAppear { try? AVAudioSession.sharedInstance().setCategory(.playback,mode:.default); try? AVAudioSession.sharedInstance().setActive(true); refreshRoute() }
@@ -174,7 +189,144 @@ struct ChartReportView: View {
     let bpm: Double?
     let attacks: Int
     @Environment(\.dismiss) private var dismiss
-    var body: some View {
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @State private var selected=0
+    @State private var details=false
+    private var accent:Color{SpectrumStyle.accent(ThemeStyle.current.accent)}
+    private var index:Int{max(0,min(selected,reports.count-1))}
+    private func heading(_ title:String)->some View{Text(title).font(.headline.weight(.heavy)).italic().padding(.top,6)}
+    private func pattern(_ title:String,_ value:Int,_ kind:Int)->some View{
+        HStack(spacing:8){
+            Canvas{context,size in
+                let w=size.width/4
+                for i in 1..<4{var p=Path();p.move(to:CGPoint(x:CGFloat(i)*w,y:0));p.addLine(to:CGPoint(x:CGFloat(i)*w,y:size.height));context.stroke(p,with:.color(.white.opacity(0.18)),lineWidth:1)}
+                let h=size.height
+                if kind==2 || kind==3{
+                    var p=Path();p.move(to:CGPoint(x:w*0.6,y:h-6))
+                    if kind==3{p.addLine(to:CGPoint(x:w*3.1,y:h*0.65));p.addLine(to:CGPoint(x:w*0.6,y:h*0.35))}
+                    p.addLine(to:CGPoint(x:w*3.1,y:6))
+                    context.stroke(p,with:.color(accent),style:StrokeStyle(lineWidth:w*0.7,lineCap:.square,lineJoin:.round))
+                }else{
+                    let columns=kind>=4 ? [0,2]:[1]
+                    let tall=kind==1 || kind==5
+                    for column in columns{context.fill(Path(CGRect(x:CGFloat(column)*w+1,y:tall ? 4:h*0.3,width:max(1,w-2),height:tall ? h-8:h*0.42)),with:.color(accent))}
+                }
+            }.frame(width:36,height:42).background(SpectrumStyle.base).accessibilityHidden(true)
+            VStack(alignment:.leading,spacing:4){
+                Text(title).font(.system(size:9,weight:.heavy)).foregroundStyle(.secondary).lineLimit(2)
+                Text(value.formatted()).font(.system(size:25,weight:.heavy)).italic().monospacedDigit()
+            };Spacer(minLength:0)
+        }.padding(10).frame(maxWidth:.infinity,minHeight:65,alignment:.leading).background(SpectrumStyle.surface)
+    }
+    private func detailRow(_ title:String,_ value:Int)->some View{
+        HStack{Text(title).font(.caption);Spacer();Text(value.formatted()).font(.subheadline.bold()).monospacedDigit()}.frame(minHeight:34)
+    }
+    private func reportPanel(_ report:ChartReport)->some View{
+        VStack(alignment:.leading,spacing:10){
+            HStack{
+                Label(report.valid ? "VALID CHART":"STRUCTURAL ISSUES",systemImage:report.valid ? "checkmark.shield.fill":"exclamationmark.triangle.fill")
+                    .font(.caption.bold()).foregroundStyle(report.valid ? ThemeStyle.complete:ThemeStyle.miss)
+                Spacer();Text(report.mode.uppercased()).font(.caption2.bold()).foregroundStyle(.secondary)
+            }.padding(12).background(SpectrumStyle.surface)
+            SpectrumStatsStrip(values:[("TILES",report.notes.formatted()),("AVG NPS",String(format:"%.2f",report.averageNPS)),("PEAK NPS",String(report.peakNPS))])
+            heading("DIFFICULTY DENSITY")
+            VStack(spacing:10){
+                ForEach(reports){item in
+                    HStack(spacing:8){
+                        Text(item.mode).font(.caption.bold()).frame(width:50,alignment:.leading)
+                        GeometryReader{geo in
+                            Rectangle().fill(.white.opacity(0.07))
+                            Rectangle().fill(item.id==report.id ? accent:.white.opacity(0.32))
+                                .frame(width:geo.size.width*CGFloat(Double(item.notes)/Double(max(1,reports.map{$0.notes}.max() ?? 1))))
+                        }.frame(height:6)
+                        Text(item.notes.formatted()).font(.caption.bold()).monospacedDigit().frame(width:48,alignment:.trailing)
+                    }
+                }
+            }.padding(12).background(SpectrumStyle.surface)
+            heading("TILE PATTERNS")
+            LazyVGrid(columns:[GridItem(.flexible(),spacing:8),GridItem(.flexible(),spacing:8)],spacing:8){
+                pattern("TAPS",report.taps,0);pattern("HOLDS",report.holds,1)
+                pattern("DIAGONALS",report.diagonals,2);pattern("ZIGZAGS",report.zigzags,3)
+                pattern("PAIRS",report.pairs,4);pattern("DOUBLE HOLDS",report.doubleHolds,5)
+            }
+            Text("Hold counts include slides. Pair counts count rows.").font(.caption2).foregroundStyle(.secondary)
+            heading("LANE DISTRIBUTION")
+            VStack(spacing:10){
+                HStack(alignment:.bottom,spacing:8){
+                    ForEach(report.laneCounts.indices,id:\.self){i in
+                        VStack(spacing:5){
+                            Text(report.laneCounts[i].formatted()).font(.system(size:20,weight:.heavy)).italic().monospacedDigit().lineLimit(1).minimumScaleFactor(0.5)
+                            Rectangle().fill(accent).frame(height:CGFloat(Double(report.laneCounts[i])/Double(max(1,report.laneCounts.max() ?? 1)))*65)
+                            Text("LANE \(i+1)").font(.caption2.bold()).foregroundStyle(.secondary)
+                        }.frame(maxWidth:.infinity).frame(height:112,alignment:.bottom).padding(5).background(SpectrumStyle.base)
+                    }
+                }
+                let left=report.laneCounts.prefix(2).reduce(0,+),right=report.laneCounts.suffix(2).reduce(0,+)
+                HStack{Text("LEFT · \(left)");Spacer();Text("RIGHT · \(right)")}.font(.caption.bold())
+                GeometryReader{geo in
+                    Rectangle().fill(ThemeStyle.current.accentDeep)
+                    Rectangle().fill(accent).frame(width:geo.size.width*CGFloat(Double(left)/Double(max(1,left+right))))
+                }.frame(height:6)
+            }.padding(12).background(SpectrumStyle.surface)
+            Button{withAnimation(reduced ? nil:.easeOut(duration:0.22)){details.toggle()}}label:{
+                HStack{Text("DETAILED PATTERN COUNTS").font(.caption.bold());Spacer();SpectrumIcon(symbol:"chevron.down",size:16).rotationEffect(.degrees(details ? 180:0))}
+                    .foregroundStyle(.white).padding(12).frame(minHeight:48).background(SpectrumStyle.surface)
+            }.buttonStyle(MenuMotionButtonStyle())
+            if details{
+                VStack(spacing:2){
+                    detailRow("Hold rows",report.holdRows);detailRow("Straight hold rows",report.straightHoldRows)
+                    detailRow("Diagonal rows",report.diagonalRows);detailRow("Zigzag rows",report.zigzagRows)
+                    detailRow("Double zigzag rows",report.doubleZigzags);detailRow("Straight hold tiles",report.straightHolds)
+                }.padding(12).background(SpectrumStyle.surface)
+            }
+            heading("VALIDATION")
+            if report.issues.isEmpty{
+                Label("No structural issues detected",systemImage:"checkmark.shield").font(.subheadline.bold()).foregroundStyle(ThemeStyle.complete)
+                    .padding(12).frame(maxWidth:.infinity,alignment:.leading).background(SpectrumStyle.surface)
+            }
+            ForEach(report.issues,id:\.self){issue in
+                Label(issue,systemImage:"exclamationmark.triangle").font(.caption).foregroundStyle(ThemeStyle.miss).padding(12).frame(maxWidth:.infinity,alignment:.leading).background(SpectrumStyle.surface)
+            }
+            ForEach(report.warnings,id:\.self){warning in
+                Label(warning,systemImage:"exclamationmark.triangle").font(.caption).foregroundStyle(ThemeStyle.warning).padding(12).frame(maxWidth:.infinity,alignment:.leading).background(SpectrumStyle.surface)
+            }
+        }
+    }
+    private var spectrumBody:some View{
+        ScrollView{
+            VStack(alignment:.leading,spacing:10){
+                HStack(spacing:12){
+                    Button{dismiss()}label:{SpectrumIcon(symbol:"chevron.left",size:20).frame(width:44,height:44).background(SpectrumStyle.surface)}
+                        .buttonStyle(MenuMotionButtonStyle()).accessibilityLabel("Back")
+                    VStack(alignment:.leading,spacing:5){
+                        Text("MAGIC TILES / SPECTRUM").font(.caption2.bold()).tracking(1).foregroundStyle(.secondary)
+                        Text("CHART ANALYSIS").font(.custom("AvenirNext-Heavy",size:27)).italic()
+                    };Spacer(minLength:0)
+                }
+                HStack(spacing:12){
+                    VStack(alignment:.leading,spacing:5){
+                        Text("DETECTED TEMPO").font(.caption2.bold()).tracking(1).foregroundStyle(accent)
+                        Text(bpm.map{String(format:"%.0f BPM",$0)} ?? "BPM unknown").font(.system(size:38,weight:.heavy)).italic().lineLimit(1).minimumScaleFactor(0.55)
+                        Text("\(attacks) detected attacks").font(.caption).foregroundStyle(.secondary)
+                    };Spacer(minLength:4)
+                    SpectrumIcon(symbol:"waveform.path",size:54).foregroundStyle(accent)
+                }.padding(16).frame(minHeight:120).background{SpectrumBannerPaint(palette:ThemeStyle.current,number:"")}
+                if !reports.isEmpty{
+                    SpectrumSegments(labels:reports.map(\.mode),icons:[],selected:index,accent:accent,height:52){selected=$0}
+                    reportPanel(reports[index])
+                    if let first=reports.first,let last=reports.last,last.notes<=first.notes{
+                        Text("Difficulty density is similar for this track. A sparse song may not contain enough distinct attacks.").font(.caption).foregroundStyle(ThemeStyle.warning)
+                    }
+                }else{Text("No chart analysis available.").foregroundStyle(.secondary)}
+                Text("Structural checks validate spacing, lane bounds and pair rules. They cannot guarantee musical accuracy. Hold counts include slides; pair counts count rows.").font(.caption).foregroundStyle(.secondary)
+                Button{dismiss()}label:{SpectrumReadyLabel(title:"DONE",accent:accent,animateOnAppear:false)}.buttonStyle(MenuMotionButtonStyle())
+            }.padding(16)
+        }.background(SpectrumStyle.base.ignoresSafeArea()).preferredColorScheme(.dark)
+    }
+    @ViewBuilder var body: some View {
+        if SpectrumStyle.enabled{spectrumBody}else{legacyBody}
+    }
+    private var legacyBody:some View{
         NavigationStack {
             ScrollView {
                 VStack(alignment:.leading,spacing:14) {
