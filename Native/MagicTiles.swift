@@ -69,6 +69,8 @@ struct SavedTrack: Codable, Identifiable {
     var userArtist: String? = nil
     var customCover: Bool? = nil
     var userLyrics:String? = nil
+    var vionLyricsEdited:Bool? = nil
+    var vionTheme:SavedGameTheme? = nil
     var displayLyrics:String {userLyrics ?? metadata?.lyrics ?? ""}
     var displayTitle: String { if let value=userTitle, !value.isEmpty{return value};if let value=metadata?.title, !value.isEmpty { return value }; return title }
     var artist: String { if let value=userArtist{return value.isEmpty ? "Unknown artist":value};if let value=metadata?.artist, !value.isEmpty { return value }; return "Unknown artist" }
@@ -318,9 +320,23 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
     private var mapKey:String {
         currentFingerprint+"|"+difficulty.rawValue+(chartEngine == .phonon ? "|Phonon":"")
     }
+    var studioTrack:SavedTrack? {library.first(where:{$0.id==selectedTrackID})}
+    var studioMap:EditableMap {
+        if customActive,let saved=customMaps[mapKey] {return saved}
+        return EditableMap(engine:chartEngine.rawValue,provenance:.generated(chartEngine),fingerprint:currentFingerprint,mode:difficulty.rawValue,duration:duration,notes:notes)
+    }
+    func studioMaps(replacing draft:EditableMap)->[EditableMap] {
+        Difficulty.allCases.compactMap { mode in
+            if mode.rawValue==draft.mode{return draft}
+            let key=currentFingerprint+"|"+mode.rawValue+(chartEngine == .phonon ? "|Phonon":"")
+            if let map=customMaps[key],ChartReport.inspect(map.normalized(for:mode),duration:duration,mode:mode,analysis:rawChart).valid{return map}
+            guard let notes=preparedCharts[mode.rawValue],!notes.isEmpty,ChartReport.inspect(notes,duration:duration,mode:mode,analysis:rawChart).valid else{return nil}
+            return EditableMap(engine:chartEngine.rawValue,provenance:.generated(chartEngine),fingerprint:currentFingerprint,mode:mode.rawValue,duration:duration,notes:notes)
+        }
+    }
     func inspectMap(_ map:[Note])->ChartReport{ChartReport.inspect(map,duration:duration,mode:difficulty,analysis:rawChart)}
     func saveCustomMap(_ map:EditableMap)->String {
-        guard !playing,!loading,map.fingerprint==currentFingerprint,map.mode==difficulty.rawValue,map.notes.count<=30000 else{return "Map does not match selected track."}
+        guard !playing,!loading,map.fingerprint==currentFingerprint,map.mode==difficulty.rawValue,abs(map.duration-duration)<0.1,map.notes.count<=30000,map.provenance?.valid != false,VionTempoGrid.valid(map.tempo ?? [],duration:duration) else{return "Map does not match selected track."}
         let normalized=map.normalized(for:difficulty)
         let report=inspectMap(normalized)
         guard report.valid else{return report.issues.joined(separator:", ")}
@@ -467,6 +483,12 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         if track.customCover==true,let url=customCoverURL(track),FileManager.default.fileExists(atPath:url.path){return url}
         if let url=coverURL(track),FileManager.default.fileExists(atPath:url.path){return url}
         return nil
+    }
+    func saveStudioLyrics(_ id:UUID,lyrics:String)->String {
+        guard let i=library.firstIndex(where:{$0.id==id}),selectedTrackID==id,!loading,!playing else{return "Song is busy."}
+        guard lyrics.utf8.count<=1_000_000 else{return "Lyrics exceed the Vion size limit."}
+        library[i].userLyrics=lyrics;library[i].vionLyricsEdited=true
+        lyricTicker=LyricTimeline(lyrics);persistLibrary();return ""
     }
     func updateSongInfo(_ id:UUID,title:String,artist:String,cover:Data?,restoreCover:Bool,lyrics:String?=nil)->String {
         guard let i=library.firstIndex(where:{$0.id==id}) else{return "Song not found."}
@@ -629,7 +651,50 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
     private func nextImport() {
         guard !pendingImports.isEmpty else { loading=false; return }
         let item=pendingImports.removeFirst()
+        if item.0.pathExtension.lowercased()=="vion" { importVion(item.0);return }
         prepare(item.0,existing:nil,importedTitle:item.1)
+    }
+    private func importVion(_ url:URL) {
+        status="Verifying Vion package…"
+        Task { @MainActor in
+            defer {try? FileManager.default.removeItem(at:url);finishLoading()}
+            do {
+                let folder=try Self.trackFolder()
+                let result=try await Task.detached(priority:.userInitiated){try VionPackage.read(url)}.value
+                let manifest=result.manifest
+                guard !library.contains(where:{$0.fingerprint==manifest.fingerprint}) else {
+                    status="This audio is already in your library. Existing maps were not changed.";return
+                }
+                let id=UUID(),filename=id.uuidString+"."+manifest.audioExtension
+                let audio=folder.appendingPathComponent(filename), cover=folder.appendingPathComponent(id.uuidString+"-custom.jpg")
+                let hasCover=try await Task.detached(priority:.utility){
+                    do {
+                        try result.audio.write(to:audio,options:.atomic)
+                        if let bytes=result.cover {
+                            guard let jpeg=CoverCache.jpeg(bytes) else{throw VionError.invalid("Invalid artwork")}
+                            try jpeg.write(to:cover,options:.atomic)
+                        }
+                        return result.cover != nil
+                    }catch {
+                        try? FileManager.default.removeItem(at:audio);try? FileManager.default.removeItem(at:cover);throw error
+                    }
+                }.value
+                var track=SavedTrack(id:id,title:manifest.title,filename:filename,fingerprint:manifest.fingerprint,duration:manifest.duration)
+                track.userTitle=manifest.title;track.userArtist=manifest.artist
+                track.userLyrics=manifest.lyrics;track.vionLyricsEdited=manifest.lyricsEdited;track.vionTheme=manifest.theme
+                track.bpm=manifest.bpm;track.customCover=hasCover;track.addedAt=Date()
+                track.lastDifficulty=manifest.charts.first(where:{$0.mode==Difficulty.normal.rawValue})?.mode ?? manifest.charts.first?.mode
+                for var map in manifest.charts {
+                    var origin=map.provenance ?? .unknown;origin.imported=true;map.provenance=origin
+                    let key=manifest.fingerprint+"|"+map.mode
+                    // Imported charts remain custom/unranked on either engine.
+                    customMaps[key]=map;customMaps[key+"|Phonon"]=map
+                }
+                persist(customMaps,"MT.customMaps")
+                library.append(track);persistLibrary()
+                status="Vion imported · "+manifest.title+" · "+String(manifest.charts.count)+" maps"
+            }catch{status="Vion import failed: "+error.localizedDescription}
+        }
     }
     private func finishLoading() {
         loading=false
@@ -738,7 +803,9 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
                         let p = existing != nil ? preparedPlayer : try AVAudioPlayer(contentsOf:dst)
                         let mode = Difficulty(rawValue: existing?.lastDifficulty ?? duplicate?.lastDifficulty ?? previousDifficulty.rawValue) ?? .normal
                         let notes = maps[mode.rawValue] ?? []
-                        guard !notes.isEmpty else { throw NSError(domain:"MagicTiles.Audio",code:1,userInfo:[NSLocalizedDescriptionKey:"No playable musical attacks detected in this audio file."]) }
+                        let customKey=fingerprint+"|"+mode.rawValue+(engine == .phonon ? "|Phonon":"")
+                         let imported=self.customMaps[customKey]?.normalized(for:mode) ?? []
+                         guard !notes.isEmpty || ChartReport.inspect(imported,duration:p.duration,mode:mode,analysis:chart).valid else { throw NSError(domain:"MagicTiles.Audio",code:1,userInfo:[NSLocalizedDescriptionKey:"No playable musical attacks detected in this audio file."]) }
                         p.delegate = self
                         p.numberOfLoops = 0
                         p.enableRate = true
@@ -1660,7 +1727,8 @@ struct ContentView: View {
         }message:{track in Text("Remove \(track.displayTitle) from this device? Its imported audio, local cover and custom maps will be deleted. Original source file and past results are kept.")}
         .alert("Could not delete",isPresented:Binding(get:{!deleteError.isEmpty},set:{if !$0{deleteError=""}})){Button("OK",role:.cancel){deleteError=""}}message:{Text(deleteError)}
         .onChange(of:game.playlists.map{$0.id}){ids in if let id=playlistFilter,!ids.contains(id){playlistFilter=nil;filter="All"}}
-        .sheet(isPresented:$editorSheet){MapEditor(game:game)}
+        .fullScreenCover(isPresented:$editorSheet){MapEditor(game:game)}
+        .onOpenURL { url in if url.pathExtension.lowercased()=="vion" && !soloGame.loading && !onlineGame.playing {soloGame.loadMany([url])} }
         .sheet(item:$socialPage){page in
             SocialHub(store:social,accounts:accounts,client:multiplayer,page:page,onInvite:inviteFriend,onJoin:joinInvitation)
                 .presentationDragIndicator(.visible)
@@ -1799,7 +1867,7 @@ struct ContentView: View {
                     }.frame(height:48,alignment:.leading)
                     HStack(spacing:12) {
                         Button { reportSheet=true } label:{Label("Analysis",systemImage:"waveform.path")}
-                        Button { editorSheet=true } label:{Label(game.customActive ? "Custom map":"Editor",systemImage:"pencil.and.outline")}
+                        Button { editorSheet=true } label:{Label("Studio",systemImage:"pencil.and.outline")}
                         Button { statsTrack=game.library.first(where:{$0.id==game.selectedTrackID}) } label:{Label("Results",systemImage:"chart.bar")}
                     }.font(.caption.bold()).foregroundStyle(ThemeStyle.accent(theme)).buttonStyle(RippleButtonStyle(radius:6)).disabled(game.loading || game.selectedTrackID==nil).opacity(game.selectedTrackID==nil ? 0.4:1).frame(height:23)
                     Text(!game.chartPlayable && !game.notes.isEmpty ? "Chart has structural issues. See analysis." : " ").font(.caption2).foregroundStyle(ThemeStyle.warning).lineLimit(1).frame(height:13)

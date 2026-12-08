@@ -187,7 +187,7 @@ workflows:
           for source in PhononCore/src/*.cpp; do
             xcrun --sdk iphoneos clang++ -O3 -std=c++17 -target arm64-apple-ios16.0 -isysroot "$SDK" -I PhononCore/include -c "$source" -o "$RUNNER_TEMP/phonon-ios/$(basename "$source" .cpp).o"
           done
-          xcrun --sdk iphoneos swiftc -swift-version 5 -D PHONON_PREVIEW -parse-as-library -O -module-name MagicTiles -target arm64-apple-ios16.0 -sdk "$SDK" -I PhononCore/include -Xlinker -lc++ Native/MagicTiles.swift Native/PhononV3.swift Native/PhononVocal.swift Experiments/Phonon3/StemWindow.swift Experiments/Phonon3/DemucsInference.swift Experiments/Phonon3/StemAnalysis.swift Native/PhononAudio.swift Native/PhononData.swift Native/TileRules.swift Native/RhythmPolish.swift Native/MusicAnalysis.swift Native/ChartDiagnostics.swift Native/LibraryTools.swift Native/ProgressModels.swift Native/ExtraScreens.swift Native/LibraryInteractions.swift Native/InterfacePolish.swift Native/TrackLookup.swift Native/SemanticHighlighting.swift Native/EnsembleRolePlanner.swift Native/MultiplayerClient.swift Native/MultiplayerFiles.swift Native/MultiplayerViews.swift Native/Accounts.swift Native/ProfileView.swift Native/Social.swift "$RUNNER_TEMP"/phonon-ios/*.o -o Payload/MagicTiles.app/MagicTiles
+          xcrun --sdk iphoneos swiftc -swift-version 5 -D PHONON_PREVIEW -parse-as-library -O -module-name MagicTiles -target arm64-apple-ios16.0 -sdk "$SDK" -I PhononCore/include -Xlinker -lc++ Native/MagicTiles.swift Native/PhononV3.swift Native/PhononVocal.swift Experiments/Phonon3/StemWindow.swift Experiments/Phonon3/DemucsInference.swift Experiments/Phonon3/StemAnalysis.swift Native/PhononAudio.swift Native/PhononData.swift Native/TileRules.swift Native/RhythmPolish.swift Native/MusicAnalysis.swift Native/ChartDiagnostics.swift Native/LibraryTools.swift Native/ProgressModels.swift Native/ExtraScreens.swift Native/VionStudio.swift Native/LibraryInteractions.swift Native/InterfacePolish.swift Native/TrackLookup.swift Native/SemanticHighlighting.swift Native/EnsembleRolePlanner.swift Native/MultiplayerClient.swift Native/MultiplayerFiles.swift Native/MultiplayerViews.swift Native/Accounts.swift Native/ProfileView.swift Native/Social.swift "$RUNNER_TEMP"/phonon-ios/*.o -o Payload/MagicTiles.app/MagicTiles
           cp "$RUNNER_TEMP/SemanticLexicon.json" Payload/MagicTiles.app/SemanticLexicon.json
           cp "$RUNNER_TEMP/SemanticColors.json" Payload/MagicTiles.app/SemanticColors.json
           cp -R "$RUNNER_TEMP/phonon-bundle/nmp.mlmodelc" Payload/MagicTiles.app/PhononBasicPitch.mlmodelc
@@ -208,6 +208,22 @@ workflows:
           <key>CFBundleDisplayName</key><string>Magic Tiles</string>
           <key>CFBundleIcons</key><dict><key>CFBundlePrimaryIcon</key><dict><key>CFBundleIconFiles</key><array><string>AppIcon60x60</string></array><key>UIPrerenderedIcon</key><true/></dict></dict>
           <key>CFBundlePackageType</key><string>APPL</string>
+          <key>CFBundleDocumentTypes</key><array><dict>
+            <key>CFBundleTypeName</key><string>Vion track</string>
+            <key>CFBundleTypeRole</key><string>Editor</string>
+            <key>LSHandlerRank</key><string>Owner</string>
+            <key>LSItemContentTypes</key><array><string>com.byterbrod.magictiles.vion</string></array>
+          </dict></array>
+          <key>UTExportedTypeDeclarations</key><array><dict>
+            <key>UTTypeIdentifier</key><string>com.byterbrod.magictiles.vion</string>
+            <key>UTTypeDescription</key><string>Vion track</string>
+            <key>UTTypeConformsTo</key><array><string>public.data</string></array>
+            <key>UTTypeTagSpecification</key><dict>
+              <key>public.filename-extension</key><array><string>vion</string></array>
+              <key>public.mime-type</key><string>application/vnd.magictiles.vion</string>
+            </dict>
+          </dict></array>
+          <key>LSSupportsOpeningDocumentsInPlace</key><true/>
           <key>CFBundleVersion</key><string>98</string>
           <key>CFBundleShortVersionString</key><string>0.42.7</string>
           <key>NSSpeechRecognitionUsageDescription</key><string>Recognize lyrics from your imported audio locally when you request it.</string>
