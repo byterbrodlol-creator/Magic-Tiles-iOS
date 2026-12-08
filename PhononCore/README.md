@@ -4,7 +4,7 @@ Adaptive and Phonon are selectable in the regular IPA. Phonon remains experiment
 
 ## Generator revision 2
 
-Phonon 2.0 selects timestamped attacks using neighborhood density, dynamics, beat phase and spectral or neural evidence. A bounded beam tests competing lane contours and articulations over phrases. Signed pitch intervals reward melodic motion. The prior phrase, upcoming attack, explicit pauses and board geometry constrain transitions. Rhythm and transposition-invariant signatures recall earlier lane contours. Easy uses shorter and simpler phrases. Hard and Expert add polyphonic rows and more elaborate holds.
+Phonon 2.0 selects timestamped attacks using neighborhood density, dynamics, beat phase and spectral or neural evidence. A bounded beam generates lane sequences and articulations directly from legal moves at each musical event. Measured pitch register, spectral band, hand transitions and recent lane usage guide the search; there are no predefined lane contours. Signed pitch intervals reward melodic motion. The prior phrase, upcoming attack, explicit pauses and board geometry constrain transitions. Rhythm and transposition-invariant signatures recall earlier lane contours. Easy uses shorter and simpler phrases. Hard and Expert add polyphonic rows and more elaborate holds.
 
 Generator revision 2 separates automatic Phonon scores and chart caches. Manual Phonon maps retain their original score key. The analysis cache is versioned independently and existing Basic Pitch evidence is reused. Wire format 2 retains its original geometry schema and adds an optional Phonon revision. Classic is hidden from the selector and an old Classic preference resolves to Adaptive. Both legacy generators and formats remain readable.
 

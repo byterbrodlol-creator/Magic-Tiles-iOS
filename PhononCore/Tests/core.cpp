@@ -104,6 +104,39 @@ int main(){
         check(recalled>=3,"transposed motif recalls its contour with a legal boundary variation");
     }
     {
+        // A non-monotonic melody is mapped from its own pitches rather than
+        // looping a four-lane template. The same seed remains reproducible.
+        const PhChartOptions o{3,1.25,.225,42};
+        const int pitches[]{48,55,62,69,62,55,48,55};
+        std::vector<PhEvent> events;
+        for(int i=0;i<8;++i)events.push_back({500000+i*420000,0,.9f,.93f,.95f,.48f,
+            PH_MELODY_ONSET,pitches[i],3,0,-1,PH_SOURCE_NEURAL,1});
+        PhNote chart[8]{},again[8]{};
+        check(ph_chart(events.data(),8,5'000'000,o,chart,8)==8,"procedural melody rows");
+        check(ph_chart(events.data(),8,5'000'000,o,again,8)==8,"procedural deterministic rows");
+        check(ph_validate(chart,8,5'000'000,o),"procedural melody guard");
+        int matching=0;
+        for(int i=0;i<8;++i){
+            check(chart[i].lane==again[i].lane && chart[i].time_us==events[i].time_us,
+                  "procedural melody deterministic and event aligned");
+            if(i>0)matching+=(chart[i].lane-chart[i-1].lane)*(pitches[i]-pitches[i-1])>0;
+        }
+        check(matching>=6,"lane movement follows a changing melodic contour");
+        check(chart[3].lane>chart[0].lane && chart[3].lane>chart[6].lane,
+              "melody reverses direction within one phrase");
+        // Identical rhythm with a different spectral register should not
+        // produce the same lane schedule for unpitched attacks.
+        for(auto& e:events){e.pitch=-1;e.type=PH_PERCUSSION;e.band=0;e.sources=PH_SOURCE_DSP;}
+        PhNote bass[8]{},treble[8]{};
+        check(ph_chart(events.data(),8,5'000'000,o,bass,8)==8,"bass chart");
+        for(auto& e:events)e.band=5;
+        check(ph_chart(events.data(),8,5'000'000,o,treble,8)==8,"treble chart");
+        check(ph_validate(bass,8,5'000'000,o)&&ph_validate(treble,8,5'000'000,o),"spectral charts guard");
+        int bassSum=0,trebleSum=0;
+        for(int i=0;i<8;++i){bassSum+=bass[i].lane;trebleSum+=treble[i].lane;}
+        check(bassSum<trebleSum,"spectral register influences procedural lanes");
+    }
+    {
         Analysis corrupt(ph_create(),ph_destroy);
         check(!ph_finish(corrupt.get()),"empty PCM rejected");
         check(!ph_push(corrupt.get(),nullptr,9),"missing buffer rejected");
