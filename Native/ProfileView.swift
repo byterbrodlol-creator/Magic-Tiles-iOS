@@ -72,7 +72,7 @@ struct ElasticProfileAvatar<Label:View>: View {
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("Open profile")
             .accessibilityAddTraits(.isButton)
-            .accessibilityAction(action)
+            .accessibilityAction(.default) { action() }
     }
 
     private func update(_ value: DragGesture.Value) {
