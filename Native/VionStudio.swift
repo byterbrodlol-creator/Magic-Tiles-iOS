@@ -6,15 +6,15 @@ import CryptoKit
 import Combine
 
 // MARK: - Vion single-file interchange
-// VION0001 + big-endian manifest length + UTF-8 JSON + original audio +
-// optional JPEG + SHA-256 of every preceding byte. No decompression or
-// filesystem paths from untrusted input. The checksum is not a signature.
+// V1: payload + SHA-256. V2: payload + SEC1 public key + raw P-256
+// signature + SHA-256. Signature covers the exact payload and public key.
+// No decompression or untrusted filesystem paths.
 enum VionError:LocalizedError {
     case invalid(String)
     var errorDescription:String? {switch self {case .invalid(let reason):return reason}}
 }
 struct VionManifest:Codable {
-    var version=1
+    var version=2
     var title:String
     var artist:String
     var fingerprint:String
@@ -32,9 +32,9 @@ struct VionPackage {
     let manifest:VionManifest
     let audio:Data
     let cover:Data?
+    var signerFingerprint:String?=nil
     static let maxAudio=100*1024*1024, maxCover=8*1024*1024, maxManifest=24*1024*1024
-    static let maxFile=maxAudio+maxCover+maxManifest+44
-    static let magic=Data("VION0001".utf8)
+    static let maxFile=maxAudio+maxCover+maxManifest+12+VionSignatureWire.publicKeyBytes+VionSignatureWire.signatureBytes+VionSignatureWire.checksumBytes
     static func hex<D:DataProtocol>(_ data:D)->String {
         SHA256.hash(data:data).map{String(format:"%02x",Int($0))}.joined()
     }
@@ -63,7 +63,7 @@ struct VionPackage {
     }
     func validate(checkAudio:Bool)throws {
         let m=manifest
-        guard m.version==1,m.duration.isFinite,m.duration>0,m.duration<=86400,
+        guard (m.version==1 || m.version==2),m.duration.isFinite,m.duration>0,m.duration<=86400,
             !m.title.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty,
             m.title.utf8.count<=1024,m.artist.utf8.count<=1024,m.lyrics.utf8.count<=1_000_000,
             m.bpm.map({$0.isFinite && $0>0 && $0<=1000}) ?? true,
@@ -86,28 +86,28 @@ struct VionPackage {
         let encoder=JSONEncoder();encoder.outputFormatting=[.sortedKeys]
         let header=try encoder.encode(manifest)
         guard header.count<=Self.maxManifest else{throw VionError.invalid("Manifest is too large.")}
-        var data=Self.magic
+        guard manifest.version==2 else{throw VionError.invalid("New exports must use signed Vion v2.")}
+        var data=VionSignatureWire.signedMagic
         var length=UInt32(header.count).bigEndian
         withUnsafeBytes(of:&length){data.append(contentsOf:$0)}
         data.append(header);data.append(audio);if let cover=cover{data.append(cover)}
-        data.append(contentsOf:SHA256.hash(data:data))
-        return data
+        return try VionDeviceSigner.sign(data)
     }
     static func read(_ url:URL)throws->Self {
         let data=try boundedRead(url,limit:maxFile)
-        guard data.count>=44,data.prefix(8)==magic else{throw VionError.invalid("Not a supported Vion file.")}
+        let envelope=try VionSignatureWire.verifyEnvelope(data)
+        let end=envelope.payloadEnd
         let count=data[8..<12].reduce(0){($0<<8)|Int($1)}
-        guard count>0,count<=maxManifest,count<=data.count-44 else{throw VionError.invalid("Invalid manifest size.")}
-        let end=data.count-32
-        guard Data(SHA256.hash(data:data.prefix(end)))==data.suffix(32) else{throw VionError.invalid("Vion integrity check failed.")}
+        guard count>0,count<=maxManifest,count<=end-12 else{throw VionError.invalid("Invalid manifest size.")}
         let m=try JSONDecoder().decode(VionManifest.self,from:data.subdata(in:12..<(12+count)))
+        guard m.version==(envelope.signerFingerprint == nil ? 1:2) else{throw VionError.invalid("Header and manifest version do not match.")}
         let audioStart=12+count
         guard (1...maxAudio).contains(m.audioBytes),(0...maxCover).contains(m.coverBytes),
             m.audioBytes<=end-audioStart,m.coverBytes==end-audioStart-m.audioBytes
         else{throw VionError.invalid("Invalid component sizes.")}
         let coverStart=audioStart+m.audioBytes
         let result=Self(manifest:m,audio:data.subdata(in:audioStart..<coverStart),
-                        cover:m.coverBytes>0 ? data.subdata(in:coverStart..<end):nil)
+                        cover:m.coverBytes>0 ? data.subdata(in:coverStart..<end):nil,signerFingerprint:envelope.signerFingerprint)
         try result.validate(checkAudio:true)
         return result
     }
@@ -279,6 +279,12 @@ struct MapEditor:View {
     @State private var rate=1.0
     @State private var waveform:[Float]=[]
     @State private var includeTheme=false
+    @State private var exportSigner:String?
+    @State private var confirmingSigner=false
+    @State private var confirmedFingerprint=""
+    @State private var trustRevision=0
+    @State private var comparisonResult:String?
+    @State private var comparing=false
     @State private var shareURL:URL?
     @State private var buildingFile=false
     @State private var tempoSheet=false
@@ -390,6 +396,17 @@ struct MapEditor:View {
                     Button(role:.destructive){var updated=tempo;updated.remove(at:i);changeTempo(updated)}label:{Image(systemName:"trash")}}}}
             }.navigationTitle("Tempo").toolbar{ToolbarItem(placement:.cancellationAction){Button("Done"){tempoSheet=false}}}}
         }
+        .alert("Confirm author fingerprint",isPresented:$confirmingSigner){
+            TextField("64 hex characters",text:$confirmedFingerprint).autocapitalization(.none).disableAutocorrection(true)
+            Button("Trust key"){
+                if let signer=game.studioTrack?.vionSignerFingerprint,
+                    VionSignerTrust.trust(signer,confirmed:confirmedFingerprint){
+                    trustRevision+=1;message="Author key trusted on this device."
+                }else{message="Fingerprint does not match. Key was not trusted."}
+                confirmedFingerprint=""
+            }
+            Button("Cancel",role:.cancel){confirmedFingerprint=""}
+        }message:{Text("Get the full fingerprint from the author through a separate trusted channel. Do not copy it from the received file to confirm itself.")}
         .alert("Create a blank chart?",isPresented:$blankAlert){
             Button("Create",role:.destructive){
                 let previous=origin
@@ -860,7 +877,7 @@ struct MapEditor:View {
         replace(change.before,with:change.after);if let value=change.newTempo{tempo=value};if let source=change.newOrigin{origin=source}
         undo.append(change);selected=[];markEdited()
     }
-    private func markEdited(){origin.recordEdit();report=nil;revision+=1;shareURL=nil;scheduleDraft();haptic()}
+    private func markEdited(){origin.recordEdit();report=nil;revision+=1;comparisonResult=nil;shareURL=nil;scheduleDraft();haptic()}
     private func haptic(){if GamePreferences.vibration>0{UISelectionFeedbackGenerator().selectionChanged()}}
     private func seek(_ value:Double){time=min(duration,max(0,value));preview?.currentTime=time}
     private func togglePreview(){
@@ -921,7 +938,7 @@ struct MapEditor:View {
             VStack(alignment:.leading,spacing:16){
                 HStack(spacing:12){
                     Image(systemName:"doc.zipper").font(.system(size:32)).foregroundStyle(accent).frame(width:52,height:60)
-                    VStack(alignment:.leading,spacing:4){Text(game.title+".vion").font(.headline);Text("Portable track · Vion 1").font(.caption).foregroundStyle(.secondary)}
+                    VStack(alignment:.leading,spacing:4){Text(game.title+".vion").font(.headline);Text("Portable track · Vion 2").font(.caption).foregroundStyle(.secondary)}
                     Spacer()
                 }
                 Text("Includes").font(.headline)
@@ -945,7 +962,22 @@ struct MapEditor:View {
                 LabeledContent("Edited",value:origin.wasEdited.map{$0 ? "Yes":"No"} ?? "Unknown")
                 LabeledContent("Edits",value:origin.editCount.map{String($0)} ?? "Unknown")
                 if origin.imported{Label("Imported · origin is unverified",systemImage:"arrow.down.doc")}
-                Text("Checksums detect file corruption; they do not prove authorship or prevent metadata forgery. Imported charts are treated as custom maps.").font(.caption).foregroundStyle(.secondary)
+                Button{
+                    compareOriginal()
+                }label:{
+                    Label(comparing ? "Comparing…":"Compare with local \(game.chartEngine.title) chart",systemImage:"waveform.path")
+                }.frame(minHeight:44).disabled(comparing || !valid)
+                if let comparisonResult=comparisonResult{Text(comparisonResult).font(.caption).foregroundStyle(.secondary)}
+                Text("Origin fields are claims, not proof of generation. Imported charts remain custom/unranked.").font(.caption).foregroundStyle(.secondary)
+                Divider()
+                Text("Offline signature").font(.headline)
+                signatureReceipt
+                if let signer=exportSigner,shareURL != nil {
+                    Label("New export signed",systemImage:"checkmark.seal")
+                    fingerprintView(signer)
+                    Text("Send this fingerprint separately so your friend can confirm your key.").font(.caption).foregroundStyle(.secondary)
+                }
+                Text("Every new export is signed by this installation. A valid signature from an unknown key does not establish authorship or hardware attestation.").font(.caption).foregroundStyle(.secondary)
                 if let url=shareURL {
                     ShareLink(item:url){Label("Share or save Vion",systemImage:"square.and.arrow.up").frame(maxWidth:.infinity,minHeight:44)}.buttonStyle(.borderedProminent)
                 }else{
@@ -958,9 +990,49 @@ struct MapEditor:View {
             }.padding(16)
         }
     }
+    @ViewBuilder private var signatureReceipt:some View {
+        let _=trustRevision
+        if let track=game.studioTrack,track.vionImported==true {
+            if let signer=track.vionSignerFingerprint {
+                let trusted=VionSignerTrust.isTrusted(signer)
+                Label(trusted ? "Imported signature valid · trusted key":"Imported signature valid · unknown key",
+                      systemImage:trusted ? "checkmark.shield":"questionmark.circle")
+                fingerprintView(signer)
+                if trusted {
+                    Button("Forget trusted key",role:.destructive){VionSignerTrust.revoke(signer);trustRevision+=1}.frame(minHeight:44)
+                }else{
+                    Button("Confirm author key"){confirmedFingerprint="";confirmingSigner=true}.frame(minHeight:44)
+                }
+                Text("This receipt describes the imported file, not subsequent edits. Re-export signs the new file with your key.").font(.caption).foregroundStyle(.secondary)
+            }else{
+                Label("Imported unsigned Vion v1",systemImage:"exclamationmark.shield")
+            }
+        }else{Label("New exports signed locally",systemImage:"lock.shield")}
+    }
+    private func fingerprintView(_ signer:String)->some View {
+        VStack(alignment:.leading,spacing:4){
+            Text("Public key fingerprint · SHA-256").font(.caption).foregroundStyle(.secondary)
+            Text(signer).font(.system(.caption,design:.monospaced)).textSelection(.enabled)
+            Button("Copy fingerprint"){UIPasteboard.general.string=signer;message="Fingerprint copied"}.frame(minHeight:44)
+        }
+    }
+    private func compareOriginal(){
+        let snapshot=map,reference=game.originalMap,mode=game.difficulty,engine=game.chartEngine.title,rev=revision
+        guard !reference.isEmpty else{comparisonResult="No local reference chart available.";return}
+        comparing=true
+        Task { @MainActor in
+            defer{comparing=false}
+            let equal=await Task.detached(priority:.utility){
+                VionChartComparison.matches(snapshot,reference:reference,mode:mode)
+            }.value
+            guard rev==revision else{return}
+            comparisonResult=equal ? "Tile content matches the current local \(engine) reference. This does not prove its history." :
+                "Tile content differs from the current local \(engine) reference. Engine versions may differ."
+        }
+    }
     private func buildExport(){
         guard let track=game.studioTrack,let url=game.audioURL(for:track.id),valid,!buildingFile else{return}
-        stopPreview();buildingFile=true;shareURL=nil
+        stopPreview();buildingFile=true;shareURL=nil;exportSigner=nil
         let maps=game.studioMaps(replacing:map).map{m -> EditableMap in var copy=m;if copy.provenance==nil{copy.provenance = .unknown};return copy}
         let text=lyrics,edited=lyricsEdited,cover=Game.displayCoverURL(track)
         let theme=includeTheme ? (track.vionTheme ?? SavedGameTheme(name:track.displayTitle,palette:ThemeStyle.current)):nil
@@ -970,7 +1042,8 @@ struct MapEditor:View {
                 let output=try await Task.detached(priority:.utility){
                     try VionPackage.export(track:track,audioURL:url,coverURL:cover,maps:maps,lyrics:text,lyricsEdited:edited,theme:theme)
                 }.value
-                shareURL=output;message="Vion is ready"
+                exportSigner=await Task.detached(priority:.utility){VionDeviceSigner.existingFingerprint()}.value
+                shareURL=output;message="Signed Vion is ready"
             }catch{message=error.localizedDescription}
         }
     }

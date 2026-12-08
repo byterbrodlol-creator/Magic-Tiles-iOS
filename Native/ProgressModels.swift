@@ -180,6 +180,25 @@ struct EditableMap: Codable {
     }
 }
 
+// Compare tile content only, ignoring IDs assigned by the editor and
+// representation differences between legacy slide and explicit bend paths.
+// Equality with the current local reference says nothing about authorship,
+// historical edit count, or compatibility with other engine revisions.
+enum VionChartComparison {
+    static func matches(_ candidate:EditableMap,reference:[Note],mode:Difficulty)->Bool {
+        guard !reference.isEmpty,candidate.mode==mode.rawValue,candidate.notes.count==reference.count else{return false}
+        let a=candidate.normalized(for:mode)
+        var original=candidate;original.notes=reference
+        let b=original.normalized(for:mode)
+        return zip(a,b).allSatisfy{pair in
+            let (x,y)=pair
+            return x.time==y.time && x.lane==y.lane && x.hold==y.hold &&
+                x.chord==y.chord && x.pathOffsets==y.pathOffsets &&
+                x.scrollSpeed==y.scrollSpeed && x.height==y.height
+        }
+    }
+}
+
 enum RecordIdentity {
     static let version="2"
     static func prefix(_ engine:ChartEngine,_ mode:Difficulty)->String {

@@ -70,6 +70,8 @@ struct SavedTrack: Codable, Identifiable {
     var customCover: Bool? = nil
     var userLyrics:String? = nil
     var vionLyricsEdited:Bool? = nil
+    var vionImported:Bool? = nil
+    var vionSignerFingerprint:String? = nil
     var vionTheme:SavedGameTheme? = nil
     var displayLyrics:String {userLyrics ?? metadata?.lyrics ?? ""}
     var displayTitle: String { if let value=userTitle, !value.isEmpty{return value};if let value=metadata?.title, !value.isEmpty { return value }; return title }
@@ -682,6 +684,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
                 var track=SavedTrack(id:id,title:manifest.title,filename:filename,fingerprint:manifest.fingerprint,duration:manifest.duration)
                 track.userTitle=manifest.title;track.userArtist=manifest.artist
                 track.userLyrics=manifest.lyrics;track.vionLyricsEdited=manifest.lyricsEdited;track.vionTheme=manifest.theme
+                track.vionImported=true;track.vionSignerFingerprint=result.signerFingerprint
                 track.bpm=manifest.bpm;track.customCover=hasCover;track.addedAt=Date()
                 track.lastDifficulty=manifest.charts.first(where:{$0.mode==Difficulty.normal.rawValue})?.mode ?? manifest.charts.first?.mode
                 for var map in manifest.charts {
@@ -692,7 +695,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
                 }
                 persist(customMaps,"MT.customMaps")
                 library.append(track);persistLibrary()
-                status="Vion imported · "+manifest.title+" · "+String(manifest.charts.count)+" maps"
+                status="Vion imported · "+manifest.title+" · "+(result.signerFingerprint == nil ? "Unsigned":"Signature valid · author unverified")
             }catch{status="Vion import failed: "+error.localizedDescription}
         }
     }

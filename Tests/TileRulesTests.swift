@@ -33,6 +33,14 @@ import Foundation
         vionMap.provenance=generated;vionMap.tempo=points
         let vionRoundTrip=try! JSONDecoder().decode(EditableMap.self,from:JSONEncoder().encode(vionMap))
         check(vionRoundTrip.provenance==generated && vionRoundTrip.tempo==points)
+        let reference=[Note(id:8,time:0.5,lane:1,hold:0.8,slide:1)]
+        var comparable=EditableMap(fingerprint:"fixture",mode:"Normal",duration:5,notes:[
+            Note(id:99,time:0.5,lane:1,hold:0.8,bends:[0,1])
+        ])
+        check(VionChartComparison.matches(comparable,reference:reference,mode:.normal))
+        comparable.notes[0].bends=[0,-1]
+        check(!VionChartComparison.matches(comparable,reference:reference,mode:.normal))
+        check(!VionChartComparison.matches(comparable,reference:[],mode:.normal))
         // Dense syncopated synthetic onset map: difficult modes must add actual
         // attacks, not simply increase the rate of the same notes.
         let raw = (0..<450).map { i -> MusicEvent in
