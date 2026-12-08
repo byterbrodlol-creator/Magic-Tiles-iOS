@@ -441,7 +441,10 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
             let palette=ThemeStyle.coverPalette(url)
             DispatchQueue.main.async{
                 guard self.artworkRequest==request,self.selectedTrackID==track.id else{return}
-                ThemeStyle.adaptivePalette=palette;self.artworkRevision+=1
+                withAnimation(UIAccessibility.isReduceMotionEnabled ? nil : SongMenuMotion.palette) {
+                    ThemeStyle.adaptivePalette=palette
+                    self.artworkRevision+=1
+                }
             }
         }
     }
@@ -648,13 +651,15 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
     }
     private func prepare(_ url: URL, existing: SavedTrack?, importedTitle: String? = nil, engineOverride:ChartEngine?=nil) {
         if playing{stop()}else{finished=false;player?.stop()}
-        loading = true
-        status = "Analyzing rhythm and frequencies…"
-        analysisProgress = 0
         let previousDifficulty=difficulty
         let engine=engineOverride ?? chartEngine
-        pendingTrack=existing;pendingTitle=existing?.displayTitle ?? importedTitle
-        pendingArtist=existing?.artist;pendingCover=nil;pendingPalette=nil;analysisEngine=engine
+        withAnimation(UIAccessibility.isReduceMotionEnabled ? nil : SongMenuMotion.selection) {
+            loading = true
+            status = "Analyzing rhythm and frequencies…"
+            analysisProgress = 0
+            pendingTrack=existing;pendingTitle=existing?.displayTitle ?? importedTitle
+            pendingArtist=existing?.artist;pendingCover=nil;pendingPalette=nil;analysisEngine=engine
+        }
         let cached=engine==chartEngine ? existing.flatMap{preparedCache[$0.fingerprint]}:nil
         #if canImport(CPhonon)
         let token=engine == .phonon ? PhononCancellation():nil
@@ -678,8 +683,10 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
                 let previewTitle=existing?.displayTitle ?? metadata.title ?? importedTitle
                 let previewArtist=existing?.artist ?? metadata.artist
                 DispatchQueue.main.async {
-                    self.pendingTitle=previewTitle;self.pendingArtist=previewArtist
-                    self.pendingCover=previewImage;self.pendingPalette=previewPalette
+                    withAnimation(UIAccessibility.isReduceMotionEnabled ? nil : SongMenuMotion.content) {
+                        self.pendingTitle=previewTitle;self.pendingArtist=previewArtist
+                        self.pendingCover=previewImage;self.pendingPalette=previewPalette
+                    }
                 }
                 let fingerprint = try existing?.fingerprint ?? Self.fingerprint(url)
                 let chart:MusicAnalysis
@@ -791,11 +798,13 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
                         if self.preparedOrder.count>self.preparedLimit{let old=self.preparedOrder.removeFirst();self.preparedCache.removeValue(forKey:old)}
                         self.file = dst; self.player = p
                         self.artworkRequest=UUID()
-                        ThemeStyle.adaptivePalette=coverPalette
                         self.lyricTicker=preparedLyrics
                         self.backgroundSeed=BackdropVariation.seed(fingerprint)
-                        self.selectedTrackID = id
-                        self.artworkRevision+=1
+                        withAnimation(UIAccessibility.isReduceMotionEnabled ? nil : SongMenuMotion.palette) {
+                            ThemeStyle.adaptivePalette=coverPalette
+                            self.selectedTrackID = id
+                            self.artworkRevision+=1
+                        }
                         self.duration = p.duration
                         self.rawChart = chart
                         self.preparedCharts=maps;self.preparedKeys=keys;self.chartReports=reports; self.detectedAttacks=chart.events.count
@@ -1606,6 +1615,8 @@ struct ContentView: View {
     }
     @State private var artworkExpanded=false
     @Namespace private var difficultyMotion
+    @Namespace private var librarySelectionMotion
+    @Namespace private var libraryFilterMotion
     private var menuAccent:Color {
         if theme=="Adaptive",let palette=game.pendingPalette{return palette.accent}
         return ThemeStyle.accent(theme)
@@ -1897,7 +1908,13 @@ struct ContentView: View {
                             .disabled(displayedTrack==nil && game.pendingTitle==nil)
                         VStack(alignment:.leading,spacing:5){
                             Text(displayedTitle).font(.system(size:artworkExpanded ? 29:19,weight:.bold)).lineLimit(2)
-                            if !displayedArtist.isEmpty{Text(displayedArtist).font(.caption).foregroundStyle(.secondary).lineLimit(1)}
+                                .contentTransition(.opacity)
+                                .animation(reduced ? nil:SongMenuMotion.content,value:displayedTitle)
+                            if !displayedArtist.isEmpty{
+                                Text(displayedArtist).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                    .contentTransition(.opacity)
+                                    .animation(reduced ? nil:SongMenuMotion.content,value:displayedArtist)
+                            }
                             if let track=displayedTrack{
                                 Text(track.timeLabel + (!game.loading ? (game.detectedBPM.map{" · \(Int($0.rounded())) BPM"} ?? ""):""))
                                     .font(.caption2).foregroundStyle(.secondary)
@@ -1993,17 +2010,35 @@ struct ContentView: View {
                     ScrollView(.horizontal,showsIndicators:false) {
                         HStack(spacing:8) {
                             ForEach(["All","Completed","New","Favorites"],id:\.self) { item in
-                                Button { filter=item;playlistFilter=nil } label: {
+                                Button {
+                                    withAnimation(reduced ? nil:SongMenuMotion.filter) {filter=item;playlistFilter=nil}
+                                } label: {
                                     Text(item).font(.caption.bold()).padding(.horizontal,14).padding(.vertical,9)
                                         .foregroundStyle(filter==item && playlistFilter==nil ? Color.black : Color.white)
-                                        .background(filter==item && playlistFilter==nil ? ThemeStyle.accent(theme) : Color.white.opacity(0.09),in:Capsule())
+                                        .background {
+                                            ZStack {
+                                                if filter==item && playlistFilter==nil {
+                                                    Capsule().fill(ThemeStyle.accent(theme))
+                                                        .matchedGeometryEffect(id:"library-filter-indicator",in:libraryFilterMotion)
+                                                }else{Capsule().fill(Color.white.opacity(0.09))}
+                                            }
+                                        }
                                 }.buttonStyle(RippleButtonStyle(radius:18,color:filter==item && playlistFilter==nil ? .black:ThemeStyle.accent(theme)))
                             }
                             ForEach(game.playlists){list in
-                                Button{playlistFilter=list.id;filter="All"}label:{
+                                Button {
+                                    withAnimation(reduced ? nil:SongMenuMotion.filter) {playlistFilter=list.id;filter="All"}
+                                } label: {
                                     Label(list.name,systemImage:"music.note.list").font(.caption.bold()).padding(.horizontal,14).padding(.vertical,9)
                                         .foregroundStyle(playlistFilter==list.id ? Color.black:Color.white)
-                                        .background(playlistFilter==list.id ? ThemeStyle.accent(theme):Color.white.opacity(0.09),in:Capsule())
+                                        .background {
+                                            ZStack {
+                                                if playlistFilter==list.id {
+                                                    Capsule().fill(ThemeStyle.accent(theme))
+                                                        .matchedGeometryEffect(id:"library-filter-indicator",in:libraryFilterMotion)
+                                                }else{Capsule().fill(Color.white.opacity(0.09))}
+                                            }
+                                        }
                                 }.buttonStyle(RippleButtonStyle(radius:18,color:playlistFilter==list.id ? .black:ThemeStyle.accent(theme)))
                             }
                         }
@@ -2011,6 +2046,9 @@ struct ContentView: View {
                     Text("\(filteredTracks.count) tracks").font(.caption).foregroundStyle(.secondary)
                     if filteredTracks.isEmpty { Text("No matching tracks. Import music to get started.").font(.subheadline).foregroundStyle(.secondary) }
                     LazyVStack(spacing:10) { ForEach(filteredTracks) { track in trackRow(track) } }
+                        .animation(reduced ? nil:SongMenuMotion.filter,value:filter)
+                        .animation(reduced ? nil:SongMenuMotion.filter,value:playlistFilter)
+                        .animation(reduced ? nil:SongMenuMotion.selection,value:sort)
                 }
                 Text("Audio and records are saved on this device.").font(.caption2).foregroundStyle(.secondary).frame(maxWidth:.infinity)
                 }
@@ -2025,8 +2063,10 @@ struct ContentView: View {
     @ViewBuilder private func selectedArtwork(size:CGFloat)->some View {
         if let track=displayedTrack,Game.displayCoverURL(track) != nil || game.pendingCover == nil {
             SongArtwork(track:track,size:size).id(track.id)
+                .transition(.opacity.combined(with:.scale(scale:0.96)))
         }else if let image=game.pendingCover{
             Image(uiImage:image).resizable().scaledToFill().frame(width:size,height:size).clipShape(RoundedRectangle(cornerRadius:12))
+                .transition(.opacity.combined(with:.scale(scale:0.96)))
         }else{
             RoundedRectangle(cornerRadius:12).fill(menuAccent.opacity(0.10)).frame(width:size,height:size)
                 .overlay{Image(systemName:"music.note").font(.title2).foregroundStyle(menuAccent)}
@@ -2043,7 +2083,8 @@ struct ContentView: View {
         }.padding(13).frame(maxWidth:.infinity).background(ThemeStyle.panel(theme),in:RoundedRectangle(cornerRadius:18))
     }
     func trackRow(_ track:SavedTrack)->some View {
-        LibrarySongRow(track:track,selected:(game.pendingTrack?.id ?? game.selectedTrackID)==track.id,busy:game.loading,select:{game.select(track)},favorite:{game.toggleFavorite(track)},stats:{statsTrack=track},remove:{deleteTrack=track},addPlaylist:{playlistTrack=track})
+        LibrarySongRow(track:track,selected:(game.pendingTrack?.id ?? game.selectedTrackID)==track.id,busy:game.loading,selectionNamespace:librarySelectionMotion,select:{game.select(track)},favorite:{game.toggleFavorite(track)},stats:{statsTrack=track},remove:{deleteTrack=track},addPlaylist:{playlistTrack=track})
+            .transition(.opacity.combined(with:.offset(y:6)))
     }
     var playScreen: some View {
         GeometryReader { geo in
