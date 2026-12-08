@@ -1618,6 +1618,7 @@ struct ContentView: View {
         profileThemeRevision += 1
     }
     private func profileDidOpen(){
+        profileMotionTask?.cancel();profileMotionTask=nil
         var transaction=Transaction(animation:nil)
         transaction.disablesAnimations=true
         withTransaction(transaction){
@@ -1628,8 +1629,9 @@ struct ContentView: View {
         }
     }
     private func showProfile(from rect:CGRect,portal:CGRect?=nil,publicPreview:Bool=false){
-        guard !profileSheet,!profileTransitioning else{return}
+        guard !profileSheet else{return}
         profileMotionTask?.cancel()
+        profileTransitioning=false
         profileSource=rect;profilePortalSource=portal ?? rect;spectrumPublicProfile=publicPreview;profileDestination = .zero
         if GamePreferences.vibration>0{profileHaptic.prepare()}
         profileProgress=reduced ? 1:0
@@ -1667,6 +1669,13 @@ struct ContentView: View {
                 profileProgress=1;profileEntranceProgress=1
             }
         }
+        // Completion callbacks can be interrupted when layout changes.
+        // Never keep a modal transition locked indefinitely.
+        profileMotionTask=Task{@MainActor in
+            try? await Task.sleep(nanoseconds:460_000_000)
+            guard !Task.isCancelled,profileSheet,profileTransitioning,!profileClosing else{return}
+            finishProfileMotion(target:1)
+        }
     }
     private func finishProfileMotion(target:Double){
         guard profileSheet,profileTransitioning,!profileOpening,profileProgress==target else{return}
@@ -1674,6 +1683,7 @@ struct ContentView: View {
         else if target==0 && profileClosing{resetProfile()}
     }
     private func resetProfile(){
+        profileMotionTask?.cancel();profileMotionTask=nil
         var transaction=Transaction(animation:nil)
         transaction.disablesAnimations=true
         withTransaction(transaction){
@@ -1699,6 +1709,11 @@ struct ContentView: View {
             }
         }else{
             withAnimation(.linear(duration:spectrumPublicProfile ? SpectrumStyle.close:ProfileMotion.closeDuration)){profileProgress=0}
+        }
+        profileMotionTask=Task{@MainActor in
+            try? await Task.sleep(nanoseconds:400_000_000)
+            guard !Task.isCancelled,profileSheet,profileClosing else{return}
+            resetProfile()
         }
     }
     @State private var artworkExpanded=false
@@ -1795,7 +1810,7 @@ struct ContentView: View {
     var body: some View {
         ZStack {
             if !game.playing && !multiplayerOpen && spectrumEnabled {
-                SpectrumStyle.base.ignoresSafeArea()
+                SpectrumStyle.base.ignoresSafeArea().allowsHitTesting(false).accessibilityHidden(true)
             }else if !game.playing && !multiplayerOpen {
                 AmbientMenuBackdrop(palette:menuPalette,paused:profileSheet || socialPage != nil || settingsSheet || editorSheet || artworkExpanded)
                     .ignoresSafeArea().allowsHitTesting(false).accessibilityHidden(true)
@@ -1812,7 +1827,7 @@ struct ContentView: View {
         }
         .onPreferenceChange(AvatarAnchorKey.self){if !profileSheet && !$0.isEmpty && profileAnchor != $0{profileAnchor=$0}}
         .accessibilityHidden(profileSheet)
-        .allowsHitTesting(!profileSheet && !profileTransitioning)
+        .allowsHitTesting(!profileSheet)
         .overlay{
             if profileSheet{
                 ZStack{
@@ -1847,12 +1862,11 @@ struct ContentView: View {
             }
         }
         .overlay(alignment:.top){
-            ZStack{
-                if !game.playing,!profileSheet,socialPage==nil,let notice=social.banner{
-                    SocialBannerView(notice:notice,accent:ThemeStyle.accent(theme),open:{social.banner=nil;openSocial(.notifications)},close:{social.banner=nil},respond:{respondToBanner(notice,accept:$0)})
-                        .transition(.move(edge:.top).combined(with:.opacity)).zIndex(25)
-                }
-            }.animation(reduced ? nil:.easeOut(duration:0.22),value:social.banner?.id)
+            if !game.playing,!profileSheet,socialPage==nil,let notice=social.banner{
+                SocialBannerView(notice:notice,accent:ThemeStyle.accent(theme),open:{social.banner=nil;openSocial(.notifications)},close:{social.banner=nil},respond:{respondToBanner(notice,accept:$0)})
+                    .transition(.move(edge:.top).combined(with:.opacity)).zIndex(25)
+                    .animation(reduced ? nil:.easeOut(duration:0.22),value:social.banner?.id)
+            }
         }
         .background {
             if multiplayer.active { MPBridge(client:multiplayer).frame(width:1,height:1).allowsHitTesting(false).accessibilityHidden(true) }
@@ -1955,15 +1969,13 @@ struct ContentView: View {
 
 
     private var spectrumMenu:some View {
-        GeometryReader{geo in
-        let safeTop=UIApplication.shared.connectedScenes.compactMap{$0 as? UIWindowScene}.flatMap{$0.windows}.first(where:{$0.isKeyWindow})?.safeAreaInsets.top ?? 0
         VStack(spacing:0){
             ZStack{
                 if spectrumTab==1{
                     ScrollView(showsIndicators:false){
                         VStack(alignment:.leading,spacing:12){
                             spectrumHeader("RHYTHM",subtitle:"MAGIC TILES / SPECTRUM"){
-                                Button{importing=true}label:{Image(systemName:"plus").font(.title3).frame(width:44,height:44).overlay{Rectangle().strokeBorder(.white.opacity(0.25))}}
+                                Button{importing=true}label:{Image(systemName:"plus").font(.title3).frame(width:44,height:44).overlay{Rectangle().strokeBorder(.white.opacity(0.25)).allowsHitTesting(false)}}
                                     .buttonStyle(MenuMotionButtonStyle()).disabled(game.loading).accessibilityLabel("Import music")
                             }
                             if game.finished{
@@ -1977,8 +1989,8 @@ struct ContentView: View {
                             spectrumLibrary
                             Text("Audio and records are saved on this device.").font(.caption2).foregroundStyle(.secondary)
                         }.padding(16).padding(.bottom,12)
-                    }.onPreferenceChange(SpectrumBannerAnchor.self){if !spectrumPreview && !$0.isEmpty{spectrumBanner=$0}}
-                     .onPreferenceChange(SpectrumArtworkAnchor.self){if !spectrumPreview && !$0.isEmpty{spectrumArt=$0}}
+                    }.onPreferenceChange(SpectrumBannerAnchor.self){if !spectrumPreview && !$0.isEmpty && spectrumBanner != $0{spectrumBanner=$0}}
+                     .onPreferenceChange(SpectrumArtworkAnchor.self){if !spectrumPreview && !$0.isEmpty && spectrumArt != $0{spectrumArt=$0}}
                 }else if spectrumTab==0{
                     spectrumProfileTab
                 }else{
@@ -1996,9 +2008,6 @@ struct ContentView: View {
             }
         }
         .onDisappear{if spectrumPreview{resetSpectrumPreview()}}
-        .padding(.top,max(0,safeTop-geo.frame(in:.global).minY))
-        .clipped()
-        }
     }
     private func spectrumHeader<T:View>(_ title:String,subtitle:String,@ViewBuilder trailing:()->T)->some View {
         HStack{
@@ -2028,13 +2037,13 @@ struct ContentView: View {
             Button{openSpectrumPreview()}label:{
                 spectrumFramedArt(108)
                     .overlay(alignment:.bottomTrailing){Image(systemName:"arrow.up.left.and.arrow.down.right").font(.caption2.bold()).padding(6).background(.black.opacity(0.7)).padding(5)}
-                    .background(GeometryReader{geo in Color.clear.preference(key:SpectrumArtworkAnchor.self,value:geo.frame(in:.global))})
+                    .background(GeometryReader{geo in Color.clear.preference(key:SpectrumArtworkAnchor.self,value:geo.frame(in:.global))}.allowsHitTesting(false))
                     .opacity(spectrumFlying ? 0:1)
             }.buttonStyle(MenuMotionButtonStyle()).disabled(displayedTrack==nil && game.pendingTitle==nil).accessibilityLabel("Expand artwork")
         }.padding(14).frame(minHeight:150)
          .background{SpectrumBannerPaint(palette:menuPalette,number:spectrumTrackNumber)}
          .overlay{Rectangle().strokeBorder(.white.opacity(0.13)).allowsHitTesting(false)}
-         .background(GeometryReader{geo in Color.clear.preference(key:SpectrumBannerAnchor.self,value:geo.frame(in:.global))})
+         .background(GeometryReader{geo in Color.clear.preference(key:SpectrumBannerAnchor.self,value:geo.frame(in:.global))}.allowsHitTesting(false))
     }
     private func spectrumMetric(_ title:String,_ value:String)->some View{
         HStack(spacing:7){
@@ -2064,13 +2073,13 @@ struct ContentView: View {
             HStack(spacing:8){
                 SpectrumPlayControl(loading:game.loading,playable:game.chartPlayable,engine:game.analysisEngine,status:game.status,fraction:game.analysisProgress,accent:spectrumAccent,trigger:spectrumSweepRevision,action:{game.start()})
                 if game.loading && game.canCancelAnalysis{
-                    Button{game.cancelAnalysis()}label:{Image(systemName:"xmark").font(.headline).frame(width:52,height:52).overlay{Rectangle().strokeBorder(.white.opacity(0.25))}}
+                    Button{game.cancelAnalysis()}label:{Image(systemName:"xmark").font(.headline).frame(width:52,height:52).overlay{Rectangle().strokeBorder(.white.opacity(0.25)).allowsHitTesting(false)}}
                         .buttonStyle(MenuMotionButtonStyle()).accessibilityLabel("Cancel analysis")
                 }else{
                     Button{
                         resetSpectrumPreview()
                         withAnimation(reduced ? nil:.easeInOut(duration:0.25)){multiplayerOpen=true}
-                    }label:{Image(systemName:"person.2.fill").font(.headline).frame(width:52,height:52).overlay{Rectangle().strokeBorder(.white.opacity(0.25))}}
+                    }label:{Image(systemName:"person.2.fill").font(.headline).frame(width:52,height:52).overlay{Rectangle().strokeBorder(.white.opacity(0.25)).allowsHitTesting(false)}}
                     .buttonStyle(MenuMotionButtonStyle()).disabled(game.loading).accessibilityLabel("Multiplayer")
                 }
             }
@@ -2181,7 +2190,7 @@ struct ContentView: View {
                 Button{openSocial(.friends)}label:{Label("Friends",systemImage:"person.2.fill").frame(maxWidth:.infinity,alignment:.leading).padding(14).background(SpectrumStyle.surface)}.buttonStyle(MenuMotionButtonStyle())
                 Button{openSocial(.notifications)}label:{Label("Notifications",systemImage:"bell").frame(maxWidth:.infinity,alignment:.leading).padding(14).background(SpectrumStyle.surface)}.buttonStyle(MenuMotionButtonStyle())
             }.padding(16)
-        }.onPreferenceChange(SpectrumBannerAnchor.self){if !profileSheet && !$0.isEmpty{spectrumBanner=$0}}
+        }.onPreferenceChange(SpectrumBannerAnchor.self){if !profileSheet && !$0.isEmpty && spectrumBanner != $0{spectrumBanner=$0}}
     }
     private func openSpectrumPreview(){
         guard !spectrumPreview,!spectrumBanner.isEmpty else{return}
@@ -2242,7 +2251,7 @@ struct ContentView: View {
                     SpectrumFlight(source:spectrumArt,destination:spectrumDestination,progress:spectrumPhase,closing:spectrumClosing){size in spectrumFramedArt(size)}
                 }
             }
-        }.onPreferenceChange(SpectrumDestinationAnchor.self){if !$0.isEmpty && !spectrumClosing{spectrumDestination=$0}}
+        }.onPreferenceChange(SpectrumDestinationAnchor.self){if !$0.isEmpty && !spectrumClosing && spectrumDestination != $0{spectrumDestination=$0}}
          .transition(.identity)
     }
 

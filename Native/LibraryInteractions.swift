@@ -333,6 +333,7 @@ struct SongRowGestures:UIViewRepresentable {
     var held:()->Void
     var drag:(CGFloat)->Void
     var swiped:(Bool)->Void
+    var nativeTap=false
     func makeCoordinator()->Coordinator{Coordinator(self)}
     func makeUIView(context:Context)->UIView {
         let v=UIView();v.backgroundColor = .clear
@@ -341,6 +342,11 @@ struct SongRowGestures:UIViewRepresentable {
         touch.minimumPressDuration=0;touch.allowableMovement=12;touch.delegate=c;touch.cancelsTouchesInView=false
         let pan=UIPanGestureRecognizer(target:c,action:#selector(Coordinator.didPan(_:)));pan.delegate=c
         v.addGestureRecognizer(touch);v.addGestureRecognizer(pan)
+        if nativeTap{
+            let tap=UITapGestureRecognizer(target:c,action:#selector(Coordinator.didTap(_:)))
+            tap.delegate=c;tap.cancelsTouchesInView=false
+            v.addGestureRecognizer(tap)
+        }
         return v
     }
     func updateUIView(_ uiView:UIView,context:Context){context.coordinator.parent=self}
@@ -363,6 +369,10 @@ struct SongRowGestures:UIViewRepresentable {
             invalidateTimers()
             parent.holding(false)
             parent.pressing(false,origin)
+        }
+        @objc func didTap(_ recognizer:UITapGestureRecognizer){
+            guard recognizer.state == .ended,!didHold,!moved else{return}
+            parent.tap()
         }
         @objc func didPress(_ recognizer:UILongPressGestureRecognizer) {
             switch recognizer.state {
@@ -391,7 +401,7 @@ struct SongRowGestures:UIViewRepresentable {
                 let point=recognizer.location(in:recognizer.view)
                 let isTap = !didHold && !moved && hypot(point.x-origin.x,point.y-origin.y)<=12
                 cancel()
-                if isTap{parent.tap()}
+                if isTap && !parent.nativeTap{parent.tap()}
             case .cancelled,.failed:moved=true;cancel()
             default:break
             }
@@ -847,7 +857,7 @@ struct SpectrumSongRow:View {
                             if track.completions>0{Image(systemName:"checkmark.seal.fill").foregroundStyle(ThemeStyle.complete)}
                         }.font(.caption2).foregroundStyle(.secondary).lineLimit(1)
                     }.frame(maxWidth:.infinity,alignment:.leading).layoutPriority(1)
-                }.frame(maxWidth:.infinity,alignment:.leading).frame(minHeight:68).contentShape(Rectangle())
+                }.frame(maxWidth:.infinity,alignment:.leading).frame(height:68).contentShape(Rectangle())
                 .overlay{
                     SongRowGestures(tap:{if !busy{select()}},pressing:{active,point in
                         touching=active && !busy
@@ -866,7 +876,8 @@ struct SpectrumSongRow:View {
                     },held:{if !busy{
                         if GamePreferences.vibration>0{UIImpactFeedbackGenerator(style:.medium).impactOccurred(intensity:CGFloat(min(1,GamePreferences.vibration)))}
                         stats()
-                    }},drag:{if !busy{offset=$0}},swiped:{left in if !busy{if left{remove()}else{addPlaylist()}}})
+                    }},drag:{if !busy{offset=$0}},swiped:{left in if !busy{if left{remove()}else{addPlaylist()}}},nativeTap:true)
+                    .frame(height:68).clipped().contentShape(Rectangle())
                 }
                 Button{
                     if GamePreferences.vibration>0{UIImpactFeedbackGenerator(style:.light).impactOccurred(intensity:CGFloat(min(1,GamePreferences.vibration)*0.45))}
@@ -893,7 +904,7 @@ struct SpectrumSongRow:View {
              .offset(x:offset).animation(reduced ? nil:.spring(response:0.22,dampingFraction:0.85),value:offset==0)
         }.clipped()
          .overlay(alignment:.bottom){Rectangle().fill(.white.opacity(0.08)).frame(height:1).allowsHitTesting(false)}
-         .accessibilityElement(children:.combine).accessibilityAddTraits(selected ? [.isButton,.isSelected]:.isButton)
+         .contentShape(Rectangle()).accessibilityElement(children:.contain).accessibilityAddTraits(selected ? [.isButton,.isSelected]:.isButton)
          .accessibilityAction{if !busy{select()}}
          .accessibilityAction(named:Text("Song statistics")){stats()}
          .accessibilityAction(named:Text("Delete song")){if !busy{remove()}}

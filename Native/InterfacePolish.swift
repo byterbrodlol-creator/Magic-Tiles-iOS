@@ -1889,8 +1889,9 @@ struct SpectrumSegments:View {
                             VStack(spacing:4){
                                 if icons.indices.contains(i){Image(systemName:icons[i]).font(.system(size:19,weight:.semibold))}
                                 Text(labels[i]).font(.system(size:12,weight:.bold)).lineLimit(1).minimumScaleFactor(0.75)
-                            }.frame(maxWidth:.infinity).frame(height:height)
+                            }.frame(width:width,height:height)
                                 .foregroundStyle(selected==i ? SpectrumStyle.ink(accent):Color.white.opacity(0.75))
+                                .background(Color.clear)
                                 .contentShape(Rectangle())
                         }.buttonStyle(.plain).accessibilityAddTraits(selected==i ? .isSelected:[])
                     }
@@ -1975,8 +1976,12 @@ struct SpectrumReadyLabel:View {
     @Environment(\.accessibilityReduceMotion) private var reduced
     @State private var progress=0.0
     var body:some View {
-        SpectrumSweepSurface(accent:accent,title:title,progress:reduced || !animateOnAppear ? 1:progress)
+        Rectangle().fill(Color.clear)
             .frame(maxWidth:.infinity,minHeight:52,maxHeight:52)
+            .overlay{
+                SpectrumSweepSurface(accent:accent,title:title,progress:reduced || !animateOnAppear ? 1:progress)
+                    .allowsHitTesting(false)
+            }
             .contentShape(Rectangle())
             .accessibilityLabel(title)
             .task(id:trigger){
