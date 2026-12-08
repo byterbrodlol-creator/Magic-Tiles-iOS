@@ -805,6 +805,8 @@ struct TrackResultsScreen:View {
 struct SpectrumSongRow:View {
     let track:SavedTrack
     let index:Int
+    var stars=0
+    var crowns=0
     let selected:Bool
     let busy:Bool
     let accent:Color
@@ -844,7 +846,11 @@ struct SpectrumSongRow:View {
                         HStack(spacing:5){
                             if let bpm=track.bpm{Text("\(Int(bpm.rounded())) BPM")}
                             Text("Best \(track.best)")
-                            if track.completions>0{Image(systemName:"checkmark.seal.fill").foregroundStyle(ThemeStyle.complete)}
+                            if stars>0 || crowns>0 {
+                                HStack(spacing:2){
+                                    ForEach(0..<6){i in MedalMark(crown:i>=3,earned:i<3 ? i<stars:i-3<crowns,size:10)}
+                                }.accessibilityLabel("\(stars) stars, \(crowns) crowns")
+                            }
                         }.font(.caption2).foregroundStyle(.secondary).lineLimit(1)
                     }.frame(maxWidth:.infinity,alignment:.leading).layoutPriority(1)
                 }.frame(maxWidth:.infinity,alignment:.leading).frame(minHeight:68).contentShape(Rectangle())

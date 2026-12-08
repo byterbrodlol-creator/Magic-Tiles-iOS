@@ -49,6 +49,8 @@ struct GameSettings:View {
     @AppStorage("MT.hitColor") private var hitColor="White"
     @AppStorage("MT.rollingScore") private var rollingScore=true
     @AppStorage("MT.floatingPoints") private var floatingPoints=true
+    @AppStorage("MT.pauseBeforeCrowns") private var pauseBeforeCrowns=true
+    @AppStorage("MT.pauseBeforeEndless") private var pauseBeforeEndless=true
     @AppStorage("MT.volume") private var volume=1.0
     @AppStorage("MT.vibration") private var vibration=1.0
     @AppStorage("MT.fps") private var fps=0
@@ -390,6 +392,11 @@ struct GameSettings:View {
                     Label("Engine selection is unavailable during analysis or gameplay.",systemImage:"info.circle")
                         .font(.caption).foregroundStyle(.secondary)
                 }
+            }
+            Section("Stage transitions") {
+                Toggle("Pause before Crown Mode",isOn:$pauseBeforeCrowns)
+                Toggle("Pause before Endless Mode",isOn:$pauseBeforeEndless)
+                Text("Skip the optional three-second break. The normal approach, medals and speed progression remain unchanged.").font(.caption).foregroundStyle(.secondary)
             }
             Section("Gameplay feedback") {
                 Toggle("Impact flashes",isOn:$flashes)

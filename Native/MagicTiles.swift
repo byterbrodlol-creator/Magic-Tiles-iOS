@@ -185,10 +185,12 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         feedback = stageLabel
         if lap <= 2 {
             showMedal(lap*3)
-            let now=CACurrentMediaTime()
-            stageDeadline=now+3;stageRemaining=3
-            // The three-second rest precedes the ordinary approach preroll.
-            startAt=now+3+1.3
+            let key=lap==1 ? "MT.pauseBeforeCrowns":"MT.pauseBeforeEndless"
+            if UserDefaults.standard.object(forKey:key) as? Bool ?? true {
+                let now=CACurrentMediaTime()
+                stageDeadline=now+3;stageRemaining=3
+                startAt=now+3+1.3
+            } else {clearStageTransition()}
             sessionHost=nil
         }
     }
@@ -2045,6 +2047,10 @@ struct ContentView: View {
             }.frame(maxWidth:.infinity,alignment:.leading)
         }
     }
+    private func spectrumMedalCount(_ track:SavedTrack)->(Int,Int){
+        let records=game.history.filter{$0.fingerprint==track.fingerprint && !$0.custom}
+        return (records.map(\.stars).max() ?? 0,records.map(\.crowns).max() ?? 0)
+    }
     private var spectrumSongControls:some View{
         VStack(alignment:.leading,spacing:10){
             HStack(spacing:5){
@@ -2052,6 +2058,10 @@ struct ContentView: View {
                 spectrumMetric("BEST",game.loading ? "—":String(game.best))
                 spectrumMetric("TILES",game.loading ? "—":String(game.notes.count))
             }.padding(9).foregroundStyle(.black).background(SpectrumSlant(left:0.04,right:0.04).fill(Color(white:0.94)))
+            if let track=displayedTrack {
+                let medals=spectrumMedalCount(track)
+                SpectrumMedals(stars:medals.0,crowns:medals.1,heading:"BEST MEDALS",size:20)
+            }
             HStack{
                 Text("DIFFICULTY").font(.caption2.bold()).tracking(1.2).foregroundStyle(.secondary)
                 Spacer()
@@ -2137,7 +2147,7 @@ struct ContentView: View {
             LazyVStack(spacing:0){
                 ForEach(Array(tracks.enumerated()),id:\.element.id){entry in
                     let track=entry.element
-                    SpectrumSongRow(track:track,index:entry.offset+1,selected:(game.pendingTitle != nil ? game.pendingTrack?.id:game.selectedTrackID)==track.id,busy:game.loading,accent:spectrumAccent,select:{game.select(track)},favorite:{game.toggleFavorite(track)},stats:{statsTrack=track},remove:{deleteTrack=track},addPlaylist:{playlistTrack=track})
+                    SpectrumSongRow(track:track,index:entry.offset+1,stars:spectrumMedalCount(track).0,crowns:spectrumMedalCount(track).1,selected:(game.pendingTitle != nil ? game.pendingTrack?.id:game.selectedTrackID)==track.id,busy:game.loading,accent:spectrumAccent,select:{game.select(track)},favorite:{game.toggleFavorite(track)},stats:{statsTrack=track},remove:{deleteTrack=track},addPlaylist:{playlistTrack=track})
                 }
             }
         }
@@ -2601,7 +2611,7 @@ struct ContentView: View {
                         ResumeCountdown(remaining:game.resumeRemaining)
                             .frame(maxWidth:.infinity,maxHeight:.infinity)
                     }else{
-                        PausePanel(track:game.library.first(where:{$0.id==game.selectedTrackID}),title:game.title,score:game.score,mode:game.difficulty.rawValue,progress:max(0,min(1,game.clock/max(0.01,game.duration))),resume:{game.togglePause()},restart:{game.start()},quit:{game.stop()})
+                        PausePanel(track:game.library.first(where:{$0.id==game.selectedTrackID}),title:game.title,score:game.score,mode:game.difficulty.rawValue,progress:max(0,min(1,game.clock/max(0.01,game.duration))),medals:min(6,max(0,Int(game.medalProgress*6))),stage:game.stageLabel,resume:{game.togglePause()},restart:{game.start()},quit:{game.stop()})
                             .frame(maxWidth:430).padding(24).frame(maxWidth:.infinity,maxHeight:.infinity)
                     }
                 }

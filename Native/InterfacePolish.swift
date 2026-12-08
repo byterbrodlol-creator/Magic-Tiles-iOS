@@ -345,7 +345,12 @@ struct FailurePanel:View {
     @State private var leaving=false
     private var accent:Color{ThemeStyle.accent(GamePreferences.theme)}
     private var muted:Color{ThemeStyle.muted}
-    var body:some View{
+    @ViewBuilder var body:some View{
+        if SpectrumStyle.enabled {
+            SpectrumMatchPanel(track:track,title:title,mode:mode,score:score,best:best,stars:record?.stars ?? 0,crowns:record?.crowns ?? 0,record:record,newRecord:newRecord,paused:false,stage:"",progress:0,primary:continueGame,retry:retry,quit:quit)
+        }else{legacyBody}
+    }
+    private var legacyBody:some View{
         VStack(spacing:9){
             HStack(alignment:.center,spacing:11){
                 if let track=track{SongArtwork(track:track,size:60)}
@@ -723,13 +728,20 @@ struct PausePanel:View{
     let score:Int
     let mode:String
     let progress:Double
+    var medals=0
+    var stage="STARS"
     let resume:()->Void
     let restart:()->Void
     let quit:()->Void
     @Environment(\.accessibilityReduceMotion) private var reduced
     @State private var entered=false
     @State private var leaving=false
-    var body:some View{
+    @ViewBuilder var body:some View{
+        if SpectrumStyle.enabled{
+            SpectrumMatchPanel(track:track,title:title,mode:mode,score:score,best:score,stars:min(3,medals),crowns:max(0,medals-3),record:nil,newRecord:false,paused:true,stage:stage,progress:progress,primary:resume,retry:restart,quit:quit)
+        }else{legacyBody}
+    }
+    private var legacyBody:some View{
         let palette=ThemeStyle.current
         VStack(alignment:.leading,spacing:17){
             HStack(spacing:13){
@@ -1053,7 +1065,29 @@ struct StageTransitionPanel:View{
     let lap:Int
     let rate:Double
     let remaining:Double
-    var body:some View{
+    @ViewBuilder var body:some View{
+        if SpectrumStyle.enabled {
+            VStack(alignment:.leading,spacing:12){
+                Text("MATCH / MILESTONE").font(.caption2.bold()).tracking(1.4)
+                Text(lap==1 ? "TRACK CLEARED.":"ALL CROWNS COLLECTED.").font(.system(size:32,weight:.heavy)).italic().fixedSize(horizontal:false,vertical:true)
+                SpectrumMedals(stars:3,crowns:lap==1 ? 0:3,heading:"MEDALS / THIS RUN",size:30)
+                HStack{
+                    Text(lap==1 ? "CROWN STAGE":"ENDLESS MODE ∞").font(.headline.weight(.heavy)).italic()
+                    Spacer()
+                    Text(String(format:"×%.2f",rate)).font(.title2.bold()).monospacedDigit()
+                }.padding(13).foregroundStyle(SpectrumStyle.ink(SpectrumStyle.accent(ThemeStyle.current.accent)))
+                 .background(SpectrumSlant(left:0,right:0.18).fill(SpectrumStyle.accent(ThemeStyle.current.accent)))
+                HStack{
+                    Text("NEXT ROUND").font(.caption2.bold()).tracking(1.2)
+                    Spacer()
+                    Text("\(max(1,Int(ceil(remaining))))").font(.title2.bold()).monospacedDigit()
+                }
+                GeometryReader{g in Rectangle().fill(SpectrumStyle.accent(ThemeStyle.current.accent)).frame(width:g.size.width*CGFloat(max(0,min(1,1-remaining/3))))}.frame(height:3).background(.white.opacity(0.12))
+            }.padding(20).background(SpectrumStyle.base).foregroundStyle(.white).frame(maxWidth:400).padding(18)
+             .accessibilityElement(children:.combine)
+        }else{legacyBody}
+    }
+    private var legacyBody:some View{
         let accent=ThemeStyle.current.accent
         let progress=max(0,min(1,1-remaining/3))
         VStack(spacing:15){
@@ -2090,5 +2124,101 @@ struct SpectrumFlight<Artwork:View>:View,Animatable {
             let size=max(1,source.width+(destination.width-source.width)*t)
             artwork(size).position(x:source.midX+(destination.midX-source.midX)*t-frame.minX,y:source.midY+(destination.midY-source.midY)*t-frame.minY)
         }.allowsHitTesting(false).accessibilityHidden(true)
+    }
+}
+
+
+// Presentation only; retain the real gameplay callbacks and award counts.
+struct SpectrumMedals:View {
+    let stars:Int
+    let crowns:Int
+    var heading:String="MEDALS / THIS RUN"
+    var size:CGFloat=24
+    var body:some View {
+        VStack(alignment:.leading,spacing:8){
+            HStack{
+                Text(heading).font(.caption2.bold()).tracking(0.9)
+                Spacer()
+                Text("\(min(3,max(0,stars))+min(3,max(0,crowns)))/6").font(.caption2.monospacedDigit())
+            }.foregroundStyle(.secondary)
+            HStack(spacing:6){
+                ForEach(0..<6){i in
+                    if i==3{Rectangle().fill(.white.opacity(0.16)).frame(width:1,height:size)}
+                    MedalMark(crown:i>=3,earned:i<3 ? i<stars:i-3<crowns,size:size).frame(maxWidth:.infinity)
+                }
+            }
+        }.padding(9).background(SpectrumStyle.surface)
+         .accessibilityElement(children:.ignore).accessibilityLabel("\(heading): \(stars) stars, \(crowns) crowns")
+    }
+}
+private struct SpectrumMatchPanel:View {
+    let track:SavedTrack?
+    let title:String
+    let mode:String
+    let score:Int
+    let best:Int
+    let stars:Int
+    let crowns:Int
+    let record:PlayRecord?
+    let newRecord:Bool
+    let paused:Bool
+    let stage:String
+    let progress:Double
+    let primary:()->Void
+    let retry:()->Void
+    let quit:()->Void
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @State private var entered=false
+    @State private var leaving=false
+    private var accent:Color{SpectrumStyle.accent(ThemeStyle.current.accent)}
+    private func perform(_ action:()->Void){guard !leaving else{return};leaving=true;action()}
+    private func metric(_ label:String,_ value:String)->some View {
+        VStack(alignment:.leading,spacing:3){
+            Text(label).font(.system(size:9,weight:.heavy)).foregroundStyle(.secondary).lineLimit(1)
+            Text(value).font(.system(size:22,weight:.heavy)).italic().monospacedDigit().lineLimit(1).minimumScaleFactor(0.5)
+        }.frame(maxWidth:.infinity,alignment:.leading).padding(.leading,7)
+         .overlay(alignment:.leading){Rectangle().fill(.white.opacity(0.24)).frame(width:2,height:32)}
+    }
+    private func secondary(_ label:String,_ icon:String,_ action:@escaping ()->Void)->some View{
+        Button{perform(action)}label:{
+            HStack{Text(label).font(.subheadline.bold());Spacer();Image(systemName:icon)}
+                .padding(.horizontal,13).frame(minHeight:46).overlay{Rectangle().strokeBorder(.white.opacity(0.25))}
+        }.buttonStyle(MenuMotionButtonStyle())
+    }
+    var body:some View{
+        VStack(alignment:.leading,spacing:8){
+            HStack{Text(paused ? "MATCH / ON HOLD":"MATCH / INTERRUPTED");Spacer();Text(stage)}.font(.caption2.bold()).tracking(1.3).foregroundStyle(.secondary)
+            Text(paused ? "PAUSED.":"GAME OVER.").font(.system(size:38,weight:.heavy)).italic().lineLimit(1).minimumScaleFactor(0.65)
+            HStack(spacing:10){
+                if let track {SongArtwork(track:track,size:57,cornerRadius:0).padding(3).overlay{SpectrumCoverBorder(accent:accent,radius:0)}}
+                VStack(alignment:.leading,spacing:5){
+                    Text(title.uppercased()).font(.system(size:17,weight:.heavy)).italic().lineLimit(2)
+                    Text((track?.artist ?? "")+" · "+mode).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                }.frame(maxWidth:.infinity,alignment:.leading)
+            }.padding(10).background{SpectrumBannerPaint(palette:ThemeStyle.current,number:"")}
+            VStack(alignment:.leading,spacing:4){
+                Text(paused ? "CURRENT SCORE":"YOUR SCORE").font(.caption2.bold()).tracking(1.1)
+                RollingNumber(value:score,size:48,grouped:true,animateEntry:!paused).italic()
+                if newRecord{Text("NEW BEST").font(.caption2.bold()).tracking(1).padding(5).background(accent).foregroundStyle(SpectrumStyle.ink(accent))}
+            }.frame(maxWidth:.infinity,alignment:.leading).padding(13).foregroundStyle(.black)
+             .background(SpectrumSlant(left:0,right:0.10).fill(Color(white:0.94)))
+            SpectrumMedals(stars:stars,crowns:crowns)
+            if paused{
+                HStack{Text("LAP PROGRESS");Spacer();Text("\(Int(progress*100))%")}.font(.caption2.bold())
+                GeometryReader{g in Rectangle().fill(accent).frame(width:g.size.width*CGFloat(max(0,min(1,progress))))}.frame(height:3).background(.white.opacity(0.15))
+            }else{
+                HStack(spacing:5){
+                    metric("BEST SCORE",best.formatted())
+                    metric("MAX COMBO",(record?.maxCombo ?? 0).formatted())
+                    metric("ACCURACY",String(format:"%.1f%%",record?.accuracy ?? 0))
+                }.padding(9).background(SpectrumStyle.surface)
+            }
+            Button{perform(primary)}label:{SpectrumReadyLabel(title:paused ? "RESUME":"CONTINUE",accent:accent,animateOnAppear:!paused)}.buttonStyle(MenuMotionButtonStyle())
+            if !paused{Text("2s shield · Score resets to 0").font(.caption2).foregroundStyle(.secondary)}
+            secondary(paused ? "Restart":"Retry","arrow.clockwise",retry)
+            secondary("Exit to menu","rectangle.portrait.and.arrow.right",quit)
+        }.padding(14).foregroundStyle(.white).background(SpectrumStyle.base.opacity(0.96))
+         .offset(y:entered || reduced ? 0:16).opacity(entered || reduced ? 1:0)
+         .onAppear{withAnimation(reduced ? nil:.easeOut(duration:0.28)){entered=true}}
     }
 }
