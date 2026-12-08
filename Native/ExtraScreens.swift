@@ -120,12 +120,12 @@ struct GameSettings:View {
     private func spectrumCategory(_ symbol:String,_ title:String,_ detail:String)->some View{
         HStack(spacing:12){
             Rectangle().fill(spectrumInk).frame(width:2,height:34)
-            Image(systemName:symbol).font(.system(size:21,weight:.medium)).foregroundStyle(spectrumInk).frame(width:30)
+            SpectrumIcon(symbol:symbol,size:21).foregroundStyle(spectrumInk).frame(width:30)
             VStack(alignment:.leading,spacing:4){
                 Text(title).font(.system(size:15,weight:.semibold)).foregroundStyle(.white)
                 Text(detail).font(.caption2).foregroundStyle(.secondary).lineLimit(2)
             }.frame(maxWidth:.infinity,alignment:.leading)
-            Image(systemName:"chevron.right").font(.caption.bold()).foregroundStyle(.secondary)
+            SpectrumIcon(symbol:"chevron.right",size:14).foregroundStyle(.secondary)
         }.padding(.horizontal,12).frame(minHeight:58).background(SpectrumStyle.surface).contentShape(Rectangle())
     }
     private func spectrumDestination<V:View>(_ symbol:String,_ title:String,_ detail:String,@ViewBuilder destination:()->V)->some View{
@@ -145,7 +145,7 @@ struct GameSettings:View {
                         Text("SETTINGS").font(.system(size:32,weight:.heavy)).italic()
                     }
                     Spacer()
-                    if !embedded{Button{dismiss()}label:{Image(systemName:"xmark").frame(width:44,height:44)}.buttonStyle(.plain)}
+                    if !embedded{Button{dismiss()}label:{SpectrumIcon(symbol:"xmark",size:20).frame(width:44,height:44)}.buttonStyle(.plain)}
                 }.padding(.bottom,8)
                 spectrumSection("PERSONALIZE")
                 spectrumDestination("paintpalette","Appearance","Themes, backgrounds and particles"){appearanceSettings}

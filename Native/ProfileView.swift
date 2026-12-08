@@ -141,6 +141,7 @@ enum ProfileMotion {
     // last card settles. The close clock is separate from all entrances.
     static let openDuration=0.38
     static let closeDuration=0.32
+    static var motionClose:Animation{.timingCurve(0.16,0.76,0.25,1,duration:closeDuration)}
     static let pressDuration=0.14
     static let releaseDuration=0.26
     // Identical geometry in both directions, including interrupted reveals.
@@ -201,7 +202,7 @@ struct ProfilePortalMask:AnimatableModifier {
                 let frame=geo.frame(in:.global)
                 let origin=source.isEmpty ? CGPoint(x:frame.midX,y:frame.midY):CGPoint(x:source.midX,y:source.midY)
                 let x=origin.x-frame.minX,y=origin.y-frame.minY
-                let t=CGFloat(rectangular && closing ? ProfileMotion.portal(progress):ProfileMotion.reveal(progress))
+                let t=CGFloat(closing ? ProfileMotion.clamp(progress):ProfileMotion.reveal(progress))
                 let start=max(1,source.width)
                 let startHeight=rectangular ? max(1,source.height):start
                 let w=start+(geo.size.width-start)*t
@@ -228,7 +229,7 @@ struct ProfileHeroFlight:View,Animatable{
     var body:some View{
         GeometryReader{geo in
             let flight=ProfileMotion.flightPhase(progress,closing:closing)
-            let t=CGFloat(ProfileMotion.reveal(flight))
+            let t=CGFloat(closing ? flight:ProfileMotion.reveal(flight))
             let frame=geo.frame(in:.global)
             let x=source.midX+(destination.midX-source.midX)*t-frame.minX
             let y=source.midY+(destination.midY-source.midY)*t-frame.minY

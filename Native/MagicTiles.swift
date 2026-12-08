@@ -1702,16 +1702,16 @@ struct ContentView: View {
         // Retarget the same presentation phase; content arrival is not
         // reversed, so nested labels and cards do not shake on dismissal.
         if #available(iOS 17.0,*) {
-            withAnimation(.linear(duration:spectrumPublicProfile ? SpectrumStyle.close:ProfileMotion.closeDuration),completionCriteria:.logicallyComplete){
+            withAnimation(spectrumPublicProfile ? SpectrumStyle.closeMotion:ProfileMotion.motionClose,completionCriteria:.logicallyComplete){
                 profileProgress=0
             } completion:{
                 finishProfileMotion(target:0)
             }
         }else{
-            withAnimation(.linear(duration:spectrumPublicProfile ? SpectrumStyle.close:ProfileMotion.closeDuration)){profileProgress=0}
+            withAnimation(spectrumPublicProfile ? SpectrumStyle.closeMotion:ProfileMotion.motionClose){profileProgress=0}
         }
         profileMotionTask=Task{@MainActor in
-            try? await Task.sleep(nanoseconds:400_000_000)
+            try? await Task.sleep(nanoseconds:spectrumPublicProfile ? 210_000_000:350_000_000)
             guard !Task.isCancelled,profileSheet,profileClosing else{return}
             resetProfile()
         }
@@ -1975,12 +1975,12 @@ struct ContentView: View {
                     ScrollView(showsIndicators:false){
                         VStack(alignment:.leading,spacing:12){
                             spectrumHeader("RHYTHM",subtitle:"MAGIC TILES / SPECTRUM"){
-                                Button{importing=true}label:{Image(systemName:"plus").font(.title3).frame(width:44,height:44).overlay{Rectangle().strokeBorder(.white.opacity(0.25)).allowsHitTesting(false)}}
+                                Button{importing=true}label:{SpectrumIcon(symbol:"plus",size:24).frame(width:44,height:44).overlay{Rectangle().strokeBorder(.white.opacity(0.25)).allowsHitTesting(false)}}
                                     .buttonStyle(MenuMotionButtonStyle()).disabled(game.loading).accessibilityLabel("Import music")
                             }
                             if game.finished{
                                 HStack{
-                                    Label("SONG COMPLETE",systemImage:"trophy.fill").font(.caption.bold()).foregroundStyle(ThemeStyle.medal)
+                                    SpectrumLabel(title:"SONG COMPLETE",symbol:"trophy.fill").font(.caption.bold()).foregroundStyle(ThemeStyle.medal)
                                     Spacer();RollingNumber(value:game.score,size:25,animateEntry:true)
                                 }.padding(10).background(SpectrumStyle.surface)
                             }
@@ -2036,7 +2036,7 @@ struct ContentView: View {
             }.frame(maxWidth:.infinity,alignment:.leading)
             Button{openSpectrumPreview()}label:{
                 spectrumFramedArt(108)
-                    .overlay(alignment:.bottomTrailing){Image(systemName:"arrow.up.left.and.arrow.down.right").font(.caption2.bold()).padding(6).background(.black.opacity(0.7)).padding(5)}
+                    .overlay(alignment:.bottomTrailing){SpectrumIcon(symbol:"arrow.up.left.and.arrow.down.right",size:13).padding(6).background(.black.opacity(0.7)).padding(5)}
                     .background(GeometryReader{geo in Color.clear.preference(key:SpectrumArtworkAnchor.self,value:geo.frame(in:.global))}.allowsHitTesting(false))
                     .opacity(spectrumFlying ? 0:1)
             }.buttonStyle(MenuMotionButtonStyle()).disabled(displayedTrack==nil && game.pendingTitle==nil).accessibilityLabel("Expand artwork")
@@ -2076,20 +2076,20 @@ struct ContentView: View {
             HStack(spacing:8){
                 SpectrumPlayControl(loading:game.loading,playable:game.chartPlayable,engine:game.analysisEngine,status:game.status,fraction:game.analysisProgress,accent:spectrumAccent,trigger:spectrumSweepRevision,action:{game.start()})
                 if game.loading && game.canCancelAnalysis{
-                    Button{game.cancelAnalysis()}label:{Image(systemName:"xmark").font(.headline).frame(width:52,height:52).overlay{Rectangle().strokeBorder(.white.opacity(0.25)).allowsHitTesting(false)}}
+                    Button{game.cancelAnalysis()}label:{SpectrumIcon(symbol:"xmark",size:22).frame(width:52,height:52).overlay{Rectangle().strokeBorder(.white.opacity(0.25)).allowsHitTesting(false)}}
                         .buttonStyle(MenuMotionButtonStyle()).accessibilityLabel("Cancel analysis")
                 }else{
                     Button{
                         resetSpectrumPreview()
                         withAnimation(reduced ? nil:.easeInOut(duration:0.25)){multiplayerOpen=true}
-                    }label:{Image(systemName:"person.2.fill").font(.headline).frame(width:52,height:52).overlay{Rectangle().strokeBorder(.white.opacity(0.25)).allowsHitTesting(false)}}
+                    }label:{SpectrumIcon(symbol:"person.2.fill",size:24).frame(width:52,height:52).overlay{Rectangle().strokeBorder(.white.opacity(0.25)).allowsHitTesting(false)}}
                     .buttonStyle(MenuMotionButtonStyle()).disabled(game.loading).accessibilityLabel("Multiplayer")
                 }
             }
             HStack(spacing:8){
-                Button{reportSheet=true}label:{Label("Analysis",systemImage:"waveform.path").frame(maxWidth:.infinity,minHeight:44)}
-                Button{editorSheet=true}label:{Label("Studio",systemImage:"pencil.and.outline").frame(maxWidth:.infinity,minHeight:44)}
-                Button{statsTrack=game.library.first(where:{$0.id==game.selectedTrackID})}label:{Label("Results",systemImage:"chart.bar").frame(maxWidth:.infinity,minHeight:44)}
+                Button{reportSheet=true}label:{SpectrumLabel(title:"Analysis",symbol:"waveform.path").frame(maxWidth:.infinity,minHeight:44)}
+                Button{editorSheet=true}label:{SpectrumLabel(title:"Studio",symbol:"pencil.and.outline").frame(maxWidth:.infinity,minHeight:44)}
+                Button{statsTrack=game.library.first(where:{$0.id==game.selectedTrackID})}label:{SpectrumLabel(title:"Results",symbol:"chart.bar").frame(maxWidth:.infinity,minHeight:44)}
             }.font(.caption.bold()).foregroundStyle(.white.opacity(0.7)).buttonStyle(MenuMotionButtonStyle())
                 .disabled(game.loading || game.selectedTrackID==nil).opacity(game.loading || game.selectedTrackID==nil ? 0.4:1)
             if !game.loading && (game.selectedTrackID==nil || !game.status.contains(" tiles")){
@@ -2105,7 +2105,7 @@ struct ContentView: View {
         let selected=spectrumFilterKey==key
         return Button(action:action){
             HStack(spacing:5){
-                if let icon{Image(systemName:icon).font(.caption2)}
+                if let icon{SpectrumIcon(symbol:icon,size:14)}
                 Text(title).font(.caption.bold()).lineLimit(1)
             }.padding(.horizontal,12).frame(height:44)
              .foregroundStyle(selected ? SpectrumStyle.ink(spectrumAccent):Color.white.opacity(0.75))
@@ -2128,12 +2128,12 @@ struct ContentView: View {
                     Picker("Sort",selection:$sort){
                         ForEach(["Recent","Title","Artist","Best","BPM","Duration"],id:\.self){Text($0).tag($0)}
                     }
-                }label:{Label(sort,systemImage:"arrow.up.arrow.down").font(.caption.bold()).foregroundStyle(spectrumAccent).frame(minHeight:44)}
+                }label:{SpectrumLabel(title:sort,symbol:"arrow.up.arrow.down").font(.caption.bold()).foregroundStyle(spectrumAccent).frame(minHeight:44)}
             }
             HStack(spacing:8){
-                Image(systemName:"magnifyingglass").foregroundStyle(.secondary)
+                SpectrumIcon(symbol:"magnifyingglass",size:19).foregroundStyle(.secondary)
                 TextField("Search songs, artists, albums",text:$query).autocorrectionDisabled()
-                if !query.isEmpty{Button{query=""}label:{Image(systemName:"xmark.circle.fill").frame(width:44,height:44)}.buttonStyle(.plain).foregroundStyle(.secondary)}
+                if !query.isEmpty{Button{query=""}label:{SpectrumIcon(symbol:"xmark.circle.fill",size:17).frame(width:44,height:44)}.buttonStyle(.plain).foregroundStyle(.secondary)}
             }.padding(.horizontal,12).frame(height:44).background(SpectrumStyle.surface)
             ScrollView(.horizontal,showsIndicators:false){
                 HStack(spacing:4){
@@ -2144,7 +2144,6 @@ struct ContentView: View {
                         spectrumFilterChip(list.name,key:list.id.uuidString,icon:"music.note.list"){playlistFilter=list.id;filter="All"}
                     }
                 }.padding(.horizontal,2)
-                 .background(SpectrumStyle.surface)
                  .animation(reduced ? nil:SpectrumStyle.selection,value:spectrumFilterKey)
             }
             let tracks=filteredTracks
@@ -2183,7 +2182,7 @@ struct ContentView: View {
                     }.buttonStyle(MenuMotionButtonStyle()).accessibilityLabel("Preview public profile")
                 }else{
                     Button{showProfile(from:.zero,portal:spectrumBanner,publicPreview:true)}label:{
-                        HStack{Image(systemName:"person.crop.circle").font(.largeTitle);Text("Sign in or create account").font(.headline);Spacer();Image(systemName:"arrow.right")}
+                        HStack{SpectrumIcon(symbol:"person.crop.circle",size:30);Text("Sign in or create account").font(.headline);Spacer();SpectrumIcon(symbol:"arrow.right",size:20)}
                             .padding(18).frame(minHeight:130).background(SpectrumStyle.surface)
                     }.buttonStyle(MenuMotionButtonStyle())
                     .background(GeometryReader{geo in Color.clear.preference(key:SpectrumBannerAnchor.self,value:geo.frame(in:.global))})
@@ -2192,10 +2191,10 @@ struct ContentView: View {
                     spectrumMetric("TRACKS",String(game.library.count))
                     spectrumMetric("COMPLETED",String(game.library.filter{$0.completions>0}.count))
                 }.padding(9).foregroundStyle(.black).background(Color(white:0.94))
-                Button{statsSheet=true}label:{Label("Statistics",systemImage:"chart.bar").frame(maxWidth:.infinity,alignment:.leading).padding(14).background(SpectrumStyle.surface)}.buttonStyle(MenuMotionButtonStyle())
-                Button{showProfile(from:profileAnchor,portal:spectrumBanner,publicPreview:true)}label:{Label("View and edit profile",systemImage:"person.crop.circle").frame(maxWidth:.infinity,alignment:.leading).padding(14).background(SpectrumStyle.surface)}.buttonStyle(MenuMotionButtonStyle())
-                Button{openSocial(.friends)}label:{Label("Friends",systemImage:"person.2.fill").frame(maxWidth:.infinity,alignment:.leading).padding(14).background(SpectrumStyle.surface)}.buttonStyle(MenuMotionButtonStyle())
-                Button{openSocial(.notifications)}label:{Label("Notifications",systemImage:"bell").frame(maxWidth:.infinity,alignment:.leading).padding(14).background(SpectrumStyle.surface)}.buttonStyle(MenuMotionButtonStyle())
+                Button{statsSheet=true}label:{SpectrumLabel(title:"Statistics",symbol:"chart.bar").frame(maxWidth:.infinity,alignment:.leading).padding(14).background(SpectrumStyle.surface)}.buttonStyle(MenuMotionButtonStyle())
+                Button{showProfile(from:profileAnchor,portal:spectrumBanner,publicPreview:true)}label:{SpectrumLabel(title:"View and edit profile",symbol:"person.crop.circle").frame(maxWidth:.infinity,alignment:.leading).padding(14).background(SpectrumStyle.surface)}.buttonStyle(MenuMotionButtonStyle())
+                Button{openSocial(.friends)}label:{SpectrumLabel(title:"Friends",symbol:"person.2.fill").frame(maxWidth:.infinity,alignment:.leading).padding(14).background(SpectrumStyle.surface)}.buttonStyle(MenuMotionButtonStyle())
+                Button{openSocial(.notifications)}label:{SpectrumLabel(title:"Notifications",symbol:"bell").frame(maxWidth:.infinity,alignment:.leading).padding(14).background(SpectrumStyle.surface)}.buttonStyle(MenuMotionButtonStyle())
             }.padding(16)
         }.onPreferenceChange(SpectrumBannerAnchor.self){if !profileSheet && !$0.isEmpty && spectrumBanner != $0{spectrumBanner=$0}}
     }
@@ -2220,14 +2219,25 @@ struct ContentView: View {
         spectrumMotionTask?.cancel()
         if reduced || spectrumPhase==0{resetSpectrumPreview();return}
         spectrumClosing=true;spectrumFlying = !spectrumArt.isEmpty && !spectrumDestination.isEmpty
-        withAnimation(.linear(duration:SpectrumStyle.close)){spectrumPhase=0}
+        if #available(iOS 17.0,*) {
+            withAnimation(SpectrumStyle.closeMotion,completionCriteria:.logicallyComplete){spectrumPhase=0} completion:{
+                if spectrumPreview && spectrumClosing{resetSpectrumPreview()}
+            }
+        }else{
+            withAnimation(SpectrumStyle.closeMotion){spectrumPhase=0}
+        }
         spectrumMotionTask=Task{@MainActor in
-            try? await Task.sleep(nanoseconds:240_000_000)
-            guard !Task.isCancelled else{return};resetSpectrumPreview()
+            try? await Task.sleep(nanoseconds:180_000_000)
+            guard !Task.isCancelled,spectrumPreview,spectrumClosing else{return}
+            resetSpectrumPreview()
         }
     }
     private func resetSpectrumPreview(){
-        spectrumMotionTask?.cancel();spectrumPreview=false;spectrumFlying=false;spectrumClosing=false;spectrumPhase=0
+        spectrumMotionTask?.cancel();spectrumMotionTask=nil
+        var transaction=Transaction(animation:nil);transaction.disablesAnimations=true
+        withTransaction(transaction){
+            spectrumPreview=false;spectrumFlying=false;spectrumClosing=false;spectrumPhase=0
+        }
     }
     private var spectrumSongOverlay:some View{
         GeometryReader{geo in
@@ -2235,7 +2245,7 @@ struct ContentView: View {
                 ScrollView(showsIndicators:false){
                     VStack(alignment:.leading,spacing:14){
                         spectrumHeader("TRACK "+spectrumTrackNumber,subtitle:"SPECTRUM / SELECTED TRACK"){
-                            Button{closeSpectrumPreview()}label:{Image(systemName:"chevron.down").font(.headline).frame(width:44,height:44)}
+                            Button{closeSpectrumPreview()}label:{SpectrumIcon(symbol:"chevron.down",size:20).frame(width:44,height:44)}
                                 .buttonStyle(MenuMotionButtonStyle()).accessibilityLabel("Close track preview")
                         }
                         spectrumFramedArt(min(geo.size.width-44,270))
@@ -2246,7 +2256,7 @@ struct ContentView: View {
                             Text(displayedArtist).font(.subheadline).foregroundStyle(.secondary)
                             Spacer()
                             if let track=displayedTrack{
-                                Button{game.toggleFavorite(track)}label:{Image(systemName:track.favorite==true ? "heart.fill":"heart").foregroundStyle(spectrumAccent).frame(width:44,height:44)}.buttonStyle(MenuMotionButtonStyle())
+                                Button{game.toggleFavorite(track)}label:{SpectrumIcon(symbol:track.favorite==true ? "heart.fill":"heart",size:20).foregroundStyle(spectrumAccent).frame(width:44,height:44)}.buttonStyle(MenuMotionButtonStyle())
                             }
                         }
                         spectrumSongControls

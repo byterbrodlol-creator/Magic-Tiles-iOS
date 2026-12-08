@@ -833,8 +833,8 @@ struct SpectrumSongRow:View {
             if offset != 0{
                 (offset<0 ? ThemeStyle.miss.opacity(0.75):accent.opacity(0.25))
                 HStack{
-                    if offset>0{Image(systemName:"music.note.list").padding(.leading,24);Spacer()}
-                    else{Spacer();Image(systemName:"trash").padding(.trailing,24)}
+                    if offset>0{SpectrumIcon(symbol:"music.note.list",size:20).padding(.leading,24);Spacer()}
+                    else{Spacer();SpectrumIcon(symbol:"trash",size:20).padding(.trailing,24)}
                 }
             }
             HStack(spacing:4){
@@ -854,7 +854,7 @@ struct SpectrumSongRow:View {
                         HStack(spacing:5){
                             if let bpm=track.bpm{Text("\(Int(bpm.rounded())) BPM")}
                             Text("Best \(track.best)")
-                            if track.completions>0{Image(systemName:"checkmark.seal.fill").foregroundStyle(ThemeStyle.complete)}
+                            if track.completions>0{SpectrumIcon(symbol:"checkmark.seal.fill",size:12).foregroundStyle(ThemeStyle.complete)}
                         }.font(.caption2).foregroundStyle(.secondary).lineLimit(1)
                     }.frame(maxWidth:.infinity,alignment:.leading).layoutPriority(1)
                 }.frame(maxWidth:.infinity,alignment:.leading).frame(height:68).contentShape(Rectangle())
@@ -883,8 +883,7 @@ struct SpectrumSongRow:View {
                     if GamePreferences.vibration>0{UIImpactFeedbackGenerator(style:.light).impactOccurred(intensity:CGFloat(min(1,GamePreferences.vibration)*0.45))}
                     withAnimation(reduced ? nil:.spring(response:0.23,dampingFraction:0.61)){favorite()}
                 }label:{
-                    Image(systemName:track.favorite==true ? "heart.fill":"heart")
-                        .font(.system(size:20,weight:.medium))
+                    SpectrumIcon(symbol:track.favorite==true ? "heart.fill":"heart",size:20)
                         .foregroundStyle(track.favorite==true ? accent:Color.secondary)
                         .frame(width:44,height:44).contentShape(Rectangle())
                         .id(track.favorite==true)

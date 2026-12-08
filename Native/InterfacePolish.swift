@@ -1843,8 +1843,16 @@ enum SpectrumStyle {
     static func ink(_ color:Color)->Color { contrast(color,.black)>=contrast(color,.white) ? .black:.white }
     static let selection=Animation.spring(response:0.24,dampingFraction:0.70,blendDuration:0)
     static let open=0.38
-    static let close=0.24
-    static let sweep=0.58
+    static let close=0.18
+    static let sweep=0.36
+    static let stripeDuration=0.22
+    static let stripeDelay=0.026
+    static let sweepLayerDuration=0.27
+    static let sweepDelay=0.03
+    static func motion(_ duration:Double)->Animation {
+        .timingCurve(0.16,0.76,0.25,1,duration:duration)
+    }
+    static var closeMotion:Animation{motion(close)}
 }
 struct SpectrumSlant:Shape {
     var left:CGFloat
@@ -1890,7 +1898,7 @@ struct SpectrumSegments:View {
                     ForEach(labels.indices,id:\.self){i in
                         Button{action(i)}label:{
                             VStack(spacing:4){
-                                if icons.indices.contains(i){Image(systemName:icons[i]).font(.system(size:19,weight:.semibold))}
+                                if icons.indices.contains(i){SpectrumIcon(symbol:icons[i],size:21)}
                                 Text(labels[i]).font(.system(size:12,weight:.bold)).lineLimit(1).minimumScaleFactor(0.75)
                             }.frame(width:width,height:height)
                                 .foregroundStyle(selected==i ? SpectrumStyle.ink(accent):Color.white.opacity(0.75))
@@ -1903,35 +1911,30 @@ struct SpectrumSegments:View {
         }.frame(height:height).background(SpectrumStyle.surface)
     }
 }
-// A finite, staggered diagonal reveal. No timer or continuously running animation.
-private struct SpectrumTrackStripes:View,Animatable {
-    let accent:Color
-    var phase:Double
-    var animatableData:Double{
-        get{phase}
-        set{phase=newValue}
+// Six native Shape.trim animations. Each line starts on the top edge,
+ // with the rightmost line leading. No per-frame Canvas or nested easing.
+private struct SpectrumStripe:Shape {
+    let index:Int
+    func path(in rect:CGRect)->Path {
+        let x=rect.maxX-0.75-CGFloat(index)*rect.width*0.11
+        var p=Path()
+        p.move(to:CGPoint(x:x,y:rect.minY))
+        p.addLine(to:CGPoint(x:x-rect.height*0.62,y:rect.maxY))
+        return p
     }
+}
+private struct SpectrumTrackStripes:View {
+    let accent:Color
+    let visible:Bool
+    let reduced:Bool
     var body:some View {
-        Canvas{ctx,size in
-            let count=6
-            let delay=0.045
-            let duration=0.265
-            let total=duration+Double(count-1)*delay
-            let step=size.width*0.11
-            for i in 0..<count{
-                // First visible stroke starts at the top-right corner.
-                // Successive strokes start farther left along the top edge.
-                let t=min(1,max(0,(phase*total-Double(i)*delay)/duration))
-                let eased=CGFloat(t*t*(3-2*t))
-                guard eased>0 else{continue}
-                let x=size.width-0.75-CGFloat(i)*step
-                // Draw from top-right toward bottom-left, never bottom-up.
-                let start=CGPoint(x:x,y:0)
-                let end=CGPoint(x:x-size.height*0.62*eased,y:size.height*eased)
-                var path=Path()
-                path.move(to:start)
-                path.addLine(to:end)
-                ctx.stroke(path,with:.color(accent.opacity(0.13*Double(eased))),lineWidth:1.5)
+        ZStack{
+            ForEach(0..<6){i in
+                SpectrumStripe(index:i)
+                    .trim(from:0,to:visible ? 1:0)
+                    .stroke(accent.opacity(0.13),style:StrokeStyle(lineWidth:1.5,lineCap:.round))
+                    .opacity(visible ? 1:0)
+                    .animation(reduced || !visible ? nil:SpectrumStyle.motion(SpectrumStyle.stripeDuration).delay(Double(i)*SpectrumStyle.stripeDelay),value:visible)
             }
         }.allowsHitTesting(false).accessibilityHidden(true)
     }
@@ -1939,25 +1942,25 @@ private struct SpectrumTrackStripes:View,Animatable {
 struct SpectrumBannerPaint:View {
     let palette:ThemeStyle.Palette
     let number:String
-    // Nil keeps the expanded preview static during its shared-element transition.
     var stripeTrigger:String?=nil
     @Environment(\.accessibilityReduceMotion) private var reduced
-    @State private var stripePhase=0.0
+    @State private var stripeVisible=false
     var body:some View {
         ZStack(alignment:.bottomTrailing){
             LinearGradient(colors:[SpectrumStyle.base,SpectrumStyle.mix(palette.accentDeep,.black,0.48)],startPoint:.leading,endPoint:.trailing)
-            SpectrumTrackStripes(accent:palette.accent,phase:reduced || stripeTrigger==nil ? 1:stripePhase)
+            SpectrumTrackStripes(accent:palette.accent,visible:reduced || stripeTrigger==nil || stripeVisible,reduced:reduced)
             Text(number).font(.system(size:120,weight:.heavy)).italic().foregroundStyle(.white.opacity(0.06))
                 .offset(x:4,y:26).lineLimit(1)
         }.clipped().allowsHitTesting(false).accessibilityHidden(true)
-         .task(id:reduced ? nil:stripeTrigger){
-             guard !reduced,stripeTrigger != nil else{stripePhase=1;return}
+         .task(id:stripeTrigger){
+             guard !reduced,stripeTrigger != nil else{stripeVisible=true;return}
              var transaction=Transaction(animation:nil)
              transaction.disablesAnimations=true
-             withTransaction(transaction){stripePhase=0}
-             await Task.yield()
+             withTransaction(transaction){stripeVisible=false}
+             // Commit the initial frame before starting native animations.
+             try? await Task.sleep(nanoseconds:16_000_000)
              guard !Task.isCancelled else{return}
-             withAnimation(.linear(duration:SpectrumStyle.sweep)){stripePhase=1}
+             stripeVisible=true
          }
     }
 }
@@ -1979,33 +1982,32 @@ struct SpectrumCoverBorder:View {
         }.allowsHitTesting(false).accessibilityHidden(true)
     }
 }
-// The three trailing layers and final surface share a single finite clock.
-// Readiness never waits for the decorative sweep.
-struct SpectrumSweepSurface:View,Animatable {
+// Animate each composited surface directly instead of rebuilding a
+// GeometryReader and deriving a second easing curve on every frame.
+struct SpectrumSweepSurface:View {
     let accent:Color
     let title:String
-    var progress:Double
-    var animatableData:Double{get{progress}set{progress=newValue}}
+    let visible:Bool
+    let reduced:Bool
     var body:some View {
         GeometryReader{geo in
+            let colors=[0.70,0.48,0.24,0.0].map{SpectrumStyle.mix(accent,SpectrumStyle.base,$0)}
             ZStack{
                 SpectrumStyle.surface
                 ForEach(0..<4){i in
-                    let delay=Double(i)*0.05
-                    let t=min(1,max(0,(progress*SpectrumStyle.sweep-delay)/0.43))
-                    let travel=t*t*(3-2*t)
                     SpectrumSlant(left:0,right:0.29)
-                        .fill(SpectrumStyle.mix(accent,SpectrumStyle.base,[0.70,0.48,0.24,0][i]))
+                        .fill(colors[i])
                         .overlay{
                             if i==3{
                                 HStack{
                                     Text(title).font(.system(size:21,weight:.heavy)).italic().lineLimit(1).minimumScaleFactor(0.7)
                                     Spacer(minLength:8)
-                                    Image(systemName:"arrow.right").font(.headline.weight(.semibold))
+                                    SpectrumIcon(symbol:"arrow.right",size:21)
                                 }.padding(.leading,15).padding(.trailing,21).foregroundStyle(SpectrumStyle.ink(accent))
                             }
                         }
-                        .offset(x:-geo.size.width*CGFloat(1-travel))
+                        .offset(x:visible ? 0:-geo.size.width*1.04)
+                        .animation(reduced || !visible ? nil:SpectrumStyle.motion(SpectrumStyle.sweepLayerDuration).delay(Double(i)*SpectrumStyle.sweepDelay),value:visible)
                 }
             }
         }.clipShape(SpectrumSlant(left:0,right:0.29)).allowsHitTesting(false)
@@ -2017,23 +2019,23 @@ struct SpectrumReadyLabel:View {
     var animateOnAppear=true
     var trigger:Int=0
     @Environment(\.accessibilityReduceMotion) private var reduced
-    @State private var progress=0.0
+    @State private var visible=false
     var body:some View {
         Rectangle().fill(Color.clear)
             .frame(maxWidth:.infinity,minHeight:52,maxHeight:52)
             .overlay{
-                SpectrumSweepSurface(accent:accent,title:title,progress:reduced || !animateOnAppear ? 1:progress)
+                SpectrumSweepSurface(accent:accent,title:title,visible:reduced || !animateOnAppear || visible,reduced:reduced)
                     .allowsHitTesting(false)
             }
             .contentShape(Rectangle())
             .accessibilityLabel(title)
             .task(id:trigger){
-                guard animateOnAppear,!reduced else{progress=1;return}
+                guard animateOnAppear,!reduced else{visible=true;return}
                 var t=Transaction(animation:nil);t.disablesAnimations=true
-                withTransaction(t){progress=0}
-                await Task.yield()
+                withTransaction(t){visible=false}
+                try? await Task.sleep(nanoseconds:16_000_000)
                 guard !Task.isCancelled else{return}
-                withAnimation(.linear(duration:SpectrumStyle.sweep)){progress=1}
+                visible=true
             }
     }
 }
@@ -2133,10 +2135,433 @@ struct SpectrumFlight<Artwork:View>:View,Animatable {
     var animatableData:Double{get{progress}set{progress=newValue}}
     var body:some View {
         GeometryReader{geo in
-            let t=CGFloat(closing ? ProfileMotion.portal(progress):ProfileMotion.reveal(progress))
+            let t=CGFloat(closing ? ProfileMotion.clamp(progress):ProfileMotion.reveal(progress))
             let frame=geo.frame(in:.global)
             let size=max(1,source.width+(destination.width-source.width)*t)
-            artwork(size).position(x:source.midX+(destination.midX-source.midX)*t-frame.minX,y:source.midY+(destination.midY-source.midY)*t-frame.minY)
+            let fixedSize=max(1,destination.width)
+            artwork(fixedSize)
+                .frame(width:fixedSize,height:fixedSize)
+                .scaleEffect(size/fixedSize)
+                .position(x:source.midX+(destination.midX-source.midX)*t-frame.minX,y:source.midY+(destination.midY-source.midY)*t-frame.minY)
         }.allowsHitTesting(false).accessibilityHidden(true)
+    }
+}
+
+
+// SPECTRUM ICONS: original 24-point vector artwork, scalable foreground
+// strokes. Existing symbols remain available on screens not migrated yet.
+struct SpectrumIcon:View {
+    let symbol:String
+    var size:CGFloat=20
+    private static let supported:Set<String>=["person.crop.circle","person.crop.circle.fill","gamecontroller","play.fill","play","slider.horizontal.3","person.2.fill","person.2","waveform.path","waveform","pencil.and.outline","pencil","chart.bar","chart.bar.fill","music.note.list","heart","heart.fill","square.and.arrow.down","import","bell","bell.fill","arrow.up.left.and.arrow.down.right","plus","xmark","xmark.circle.fill","arrow.right","chevron.left","chevron.right","chevron.down","arrow.up.arrow.down","magnifyingglass","paintpalette","text.quote","square.grid.3x3.fill","speaker.wave.2","speedometer","icloud","trash","checkmark.seal.fill","checkmark","trophy.fill"]
+    var body:some View {
+        Group {
+            if Self.supported.contains(symbol) {
+                SpectrumIconShape(symbol:symbol)
+                    .stroke(style:StrokeStyle(lineWidth:size*1.65/24,lineCap:.round,lineJoin:.round))
+                    .overlay{
+                        if symbol=="heart.fill"{SpectrumIconShape(symbol:symbol).fill()}
+                    }
+                    .frame(width:size,height:size)
+            }else{
+                Image(systemName:symbol).font(.system(size:size,weight:.medium))
+                    .frame(width:size,height:size)
+            }
+        }.accessibilityHidden(true)
+    }
+}
+private struct SpectrumIconShape:Shape {
+    let symbol:String
+    func path(in rect:CGRect)->Path {
+        var p=Path()
+        func point(_ x:CGFloat,_ y:CGFloat)->CGPoint {
+            CGPoint(x:rect.minX+x*rect.width/24,y:rect.minY+y*rect.height/24)
+        }
+        switch symbol {
+        case "person.crop.circle", "person.crop.circle.fill":
+            p.move(to:point(8,3))
+            p.addLine(to:point(16,3))
+            p.addLine(to:point(19,8))
+            p.addLine(to:point(16,13))
+            p.addLine(to:point(8,13))
+            p.addLine(to:point(5,8))
+            p.closeSubpath()
+            p.move(to:point(3,21))
+            p.addLine(to:point(3,17))
+            p.addLine(to:point(8,14))
+            p.addLine(to:point(16,14))
+            p.addLine(to:point(21,17))
+            p.addLine(to:point(21,21))
+            p.closeSubpath()
+        case "gamecontroller", "play.fill", "play":
+            p.move(to:point(6,3))
+            p.addLine(to:point(21,12))
+            p.addLine(to:point(6,21))
+            p.closeSubpath()
+            p.move(to:point(2,6))
+            p.addLine(to:point(2,18))
+        case "slider.horizontal.3":
+            p.move(to:point(3,6))
+            p.addLine(to:point(7,6))
+            p.move(to:point(12,6))
+            p.addLine(to:point(21,6))
+            p.move(to:point(3,12))
+            p.addLine(to:point(15,12))
+            p.move(to:point(20,12))
+            p.addLine(to:point(21,12))
+            p.move(to:point(3,18))
+            p.addLine(to:point(7,18))
+            p.move(to:point(12,18))
+            p.addLine(to:point(21,18))
+            p.move(to:point(7,3))
+            p.addLine(to:point(12,3))
+            p.addLine(to:point(12,9))
+            p.addLine(to:point(7,9))
+            p.closeSubpath()
+            p.move(to:point(15,9))
+            p.addLine(to:point(20,9))
+            p.addLine(to:point(20,15))
+            p.addLine(to:point(15,15))
+            p.closeSubpath()
+            p.move(to:point(7,15))
+            p.addLine(to:point(12,15))
+            p.addLine(to:point(12,21))
+            p.addLine(to:point(7,21))
+            p.closeSubpath()
+        case "person.2.fill", "person.2":
+            p.move(to:point(6,4))
+            p.addLine(to:point(12,4))
+            p.addLine(to:point(14,8))
+            p.addLine(to:point(11,12))
+            p.addLine(to:point(7,12))
+            p.addLine(to:point(4,8))
+            p.closeSubpath()
+            p.move(to:point(3,21))
+            p.addLine(to:point(3,17))
+            p.addLine(to:point(7,14))
+            p.addLine(to:point(12,14))
+            p.addLine(to:point(16,17))
+            p.addLine(to:point(16,21))
+            p.closeSubpath()
+            p.move(to:point(17,4))
+            p.addLine(to:point(20,4))
+            p.addLine(to:point(22,8))
+            p.addLine(to:point(20,12))
+            p.addLine(to:point(17,12))
+            p.move(to:point(18,15))
+            p.addLine(to:point(22,18))
+            p.addLine(to:point(22,21))
+            p.addLine(to:point(19,21))
+        case "waveform.path", "waveform":
+            p.move(to:point(2,12))
+            p.addLine(to:point(5,12))
+            p.addLine(to:point(8,5))
+            p.addLine(to:point(12,20))
+            p.addLine(to:point(16,4))
+            p.addLine(to:point(19,12))
+            p.addLine(to:point(22,12))
+        case "pencil.and.outline", "pencil":
+            p.move(to:point(3,21))
+            p.addLine(to:point(3,15))
+            p.addLine(to:point(15,3))
+            p.addLine(to:point(19,3))
+            p.addLine(to:point(21,5))
+            p.addLine(to:point(21,9))
+            p.addLine(to:point(9,21))
+            p.closeSubpath()
+            p.move(to:point(12,6))
+            p.addLine(to:point(18,12))
+            p.move(to:point(3,17))
+            p.addLine(to:point(7,21))
+        case "chart.bar", "chart.bar.fill":
+            p.move(to:point(3,21))
+            p.addLine(to:point(3,13))
+            p.addLine(to:point(7,11))
+            p.addLine(to:point(7,21))
+            p.closeSubpath()
+            p.move(to:point(10,21))
+            p.addLine(to:point(10,8))
+            p.addLine(to:point(14,6))
+            p.addLine(to:point(14,21))
+            p.closeSubpath()
+            p.move(to:point(17,21))
+            p.addLine(to:point(17,5))
+            p.addLine(to:point(21,3))
+            p.addLine(to:point(21,21))
+            p.closeSubpath()
+        case "music.note.list":
+            p.move(to:point(3,4))
+            p.addLine(to:point(21,4))
+            p.move(to:point(3,9))
+            p.addLine(to:point(16,9))
+            p.move(to:point(3,14))
+            p.addLine(to:point(12,14))
+            p.move(to:point(3,19))
+            p.addLine(to:point(9,19))
+            p.move(to:point(16,19))
+            p.addLine(to:point(16,9))
+            p.addLine(to:point(22,7))
+            p.addLine(to:point(22,16))
+            p.move(to:point(13,19))
+            p.addLine(to:point(16,16))
+            p.addLine(to:point(19,19))
+            p.addLine(to:point(16,22))
+            p.closeSubpath()
+        case "heart", "heart.fill":
+            p.move(to:point(12,21))
+            p.addLine(to:point(3,12))
+            p.addLine(to:point(3,6))
+            p.addLine(to:point(7,3))
+            p.addLine(to:point(12,7))
+            p.addLine(to:point(17,3))
+            p.addLine(to:point(21,6))
+            p.addLine(to:point(21,12))
+            p.closeSubpath()
+        case "square.and.arrow.down", "import":
+            p.move(to:point(3,9))
+            p.addLine(to:point(3,21))
+            p.addLine(to:point(21,21))
+            p.addLine(to:point(21,9))
+            p.move(to:point(12,2))
+            p.addLine(to:point(12,15))
+            p.move(to:point(7,10))
+            p.addLine(to:point(12,15))
+            p.addLine(to:point(17,10))
+        case "bell", "bell.fill":
+            p.move(to:point(7,8))
+            p.addLine(to:point(9,4))
+            p.addLine(to:point(15,4))
+            p.addLine(to:point(17,8))
+            p.addLine(to:point(17,13))
+            p.addLine(to:point(20,18))
+            p.addLine(to:point(4,18))
+            p.addLine(to:point(7,13))
+            p.closeSubpath()
+            p.move(to:point(9,21))
+            p.addLine(to:point(15,21))
+        case "arrow.up.left.and.arrow.down.right":
+            p.move(to:point(3,10))
+            p.addLine(to:point(3,3))
+            p.addLine(to:point(10,3))
+            p.move(to:point(14,3))
+            p.addLine(to:point(21,3))
+            p.addLine(to:point(21,10))
+            p.move(to:point(21,14))
+            p.addLine(to:point(21,21))
+            p.addLine(to:point(14,21))
+            p.move(to:point(10,21))
+            p.addLine(to:point(3,21))
+            p.addLine(to:point(3,14))
+            p.move(to:point(3,3))
+            p.addLine(to:point(9,9))
+            p.move(to:point(21,21))
+            p.addLine(to:point(15,15))
+        case "plus":
+            p.move(to:point(12,3))
+            p.addLine(to:point(12,21))
+            p.move(to:point(3,12))
+            p.addLine(to:point(21,12))
+        case "xmark", "xmark.circle.fill":
+            p.move(to:point(5,5))
+            p.addLine(to:point(19,19))
+            p.move(to:point(19,5))
+            p.addLine(to:point(5,19))
+        case "arrow.right":
+            p.move(to:point(3,12))
+            p.addLine(to:point(21,12))
+            p.move(to:point(14,5))
+            p.addLine(to:point(21,12))
+            p.addLine(to:point(14,19))
+        case "chevron.left":
+            p.move(to:point(15,4))
+            p.addLine(to:point(7,12))
+            p.addLine(to:point(15,20))
+        case "chevron.right":
+            p.move(to:point(9,4))
+            p.addLine(to:point(17,12))
+            p.addLine(to:point(9,20))
+        case "chevron.down":
+            p.move(to:point(4,8))
+            p.addLine(to:point(12,16))
+            p.addLine(to:point(20,8))
+        case "arrow.up.arrow.down":
+            p.move(to:point(7,21))
+            p.addLine(to:point(7,3))
+            p.move(to:point(2,8))
+            p.addLine(to:point(7,3))
+            p.addLine(to:point(12,8))
+            p.move(to:point(17,3))
+            p.addLine(to:point(17,21))
+            p.move(to:point(12,16))
+            p.addLine(to:point(17,21))
+            p.addLine(to:point(22,16))
+        case "magnifyingglass":
+            p.move(to:point(5,3))
+            p.addLine(to:point(13,3))
+            p.addLine(to:point(17,7))
+            p.addLine(to:point(17,13))
+            p.addLine(to:point(13,17))
+            p.addLine(to:point(5,17))
+            p.addLine(to:point(2,13))
+            p.addLine(to:point(2,7))
+            p.closeSubpath()
+            p.move(to:point(15,15))
+            p.addLine(to:point(22,22))
+        case "paintpalette":
+            p.move(to:point(3,5))
+            p.addLine(to:point(8,2))
+            p.addLine(to:point(16,2))
+            p.addLine(to:point(22,8))
+            p.addLine(to:point(22,13))
+            p.addLine(to:point(17,16))
+            p.addLine(to:point(13,16))
+            p.addLine(to:point(11,21))
+            p.addLine(to:point(6,21))
+            p.addLine(to:point(2,16))
+            p.addLine(to:point(2,9))
+            p.closeSubpath()
+            p.move(to:point(7,7))
+            p.addLine(to:point(8,7))
+            p.move(to:point(13,6))
+            p.addLine(to:point(14,6))
+            p.move(to:point(17,10))
+            p.addLine(to:point(18,10))
+            p.move(to:point(6,13))
+            p.addLine(to:point(7,13))
+        case "text.quote":
+            p.move(to:point(3,3))
+            p.addLine(to:point(9,3))
+            p.addLine(to:point(9,9))
+            p.addLine(to:point(5,9))
+            p.addLine(to:point(3,12))
+            p.move(to:point(13,3))
+            p.addLine(to:point(19,3))
+            p.addLine(to:point(19,9))
+            p.addLine(to:point(15,9))
+            p.addLine(to:point(13,12))
+            p.move(to:point(3,16))
+            p.addLine(to:point(21,16))
+            p.move(to:point(3,21))
+            p.addLine(to:point(17,21))
+        case "square.grid.3x3.fill":
+            p.move(to:point(3,3))
+            p.addLine(to:point(9,3))
+            p.addLine(to:point(9,9))
+            p.addLine(to:point(3,9))
+            p.closeSubpath()
+            p.move(to:point(15,3))
+            p.addLine(to:point(21,3))
+            p.addLine(to:point(21,9))
+            p.addLine(to:point(15,9))
+            p.closeSubpath()
+            p.move(to:point(3,15))
+            p.addLine(to:point(9,15))
+            p.addLine(to:point(9,21))
+            p.addLine(to:point(3,21))
+            p.closeSubpath()
+            p.move(to:point(15,15))
+            p.addLine(to:point(21,15))
+            p.addLine(to:point(21,21))
+            p.addLine(to:point(15,21))
+            p.closeSubpath()
+            p.move(to:point(12,4))
+            p.addLine(to:point(12,20))
+            p.move(to:point(4,12))
+            p.addLine(to:point(20,12))
+        case "speaker.wave.2":
+            p.move(to:point(3,9))
+            p.addLine(to:point(7,9))
+            p.addLine(to:point(13,4))
+            p.addLine(to:point(13,20))
+            p.addLine(to:point(7,15))
+            p.addLine(to:point(3,15))
+            p.closeSubpath()
+            p.move(to:point(16,8))
+            p.addLine(to:point(19,12))
+            p.addLine(to:point(16,16))
+            p.move(to:point(19,4))
+            p.addLine(to:point(23,12))
+            p.addLine(to:point(19,20))
+        case "speedometer":
+            p.move(to:point(3,20))
+            p.addLine(to:point(3,10))
+            p.addLine(to:point(8,4))
+            p.addLine(to:point(16,4))
+            p.addLine(to:point(21,10))
+            p.addLine(to:point(21,20))
+            p.closeSubpath()
+            p.move(to:point(12,13))
+            p.addLine(to:point(17,8))
+            p.move(to:point(6,12))
+            p.addLine(to:point(7,12))
+            p.move(to:point(12,7))
+            p.addLine(to:point(12,8))
+            p.move(to:point(17,16))
+            p.addLine(to:point(18,16))
+        case "icloud":
+            p.move(to:point(3,17))
+            p.addLine(to:point(3,11))
+            p.addLine(to:point(7,8))
+            p.addLine(to:point(10,8))
+            p.addLine(to:point(12,4))
+            p.addLine(to:point(17,4))
+            p.addLine(to:point(21,8))
+            p.addLine(to:point(21,11))
+            p.addLine(to:point(23,14))
+            p.addLine(to:point(20,19))
+            p.addLine(to:point(6,19))
+            p.closeSubpath()
+        case "trash":
+            p.move(to:point(5,7))
+            p.addLine(to:point(19,7))
+            p.move(to:point(3,7))
+            p.addLine(to:point(21,7))
+            p.move(to:point(9,3))
+            p.addLine(to:point(15,3))
+            p.move(to:point(6,7))
+            p.addLine(to:point(7,21))
+            p.addLine(to:point(17,21))
+            p.addLine(to:point(18,7))
+            p.move(to:point(10,10))
+            p.addLine(to:point(10,17))
+            p.move(to:point(14,10))
+            p.addLine(to:point(14,17))
+        case "checkmark.seal.fill", "checkmark":
+            p.move(to:point(4,12))
+            p.addLine(to:point(9,17))
+            p.addLine(to:point(20,5))
+        case "trophy.fill":
+            p.move(to:point(7,3))
+            p.addLine(to:point(17,3))
+            p.addLine(to:point(17,11))
+            p.addLine(to:point(12,15))
+            p.addLine(to:point(7,11))
+            p.closeSubpath()
+            p.move(to:point(7,5))
+            p.addLine(to:point(3,5))
+            p.addLine(to:point(3,9))
+            p.addLine(to:point(7,12))
+            p.move(to:point(17,5))
+            p.addLine(to:point(21,5))
+            p.addLine(to:point(21,9))
+            p.addLine(to:point(17,12))
+            p.move(to:point(12,15))
+            p.addLine(to:point(12,20))
+            p.move(to:point(7,21))
+            p.addLine(to:point(17,21))
+        default: break
+        }
+        return p
+    }
+}
+struct SpectrumLabel:View {
+    let title:String
+    let symbol:String
+    var size:CGFloat=16
+    var body:some View{
+        HStack(spacing:6){
+            SpectrumIcon(symbol:symbol,size:size)
+            Text(title)
+        }
     }
 }
