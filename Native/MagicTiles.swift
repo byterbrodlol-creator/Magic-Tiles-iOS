@@ -1955,6 +1955,8 @@ struct ContentView: View {
 
 
     private var spectrumMenu:some View {
+        GeometryReader{geo in
+        let safeTop=UIApplication.shared.connectedScenes.compactMap{$0 as? UIWindowScene}.flatMap{$0.windows}.first(where:{$0.isKeyWindow})?.safeAreaInsets.top ?? 0
         VStack(spacing:0){
             ZStack{
                 if spectrumTab==1{
@@ -1994,6 +1996,9 @@ struct ContentView: View {
             }
         }
         .onDisappear{if spectrumPreview{resetSpectrumPreview()}}
+        .padding(.top,max(0,safeTop-geo.frame(in:.global).minY))
+        .clipped()
+        }
     }
     private func spectrumHeader<T:View>(_ title:String,subtitle:String,@ViewBuilder trailing:()->T)->some View {
         HStack{
@@ -2009,9 +2014,9 @@ struct ContentView: View {
         return String(format:"%02d",index+1)
     }
     private func spectrumFramedArt(_ size:CGFloat)->some View{
-        selectedArtwork(size:max(1,size-6)).padding(3)
-            .overlay{SpectrumCoverBorder(accent:spectrumAccent,radius:8,paused:profileSheet || settingsSheet || socialPage != nil)}
-            .animation(reduced ? nil:SpectrumStyle.selection,value:displayedTrack?.id)
+        selectedArtwork(size:max(1,size-6),cornerRadius:0).padding(3)
+            .overlay{SpectrumCoverBorder(accent:spectrumAccent,radius:0,paused:profileSheet || settingsSheet || socialPage != nil)}
+            .modifier(SpectrumCoverPulse(trigger:displayedTrack?.id))
     }
     private var spectrumSongBanner:some View{
         HStack(spacing:12){
@@ -2083,65 +2088,59 @@ struct ContentView: View {
             }
         }
     }
+    private var spectrumFilterKey:String{playlistFilter?.uuidString ?? filter}
+    private func spectrumFilterChip(_ title:String,key:String,icon:String?=nil,action:@escaping()->Void)->some View{
+        let selected=spectrumFilterKey==key
+        return Button(action:action){
+            HStack(spacing:5){
+                if let icon{Image(systemName:icon).font(.caption2)}
+                Text(title).font(.caption.bold()).lineLimit(1)
+            }.padding(.horizontal,12).frame(height:44)
+             .foregroundStyle(selected ? SpectrumStyle.ink(spectrumAccent):Color.white.opacity(0.75))
+             .background{
+                 if selected{
+                     SpectrumSlant(left:0.15,right:0.15).fill(spectrumAccent)
+                         .matchedGeometryEffect(id:"spectrum-filter",in:libraryFilterMotion)
+                 }
+             }.contentShape(Rectangle())
+        }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected:[])
+    }
     private var spectrumLibrary:some View{
-        VStack(alignment:.leading,spacing:12) {
-                    HStack {
-                        Text("TRACKLIST").font(.title2.weight(.heavy)).italic()
-                        Spacer()
-                        Menu {
-                            Picker("Sort",selection:$sort) {
-                                ForEach(["Recent","Title","Artist","Best","BPM","Duration"],id:\.self) { Text($0).tag($0) }
-                            }
-                        } label: { Label(sort,systemImage:"arrow.up.arrow.down").font(.caption.bold()).foregroundStyle(spectrumAccent) }
+        VStack(alignment:.leading,spacing:8){
+            HStack{
+                Text("TRACKLIST").font(.title2.weight(.heavy)).italic()
+                Spacer()
+                Menu{
+                    Picker("Sort",selection:$sort){
+                        ForEach(["Recent","Title","Artist","Best","BPM","Duration"],id:\.self){Text($0).tag($0)}
                     }
-                    HStack {
-                        Image(systemName:"magnifyingglass").foregroundStyle(.secondary)
-                        TextField("Search songs, artists, albums",text:$query).autocorrectionDisabled()
-                        if !query.isEmpty { Button { query="" } label: { Image(systemName:"xmark.circle.fill") }.foregroundStyle(.secondary).buttonStyle(RippleButtonStyle(radius:8)) }
-                    }.padding(12).background(SpectrumStyle.surface,in:RoundedRectangle(cornerRadius:3))
-                    ScrollView(.horizontal,showsIndicators:false) {
-                        HStack(spacing:8) {
-                            ForEach(["All","Completed","New","Favorites"],id:\.self) { item in
-                                Button {
-                                    withAnimation(reduced ? nil:SongMenuMotion.filter) {filter=item;playlistFilter=nil}
-                                } label: {
-                                    Text(item).font(.caption.bold()).padding(.horizontal,14).padding(.vertical,9)
-                                        .foregroundStyle(filter==item && playlistFilter==nil ? SpectrumStyle.ink(spectrumAccent) : Color.white)
-                                        .background {
-                                            ZStack {
-                                                if filter==item && playlistFilter==nil {
-                                                    SpectrumSlant(left:0.10,right:0.10).fill(spectrumAccent)
-                                                        .matchedGeometryEffect(id:"library-filter-indicator",in:libraryFilterMotion)
-                                                }else{Rectangle().fill(Color.white.opacity(0.04))}
-                                            }
-                                        }
-                                }.buttonStyle(RippleButtonStyle(radius:18,color:filter==item && playlistFilter==nil ? .black:spectrumAccent))
-                            }
-                            ForEach(game.playlists){list in
-                                Button {
-                                    withAnimation(reduced ? nil:SongMenuMotion.filter) {playlistFilter=list.id;filter="All"}
-                                } label: {
-                                    Label(list.name,systemImage:"music.note.list").font(.caption.bold()).padding(.horizontal,14).padding(.vertical,9)
-                                        .foregroundStyle(playlistFilter==list.id ? SpectrumStyle.ink(spectrumAccent):Color.white)
-                                        .background {
-                                            ZStack {
-                                                if playlistFilter==list.id {
-                                                    Capsule().fill(spectrumAccent)
-                                                        .matchedGeometryEffect(id:"library-filter-indicator",in:libraryFilterMotion)
-                                                }else{Rectangle().fill(Color.white.opacity(0.04))}
-                                            }
-                                        }
-                                }.buttonStyle(RippleButtonStyle(radius:18,color:playlistFilter==list.id ? .black:spectrumAccent))
-                            }
-                        }
+                }label:{Label(sort,systemImage:"arrow.up.arrow.down").font(.caption.bold()).foregroundStyle(spectrumAccent).frame(minHeight:44)}
+            }
+            HStack(spacing:8){
+                Image(systemName:"magnifyingglass").foregroundStyle(.secondary)
+                TextField("Search songs, artists, albums",text:$query).autocorrectionDisabled()
+                if !query.isEmpty{Button{query=""}label:{Image(systemName:"xmark.circle.fill").frame(width:44,height:44)}.buttonStyle(.plain).foregroundStyle(.secondary)}
+            }.padding(.horizontal,12).frame(height:44).background(SpectrumStyle.surface)
+            ScrollView(.horizontal,showsIndicators:false){
+                HStack(spacing:4){
+                    ForEach(["All","Completed","New","Favorites"],id:\.self){item in
+                        spectrumFilterChip(item,key:item){filter=item;playlistFilter=nil}
                     }
-                    Text("\(filteredTracks.count) tracks").font(.caption).foregroundStyle(.secondary)
-                    if filteredTracks.isEmpty { Text("No matching tracks. Import music to get started.").font(.subheadline).foregroundStyle(.secondary) }
-                    LazyVStack(spacing:2) { ForEach(filteredTracks) { track in trackRow(track) } }
-                        .animation(reduced ? nil:SongMenuMotion.filter,value:filter)
-                        .animation(reduced ? nil:SongMenuMotion.filter,value:playlistFilter)
-                        .animation(reduced ? nil:SongMenuMotion.selection,value:sort)
+                    ForEach(game.playlists){list in
+                        spectrumFilterChip(list.name,key:list.id.uuidString,icon:"music.note.list"){playlistFilter=list.id;filter="All"}
+                    }
+                }.animation(reduced ? nil:SpectrumStyle.selection,value:spectrumFilterKey)
+            }
+            let tracks=filteredTracks
+            Text("\(tracks.count) tracks").font(.caption2).foregroundStyle(.secondary)
+            if tracks.isEmpty{Text("No matching tracks. Import music to get started.").font(.subheadline).foregroundStyle(.secondary)}
+            LazyVStack(spacing:0){
+                ForEach(Array(tracks.enumerated()),id:\.element.id){entry in
+                    let track=entry.element
+                    SpectrumSongRow(track:track,index:entry.offset+1,selected:(game.pendingTitle != nil ? game.pendingTrack?.id:game.selectedTrackID)==track.id,busy:game.loading,accent:spectrumAccent,select:{game.select(track)},favorite:{game.toggleFavorite(track)},stats:{statsTrack=track},remove:{deleteTrack=track},addPlaylist:{playlistTrack=track})
                 }
+            }
+        }
     }
     private var spectrumProfileTab:some View {
         ScrollView(showsIndicators:false){
@@ -2490,15 +2489,15 @@ struct ContentView: View {
         }
         }
     }
-    @ViewBuilder private func selectedArtwork(size:CGFloat)->some View {
+    @ViewBuilder private func selectedArtwork(size:CGFloat,cornerRadius:CGFloat=12)->some View {
         if let track=displayedTrack,Game.displayCoverURL(track) != nil || game.pendingCover == nil {
-            SongArtwork(track:track,size:size).id(track.id)
+            SongArtwork(track:track,size:size,cornerRadius:cornerRadius).id(track.id)
                 .transition(.opacity.combined(with:.scale(scale:0.96)))
         }else if let image=game.pendingCover{
-            Image(uiImage:image).resizable().scaledToFill().frame(width:size,height:size).clipShape(RoundedRectangle(cornerRadius:12))
+            Image(uiImage:image).resizable().scaledToFill().frame(width:size,height:size).clipShape(RoundedRectangle(cornerRadius:cornerRadius))
                 .transition(.opacity.combined(with:.scale(scale:0.96)))
         }else{
-            RoundedRectangle(cornerRadius:12).fill(menuAccent.opacity(0.10)).frame(width:size,height:size)
+            RoundedRectangle(cornerRadius:cornerRadius).fill(menuAccent.opacity(0.10)).frame(width:size,height:size)
                 .overlay{Image(systemName:"music.note").font(.title2).foregroundStyle(menuAccent)}
         }
     }
@@ -2513,7 +2512,7 @@ struct ContentView: View {
         }.padding(13).frame(maxWidth:.infinity).background(ThemeStyle.panel(theme),in:RoundedRectangle(cornerRadius:18))
     }
     func trackRow(_ track:SavedTrack)->some View {
-        LibrarySongRow(track:track,selected:(game.pendingTitle != nil ? game.pendingTrack?.id:game.selectedTrackID)==track.id,busy:game.loading,selectionNamespace:librarySelectionMotion,select:{game.select(track)},favorite:{game.toggleFavorite(track)},stats:{statsTrack=track},remove:{deleteTrack=track},addPlaylist:{playlistTrack=track},spectrum:spectrumEnabled,spectrumAccent:spectrumAccent)
+        LibrarySongRow(track:track,selected:(game.pendingTitle != nil ? game.pendingTrack?.id:game.selectedTrackID)==track.id,busy:game.loading,selectionNamespace:librarySelectionMotion,select:{game.select(track)},favorite:{game.toggleFavorite(track)},stats:{statsTrack=track},remove:{deleteTrack=track},addPlaylist:{playlistTrack=track})
             .transition(.opacity.combined(with:.offset(y:6)))
     }
     var playScreen: some View {

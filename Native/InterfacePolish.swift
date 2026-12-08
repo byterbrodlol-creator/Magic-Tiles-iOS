@@ -1841,7 +1841,7 @@ enum SpectrumStyle {
         return result
     }
     static func ink(_ color:Color)->Color { contrast(color,.black)>=contrast(color,.white) ? .black:.white }
-    static let selection=Animation.spring(response:0.31,dampingFraction:0.73,blendDuration:0)
+    static let selection=Animation.spring(response:0.24,dampingFraction:0.70,blendDuration:0)
     static let open=0.38
     static let close=0.24
     static let sweep=0.58
@@ -1919,7 +1919,7 @@ struct SpectrumBannerPaint:View {
 }
 struct SpectrumCoverBorder:View {
     let accent:Color
-    var radius:CGFloat=6
+    var radius:CGFloat=0
     var paused=false
     @Environment(\.accessibilityReduceMotion) private var reduced
     @Environment(\.scenePhase) private var phase
@@ -1939,6 +1939,7 @@ struct SpectrumCoverBorder:View {
 // Readiness never waits for the decorative sweep.
 struct SpectrumSweepSurface:View,Animatable {
     let accent:Color
+    let title:String
     var progress:Double
     var animatableData:Double{get{progress}set{progress=newValue}}
     var body:some View {
@@ -1948,9 +1949,18 @@ struct SpectrumSweepSurface:View,Animatable {
                 ForEach(0..<4){i in
                     let delay=Double(i)*0.05
                     let t=min(1,max(0,(progress*SpectrumStyle.sweep-delay)/0.43))
-                    let travel=1-pow(1-t,2.4)
+                    let travel=t*t*(3-2*t)
                     SpectrumSlant(left:0,right:0.29)
                         .fill(SpectrumStyle.mix(accent,SpectrumStyle.base,[0.70,0.48,0.24,0][i]))
+                        .overlay{
+                            if i==3{
+                                HStack{
+                                    Text(title).font(.system(size:21,weight:.heavy)).italic().lineLimit(1).minimumScaleFactor(0.7)
+                                    Spacer(minLength:8)
+                                    Image(systemName:"arrow.right").font(.headline.weight(.semibold))
+                                }.padding(.leading,15).padding(.trailing,21).foregroundStyle(SpectrumStyle.ink(accent))
+                            }
+                        }
                         .offset(x:-geo.size.width*CGFloat(1-travel))
                 }
             }
@@ -1963,25 +1973,55 @@ struct SpectrumReadyLabel:View {
     var animateOnAppear=true
     var trigger:Int=0
     @Environment(\.accessibilityReduceMotion) private var reduced
-    @State private var progress=1.0
-    private func replay(){
-        guard !reduced else{progress=1;return}
-        var transaction=Transaction(animation:nil);transaction.disablesAnimations=true
-        withTransaction(transaction){progress=0}
-        DispatchQueue.main.async{withAnimation(.linear(duration:SpectrumStyle.sweep)){progress=1}}
-    }
+    @State private var progress=0.0
     var body:some View {
-        HStack{
-            Text(title).font(.system(size:21,weight:.heavy)).italic()
-            Spacer(minLength:8)
-            Image(systemName:"arrow.right").font(.headline.weight(.semibold))
-        }.padding(.leading,15).padding(.trailing,21).frame(maxWidth:.infinity,minHeight:52)
-        .foregroundStyle(SpectrumStyle.ink(accent))
-        .opacity(reduced ? 1: max(0,min(1,(progress-0.18)/0.32)))
-        .background{SpectrumSweepSurface(accent:accent,progress:progress)}
-        .contentShape(Rectangle())
-        .onAppear{if animateOnAppear{replay()}}
-        .onChange(of:trigger){_ in replay()}
+        SpectrumSweepSurface(accent:accent,title:title,progress:reduced || !animateOnAppear ? 1:progress)
+            .frame(maxWidth:.infinity,minHeight:52,maxHeight:52)
+            .contentShape(Rectangle())
+            .accessibilityLabel(title)
+            .task(id:trigger){
+                guard animateOnAppear,!reduced else{progress=1;return}
+                var t=Transaction(animation:nil);t.disablesAnimations=true
+                withTransaction(t){progress=0}
+                await Task.yield()
+                guard !Task.isCancelled else{return}
+                withAnimation(.linear(duration:SpectrumStyle.sweep)){progress=1}
+            }
+    }
+}
+// Both fills are in one geometry and share the same interpolated fraction.
+private struct SpectrumProgressFill:View,Animatable {
+    let accent:Color
+    var fraction:Double
+    var animatableData:Double{get{fraction}set{fraction=newValue}}
+    var body:some View{
+        GeometryReader{geo in
+            let width=geo.size.width*CGFloat(min(1,max(0,fraction)))
+            ZStack(alignment:.bottomLeading){
+                SpectrumStyle.mix(accent,SpectrumStyle.base,0.70)
+                Rectangle().fill(accent).frame(height:2)
+            }.frame(width:width,height:geo.size.height)
+             .frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.leading)
+        }.allowsHitTesting(false)
+    }
+}
+struct SpectrumCoverPulse:ViewModifier {
+    let trigger:UUID?
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @State private var scale:CGFloat=1
+    @State private var task:Task<Void,Never>?
+    func body(content:Content)->some View {
+        content.scaleEffect(scale)
+            .onChange(of:trigger){value in
+                task?.cancel()
+                guard value != nil,!reduced else{scale=1;return}
+                withAnimation(.easeOut(duration:0.08)){scale=1.065}
+                task=Task{@MainActor in
+                    try? await Task.sleep(nanoseconds:80_000_000)
+                    guard !Task.isCancelled else{return}
+                    withAnimation(.spring(response:0.20,dampingFraction:0.63)){scale=1}
+                }
+            }.onDisappear{task?.cancel();scale=1}
     }
 }
 struct SpectrumPlayControl:View {
@@ -2002,9 +2042,8 @@ struct SpectrumPlayControl:View {
                     ZStack(alignment:.leading){
                         SpectrumStyle.surface
                         if engine != nil{
-                            SpectrumStyle.mix(accent,SpectrumStyle.base,0.70)
-                                .frame(width:geo.size.width*CGFloat(value))
-                                .animation(reduced ? nil:.easeOut(duration:0.14),value:value)
+                            SpectrumProgressFill(accent:accent,fraction:value)
+                                .animation(reduced ? nil:.linear(duration:0.10),value:value)
                         }
                         HStack(spacing:7){
                             if let engine{EngineArtwork(engine:engine).frame(width:25,height:25)}
@@ -2015,8 +2054,6 @@ struct SpectrumPlayControl:View {
                             if engine != nil{Text("\(Int(value*100))%").font(.headline.monospacedDigit()).foregroundStyle(.white)}
                             else{ProgressView().tint(accent)}
                         }.padding(.horizontal,12)
-                    }.overlay(alignment:.bottomLeading){
-                        if engine != nil{Rectangle().fill(accent).frame(width:geo.size.width*CGFloat(value),height:2)}
                     }
                 }.accessibilityElement(children:.combine).accessibilityLabel("Preparing song: "+status)
             }else{

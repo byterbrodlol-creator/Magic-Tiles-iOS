@@ -297,6 +297,7 @@ final class CoverCache {
 struct SongArtwork:View {
     let track:SavedTrack
     let size:CGFloat
+    var cornerRadius:CGFloat=12
     @AppStorage("MT.theme") private var theme="Classic"
     @Environment(\.accessibilityReduceMotion) private var reduced
     @State private var displayed:UIImage?
@@ -307,13 +308,13 @@ struct SongArtwork:View {
         let path=url?.path
         let image=(loadedPath==path ? displayed:nil) ?? url.flatMap{CoverCache.shared.cached($0)}
         ZStack {
-            RoundedRectangle(cornerRadius:12).fill(LinearGradient(colors:[ThemeStyle.accent(theme).opacity(0.48),ThemeStyle.card(theme)],startPoint:.topLeading,endPoint:.bottomTrailing))
+            RoundedRectangle(cornerRadius:cornerRadius).fill(LinearGradient(colors:[ThemeStyle.accent(theme).opacity(0.48),ThemeStyle.card(theme)],startPoint:.topLeading,endPoint:.bottomTrailing))
             Image(systemName:"music.note").font(.system(size:22,weight:.semibold)).foregroundStyle(.white).opacity(image==nil ? 1:0)
             if let image=image{
                 Image(uiImage:image).resizable().scaledToFill()
                     .transition(.opacity.combined(with:.scale(scale:0.97)))
             }
-        }.frame(width:size,height:size).clipShape(RoundedRectangle(cornerRadius:12))
+        }.frame(width:size,height:size).clipShape(RoundedRectangle(cornerRadius:cornerRadius))
         .task(id:(path ?? "")+"#"+String(revision)){
             guard let url=url else{displayed=nil;loadedPath=nil;return}
             let next=await Task.detached(priority:.utility){CoverCache.shared.image(url)}.value
@@ -796,5 +797,109 @@ struct TrackResultsScreen:View {
                 }
             }
         }
+    }
+}
+
+
+// Dedicated Spectrum track list. The legacy row remains unchanged for Legacy.
+struct SpectrumSongRow:View {
+    let track:SavedTrack
+    let index:Int
+    let selected:Bool
+    let busy:Bool
+    let accent:Color
+    let select:()->Void
+    let favorite:()->Void
+    let stats:()->Void
+    let remove:()->Void
+    let addPlaylist:()->Void
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @State private var offset:CGFloat=0
+    @State private var hold:CGFloat=0
+    @State private var touching=false
+    @State private var waves:[PressWave]=[]
+    var body:some View {
+        ZStack{
+            if offset != 0{
+                (offset<0 ? ThemeStyle.miss.opacity(0.75):accent.opacity(0.25))
+                HStack{
+                    if offset>0{Image(systemName:"music.note.list").padding(.leading,24);Spacer()}
+                    else{Spacer();Image(systemName:"trash").padding(.trailing,24)}
+                }
+            }
+            HStack(spacing:4){
+                HStack(spacing:10){
+                    Text(String(format:"%02d",index)).font(.caption2.weight(.heavy)).italic()
+                        .monospacedDigit().foregroundStyle(.secondary).frame(width:22,alignment:.leading)
+                    SongArtwork(track:track,size:43,cornerRadius:0)
+                        .padding(3)
+                        .overlay{if selected{SpectrumCoverBorder(accent:accent,radius:0,paused:offset != 0)}}
+                        .modifier(SpectrumCoverPulse(trigger:selected ? track.id:nil))
+                        .scaleEffect(touching && !reduced ? 0.96:1)
+                        .animation(reduced ? nil:.easeOut(duration:0.11),value:touching)
+                    VStack(alignment:.leading,spacing:4){
+                        Text(track.displayTitle).font(.system(size:14,weight:.semibold)).lineLimit(1)
+                            .foregroundStyle(selected ? accent:.white)
+                        Text(track.artist+" · "+track.timeLabel).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        HStack(spacing:5){
+                            if let bpm=track.bpm{Text("\(Int(bpm.rounded())) BPM")}
+                            Text("Best \(track.best)")
+                            if track.completions>0{Image(systemName:"checkmark.seal.fill").foregroundStyle(ThemeStyle.complete)}
+                        }.font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                    }.frame(maxWidth:.infinity,alignment:.leading).layoutPriority(1)
+                }.frame(maxWidth:.infinity,alignment:.leading).frame(minHeight:68).contentShape(Rectangle())
+                .overlay{
+                    SongRowGestures(tap:{if !busy{select()}},pressing:{active,point in
+                        touching=active && !busy
+                        if active && !busy{
+                            let wave=PressWave(point:point,time:Date())
+                            waves.append(wave)
+                            if waves.count>4{waves.removeFirst()}
+                            DispatchQueue.main.asyncAfter(deadline:.now()+0.48){waves.removeAll{$0.id==wave.id}}
+                        }
+                    },holding:{active in
+                        if active && !busy{
+                            if GamePreferences.vibration>0{UIImpactFeedbackGenerator(style:.light).impactOccurred(intensity:CGFloat(min(1,GamePreferences.vibration)*0.65))}
+                            hold=0
+                            withAnimation(reduced ? nil:.linear(duration:2.55)){hold=1}
+                        }else{withAnimation(reduced ? nil:.easeOut(duration:0.10)){hold=0}}
+                    },held:{if !busy{
+                        if GamePreferences.vibration>0{UIImpactFeedbackGenerator(style:.medium).impactOccurred(intensity:CGFloat(min(1,GamePreferences.vibration)))}
+                        stats()
+                    }},drag:{if !busy{offset=$0}},swiped:{left in if !busy{if left{remove()}else{addPlaylist()}}})
+                }
+                Button{
+                    if GamePreferences.vibration>0{UIImpactFeedbackGenerator(style:.light).impactOccurred(intensity:CGFloat(min(1,GamePreferences.vibration)*0.45))}
+                    withAnimation(reduced ? nil:.spring(response:0.23,dampingFraction:0.61)){favorite()}
+                }label:{
+                    Image(systemName:track.favorite==true ? "heart.fill":"heart")
+                        .font(.system(size:20,weight:.medium))
+                        .foregroundStyle(track.favorite==true ? accent:Color.secondary)
+                        .frame(width:44,height:44).contentShape(Rectangle())
+                        .id(track.favorite==true)
+                        .transition(.scale(scale:0.75).combined(with:.opacity))
+                }.buttonStyle(.plain)
+                 .accessibilityLabel(track.favorite==true ? "Remove from favorites":"Add to favorites")
+            }.padding(.horizontal,4).frame(minHeight:68)
+             .background(SpectrumStyle.base)
+             .overlay{
+                 RippleLayer(waves:waves,color:accent,reduced:reduced).opacity(0.25).clipped().allowsHitTesting(false).accessibilityHidden(true)
+             }
+             .overlay(alignment:.bottomLeading){
+                 GeometryReader{geo in
+                     Rectangle().fill(accent).frame(width:geo.size.width*hold,height:2)
+                 }.frame(height:2).allowsHitTesting(false).accessibilityHidden(true)
+             }
+             .offset(x:offset).animation(reduced ? nil:.spring(response:0.22,dampingFraction:0.85),value:offset==0)
+        }.clipped()
+         .overlay(alignment:.bottom){Rectangle().fill(.white.opacity(0.08)).frame(height:1).allowsHitTesting(false)}
+         .accessibilityElement(children:.combine).accessibilityAddTraits(selected ? [.isButton,.isSelected]:.isButton)
+         .accessibilityAction{if !busy{select()}}
+         .accessibilityAction(named:Text("Song statistics")){stats()}
+         .accessibilityAction(named:Text("Delete song")){if !busy{remove()}}
+         .accessibilityAction(named:Text("Add to playlist")){if !busy{addPlaylist()}}
+         .accessibilityAction(named:Text(track.favorite==true ? "Remove from favorites":"Add to favorites")){favorite()}
+         .onChange(of:busy){if $0{offset=0;hold=0;touching=false;waves=[]}}
+         .onDisappear{offset=0;hold=0;touching=false;waves=[]}
     }
 }

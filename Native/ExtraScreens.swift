@@ -57,12 +57,18 @@ struct GameSettings:View {
     @State private var timing=false
     @State private var playlists=false
 
+    private var spectrumSettings:Bool{interfaceStyle != "Legacy"}
+    private var spectrumInk:Color{SpectrumStyle.accent(ThemeStyle.accent(theme))}
     private var themeKeys:[String]{ThemeStyle.builtInThemes+ThemeStyle.savedThemes.map(\.key)}
     private var engineSummary:String{game.chartEngine.title}
     private var cloudSummary:String{cloud ? "Sync enabled":"Sync disabled"}
 
     var body:some View {
         NavigationStack {
+            if spectrumSettings{
+                spectrumSettingsRoot
+                    .toolbar(.hidden,for:.navigationBar)
+            }else{
             List {
                 Section("Personalize") {
                     NavigationLink { appearanceSettings } label: {
@@ -103,6 +109,7 @@ struct GameSettings:View {
                     if !embedded{Button("Done"){dismiss()}.font(.subheadline.weight(.semibold))}
                 }
             }
+            }
         }
         .onChange(of:customThemeRevision){_ in}
         .tint(ThemeStyle.accent(theme))
@@ -110,6 +117,49 @@ struct GameSettings:View {
         .sheet(isPresented:$playlists){PlaylistScreen(game:game)}
     }
 
+    private func spectrumCategory(_ symbol:String,_ title:String,_ detail:String)->some View{
+        HStack(spacing:12){
+            Rectangle().fill(spectrumInk).frame(width:2,height:34)
+            Image(systemName:symbol).font(.system(size:21,weight:.medium)).foregroundStyle(spectrumInk).frame(width:30)
+            VStack(alignment:.leading,spacing:4){
+                Text(title).font(.system(size:15,weight:.semibold)).foregroundStyle(.white)
+                Text(detail).font(.caption2).foregroundStyle(.secondary).lineLimit(2)
+            }.frame(maxWidth:.infinity,alignment:.leading)
+            Image(systemName:"chevron.right").font(.caption.bold()).foregroundStyle(.secondary)
+        }.padding(.horizontal,12).frame(minHeight:58).background(SpectrumStyle.surface).contentShape(Rectangle())
+    }
+    private func spectrumDestination<V:View>(_ symbol:String,_ title:String,_ detail:String,@ViewBuilder destination:()->V)->some View{
+        NavigationLink{destination().toolbar(.visible,for:.navigationBar)}label:{
+            spectrumCategory(symbol,title,detail)
+        }.buttonStyle(.plain)
+    }
+    private func spectrumSection(_ title:String)->some View{
+        Text(title).font(.caption2.bold()).tracking(1.3).foregroundStyle(.secondary).padding(.top,8)
+    }
+    private var spectrumSettingsRoot:some View{
+        ScrollView(showsIndicators:false){
+            VStack(alignment:.leading,spacing:8){
+                HStack{
+                    VStack(alignment:.leading,spacing:6){
+                        Text("MAGIC TILES / SPECTRUM").font(.caption2.bold()).tracking(1.5).foregroundStyle(.secondary)
+                        Text("SETTINGS").font(.system(size:32,weight:.heavy)).italic()
+                    }
+                    Spacer()
+                    if !embedded{Button{dismiss()}label:{Image(systemName:"xmark").frame(width:44,height:44)}.buttonStyle(.plain)}
+                }.padding(.bottom,8)
+                spectrumSection("PERSONALIZE")
+                spectrumDestination("paintpalette","Appearance","Themes, backgrounds and particles"){appearanceSettings}
+                spectrumDestination("text.quote","Lyrics","Animation, typography and highlights"){lyricsSettings}
+                spectrumSection("GAMEPLAY")
+                spectrumDestination("square.grid.3x3.fill","Gameplay",engineSummary+" engine and hit feedback"){gameplaySettings}
+                spectrumDestination("speaker.wave.2","Audio & haptics","Volume, vibration and calibration"){audioSettings}
+                Button{playlists=true}label:{spectrumCategory("music.note.list","Library","Manage playlists and saved music")}.buttonStyle(.plain)
+                spectrumSection("SYSTEM")
+                spectrumDestination("speedometer","Performance",fps==0 ? "Automatic frame rate":"\(fps) FPS"){performanceSettings}
+                spectrumDestination("icloud","iCloud",cloudSummary){cloudSettings}
+            }.padding(16)
+        }.background(SpectrumStyle.base)
+    }
     private var appearanceSettings:some View {
         Form {
             Section("Interface style") {
