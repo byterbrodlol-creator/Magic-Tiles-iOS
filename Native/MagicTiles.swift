@@ -1727,9 +1727,12 @@ struct ContentView: View {
         ScrollView(showsIndicators:false) {
             VStack(alignment:.leading,spacing:22) {
                 HStack(alignment:.center,spacing:8) {
-                    Button { showProfile(from:profileAnchor) } label: {
-                        HStack(spacing:12){
-                            ProfileAvatar(symbol:accounts.profile?.avatar ?? "person.crop.circle",jpeg:accounts.profile?.avatarJpeg,size:60,nickname:accounts.profile?.nickname,accountID:accounts.profile?.id).avatarAnchor().opacity(profileFlying ? 0:1)
+                    HStack(spacing:12){
+                        ElasticProfileAvatar(action:{showProfile(from:profileAnchor)}) {
+                            ProfileAvatar(symbol:accounts.profile?.avatar ?? "person.crop.circle",jpeg:accounts.profile?.avatarJpeg,size:60,nickname:accounts.profile?.nickname,accountID:accounts.profile?.id)
+                        }.avatarAnchor().opacity(profileFlying ? 0:1)
+                        Button { showProfile(from:profileAnchor) } label: {
+                            HStack(spacing:12){
                             VStack(alignment:.leading,spacing:4){
                                 Text(accounts.profile?.nickname ?? "Your profile").font(.custom("AvenirNext-Heavy",size:25)).lineLimit(1).minimumScaleFactor(0.65)
                                     .foregroundStyle(.white)
@@ -1739,6 +1742,7 @@ struct ContentView: View {
                             Image(systemName:"chevron.right").font(.caption.bold()).foregroundStyle(ThemeStyle.accent(theme))
                         }
                     }.buttonStyle(RippleButtonStyle(color:ThemeStyle.accent(theme))).accessibilityLabel("Open profile")
+                    }
                     Spacer(minLength:0)
                     SocialToolbarButton(symbol:"person.2.fill",label:"Friends",accent:ThemeStyle.accent(theme),action:{openSocial(.friends)})
                     SocialToolbarButton(symbol:"bell",label:"Notifications",accent:ThemeStyle.accent(theme),count:social.snapshot.unread,action:{openSocial(.notifications)})
