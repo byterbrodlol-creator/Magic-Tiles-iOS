@@ -271,8 +271,9 @@ struct SocialHub:View{
                     else if page == .notifications{notifications}
                     else if page == .invite{inviteList}
                     else{
-                        friendsContent.id(section).transition(contentTransition)
-                            .animation(contentAnimation,value:section)
+                        ZStack(alignment:.topLeading){
+                            friendsContent.id(section).transition(contentTransition)
+                        }.animation(contentAnimation,value:section)
                     }
                     if !store.loaded && accounts.signedIn{ProgressView().frame(maxWidth:.infinity)}
                     if !store.message.isEmpty{
