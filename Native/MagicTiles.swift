@@ -1997,10 +1997,10 @@ struct ContentView: View {
                     GameSettings(game:game,embedded:true)
                 }
             }.frame(maxWidth:.infinity,maxHeight:.infinity)
-            SpectrumSegments(labels:["Profile","Play","Settings"],icons:["person.crop.circle","gamecontroller","slider.horizontal.3"],selected:spectrumTab,accent:spectrumAccent,height:52){index in
+            SpectrumSegments(labels:["Profile","Play","Settings"],icons:["person.crop.circle","gamecontroller","slider.horizontal.3"],selected:spectrumTab,accent:spectrumAccent,height:62){index in
                 guard !spectrumPreview else{return}
                 spectrumTab=index
-            }.padding(.horizontal,8).padding(.vertical,4).background(SpectrumStyle.base)
+            }.padding(.horizontal,8).padding(.vertical,2).background(SpectrumStyle.base)
         }
         .overlay{
             if spectrumPreview {
@@ -2041,7 +2041,10 @@ struct ContentView: View {
                     .opacity(spectrumFlying ? 0:1)
             }.buttonStyle(MenuMotionButtonStyle()).disabled(displayedTrack==nil && game.pendingTitle==nil).accessibilityLabel("Expand artwork")
         }.padding(14).frame(minHeight:150)
-         .background{SpectrumBannerPaint(palette:menuPalette,number:spectrumTrackNumber)}
+         .background{
+             SpectrumBannerPaint(palette:menuPalette,number:spectrumTrackNumber,
+                                 stripeTrigger:displayedTrack?.id.uuidString ?? game.pendingTitle)
+         }
          .overlay{Rectangle().strokeBorder(.white.opacity(0.13)).allowsHitTesting(false)}
          .background(GeometryReader{geo in Color.clear.preference(key:SpectrumBannerAnchor.self,value:geo.frame(in:.global))}.allowsHitTesting(false))
     }
@@ -2109,7 +2112,9 @@ struct ContentView: View {
              .background{
                  if selected{
                      SpectrumSlant(left:0.15,right:0.15).fill(spectrumAccent)
+                         .padding(.horizontal,3).padding(.vertical,5)
                          .matchedGeometryEffect(id:"spectrum-filter",in:libraryFilterMotion)
+                         .allowsHitTesting(false)
                  }
              }.contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected:[])
@@ -2138,7 +2143,9 @@ struct ContentView: View {
                     ForEach(game.playlists){list in
                         spectrumFilterChip(list.name,key:list.id.uuidString,icon:"music.note.list"){playlistFilter=list.id;filter="All"}
                     }
-                }.animation(reduced ? nil:SpectrumStyle.selection,value:spectrumFilterKey)
+                }.padding(.horizontal,2)
+                 .background(SpectrumStyle.surface)
+                 .animation(reduced ? nil:SpectrumStyle.selection,value:spectrumFilterKey)
             }
             let tracks=filteredTracks
             Text("\(tracks.count) tracks").font(.caption2).foregroundStyle(.secondary)

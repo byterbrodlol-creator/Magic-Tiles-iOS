@@ -1870,17 +1870,20 @@ struct SpectrumSegments:View {
     let icons:[String]
     let selected:Int
     let accent:Color
-    var height:CGFloat=44
+    var height:CGFloat=56
     var action:(Int)->Void
     @Environment(\.accessibilityReduceMotion) private var reduced
     var body:some View {
         GeometryReader{geo in
             let count=max(1,labels.count)
             let width=geo.size.width/CGFloat(count)
+            let horizontalInset=min(4,width*0.10)
+            let markerHeight=max(1,height-12)
             ZStack(alignment:.leading){
                 SpectrumSlant(left:selected==0 ? 0:0.18,right:selected==count-1 ? 0:0.18)
-                    .fill(accent).frame(width:width,height:height)
-                    .offset(x:width*CGFloat(selected))
+                    .fill(accent)
+                    .frame(width:max(1,width-horizontalInset*2),height:markerHeight)
+                    .offset(x:width*CGFloat(selected)+horizontalInset)
                     .allowsHitTesting(false)
                     .animation(reduced ? nil:SpectrumStyle.selection,value:selected)
                 HStack(spacing:0){
@@ -1900,22 +1903,60 @@ struct SpectrumSegments:View {
         }.frame(height:height).background(SpectrumStyle.surface)
     }
 }
+// A finite, staggered diagonal reveal. No timer or continuously running animation.
+private struct SpectrumTrackStripes:View,Animatable {
+    let accent:Color
+    var phase:Double
+    var animatableData:Double{
+        get{phase}
+        set{phase=newValue}
+    }
+    var body:some View {
+        Canvas{ctx,size in
+            let count=8
+            let delay=0.045
+            let duration=0.265
+            let total=duration+Double(count-1)*delay
+            let step=max(18,size.width*0.085)
+            for i in 0..<count{
+                let t=min(1,max(0,(phase*total-Double(i)*delay)/duration))
+                let eased=CGFloat(t*t*(3-2*t))
+                guard eased>0 else{continue}
+                let x=size.width*0.50+CGFloat(i)*step
+                let travel=size.height*0.10*(1-eased)
+                let start=CGPoint(x:x+travel,y:0)
+                let end=CGPoint(x:x-size.height*0.62*eased+travel,y:size.height*eased)
+                var path=Path()
+                path.move(to:start)
+                path.addLine(to:end)
+                ctx.stroke(path,with:.color(accent.opacity(0.13*Double(eased))),lineWidth:1.5)
+            }
+        }.allowsHitTesting(false).accessibilityHidden(true)
+    }
+}
 struct SpectrumBannerPaint:View {
     let palette:ThemeStyle.Palette
     let number:String
+    // Nil keeps the expanded preview static during its shared-element transition.
+    var stripeTrigger:String?=nil
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @State private var stripePhase=0.0
     var body:some View {
         ZStack(alignment:.bottomTrailing){
             LinearGradient(colors:[SpectrumStyle.base,SpectrumStyle.mix(palette.accentDeep,.black,0.48)],startPoint:.leading,endPoint:.trailing)
-            Canvas{ctx,size in
-                for i in 0..<13 {
-                    let x=size.width*0.50+CGFloat(i)*23
-                    var p=Path();p.move(to:CGPoint(x:x,y:0));p.addLine(to:CGPoint(x:x-size.height*0.62,y:size.height))
-                    ctx.stroke(p,with:.color(palette.accent.opacity(0.13)),lineWidth:1.5)
-                }
-            }
+            SpectrumTrackStripes(accent:palette.accent,phase:reduced || stripeTrigger==nil ? 1:stripePhase)
             Text(number).font(.system(size:120,weight:.heavy)).italic().foregroundStyle(.white.opacity(0.06))
                 .offset(x:4,y:26).lineLimit(1)
         }.clipped().allowsHitTesting(false).accessibilityHidden(true)
+         .task(id:reduced ? nil:stripeTrigger){
+             guard !reduced,stripeTrigger != nil else{stripePhase=1;return}
+             var transaction=Transaction(animation:nil)
+             transaction.disablesAnimations=true
+             withTransaction(transaction){stripePhase=0}
+             await Task.yield()
+             guard !Task.isCancelled else{return}
+             withAnimation(.linear(duration:SpectrumStyle.sweep)){stripePhase=1}
+         }
     }
 }
 struct SpectrumCoverBorder:View {
