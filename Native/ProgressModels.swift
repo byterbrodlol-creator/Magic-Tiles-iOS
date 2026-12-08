@@ -117,9 +117,58 @@ struct ProgressBackup: Codable {
         history=records.values.sorted{$0.date>$1.date}
     }
 }
+// Descriptive origin metadata, not a cryptographic attestation.
+struct VionProvenance: Codable, Equatable {
+    var origin: String
+    var engine: String?
+    var wasEdited: Bool?
+    var editCount: Int?
+    var imported: Bool = false
+    static func generated(_ engine:ChartEngine)->Self {
+        .init(origin:"generated",engine:engine.rawValue,wasEdited:false,editCount:0)
+    }
+    static var unknown:Self { .init(origin:"unknown",engine:nil,wasEdited:nil,editCount:nil) }
+    mutating func recordEdit() {
+        wasEdited=true
+        if let count=editCount { editCount=min(count,1_000_000_000)+1 }
+    }
+    var valid:Bool {
+        ["generated","manual","unknown"].contains(origin) &&
+        (engine.map{["Classic","Adaptive","Phonon"].contains($0)} ?? true) &&
+        (editCount.map{(0...1_000_000_001).contains($0)} ?? true) &&
+        !(wasEdited == false && (editCount ?? 0)>0)
+    }
+}
+struct VionTempoPoint:Codable,Equatable {
+    var time:Double
+    var bpm:Double
+}
+enum VionTempoGrid {
+    static func valid(_ points:[VionTempoPoint],duration:Double)->Bool {
+        guard points.count<=2048 else{return false}
+        for (i,p) in points.enumerated() {
+            if !p.time.isFinite || p.time<0 || p.time>duration || !p.bpm.isFinite || !(20...400).contains(p.bpm){return false}
+            if i>0 && points[i-1].time>=p.time{return false}
+        }
+        return true
+    }
+    static func segment(at time:Double,points:[VionTempoPoint],fallback:Double)->VionTempoPoint {
+        points.last(where:{$0.time<=time}) ?? .init(time:0,bpm:fallback.isFinite && (20...400).contains(fallback) ? fallback:120)
+    }
+    static func snap(_ time:Double,division:Int,points:[VionTempoPoint],fallback:Double)->Double {
+        guard division>0,time.isFinite else{return time}
+        let p=segment(at:time,points:points,fallback:fallback),step=240/p.bpm/Double(division)
+        let candidate=p.time+((time-p.time)/step).rounded()*step
+        if let next=points.first(where:{$0.time>time}) {return min(next.time,candidate)}
+        return candidate
+    }
+}
+
 struct EditableMap: Codable {
     var version=1
     var engine:String? = nil
+    var provenance:VionProvenance? = nil
+    var tempo:[VionTempoPoint]? = nil
     var fingerprint:String
     var mode:String
     var duration:Double
@@ -127,6 +176,25 @@ struct EditableMap: Codable {
     func normalized(for difficulty:Difficulty)->[Note] {
         notes.sorted{ a,b in a.time==b.time ? a.lane<b.lane : a.time<b.time }.enumerated().map { i,n in
             Note(id:i,time:n.time,lane:n.lane,hold:n.hold,chord:n.chord,slide:n.slide,scrollSpeed:difficulty.scrollSpeed,bends:n.bends,height:TileRules.tileHeight)
+        }
+    }
+}
+
+// Compare tile content only, ignoring IDs assigned by the editor and
+// representation differences between legacy slide and explicit bend paths.
+// Equality with the current local reference says nothing about authorship,
+// historical edit count, or compatibility with other engine revisions.
+enum VionChartComparison {
+    static func matches(_ candidate:EditableMap,reference:[Note],mode:Difficulty)->Bool {
+        guard !reference.isEmpty,candidate.mode==mode.rawValue,candidate.notes.count==reference.count else{return false}
+        let a=candidate.normalized(for:mode)
+        var original=candidate;original.notes=reference
+        let b=original.normalized(for:mode)
+        return zip(a,b).allSatisfy{pair in
+            let (x,y)=pair
+            return x.time==y.time && x.lane==y.lane && x.hold==y.hold &&
+                x.chord==y.chord && x.pathOffsets==y.pathOffsets &&
+                x.scrollSpeed==y.scrollSpeed && x.height==y.height
         }
     }
 }

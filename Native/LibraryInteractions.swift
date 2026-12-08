@@ -64,6 +64,7 @@ enum ThemeStyle {
     private static func rgb(_ r:Double,_ g:Double,_ b:Double)->Color{Color(red:r,green:g,blue:b)}
     static var adaptivePalette:Palette?
     static var profileGamePalette:Palette?
+    static var profileGameAppearance:ProfileAppearance?
     static let builtInThemes=["Classic","Neon","Glass","Minimal","Adaptive","Profile Adaptive"]
     private static let savedKey="MT.savedGameThemes.v1"
     private(set) static var savedThemes:[SavedGameTheme] = {
@@ -222,16 +223,19 @@ enum ThemeStyle {
     // Follow the saved profile's actual selected colors, not the current song.
     // Reuse the same contrast-corrected palette builder as cover Adaptive.
     static func followingProfile(_ base:Palette,appearance:ProfileAppearance)->Palette {
-        guard appearance.primary != nil || appearance.secondary != nil else{return base}
-        func hsv(_ color:Color)->(Double,Double,Double) {
-            var h:CGFloat=0,s:CGFloat=0,b:CGFloat=0,a:CGFloat=1
-            guard UIColor(color).getHue(&h,saturation:&s,brightness:&b,alpha:&a) else{return (0.58,0.45,0.72)}
-            return (Double(h),Double(s),Double(b))
+        let first=ProfileAppearance.color(appearance.primary) ?? base.accent
+        let second=ProfileAppearance.color(appearance.secondary) ?? base.accentDeep
+        let accent=appearance.accent(base)
+        func dark(_ color:Color,_ multiplier:CGFloat)->Color {
+            var r:CGFloat=0,g:CGFloat=0,b:CGFloat=0,a:CGFloat=1
+            guard UIColor(color).getRed(&r,green:&g,blue:&b,alpha:&a) else{return base.screen}
+            return Color(red:Double(r*multiplier),green:Double(g*multiplier),blue:Double(b*multiplier))
         }
-        let first=hsv(ProfileAppearance.color(appearance.primary) ?? base.accent)
-        let second=hsv(ProfileAppearance.color(appearance.secondary) ?? base.accentDeep)
-        return adaptive(first.0,second.0,max(first.1,second.1),brightness:max(first.2,second.2),
-                        neutral:max(first.1,second.1)<0.12)
+        let screen=dark(base.screen,0.32)
+        return Palette(accent:accent,accentDeep:second,card:dark(first,0.18),panel:dark(first,0.23),screen:screen,
+            background:[first,second,base.screen],menu:[dark(first,0.32),dark(second,0.32),screen],
+            ring:[accent,second,.white,accent],hold:[accent,first,second],slide:[first,second],slideFill:[accent,second],
+            tile:[dark(first,0.14),.black],longTile:[dark(second,0.28),dark(first,0.14),.black])
     }
     private static func imagePalette(_ source:CGImageSource)->Palette {
         guard let image=CGImageSourceCreateThumbnailAtIndex(source,0,[
@@ -418,6 +422,7 @@ struct LibrarySongRow:View {
     let track:SavedTrack
     let selected:Bool
     let busy:Bool
+    let selectionNamespace:Namespace.ID
     var select:()->Void
     var favorite:()->Void
     var stats:()->Void
@@ -429,6 +434,7 @@ struct LibrarySongRow:View {
     @State private var fill:CGFloat=0
     @State private var offset:CGFloat=0
     @State private var holdingArtwork=false
+    @State private var touching=false
     @State private var holdStarted=Date()
     var body:some View {
         ZStack(alignment:.trailing) {
@@ -441,10 +447,10 @@ struct LibrarySongRow:View {
                         SongArtwork(track:track,size:56)
                             .rotationEffect(.degrees(angle))
                             .scaleEffect(holdingArtwork && !reduced ? 1.035:1)
-                            .animation(.easeOut(duration:0.12),value:holdingArtwork)
+                            .animation(reduced ? nil:.easeOut(duration:0.12),value:holdingArtwork)
                     }
                     VStack(alignment:.leading,spacing:4){
-                        WavySongTitle(title:track.displayTitle,selected:selected).foregroundStyle(.white)
+                        Text(track.displayTitle).font(.system(size:14,weight:.semibold)).lineLimit(1).foregroundStyle(.white).frame(height:20,alignment:.leading)
                         Text(track.artist).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                         HStack(spacing:5){Text(track.timeLabel);if let bpm=track.bpm{Text("· \(Int(bpm.rounded())) BPM")};if track.completions>0{Image(systemName:"checkmark.seal.fill").foregroundStyle(ThemeStyle.complete)}}
                             .font(.caption2).foregroundStyle(.secondary)
@@ -453,6 +459,7 @@ struct LibrarySongRow:View {
                 }.frame(maxWidth:.infinity,alignment:.leading).contentShape(Rectangle())
                 .overlay {
                     SongRowGestures(tap:{if !busy{select()}},pressing:{ active,point in
+                        touching=active && !busy
                         if active && !busy {
                             let wave=PressWave(point:CGPoint(x:point.x+12,y:point.y+12),time:Date())
                             waves.append(wave);if waves.count>6{waves.removeFirst()}
@@ -478,26 +485,63 @@ struct LibrarySongRow:View {
                         stats()
                     }},drag:{value in if !busy{offset=value}},swiped:{left in if !busy{if left{remove()}else{addPlaylist()}}})
                 }
-                Button(action:favorite){Image(systemName:track.favorite==true ? "heart.fill":"heart").foregroundStyle(track.favorite==true ? ThemeStyle.accent(theme):Color.secondary).font(.system(size:20))}.buttonStyle(RippleButtonStyle(radius:10))
+                Button {
+                    if GamePreferences.vibration>0 {
+                        UIImpactFeedbackGenerator(style:.light).impactOccurred(intensity:CGFloat(min(1,GamePreferences.vibration)*0.45))
+                    }
+                    withAnimation(reduced ? nil:SongMenuMotion.favorite){favorite()}
+                } label: {
+                    ZStack {
+                        if track.favorite==true {
+                            Image(systemName:"heart.fill").foregroundStyle(ThemeStyle.accent(theme))
+                                .transition(.scale(scale:0.68).combined(with:.opacity))
+                        }else{
+                            Image(systemName:"heart").foregroundStyle(Color.secondary)
+                                .transition(.scale(scale:0.84).combined(with:.opacity))
+                        }
+                    }
+                    .font(.system(size:20,weight:.medium))
+                    .frame(width:44,height:44)
+                    .contentShape(Rectangle())
+                    .animation(reduced ? nil:SongMenuMotion.favorite,value:track.favorite)
+                }
+                .buttonStyle(RippleButtonStyle(radius:12))
+                .accessibilityLabel(track.favorite==true ? "Remove from favorites":"Add to favorites")
             }.padding(12).frame(height:104)
             .background {
                 GeometryReader{geo in
                     ZStack(alignment:.leading){
                         RoundedRectangle(cornerRadius:17).fill(ThemeStyle.card(theme))
+                        RoundedRectangle(cornerRadius:17).fill(ThemeStyle.accent(theme).opacity(selected ? 0.045:0))
                         Rectangle().fill(ThemeStyle.accent(theme).opacity(0.22)).frame(width:geo.size.width*fill)
                     }.clipShape(RoundedRectangle(cornerRadius:17))
                 }
             }.overlay{RippleLayer(waves:waves,color:ThemeStyle.accent(theme),reduced:reduced).clipShape(RoundedRectangle(cornerRadius:17)).allowsHitTesting(false).accessibilityHidden(true)}
-            .overlay{Group{if selected && offset==0{SelectedSongOutline(theme:theme)}}.allowsHitTesting(false).accessibilityHidden(true)}
-            .offset(x:offset).animation(.easeOut(duration:0.38),value:offset==0)
+            .overlay {
+                Group {
+                    if selected && offset==0 {
+                        SelectedSongOutline(theme:theme,radius:17)
+                            .padding(4).transition(.opacity)
+                    }
+                }
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+            }
+            .scaleEffect(touching && !reduced ? 0.986:1)
+            .animation(reduced ? nil:SongMenuMotion.press,value:touching)
+            .animation(reduced ? nil:SongMenuMotion.selection,value:selected)
+            .animation(reduced ? nil:SongMenuMotion.content,value:track.favorite)
+            .offset(x:offset).animation(reduced ? nil:.easeOut(duration:0.38),value:offset==0)
         }.clipShape(RoundedRectangle(cornerRadius:17).inset(by:-6)).accessibilityElement(children:.combine)
-        .onChange(of:busy){value in if value{holdingArtwork=false;withAnimation(.easeOut(duration:0.12)){fill=0}}}
-        .onDisappear{holdingArtwork=false;fill=0}
+        .onChange(of:busy){value in if value{touching=false;holdingArtwork=false;offset=0;withAnimation(reduced ? nil:.easeOut(duration:0.12)){fill=0}}}
+        .onDisappear{touching=false;holdingArtwork=false;fill=0}
         .accessibilityAddTraits(.isButton)
         .accessibilityAction{if !busy{select()}}
         .accessibilityAction(named:Text("Song statistics")){stats()}
         .accessibilityAction(named:Text("Delete song")){if !busy{remove()}}
-        .accessibilityAction(named:Text("Favorite")){favorite()}
+        .accessibilityAction(named:Text(track.favorite==true ? "Remove from favorites":"Add to favorites")){
+            withAnimation(reduced ? nil:SongMenuMotion.favorite){favorite()}
+        }
         .accessibilityAction(named:Text("Add to playlist")){if !busy{addPlaylist()}}
     }
 }

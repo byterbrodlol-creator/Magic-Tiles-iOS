@@ -8,6 +8,41 @@ import Foundation
         }
     }
     static func main() {
+        do {
+            // Vion keeps generated vs manual vs unknown origin independently
+            // from the imported flag. Old mtmap files must still decode.
+            var generated=VionProvenance.generated(.phonon)
+            check(generated.valid && generated.wasEdited==false && generated.editCount==0)
+            generated.recordEdit()
+            generated.recordEdit()
+            check(generated.wasEdited==true && generated.editCount==2)
+            generated.imported=true
+            let restored=try! JSONDecoder().decode(VionProvenance.self,from:JSONEncoder().encode(generated))
+            check(restored==generated && restored.engine=="Phonon" && restored.imported)
+            check(VionProvenance.unknown.wasEdited==nil)
+            let legacy=Data(#"{"version":1,"fingerprint":"fixture","mode":"Normal","duration":5,"notes":[]}"#.utf8)
+            let oldMap=try! JSONDecoder().decode(EditableMap.self,from:legacy)
+            check(oldMap.provenance==nil && oldMap.tempo==nil)
+            let points=[VionTempoPoint(time:0,bpm:120),VionTempoPoint(time:4,bpm:90)]
+            check(VionTempoGrid.valid(points,duration:10))
+            check(!VionTempoGrid.valid(Array(points.reversed()),duration:10))
+            check(!VionTempoGrid.valid([.init(time:0,bpm:0)],duration:10))
+            check(abs(VionTempoGrid.snap(1.13,division:8,points:points,fallback:120)-1.25)<0.00001)
+            check(abs(VionTempoGrid.snap(4.32,division:8,points:points,fallback:120)-(4+1.0/3))<0.00001)
+            check(VionTempoGrid.snap(4.32,division:0,points:points,fallback:120)==4.32)
+            var vionMap=oldMap
+            vionMap.provenance=generated;vionMap.tempo=points
+            let vionRoundTrip=try! JSONDecoder().decode(EditableMap.self,from:JSONEncoder().encode(vionMap))
+            check(vionRoundTrip.provenance==generated && vionRoundTrip.tempo==points)
+            let reference=[Note(id:8,time:0.5,lane:1,hold:0.8,slide:1)]
+            var comparable=EditableMap(fingerprint:"fixture",mode:"Normal",duration:5,notes:[
+                Note(id:99,time:0.5,lane:1,hold:0.8,bends:[0,1])
+            ])
+            check(VionChartComparison.matches(comparable,reference:reference,mode:.normal))
+            comparable.notes[0].bends=[0,-1]
+            check(!VionChartComparison.matches(comparable,reference:reference,mode:.normal))
+            check(!VionChartComparison.matches(comparable,reference:[],mode:.normal))
+        }
         // Dense syncopated synthetic onset map: difficult modes must add actual
         // attacks, not simply increase the rate of the same notes.
         let raw = (0..<450).map { i -> MusicEvent in

@@ -2,6 +2,7 @@ import SwiftUI
 import UIKit
 import QuartzCore
 import UIKit.UIGestureRecognizerSubclass
+import CoreMotion
 
 struct CrownMark:Shape {
     func path(in r:CGRect)->Path {
@@ -111,6 +112,15 @@ struct RippleLayer:View {
 enum RippleSpec {
     static let duration=0.48
     static let strength=0.44
+}
+
+enum SongMenuMotion {
+    static let press=Animation.spring(response:0.18,dampingFraction:0.78)
+    static let selection=Animation.spring(response:0.34,dampingFraction:0.84)
+    static let favorite=Animation.spring(response:0.26,dampingFraction:0.58)
+    static let filter=Animation.spring(response:0.32,dampingFraction:0.86)
+    static let palette=Animation.easeInOut(duration:0.42)
+    static let content=Animation.easeInOut(duration:0.22)
 }
 private enum RipplePainter {
     static func play(on parent:CALayer,bounds:CGRect,at location:CGPoint,color:UIColor,radius:CGFloat,reduced:Bool){
@@ -1736,5 +1746,95 @@ struct FailureForeground<Content:View>:View {
                 .padding(.bottom,max(16,bottomInset+8))
             }.frame(maxWidth:.infinity,maxHeight:.infinity)
         }.accessibilityAddTraits(.isModal)
+    }
+}
+
+
+// A low-overdraw approximation of a blurred mesh: analytic radial gradients,
+// no offscreen blur surfaces. Only this small canvas refreshes, never the menu.
+struct AmbientMenuBackdrop:View {
+    let palette:ThemeStyle.Palette
+    var paused=false
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @Environment(\.scenePhase) private var phase
+    var body:some View {
+        ZStack{
+            LinearGradient(colors:palette.menu,startPoint:.topLeading,endPoint:.bottomTrailing)
+            TimelineView(.animation(minimumInterval:1.0/24,paused:paused || reduced || phase != .active)){timeline in
+                let t=reduced ? 0:timeline.date.timeIntervalSinceReferenceDate
+                Canvas{ctx,size in
+                    let colors=[palette.accentDeep,palette.accent,palette.ring.dropFirst().first ?? palette.accentDeep]
+                    for i in 0..<3{
+                        let p=Double(i)*2.1
+                        let x=size.width*CGFloat(0.5+0.37*sin(t*0.052+p))
+                        let y=size.height*CGFloat(0.52+0.36*cos(t*0.041+p))
+                        let r=max(size.width,size.height)*CGFloat(0.48+0.075*sin(t*0.037+p))
+                        let point=CGPoint(x:x,y:y)
+                        ctx.fill(Path(ellipseIn:CGRect(x:x-r,y:y-r,width:r*2,height:r*2)),
+                            with:.radialGradient(Gradient(colors:[colors[i].opacity(i==1 ? 0.17:0.27),colors[i].opacity(0.06),.clear]),center:point,startRadius:0,endRadius:r))
+                    }
+                    // Gemini-inspired diffuse lower glow; no hard edge or blur pass.
+                    let center=CGPoint(x:size.width*CGFloat(0.5+0.18*sin(t*0.058)),y:size.height*0.96)
+                    let radius=max(size.width,size.height)*0.46
+                    ctx.fill(Path(CGRect(origin:.zero,size:size)),with:.radialGradient(
+                        Gradient(colors:[palette.accentDeep.opacity(0.25),palette.accent.opacity(0.09),.clear]),
+                        center:center,startRadius:0,endRadius:radius))
+                }
+            }
+            LinearGradient(colors:[.clear,.black.opacity(0.17)],startPoint:.top,endPoint:.bottom)
+        }.clipped().allowsHitTesting(false)
+    }
+}
+private final class ArtworkMotionSensor:ObservableObject {
+    private let manager=CMMotionManager()
+    @Published private(set) var tilt=CGSize.zero
+    private var origin:CGSize?
+    func start(){
+        guard manager.isDeviceMotionAvailable,!manager.isDeviceMotionActive else{return}
+        origin=nil;manager.deviceMotionUpdateInterval=1.0/30
+        manager.startDeviceMotionUpdates(to:.main){[weak self] motion,_ in
+            guard let self,let a=motion?.attitude else{return}
+            let point=CGSize(width:CGFloat(a.roll),height:CGFloat(a.pitch))
+            if self.origin==nil{self.origin=point}
+            let base=self.origin ?? point
+            let x=max(-1,min(1,(point.width-base.width)*2.5))
+            let y=max(-1,min(1,(point.height-base.height)*2.5))
+            self.tilt=CGSize(width:self.tilt.width*0.72+x*0.28,height:self.tilt.height*0.72+y*0.28)
+        }
+    }
+    func stop(){manager.stopDeviceMotionUpdates();origin=nil;tilt = .zero}
+    deinit{manager.stopDeviceMotionUpdates()}
+}
+struct ArtworkDepthEffect:ViewModifier {
+    let active:Bool
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @Environment(\.scenePhase) private var phase
+    @StateObject private var motion=ArtworkMotionSensor()
+    @GestureState private var touch=CGSize.zero
+    @GestureState private var pressing=false
+    private var enabled:Bool{active && !reduced && phase == .active}
+    func body(content:Content)->some View {
+        let x=enabled ? max(-1,min(1,motion.tilt.width+touch.width/100)):0
+        let y=enabled ? max(-1,min(1,motion.tilt.height+touch.height/100)):0
+        content
+            .scaleEffect(enabled && pressing ? 0.985:1)
+            .rotation3DEffect(.degrees(Double(-y)*9),axis:(x:1,y:0,z:0),perspective:0.65)
+            .rotation3DEffect(.degrees(Double(x)*9),axis:(x:0,y:1,z:0),perspective:0.65)
+            .overlay{
+                if enabled{
+                    RoundedRectangle(cornerRadius:12)
+                        .fill(LinearGradient(colors:[.white.opacity(Double(abs(x)+abs(y))*0.045+(pressing ? 0.04:0)),.clear],startPoint:x>0 ? .topLeading:.topTrailing,endPoint:x>0 ? .bottomTrailing:.bottomLeading))
+                        .allowsHitTesting(false)
+                }
+            }
+            .animation(reduced ? nil:.spring(response:0.30,dampingFraction:0.82),value:pressing)
+            .animation(reduced ? nil:.spring(response:0.30,dampingFraction:0.82),value:touch == .zero)
+            .simultaneousGesture(DragGesture(minimumDistance:0)
+                .updating($pressing){_,state,_ in state=enabled}
+                .updating($touch){value,state,_ in if enabled{state=value.translation}},
+                including:enabled ? .all:.none)
+            .onAppear{if enabled{motion.start()}}
+            .onChange(of:enabled){value in if value{motion.start()}else{motion.stop()}}
+            .onDisappear{motion.stop()}
     }
 }

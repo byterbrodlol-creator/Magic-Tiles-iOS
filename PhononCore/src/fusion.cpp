@@ -271,6 +271,23 @@ void Analyzer::fuse() {
     const auto attackLimit=attacks.size();
     events=std::move(attacks);
     events.insert(events.end(),rests.begin(),rests.end());
+    // Export sparse, stable dominant-pitch observations (~80 ms), not
+    // additional attacks. Reuse the existing annotation kind and ABI.
+    for(size_t k=1;k+1<harmony.size();k+=4){
+        const auto& h=harmony[k];
+        const auto time=micros(h.sample);
+        if(time<0||time>=duration||insideGap(time)||h.pitch<0||h.pitch>127||h.energy<.0003f)continue;
+        const float confidence=h.harmonic/h.energy;
+        if(confidence<.60f || frames[atFrame(time)].rms<.0002f)continue;
+        const auto stable=[&](const Harmony& other){
+            return other.pitch>=0 && std::abs(other.pitch-h.pitch)<=1 &&
+                other.energy>=.0003f && other.harmonic/other.energy>=.60f;
+        };
+        if(!stable(harmony[k-1]) && !stable(harmony[k+1]))continue;
+        const auto& s=blocks[size_t(time/block)];
+        events.push_back({time,0,clip(h.energy),clip(confidence),0,-1,
+            PH_SUSTAINED_NOTE,h.pitch,-1,s.id,s.motif,PH_SOURCE_DSP,0});
+    }
     for(size_t k=1;k<blocks.size();++k)if(blocks[k].id!=blocks[k-1].id){
         const auto &s=blocks[k];
         events.push_back({s.start,0,clip(s.energy),0.66f,0,-1,PH_SECTION,-1,-1,s.id,s.motif,PH_SOURCE_DSP,0});
