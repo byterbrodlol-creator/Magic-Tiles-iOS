@@ -393,7 +393,8 @@ struct FailurePanel:View {
             VStack(spacing:7){
                 FailureRippleButton("Continue",color:.black,action:{if !leaving{leaving=true;continueGame()}}){
                     VStack(spacing:4){
-                        Label("CONTINUE",systemImage:"play.fill").font(.system(size:18,weight:.heavy))
+                        if SpectrumStyle.enabled{SpectrumReadyLabel(title:"CONTINUE",accent:SpectrumStyle.accent(accent))}
+                        else{Label("CONTINUE",systemImage:"play.fill").font(.system(size:18,weight:.heavy))}
                         Text("2s shield · Score resets to 0").font(.caption.bold()).foregroundStyle(.black.opacity(0.66))
                     }.frame(maxWidth:.infinity).padding(.vertical,10).foregroundStyle(.black).background(ThemeStyle.current.accent,in:RoundedRectangle(cornerRadius:8))
                 }
@@ -1804,5 +1805,253 @@ struct AmbientMenuBackdrop:View {
             }
             LinearGradient(colors:[.clear,.black.opacity(0.17)],startPoint:.top,endPoint:.bottom)
         }.clipped().allowsHitTesting(false)
+    }
+}
+
+
+// SPECTRUM: interface geometry is independent of the selected tile palette.
+enum SpectrumStyle {
+    static let key="MT.interfaceStyle"
+    static var enabled:Bool { UserDefaults.standard.string(forKey:key) != "Legacy" }
+    static let base=Color(red:0.067,green:0.075,blue:0.063)
+    static let surface=Color(red:0.14,green:0.15,blue:0.13)
+    static func components(_ color:Color)->[Double] {
+        var r:CGFloat=0,g:CGFloat=0,b:CGFloat=0,a:CGFloat=1
+        guard UIColor(color).getRed(&r,green:&g,blue:&b,alpha:&a) else{return [1,1,1]}
+        return [Double(r*a),Double(g*a),Double(b*a)]
+    }
+    static func mix(_ a:Color,_ b:Color,_ t:Double)->Color {
+        let v=zip(components(a),components(b)).map{$0.0*(1-t)+$0.1*t}
+        return Color(red:v[0],green:v[1],blue:v[2])
+    }
+    static func luminance(_ color:Color)->Double {
+        let v=components(color).map{$0<=0.04045 ? $0/12.92:pow(($0+0.055)/1.055,2.4)}
+        return v[0]*0.2126+v[1]*0.7152+v[2]*0.0722
+    }
+    static func contrast(_ a:Color,_ b:Color)->Double {
+        let x=luminance(a),y=luminance(b)
+        return (max(x,y)+0.05)/(min(x,y)+0.05)
+    }
+    static func accent(_ color:Color)->Color {
+        var result=mix(color,.white,0)
+        for i in 0...40 {
+            result=mix(color,.white,Double(i)/40)
+            if contrast(result,surface)>=4.5{return result}
+        }
+        return result
+    }
+    static func ink(_ color:Color)->Color { contrast(color,.black)>=contrast(color,.white) ? .black:.white }
+    static let selection=Animation.spring(response:0.31,dampingFraction:0.73,blendDuration:0)
+    static let open=0.38
+    static let close=0.24
+    static let sweep=0.58
+}
+struct SpectrumSlant:Shape {
+    var left:CGFloat
+    var right:CGFloat
+    var animatableData:AnimatablePair<CGFloat,CGFloat>{
+        get{.init(left,right)}
+        set{left=newValue.first;right=newValue.second}
+    }
+    func path(in rect:CGRect)->Path {
+        let l=max(0,min(rect.width*0.25,left*rect.height))
+        let r=max(0,min(rect.width*0.25,right*rect.height))
+        var p=Path()
+        p.move(to:CGPoint(x:rect.minX+l,y:rect.minY))
+        p.addLine(to:CGPoint(x:rect.maxX,y:rect.minY))
+        p.addLine(to:CGPoint(x:rect.maxX-r,y:rect.maxY))
+        p.addLine(to:CGPoint(x:rect.minX,y:rect.maxY))
+        p.closeSubpath()
+        return p
+    }
+}
+struct SpectrumSegments:View {
+    let labels:[String]
+    let icons:[String]
+    let selected:Int
+    let accent:Color
+    var height:CGFloat=44
+    var action:(Int)->Void
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    var body:some View {
+        GeometryReader{geo in
+            let count=max(1,labels.count)
+            let width=geo.size.width/CGFloat(count)
+            ZStack(alignment:.leading){
+                SpectrumSlant(left:selected==0 ? 0:0.18,right:selected==count-1 ? 0:0.18)
+                    .fill(accent).frame(width:width,height:height)
+                    .offset(x:width*CGFloat(selected))
+                    .allowsHitTesting(false)
+                    .animation(reduced ? nil:SpectrumStyle.selection,value:selected)
+                HStack(spacing:0){
+                    ForEach(labels.indices,id:\.self){i in
+                        Button{action(i)}label:{
+                            VStack(spacing:4){
+                                if icons.indices.contains(i){Image(systemName:icons[i]).font(.system(size:19,weight:.semibold))}
+                                Text(labels[i]).font(.system(size:12,weight:.bold)).lineLimit(1).minimumScaleFactor(0.75)
+                            }.frame(maxWidth:.infinity).frame(height:height)
+                                .foregroundStyle(selected==i ? SpectrumStyle.ink(accent):Color.white.opacity(0.75))
+                                .contentShape(Rectangle())
+                        }.buttonStyle(.plain).accessibilityAddTraits(selected==i ? .isSelected:[])
+                    }
+                }
+            }
+        }.frame(height:height).background(SpectrumStyle.surface)
+    }
+}
+struct SpectrumBannerPaint:View {
+    let palette:ThemeStyle.Palette
+    let number:String
+    var body:some View {
+        ZStack(alignment:.bottomTrailing){
+            LinearGradient(colors:[SpectrumStyle.base,SpectrumStyle.mix(palette.accentDeep,.black,0.48)],startPoint:.leading,endPoint:.trailing)
+            Canvas{ctx,size in
+                for i in 0..<13 {
+                    let x=size.width*0.50+CGFloat(i)*23
+                    var p=Path();p.move(to:CGPoint(x:x,y:0));p.addLine(to:CGPoint(x:x-size.height*0.62,y:size.height))
+                    ctx.stroke(p,with:.color(palette.accent.opacity(0.13)),lineWidth:1.5)
+                }
+            }
+            Text(number).font(.system(size:120,weight:.heavy)).italic().foregroundStyle(.white.opacity(0.06))
+                .offset(x:4,y:26).lineLimit(1)
+        }.clipped().allowsHitTesting(false).accessibilityHidden(true)
+    }
+}
+struct SpectrumCoverBorder:View {
+    let accent:Color
+    var radius:CGFloat=6
+    var paused=false
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @Environment(\.scenePhase) private var phase
+    var body:some View {
+        TimelineView(.animation(minimumInterval:1.0/30,paused:paused || reduced || phase != .active)){timeline in
+            let angle=reduced ? 0:timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy:4)*90
+            RoundedRectangle(cornerRadius:radius).strokeBorder(accent,lineWidth:2)
+                .overlay{
+                    RoundedRectangle(cornerRadius:max(0,radius-2))
+                        .strokeBorder(AngularGradient(colors:[.white.opacity(0.78),.white,.white.opacity(0.85),.white,.white.opacity(0.78)],center:.center,angle:.degrees(angle)),lineWidth:1)
+                        .padding(2)
+                }
+        }.allowsHitTesting(false).accessibilityHidden(true)
+    }
+}
+// The three trailing layers and final surface share a single finite clock.
+// Readiness never waits for the decorative sweep.
+struct SpectrumSweepSurface:View,Animatable {
+    let accent:Color
+    var progress:Double
+    var animatableData:Double{get{progress}set{progress=newValue}}
+    var body:some View {
+        GeometryReader{geo in
+            ZStack{
+                SpectrumStyle.surface
+                ForEach(0..<4){i in
+                    let delay=Double(i)*0.05
+                    let t=min(1,max(0,(progress*SpectrumStyle.sweep-delay)/0.43))
+                    let travel=1-pow(1-t,2.4)
+                    SpectrumSlant(left:0,right:0.29)
+                        .fill(SpectrumStyle.mix(accent,SpectrumStyle.base,[0.70,0.48,0.24,0][i]))
+                        .offset(x:-geo.size.width*CGFloat(1-travel))
+                }
+            }
+        }.clipShape(SpectrumSlant(left:0,right:0.29)).allowsHitTesting(false)
+    }
+}
+struct SpectrumReadyLabel:View {
+    let title:String
+    let accent:Color
+    var animateOnAppear=true
+    var trigger:Int=0
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @State private var progress=1.0
+    private func replay(){
+        guard !reduced else{progress=1;return}
+        var transaction=Transaction(animation:nil);transaction.disablesAnimations=true
+        withTransaction(transaction){progress=0}
+        DispatchQueue.main.async{withAnimation(.linear(duration:SpectrumStyle.sweep)){progress=1}}
+    }
+    var body:some View {
+        HStack{
+            Text(title).font(.system(size:21,weight:.heavy)).italic()
+            Spacer(minLength:8)
+            Image(systemName:"arrow.right").font(.headline.weight(.semibold))
+        }.padding(.leading,15).padding(.trailing,21).frame(maxWidth:.infinity,minHeight:52)
+        .foregroundStyle(SpectrumStyle.ink(accent))
+        .opacity(reduced ? 1: max(0,min(1,(progress-0.18)/0.32)))
+        .background{SpectrumSweepSurface(accent:accent,progress:progress)}
+        .contentShape(Rectangle())
+        .onAppear{if animateOnAppear{replay()}}
+        .onChange(of:trigger){_ in replay()}
+    }
+}
+struct SpectrumPlayControl:View {
+    let loading:Bool
+    let playable:Bool
+    let engine:ChartEngine?
+    let status:String
+    let fraction:Double
+    let accent:Color
+    let trigger:Int
+    let action:()->Void
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    private var value:Double{fraction.isFinite ? min(1,max(0,fraction)):0}
+    var body:some View {
+        ZStack{
+            if loading{
+                GeometryReader{geo in
+                    ZStack(alignment:.leading){
+                        SpectrumStyle.surface
+                        if engine != nil{
+                            SpectrumStyle.mix(accent,SpectrumStyle.base,0.70)
+                                .frame(width:geo.size.width*CGFloat(value))
+                                .animation(reduced ? nil:.easeOut(duration:0.14),value:value)
+                        }
+                        HStack(spacing:7){
+                            if let engine{EngineArtwork(engine:engine).frame(width:25,height:25)}
+                            VStack(alignment:.leading,spacing:3){
+                                Text(engine?.title.uppercased() ?? "IMPORT").font(.caption.bold()).tracking(1).foregroundStyle(accent)
+                                Text(status).font(.caption2).foregroundStyle(.white).lineLimit(1)
+                            }.frame(maxWidth:.infinity,alignment:.leading)
+                            if engine != nil{Text("\(Int(value*100))%").font(.headline.monospacedDigit()).foregroundStyle(.white)}
+                            else{ProgressView().tint(accent)}
+                        }.padding(.horizontal,12)
+                    }.overlay(alignment:.bottomLeading){
+                        if engine != nil{Rectangle().fill(accent).frame(width:geo.size.width*CGFloat(value),height:2)}
+                    }
+                }.accessibilityElement(children:.combine).accessibilityLabel("Preparing song: "+status)
+            }else{
+                Button(action:action){
+                    SpectrumReadyLabel(title:"PLAY",accent:accent,animateOnAppear:playable,trigger:trigger)
+                }.buttonStyle(.plain).disabled(!playable).opacity(playable ? 1:0.35)
+            }
+        }.frame(height:52).clipShape(SpectrumSlant(left:0,right:0.29))
+    }
+}
+struct SpectrumBannerAnchor:PreferenceKey {
+    static var defaultValue:CGRect = .zero
+    static func reduce(value:inout CGRect,nextValue:()->CGRect){let next=nextValue();if !next.isEmpty{value=next}}
+}
+struct SpectrumArtworkAnchor:PreferenceKey {
+    static var defaultValue:CGRect = .zero
+    static func reduce(value:inout CGRect,nextValue:()->CGRect){let next=nextValue();if !next.isEmpty{value=next}}
+}
+struct SpectrumDestinationAnchor:PreferenceKey {
+    static var defaultValue:CGRect = .zero
+    static func reduce(value:inout CGRect,nextValue:()->CGRect){let next=nextValue();if !next.isEmpty{value=next}}
+}
+struct SpectrumFlight<Artwork:View>:View,Animatable {
+    let source:CGRect
+    let destination:CGRect
+    var progress:Double
+    var closing:Bool
+    let artwork:(CGFloat)->Artwork
+    var animatableData:Double{get{progress}set{progress=newValue}}
+    var body:some View {
+        GeometryReader{geo in
+            let t=CGFloat(closing ? ProfileMotion.portal(progress):ProfileMotion.reveal(progress))
+            let frame=geo.frame(in:.global)
+            let size=max(1,source.width+(destination.width-source.width)*t)
+            artwork(size).position(x:source.midX+(destination.midX-source.midX)*t-frame.minX,y:source.midY+(destination.midY-source.midY)*t-frame.minY)
+        }.allowsHitTesting(false).accessibilityHidden(true)
     }
 }

@@ -428,6 +428,8 @@ struct LibrarySongRow:View {
     var stats:()->Void
     var remove:()->Void
     var addPlaylist:()->Void
+    var spectrum=false
+    var spectrumAccent:Color = .white
     @AppStorage("MT.theme") private var theme="Classic"
     @Environment(\.accessibilityReduceMotion) var reduced
     @State private var waves:[PressWave]=[]
@@ -444,7 +446,11 @@ struct LibrarySongRow:View {
                     TimelineView(.animation(minimumInterval:1.0/30,paused:!holdingArtwork || reduced)){timeline in
                         let elapsed=max(0,timeline.date.timeIntervalSince(holdStarted))
                         let angle=holdingArtwork && !reduced ? sin(elapsed*2*Double.pi*4.2)*2.1:0
-                        SongArtwork(track:track,size:56)
+                        SongArtwork(track:track,size:spectrum ? 46:56)
+                            .padding(spectrum ? 3:0)
+                            .overlay{if spectrum && selected{SpectrumCoverBorder(accent:spectrumAccent,paused:offset != 0)}}
+                            .scaleEffect(spectrum && selected && !reduced ? 1.055:1)
+                            .animation(reduced ? nil:SpectrumStyle.selection,value:selected)
                             .rotationEffect(.degrees(angle))
                             .scaleEffect(holdingArtwork && !reduced ? 1.035:1)
                             .animation(reduced ? nil:.easeOut(duration:0.12),value:holdingArtwork)
@@ -507,11 +513,11 @@ struct LibrarySongRow:View {
                 }
                 .buttonStyle(RippleButtonStyle(radius:12))
                 .accessibilityLabel(track.favorite==true ? "Remove from favorites":"Add to favorites")
-            }.padding(12).frame(height:104)
+            }.padding(spectrum ? 8:12).frame(height:spectrum ? 86:104)
             .background {
                 GeometryReader{geo in
                     ZStack(alignment:.leading){
-                        RoundedRectangle(cornerRadius:17).fill(ThemeStyle.card(theme))
+                        RoundedRectangle(cornerRadius:spectrum ? 3:17).fill(spectrum ? SpectrumStyle.base:ThemeStyle.card(theme))
                         RoundedRectangle(cornerRadius:17).fill(ThemeStyle.accent(theme).opacity(selected ? 0.045:0))
                         Rectangle().fill(ThemeStyle.accent(theme).opacity(0.22)).frame(width:geo.size.width*fill)
                     }.clipShape(RoundedRectangle(cornerRadius:17))
@@ -519,7 +525,7 @@ struct LibrarySongRow:View {
             }.overlay{RippleLayer(waves:waves,color:ThemeStyle.accent(theme),reduced:reduced).clipShape(RoundedRectangle(cornerRadius:17)).allowsHitTesting(false).accessibilityHidden(true)}
             .overlay {
                 Group {
-                    if selected && offset==0 {
+                    if selected && offset==0 && !spectrum {
                         SelectedSongOutline(theme:theme,radius:17)
                             .padding(4).transition(.opacity)
                     }

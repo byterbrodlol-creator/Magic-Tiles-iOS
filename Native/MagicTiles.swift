@@ -1627,10 +1627,10 @@ struct ContentView: View {
             profileHaptic.impactOccurred(intensity:CGFloat(GamePreferences.vibration))
         }
     }
-    private func showProfile(from rect:CGRect){
+    private func showProfile(from rect:CGRect,portal:CGRect?=nil,publicPreview:Bool=false){
         guard !profileSheet,!profileTransitioning else{return}
         profileMotionTask?.cancel()
-        profileSource=rect;profileDestination = .zero
+        profileSource=rect;profilePortalSource=portal ?? rect;spectrumPublicProfile=publicPreview;profileDestination = .zero
         if GamePreferences.vibration>0{profileHaptic.prepare()}
         profileProgress=reduced ? 1:0
         profileEntranceProgress=profileProgress
@@ -1692,16 +1692,31 @@ struct ContentView: View {
         // Retarget the same presentation phase; content arrival is not
         // reversed, so nested labels and cards do not shake on dismissal.
         if #available(iOS 17.0,*) {
-            withAnimation(.linear(duration:ProfileMotion.closeDuration),completionCriteria:.logicallyComplete){
+            withAnimation(.linear(duration:spectrumPublicProfile ? SpectrumStyle.close:ProfileMotion.closeDuration),completionCriteria:.logicallyComplete){
                 profileProgress=0
             } completion:{
                 finishProfileMotion(target:0)
             }
         }else{
-            withAnimation(.linear(duration:ProfileMotion.closeDuration)){profileProgress=0}
+            withAnimation(.linear(duration:spectrumPublicProfile ? SpectrumStyle.close:ProfileMotion.closeDuration)){profileProgress=0}
         }
     }
     @State private var artworkExpanded=false
+    @AppStorage("MT.interfaceStyle") private var interfaceStyle="Spectrum"
+    @State private var spectrumTab=1
+    @State private var spectrumBanner:CGRect = .zero
+    @State private var spectrumArt:CGRect = .zero
+    @State private var spectrumDestination:CGRect = .zero
+    @State private var spectrumPreview=false
+    @State private var spectrumPhase=0.0
+    @State private var spectrumClosing=false
+    @State private var spectrumFlying=false
+    @State private var spectrumMotionTask:Task<Void,Never>?
+    @State private var spectrumSweepRevision=0
+    @State private var profilePortalSource:CGRect = .zero
+    @State private var spectrumPublicProfile=false
+    private var spectrumEnabled:Bool{interfaceStyle != "Legacy"}
+    private var spectrumAccent:Color{SpectrumStyle.accent(menuAccent)}
     @Namespace private var difficultyMotion
     @Namespace private var librarySelectionMotion
     @Namespace private var libraryFilterMotion
@@ -1779,7 +1794,9 @@ struct ContentView: View {
 
     var body: some View {
         ZStack {
-            if !game.playing && !multiplayerOpen {
+            if !game.playing && !multiplayerOpen && spectrumEnabled {
+                SpectrumStyle.base.ignoresSafeArea()
+            }else if !game.playing && !multiplayerOpen {
                 AmbientMenuBackdrop(palette:menuPalette,paused:profileSheet || socialPage != nil || settingsSheet || editorSheet || artworkExpanded)
                     .ignoresSafeArea().allowsHitTesting(false).accessibilityHidden(true)
                     .animation(reduced ? nil:SongMenuMotion.palette,value:game.artworkRevision)
@@ -1801,7 +1818,7 @@ struct ContentView: View {
                 ZStack{
                         ProfileView(accounts:accounts,game:soloGame,closeProfile:hideProfile,
                                     transitionInProgress:profileTransitioning,initialPalette:profilePalette,
-                                    entranceProgress:profileEntranceProgress,heroInFlight:profileFlying,openFriends:{openSocial(.friends)})
+                                    entranceProgress:profileEntranceProgress,heroInFlight:profileFlying,openFriends:{openSocial(.friends)},publicPreview:spectrumPublicProfile)
                             .onPreferenceChange(ProfileDestinationKey.self){rect in
                                 guard !rect.isEmpty,(!profileTransitioning || profileOpening) else{return}
                                 if profileDestination != rect{profileDestination=rect}
@@ -1812,7 +1829,7 @@ struct ContentView: View {
                                     }
                                 }
                             }
-                            .modifier(ProfilePortalMask(source:profileSource,progress:profileProgress,closing:profileClosing))
+                            .modifier(ProfilePortalMask(source:profilePortalSource,progress:profileProgress,closing:profileClosing,rectangular:spectrumPublicProfile))
                             .allowsHitTesting(!profileClosing)
                         if profileFlying,let profile=accounts.profile{
                             ProfileHeroFlight(profile:profile,source:profileSource,
@@ -1898,9 +1915,10 @@ struct ContentView: View {
             social.bind(value);socialPage=nil;pendingFriendInvite=nil
             if value==nil && multiplayer.active {multiplayer.leave()}
         }
-        .onChange(of:game.playing){playing in if playing{socialPage=nil;social.banner=nil;artworkExpanded=false}}
+        .onChange(of:game.playing){playing in if playing{socialPage=nil;social.banner=nil;artworkExpanded=false;resetSpectrumPreview()}}
         .onChange(of:game.loading){loading in
             if !loading && game.selectedTrackID==nil && artworkExpanded{toggleArtwork(false)}
+            if !loading && game.chartPlayable{spectrumSweepRevision += 1}
         }
         .onChange(of:multiplayer.room?.code){code in
             guard let code,let id=pendingFriendInvite,multiplayer.host else{return}
@@ -1933,7 +1951,301 @@ struct ContentView: View {
         }
         }
     }
-    var menu: some View { libraryMenu }
+    @ViewBuilder var menu: some View { if spectrumEnabled{spectrumMenu}else{libraryMenu} }
+
+
+    private var spectrumMenu:some View {
+        VStack(spacing:0){
+            ZStack{
+                if spectrumTab==1{
+                    ScrollView(showsIndicators:false){
+                        VStack(alignment:.leading,spacing:12){
+                            spectrumHeader("RHYTHM",subtitle:"MAGIC TILES / SPECTRUM"){
+                                Button{importing=true}label:{Image(systemName:"plus").font(.title3).frame(width:44,height:44).overlay{Rectangle().strokeBorder(.white.opacity(0.25))}}
+                                    .buttonStyle(MenuMotionButtonStyle()).disabled(game.loading).accessibilityLabel("Import music")
+                            }
+                            if game.finished{
+                                HStack{
+                                    Label("SONG COMPLETE",systemImage:"trophy.fill").font(.caption.bold()).foregroundStyle(ThemeStyle.medal)
+                                    Spacer();RollingNumber(value:game.score,size:25,animateEntry:true)
+                                }.padding(10).background(SpectrumStyle.surface)
+                            }
+                            spectrumSongBanner
+                            spectrumSongControls
+                            spectrumLibrary
+                            Text("Audio and records are saved on this device.").font(.caption2).foregroundStyle(.secondary)
+                        }.padding(16).padding(.bottom,12)
+                    }.onPreferenceChange(SpectrumBannerAnchor.self){if !spectrumPreview && !$0.isEmpty{spectrumBanner=$0}}
+                     .onPreferenceChange(SpectrumArtworkAnchor.self){if !spectrumPreview && !$0.isEmpty{spectrumArt=$0}}
+                }else if spectrumTab==0{
+                    spectrumProfileTab
+                }else{
+                    GameSettings(game:game,embedded:true)
+                }
+            }.frame(maxWidth:.infinity,maxHeight:.infinity)
+            SpectrumSegments(labels:["Profile","Play","Settings"],icons:["person.crop.circle","gamecontroller","slider.horizontal.3"],selected:spectrumTab,accent:spectrumAccent,height:52){index in
+                guard !spectrumPreview else{return}
+                spectrumTab=index
+            }.padding(.horizontal,8).padding(.vertical,4).background(SpectrumStyle.base)
+        }
+        .overlay{
+            if spectrumPreview {
+                spectrumSongOverlay
+            }
+        }
+        .onDisappear{if spectrumPreview{resetSpectrumPreview()}}
+    }
+    private func spectrumHeader<T:View>(_ title:String,subtitle:String,@ViewBuilder trailing:()->T)->some View {
+        HStack{
+            VStack(alignment:.leading,spacing:5){
+                Text(subtitle).font(.caption2.bold()).tracking(1.5).foregroundStyle(.secondary)
+                Text(title).font(.system(size:32,weight:.heavy)).italic().lineLimit(1)
+            }
+            Spacer(minLength:8);trailing()
+        }
+    }
+    private var spectrumTrackNumber:String{
+        guard let id=displayedTrack?.id,let index=game.library.firstIndex(where:{$0.id==id}) else{return "—"}
+        return String(format:"%02d",index+1)
+    }
+    private func spectrumFramedArt(_ size:CGFloat)->some View{
+        selectedArtwork(size:max(1,size-6)).padding(3)
+            .overlay{SpectrumCoverBorder(accent:spectrumAccent,radius:8,paused:profileSheet || settingsSheet || socialPage != nil)}
+            .animation(reduced ? nil:SpectrumStyle.selection,value:displayedTrack?.id)
+    }
+    private var spectrumSongBanner:some View{
+        HStack(spacing:12){
+            VStack(alignment:.leading,spacing:8){
+                Text("TRACK / "+spectrumTrackNumber).font(.caption2.bold()).tracking(1.3).foregroundStyle(spectrumAccent)
+                Text(displayedTitle.uppercased()).font(.system(size:26,weight:.heavy)).italic().lineLimit(3).minimumScaleFactor(0.65)
+                Text(displayedArtist+(displayedTrack.map{" · "+$0.timeLabel} ?? "")).font(.caption).foregroundStyle(.white.opacity(0.75)).lineLimit(2)
+            }.frame(maxWidth:.infinity,alignment:.leading)
+            Button{openSpectrumPreview()}label:{
+                spectrumFramedArt(108)
+                    .overlay(alignment:.bottomTrailing){Image(systemName:"arrow.up.left.and.arrow.down.right").font(.caption2.bold()).padding(6).background(.black.opacity(0.7)).padding(5)}
+                    .background(GeometryReader{geo in Color.clear.preference(key:SpectrumArtworkAnchor.self,value:geo.frame(in:.global))})
+                    .opacity(spectrumFlying ? 0:1)
+            }.buttonStyle(MenuMotionButtonStyle()).disabled(displayedTrack==nil && game.pendingTitle==nil).accessibilityLabel("Expand artwork")
+        }.padding(14).frame(minHeight:150)
+         .background{SpectrumBannerPaint(palette:menuPalette,number:spectrumTrackNumber)}
+         .overlay{Rectangle().strokeBorder(.white.opacity(0.13)).allowsHitTesting(false)}
+         .background(GeometryReader{geo in Color.clear.preference(key:SpectrumBannerAnchor.self,value:geo.frame(in:.global))})
+    }
+    private func spectrumMetric(_ title:String,_ value:String)->some View{
+        HStack(spacing:7){
+            Rectangle().fill(.black.opacity(0.85)).frame(width:2,height:35)
+            VStack(alignment:.leading,spacing:3){
+                Text(title).font(.caption2.bold()).tracking(0.5).lineLimit(1)
+                Text(value).font(.system(size:24,weight:.heavy)).italic().monospacedDigit().lineLimit(1).minimumScaleFactor(0.65)
+            }.frame(maxWidth:.infinity,alignment:.leading)
+        }
+    }
+    private var spectrumSongControls:some View{
+        VStack(alignment:.leading,spacing:10){
+            HStack(spacing:5){
+                spectrumMetric("BPM",game.loading ? "—":game.detectedBPM.map{String(Int($0.rounded()))} ?? "—")
+                spectrumMetric("BEST",game.loading ? "—":String(game.best))
+                spectrumMetric("TILES",game.loading ? "—":String(game.notes.count))
+            }.padding(9).foregroundStyle(.black).background(SpectrumSlant(left:0.04,right:0.04).fill(Color(white:0.94)))
+            HStack{
+                Text("DIFFICULTY").font(.caption2.bold()).tracking(1.2).foregroundStyle(.secondary)
+                Spacer()
+                Text("\(Int((game.difficulty.scrollSpeed/TileRules.speed*100).rounded()))% speed").font(.caption2).foregroundStyle(.secondary)
+            }
+            let modes=Array(Difficulty.allCases)
+            SpectrumSegments(labels:modes.map(\.rawValue),icons:[],selected:modes.firstIndex(of:game.difficulty) ?? 0,accent:spectrumAccent){index in
+                game.changeDifficulty(modes[index])
+            }.disabled(game.loading)
+            HStack(spacing:8){
+                SpectrumPlayControl(loading:game.loading,playable:game.chartPlayable,engine:game.analysisEngine,status:game.status,fraction:game.analysisProgress,accent:spectrumAccent,trigger:spectrumSweepRevision,action:{game.start()})
+                if game.loading && game.canCancelAnalysis{
+                    Button{game.cancelAnalysis()}label:{Image(systemName:"xmark").font(.headline).frame(width:52,height:52).overlay{Rectangle().strokeBorder(.white.opacity(0.25))}}
+                        .buttonStyle(MenuMotionButtonStyle()).accessibilityLabel("Cancel analysis")
+                }else{
+                    Button{
+                        resetSpectrumPreview()
+                        withAnimation(reduced ? nil:.easeInOut(duration:0.25)){multiplayerOpen=true}
+                    }label:{Image(systemName:"person.2.fill").font(.headline).frame(width:52,height:52).overlay{Rectangle().strokeBorder(.white.opacity(0.25))}}
+                    .buttonStyle(MenuMotionButtonStyle()).disabled(game.loading).accessibilityLabel("Multiplayer")
+                }
+            }
+            HStack(spacing:8){
+                Button{reportSheet=true}label:{Label("Analysis",systemImage:"waveform.path").frame(maxWidth:.infinity,minHeight:44)}
+                Button{editorSheet=true}label:{Label("Studio",systemImage:"pencil.and.outline").frame(maxWidth:.infinity,minHeight:44)}
+                Button{statsTrack=game.library.first(where:{$0.id==game.selectedTrackID})}label:{Label("Results",systemImage:"chart.bar").frame(maxWidth:.infinity,minHeight:44)}
+            }.font(.caption.bold()).foregroundStyle(.white.opacity(0.7)).buttonStyle(MenuMotionButtonStyle())
+                .disabled(game.loading || game.selectedTrackID==nil).opacity(game.loading || game.selectedTrackID==nil ? 0.4:1)
+            if !game.loading && (game.selectedTrackID==nil || !game.status.contains(" tiles")){
+                Text(game.status).font(.caption).foregroundStyle(.secondary)
+            }
+            if !game.loading && !game.chartPlayable && !game.notes.isEmpty{
+                Text("Chart has structural issues. See analysis.").font(.caption2).foregroundStyle(ThemeStyle.warning)
+            }
+        }
+    }
+    private var spectrumLibrary:some View{
+        VStack(alignment:.leading,spacing:12) {
+                    HStack {
+                        Text("TRACKLIST").font(.title2.weight(.heavy)).italic()
+                        Spacer()
+                        Menu {
+                            Picker("Sort",selection:$sort) {
+                                ForEach(["Recent","Title","Artist","Best","BPM","Duration"],id:\.self) { Text($0).tag($0) }
+                            }
+                        } label: { Label(sort,systemImage:"arrow.up.arrow.down").font(.caption.bold()).foregroundStyle(spectrumAccent) }
+                    }
+                    HStack {
+                        Image(systemName:"magnifyingglass").foregroundStyle(.secondary)
+                        TextField("Search songs, artists, albums",text:$query).autocorrectionDisabled()
+                        if !query.isEmpty { Button { query="" } label: { Image(systemName:"xmark.circle.fill") }.foregroundStyle(.secondary).buttonStyle(RippleButtonStyle(radius:8)) }
+                    }.padding(12).background(SpectrumStyle.surface,in:RoundedRectangle(cornerRadius:3))
+                    ScrollView(.horizontal,showsIndicators:false) {
+                        HStack(spacing:8) {
+                            ForEach(["All","Completed","New","Favorites"],id:\.self) { item in
+                                Button {
+                                    withAnimation(reduced ? nil:SongMenuMotion.filter) {filter=item;playlistFilter=nil}
+                                } label: {
+                                    Text(item).font(.caption.bold()).padding(.horizontal,14).padding(.vertical,9)
+                                        .foregroundStyle(filter==item && playlistFilter==nil ? SpectrumStyle.ink(spectrumAccent) : Color.white)
+                                        .background {
+                                            ZStack {
+                                                if filter==item && playlistFilter==nil {
+                                                    SpectrumSlant(left:0.10,right:0.10).fill(spectrumAccent)
+                                                        .matchedGeometryEffect(id:"library-filter-indicator",in:libraryFilterMotion)
+                                                }else{Rectangle().fill(Color.white.opacity(0.04))}
+                                            }
+                                        }
+                                }.buttonStyle(RippleButtonStyle(radius:18,color:filter==item && playlistFilter==nil ? .black:spectrumAccent))
+                            }
+                            ForEach(game.playlists){list in
+                                Button {
+                                    withAnimation(reduced ? nil:SongMenuMotion.filter) {playlistFilter=list.id;filter="All"}
+                                } label: {
+                                    Label(list.name,systemImage:"music.note.list").font(.caption.bold()).padding(.horizontal,14).padding(.vertical,9)
+                                        .foregroundStyle(playlistFilter==list.id ? SpectrumStyle.ink(spectrumAccent):Color.white)
+                                        .background {
+                                            ZStack {
+                                                if playlistFilter==list.id {
+                                                    Capsule().fill(spectrumAccent)
+                                                        .matchedGeometryEffect(id:"library-filter-indicator",in:libraryFilterMotion)
+                                                }else{Rectangle().fill(Color.white.opacity(0.04))}
+                                            }
+                                        }
+                                }.buttonStyle(RippleButtonStyle(radius:18,color:playlistFilter==list.id ? .black:spectrumAccent))
+                            }
+                        }
+                    }
+                    Text("\(filteredTracks.count) tracks").font(.caption).foregroundStyle(.secondary)
+                    if filteredTracks.isEmpty { Text("No matching tracks. Import music to get started.").font(.subheadline).foregroundStyle(.secondary) }
+                    LazyVStack(spacing:2) { ForEach(filteredTracks) { track in trackRow(track) } }
+                        .animation(reduced ? nil:SongMenuMotion.filter,value:filter)
+                        .animation(reduced ? nil:SongMenuMotion.filter,value:playlistFilter)
+                        .animation(reduced ? nil:SongMenuMotion.selection,value:sort)
+                }
+    }
+    private var spectrumProfileTab:some View {
+        ScrollView(showsIndicators:false){
+            VStack(alignment:.leading,spacing:16){
+                spectrumHeader("PROFILE",subtitle:"MAGIC TILES / SPECTRUM"){
+                    SocialToolbarButton(symbol:"bell",label:"Notifications",accent:spectrumAccent,count:social.snapshot.unread,action:{openSocial(.notifications)})
+                }
+                if let p=accounts.profile{
+                    Button{showProfile(from:profileAnchor,portal:spectrumBanner,publicPreview:true)}label:{
+                        HStack(spacing:12){
+                            VStack(alignment:.leading,spacing:8){
+                                Text("PLAYER PROFILE").font(.caption2.bold()).tracking(1.2)
+                                Text(p.nickname).font(.custom("AvenirNext-Heavy",size:28)).lineLimit(2).minimumScaleFactor(0.65)
+                                Text("@"+p.username).font(.caption).foregroundStyle(.white.opacity(0.8))
+                                Text("View as others  ↗").font(.caption.bold())
+                            }.frame(maxWidth:.infinity,alignment:.leading)
+                            ProfileAvatar(symbol:p.avatar,jpeg:p.avatarJpeg,size:88,nickname:p.nickname,accountID:p.id)
+                                .avatarAnchor().opacity(profileFlying ? 0:1)
+                                .padding(4).overlay{Circle().strokeBorder(ProfileAppearance.decode(p.appearance).accent(profilePalette),lineWidth:2)}
+                        }.padding(16).frame(minHeight:200)
+                         .background{ProfileBackdrop(palette:profilePalette,appearance:ProfileAppearance.decode(p.appearance).simplified,seed:BackdropVariation.seed(p.id),motionPaused:profileSheet,compact:true)}
+                         .clipped().overlay{Rectangle().strokeBorder(.white.opacity(0.2))}
+                         .background(GeometryReader{geo in Color.clear.preference(key:SpectrumBannerAnchor.self,value:geo.frame(in:.global))})
+                    }.buttonStyle(MenuMotionButtonStyle()).accessibilityLabel("Preview public profile")
+                }else{
+                    Button{showProfile(from:.zero,portal:spectrumBanner,publicPreview:true)}label:{
+                        HStack{Image(systemName:"person.crop.circle").font(.largeTitle);Text("Sign in or create account").font(.headline);Spacer();Image(systemName:"arrow.right")}
+                            .padding(18).frame(minHeight:130).background(SpectrumStyle.surface)
+                    }.buttonStyle(MenuMotionButtonStyle())
+                    .background(GeometryReader{geo in Color.clear.preference(key:SpectrumBannerAnchor.self,value:geo.frame(in:.global))})
+                }
+                HStack(spacing:5){
+                    spectrumMetric("TRACKS",String(game.library.count))
+                    spectrumMetric("COMPLETED",String(game.library.filter{$0.completions>0}.count))
+                }.padding(9).foregroundStyle(.black).background(Color(white:0.94))
+                Button{statsSheet=true}label:{Label("Statistics",systemImage:"chart.bar").frame(maxWidth:.infinity,alignment:.leading).padding(14).background(SpectrumStyle.surface)}.buttonStyle(MenuMotionButtonStyle())
+                Button{showProfile(from:profileAnchor,portal:spectrumBanner,publicPreview:true)}label:{Label("View and edit profile",systemImage:"person.crop.circle").frame(maxWidth:.infinity,alignment:.leading).padding(14).background(SpectrumStyle.surface)}.buttonStyle(MenuMotionButtonStyle())
+                Button{openSocial(.friends)}label:{Label("Friends",systemImage:"person.2.fill").frame(maxWidth:.infinity,alignment:.leading).padding(14).background(SpectrumStyle.surface)}.buttonStyle(MenuMotionButtonStyle())
+                Button{openSocial(.notifications)}label:{Label("Notifications",systemImage:"bell").frame(maxWidth:.infinity,alignment:.leading).padding(14).background(SpectrumStyle.surface)}.buttonStyle(MenuMotionButtonStyle())
+            }.padding(16)
+        }.onPreferenceChange(SpectrumBannerAnchor.self){if !profileSheet && !$0.isEmpty{spectrumBanner=$0}}
+    }
+    private func openSpectrumPreview(){
+        guard !spectrumPreview,!spectrumBanner.isEmpty else{return}
+        spectrumMotionTask?.cancel();spectrumClosing=false;spectrumDestination = .zero
+        spectrumFlying = !reduced && !spectrumArt.isEmpty
+        spectrumPhase=reduced ? 1:0;spectrumPreview=true
+        guard !reduced else{return}
+        spectrumMotionTask=Task{@MainActor in
+            try? await Task.sleep(nanoseconds:16_000_000)
+            guard !Task.isCancelled,spectrumPreview,!spectrumClosing else{return}
+            if spectrumDestination.isEmpty{spectrumFlying=false}
+            withAnimation(.linear(duration:SpectrumStyle.open)){spectrumPhase=1}
+            try? await Task.sleep(nanoseconds:380_000_000)
+            guard !Task.isCancelled else{return}
+            spectrumFlying=false
+        }
+    }
+    private func closeSpectrumPreview(){
+        guard spectrumPreview,!spectrumClosing else{return}
+        spectrumMotionTask?.cancel()
+        if reduced || spectrumPhase==0{resetSpectrumPreview();return}
+        spectrumClosing=true;spectrumFlying = !spectrumArt.isEmpty && !spectrumDestination.isEmpty
+        withAnimation(.linear(duration:SpectrumStyle.close)){spectrumPhase=0}
+        spectrumMotionTask=Task{@MainActor in
+            try? await Task.sleep(nanoseconds:240_000_000)
+            guard !Task.isCancelled else{return};resetSpectrumPreview()
+        }
+    }
+    private func resetSpectrumPreview(){
+        spectrumMotionTask?.cancel();spectrumPreview=false;spectrumFlying=false;spectrumClosing=false;spectrumPhase=0
+    }
+    private var spectrumSongOverlay:some View{
+        GeometryReader{geo in
+            ZStack{
+                ScrollView(showsIndicators:false){
+                    VStack(alignment:.leading,spacing:14){
+                        spectrumHeader("TRACK "+spectrumTrackNumber,subtitle:"SPECTRUM / SELECTED TRACK"){
+                            Button{closeSpectrumPreview()}label:{Image(systemName:"chevron.down").font(.headline).frame(width:44,height:44)}
+                                .buttonStyle(MenuMotionButtonStyle()).accessibilityLabel("Close track preview")
+                        }
+                        spectrumFramedArt(min(geo.size.width-44,270))
+                            .background(GeometryReader{g in Color.clear.preference(key:SpectrumDestinationAnchor.self,value:g.frame(in:.global))})
+                            .opacity(spectrumFlying ? 0:1).frame(maxWidth:.infinity)
+                        Text(displayedTitle.uppercased()).font(.system(size:30,weight:.heavy)).italic().lineLimit(3)
+                        HStack{
+                            Text(displayedArtist).font(.subheadline).foregroundStyle(.secondary)
+                            Spacer()
+                            if let track=displayedTrack{
+                                Button{game.toggleFavorite(track)}label:{Image(systemName:track.favorite==true ? "heart.fill":"heart").foregroundStyle(spectrumAccent).frame(width:44,height:44)}.buttonStyle(MenuMotionButtonStyle())
+                            }
+                        }
+                        spectrumSongControls
+                    }.padding(20)
+                }.background{SpectrumBannerPaint(palette:menuPalette,number:spectrumTrackNumber).ignoresSafeArea()}
+                 .modifier(ProfilePortalMask(source:spectrumBanner,progress:spectrumPhase,closing:spectrumClosing,rectangular:true))
+                 .allowsHitTesting(!spectrumClosing)
+                if spectrumFlying,!spectrumDestination.isEmpty{
+                    SpectrumFlight(source:spectrumArt,destination:spectrumDestination,progress:spectrumPhase,closing:spectrumClosing){size in spectrumFramedArt(size)}
+                }
+            }
+        }.onPreferenceChange(SpectrumDestinationAnchor.self){if !$0.isEmpty && !spectrumClosing{spectrumDestination=$0}}
+         .transition(.identity)
+    }
 
     var libraryMenu: some View {
         GeometryReader { geo in
@@ -2201,7 +2513,7 @@ struct ContentView: View {
         }.padding(13).frame(maxWidth:.infinity).background(ThemeStyle.panel(theme),in:RoundedRectangle(cornerRadius:18))
     }
     func trackRow(_ track:SavedTrack)->some View {
-        LibrarySongRow(track:track,selected:(game.pendingTitle != nil ? game.pendingTrack?.id:game.selectedTrackID)==track.id,busy:game.loading,selectionNamespace:librarySelectionMotion,select:{game.select(track)},favorite:{game.toggleFavorite(track)},stats:{statsTrack=track},remove:{deleteTrack=track},addPlaylist:{playlistTrack=track})
+        LibrarySongRow(track:track,selected:(game.pendingTitle != nil ? game.pendingTrack?.id:game.selectedTrackID)==track.id,busy:game.loading,selectionNamespace:librarySelectionMotion,select:{game.select(track)},favorite:{game.toggleFavorite(track)},stats:{statsTrack=track},remove:{deleteTrack=track},addPlaylist:{playlistTrack=track},spectrum:spectrumEnabled,spectrumAccent:spectrumAccent)
             .transition(.opacity.combined(with:.offset(y:6)))
     }
     var playScreen: some View {

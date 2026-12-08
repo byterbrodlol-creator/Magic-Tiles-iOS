@@ -322,7 +322,10 @@ struct MultiplayerLobby: View {
                             .foregroundStyle(.secondary).monospacedDigit()
                     }.padding(12).background(panel,in:RoundedRectangle(cornerRadius:10))
                 }
-                if client.host { Button("Rematch",action:client.rematch).buttonStyle(.borderedProminent) }
+                if client.host {
+                    if SpectrumStyle.enabled{Button(action:client.rematch){SpectrumReadyLabel(title:"REMATCH",accent:SpectrumStyle.accent(accent))}.buttonStyle(.plain)}
+                    else{Button("Rematch",action:client.rematch).buttonStyle(.borderedProminent)}
+                }
             } else {
                 HStack{Text("Players").font(.headline);Spacer();Text("\(room.members.count) / 4").font(.caption).foregroundStyle(.secondary)}
                 LazyVGrid(columns:[GridItem(.flexible()),GridItem(.flexible())],spacing:9){

@@ -29,6 +29,8 @@ enum GamePreferences {
 struct GameSettings:View {
     @ObservedObject var game:Game
     @Environment(\.dismiss) private var dismiss
+    var embedded=false
+    @AppStorage("MT.interfaceStyle") private var interfaceStyle="Spectrum"
     @AppStorage("MT.theme") private var theme="Classic"
     @AppStorage("MT.particles") private var particles=1.0
     @AppStorage("MT.particlePreset") private var particlePreset="Auto"
@@ -98,7 +100,7 @@ struct GameSettings:View {
             .navigationBarTitleDisplayMode(.large)
             .toolbar {
                 ToolbarItem(placement:.confirmationAction) {
-                    Button("Done"){dismiss()}.font(.subheadline.weight(.semibold))
+                    if !embedded{Button("Done"){dismiss()}.font(.subheadline.weight(.semibold))}
                 }
             }
         }
@@ -110,6 +112,10 @@ struct GameSettings:View {
 
     private var appearanceSettings:some View {
         Form {
+            Section("Interface style") {
+                Picker("Style",selection:$interfaceStyle){Text("Spectrum").tag("Spectrum");Text("Legacy").tag("Legacy")}
+                Text("Spectrum changes menu geometry and motion independently of the tile theme.").font(.caption).foregroundStyle(.secondary)
+            }
             Section("Tile theme") {
                 LazyVGrid(columns:[GridItem(.adaptive(minimum:91),spacing:10)],spacing:12) {
                     ForEach(themeKeys,id:\.self){name in

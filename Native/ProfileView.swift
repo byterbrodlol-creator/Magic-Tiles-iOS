@@ -193,6 +193,7 @@ struct ProfilePortalMask:AnimatableModifier {
     let source:CGRect
     var progress:Double
     var closing=false
+    var rectangular=false
     var animatableData:Double{get{progress}set{progress=newValue}}
     func body(content:Content)->some View{
         content.mask{
@@ -200,14 +201,15 @@ struct ProfilePortalMask:AnimatableModifier {
                 let frame=geo.frame(in:.global)
                 let origin=source.isEmpty ? CGPoint(x:frame.midX,y:frame.midY):CGPoint(x:source.midX,y:source.midY)
                 let x=origin.x-frame.minX,y=origin.y-frame.minY
-                let t=CGFloat(ProfileMotion.reveal(progress))
+                let t=CGFloat(rectangular && closing ? ProfileMotion.portal(progress):ProfileMotion.reveal(progress))
                 let start=max(1,source.width)
+                let startHeight=rectangular ? max(1,source.height):start
                 let w=start+(geo.size.width-start)*t
-                let h=start+(geo.size.height-start)*t
+                let h=startHeight+(geo.size.height-startHeight)*t
                 let cx=x+(geo.size.width/2-x)*t
                 let cy=y+(geo.size.height/2-y)*t
                 let rect=CGRect(x:cx-w/2,y:cy-h/2,width:w,height:h)
-                Path(roundedRect:rect,cornerRadius:start/2*(1-t))
+                Path(roundedRect:rect,cornerRadius:rectangular ? 0:start/2*(1-t))
                     .fill(Color.white).opacity(ProfileMotion.portal(Double(t)/0.24))
             }.ignoresSafeArea()
         }
@@ -328,6 +330,8 @@ struct ProfileView: View {
     var entranceProgress:Double?=nil
     var heroInFlight=false
     var openFriends:(()->Void)?=nil
+    var publicPreview=false
+    @State private var privateControls=false
     @Environment(\.accessibilityReduceMotion) private var reduced
     @State private var viewingAvatar=false
     private func setEditing(_ value:Bool){
@@ -380,7 +384,7 @@ struct ProfileView: View {
                         .buttonStyle(RippleButtonStyle(radius:12,color:accent)).accessibilityLabel(editing ? "Cancel editing":"Close profile")
                         .disabled(editing && accounts.busy)
                     Spacer()
-                    Text(editing ? "Edit profile":"Profile").font(.title2.bold())
+                    Text(editing ? "Edit profile":publicPreview && !privateControls ? "Public profile":"Profile").font(.title2.bold())
                         .accessibilityAddTraits(.isHeader)
                     Spacer()
                     Color.clear.frame(width:44,height:44).accessibilityHidden(true)
@@ -389,7 +393,14 @@ struct ProfileView: View {
                     if editing { editor.transition(.offset(x:18,y:0).combined(with:.opacity)) }else{
                     VStack(alignment:.leading,spacing:16){
                     overview(profile)
-                    if let s=accounts.stats{stats(s)}
+                    if let s=accounts.stats{
+                        if publicPreview && !privateControls{ProfileSummary(stats:s,accent:accent)}else{stats(s)}
+                    }
+                    if publicPreview && !privateControls{
+                        Text("View as others · account controls are private").font(.caption).foregroundStyle(.secondary)
+                        Button{withAnimation(reduced ? nil:.easeOut(duration:0.2)){privateControls=true}}label:{Label("Manage account",systemImage:"lock").font(.headline)}.buttonStyle(ProfileButton(theme:theme,primary:false))
+                    }
+                    if !publicPreview || privateControls{
                     if let openFriends{
                         Button(action:openFriends){HStack{Label("Friends",systemImage:"person.2.fill").font(.headline);Spacer();Image(systemName:"chevron.right").font(.caption)}}
                             .foregroundStyle(accent).modifier(ProfileCard(theme:theme))
@@ -400,6 +411,8 @@ struct ProfileView: View {
                     if !accounts.records.isEmpty{DisclosureGroup("Records"){records}.modifier(ProfileCard(theme:theme)).modifier(ProfileArrival(delay:0.47,x:0,y:0,pop:true))}
                     if !accounts.matches.isEmpty{DisclosureGroup("Match history"){matches}.modifier(ProfileCard(theme:theme)).modifier(ProfileArrival(delay:0.51,x:0,y:0,pop:true))}
                     DisclosureGroup("Account settings",isExpanded:$securityExpanded){securityCard}.modifier(ProfileCard(theme:theme)).modifier(ProfileArrival(delay:0.55,x:0,y:0,pop:true))
+                    if publicPreview{Button("Back to public preview"){privateControls=false}.buttonStyle(ProfileButton(theme:theme,primary:false))}
+                    }
                     }.transition(.offset(x:-18,y:0).combined(with:.opacity))
                     }
                 }else{entry.modifier(ProfileArrival(delay:0.04))}
@@ -1039,6 +1052,14 @@ private struct ProfileAppearanceEditor:View {
                              .accessibilityAddTraits(appearance.preset==preset ? .isSelected:[])
                         }
                     }.transition(.opacity.combined(with:.offset(y:-6)))
+                    ColorPicker("Particle color",selection:Binding(get:{ProfileAppearance.color(appearance.particleColor) ?? accent},set:{appearance.particleColor=ProfileAppearance.hex($0)}),supportsOpacity:false)
+                    Button("Use automatic particle color"){appearance.particleColor=nil}.font(.caption)
+                    VStack(alignment:.leading,spacing:8){
+                        LabeledContent("Density",value:"\(Int(appearance.density*100))%");Slider(value:$appearance.density,in:0...1)
+                        LabeledContent("Speed",value:"\(Int(appearance.speed*100))%");Slider(value:$appearance.speed,in:0...1)
+                        LabeledContent("Size",value:"\(Int(appearance.size*100))%");Slider(value:$appearance.size,in:0...1)
+                        LabeledContent("Opacity",value:"\(Int(appearance.opacity*100))%");Slider(value:$appearance.opacity,in:0...1)
+                    }.tint(accent)
                 }
             }.padding(13).background(Color.black.opacity(0.24),in:RoundedRectangle(cornerRadius:12))
 
