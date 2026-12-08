@@ -1919,13 +1919,15 @@ private struct SpectrumTrackStripes:View,Animatable {
             let total=duration+Double(count-1)*delay
             let step=max(18,size.width*0.085)
             for i in 0..<count{
-                let t=min(1,max(0,(phase*total-Double(i)*delay)/duration))
+                // The rightmost stripe leads; the cascade travels right to left.
+                let t=min(1,max(0,(phase*total-Double(count-1-i)*delay)/duration))
                 let eased=CGFloat(t*t*(3-2*t))
                 guard eased>0 else{continue}
                 let x=size.width*0.50+CGFloat(i)*step
                 let travel=size.height*0.10*(1-eased)
-                let start=CGPoint(x:x+travel,y:0)
-                let end=CGPoint(x:x-size.height*0.62*eased+travel,y:size.height*eased)
+                // Reveal each diagonal from its bottom endpoint upward.
+                let start=CGPoint(x:x-size.height*0.62+travel,y:size.height)
+                let end=CGPoint(x:x-size.height*0.62*(1-eased)+travel,y:size.height*(1-eased))
                 var path=Path()
                 path.move(to:start)
                 path.addLine(to:end)
