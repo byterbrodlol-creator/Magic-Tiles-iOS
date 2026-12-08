@@ -161,13 +161,24 @@ struct SocialToolbarButton:View {
     }
 }
 
+private struct SocialAvatarFrames:PreferenceKey {
+    static var defaultValue:[String:CGRect]=[:]
+    static func reduce(value:inout [String:CGRect],nextValue:()->[String:CGRect]){value.merge(nextValue(),uniquingKeysWith:{$1})}
+}
+private extension View {
+    func socialAvatarFrame(_ key:String)->some View {
+        background{GeometryReader{geo in Color.clear.preference(key:SocialAvatarFrames.self,value:[key:geo.frame(in:.global)])}}
+    }
+}
 private struct SocialIdentityRow:View{
     let person:SocialPerson
     let accent:Color
     var showPresence=false
+    var hideAvatar=false
     var body:some View{
         HStack(spacing:10){
             ProfileAvatar(symbol:person.avatar,jpeg:person.avatarJpeg,size:44,nickname:person.nickname,accountID:person.id)
+                .socialAvatarFrame("person:"+person.id).opacity(hideAvatar ? 0:1)
             VStack(alignment:.leading,spacing:3){
                 Text(person.nickname).font(.headline).foregroundStyle(.white).lineLimit(1)
                 Text("@"+person.username).font(.caption).foregroundStyle(.secondary).lineLimit(1)
@@ -204,6 +215,64 @@ struct SocialHub:View{
     @State private var searching=false
     @State private var searchError=""
     @State private var visiting:SocialPerson?
+    @State private var visitorFrames:[String:CGRect]=[:]
+    @State private var visitorSourceKey=""
+    @State private var visitorSource=CGRect.zero
+    @State private var visitorDestination=CGRect.zero
+    @State private var visitorProgress=0.0
+    @State private var visitorFlying=false
+    @State private var visitorOpening=false
+    @State private var visitorClosing=false
+    @State private var visitorMotion:Task<Void,Never>?
+    @State private var visitorPalettes:[String:ThemeStyle.Palette]=[:]
+    private var spectrum:Bool{SpectrumStyle.enabled}
+    private func openVisitor(_ person:SocialPerson,key:String){
+        guard visiting==nil else{return}
+        if !spectrum{visiting=person;return}
+        visitorMotion?.cancel()
+        visitorSourceKey=key;visitorSource=visitorFrames[key] ?? .zero;visitorDestination = .zero
+        visitorClosing=false;visitorOpening = !reduced && !visitorSource.isEmpty
+        visitorFlying=visitorOpening;visitorProgress=visitorOpening ? 0:1;visiting=person
+        if visitorOpening{
+            visitorMotion=Task{@MainActor in
+                try? await Task.sleep(nanoseconds:90_000_000)
+                guard !Task.isCancelled,visitorOpening else{return}
+                beginVisitor()
+            }
+        }
+    }
+    private func beginVisitor(){
+        guard visitorOpening,visiting != nil else{return}
+        visitorMotion?.cancel();visitorOpening=false
+        if visitorDestination.isEmpty{visitorFlying=false}
+        withAnimation(.linear(duration:0.38)){visitorProgress=1}
+        visitorMotion=Task{@MainActor in
+            try? await Task.sleep(nanoseconds:390_000_000)
+            guard !Task.isCancelled,!visitorClosing else{return}
+            visitorFlying=false
+        }
+    }
+    private func closeVisitor(){
+        guard visiting != nil,!visitorClosing else{return}
+        visitorMotion?.cancel()
+        if reduced || visitorOpening || visitorSource.isEmpty{resetVisitor();return}
+        visitorClosing=true
+        visitorFlying = !visitorDestination.isEmpty
+        withAnimation(.linear(duration:0.24)){visitorProgress=0}
+        visitorMotion=Task{@MainActor in
+            try? await Task.sleep(nanoseconds:250_000_000)
+            guard !Task.isCancelled,visitorClosing else{return}
+            resetVisitor()
+        }
+    }
+    private func resetVisitor(){
+        visitorMotion?.cancel();visitorMotion=nil
+        var transaction=Transaction(animation:nil);transaction.disablesAnimations=true
+        withTransaction(transaction){
+            visiting=nil;visitorFlying=false;visitorOpening=false;visitorClosing=false;visitorProgress=0
+            visitorSourceKey="";visitorSource = .zero;visitorDestination = .zero
+        }
+    }
     private var accent:Color{let raw=presentationPalette?.accent ?? ThemeStyle.accent(theme);return SpectrumStyle.enabled ? SpectrumStyle.accent(raw):raw}
     // The native sheet owns presentation and the interactive dismissal gesture.
     // Header and tab indicator remain outside the scrolling content.
@@ -291,8 +360,34 @@ struct SocialHub:View{
             else{LinearGradient(colors:presentationPalette?.menu ?? ThemeStyle.menu(theme),startPoint:.topLeading,endPoint:.bottomTrailing).ignoresSafeArea()}
         }
         .preferredColorScheme(.dark).tint(accent)
+        .onPreferenceChange(SocialAvatarFrames.self){visitorFrames=$0}
+        .accessibilityHidden(spectrum && visiting != nil)
+        .allowsHitTesting(!spectrum || visiting==nil)
+        .overlay {
+            if spectrum,let person=visiting{
+                ZStack{
+                    VisitorProfileView(accounts:accounts,member:person.member,social:store,onSocialInvite:onInvite,
+                        onClose:closeVisitor,heroInFlight:visitorFlying,onAppearanceLoaded:{palette,appearance in
+                            visitorPalettes[person.id]=ThemeStyle.followingProfile(palette,appearance:appearance)
+                        })
+                        .onPreferenceChange(ProfileDestinationKey.self){rect in
+                            guard !rect.isEmpty,!visitorClosing else{return}
+                            if visitorDestination != rect{visitorDestination=rect}
+                            if visitorOpening{beginVisitor()}
+                        }
+                        .modifier(ProfilePortalMask(source:visitorSource,progress:visitorProgress,closing:visitorClosing,rectangular:false))
+                        .allowsHitTesting(!visitorOpening && !visitorClosing)
+                    if visitorFlying,!visitorDestination.isEmpty{
+                        SpectrumFlight(source:visitorSource,destination:visitorDestination,progress:visitorProgress,closing:visitorClosing){size in
+                            ProfileAvatar(symbol:person.avatar,jpeg:person.avatarJpeg,size:size,nickname:person.nickname,accountID:person.id)
+                        }
+                    }
+                }.frame(maxWidth:.infinity,maxHeight:.infinity).transition(.identity)
+            }
+        }
         .task(id:accounts.owner){await refresh()}
-        .sheet(item:$visiting){p in VisitorProfileView(accounts:accounts,member:p.member,social:store,onSocialInvite:onInvite)}
+        .onDisappear{visitorMotion?.cancel()}
+        .sheet(item:Binding<SocialPerson?>(get:{spectrum ? nil:visiting},set:{visiting=$0})){p in VisitorProfileView(accounts:accounts,member:p.member,social:store,onSocialInvite:onInvite)}
     }
     private func smallButton(_ title:String,primary:Bool=false,action:@escaping ()->Void)->some View{
         Button(action:action){Text(title).font(.caption.bold()).lineLimit(1).minimumScaleFactor(0.8)
@@ -335,8 +430,8 @@ struct SocialHub:View{
     private func personCard(_ p:SocialPerson,inviteOnly:Bool=false)->some View{
         let relationship=store.loaded ? store.relationship(p.id):p.relationship
         return HStack(spacing:8){
-            Button{visiting=p}label:{SocialIdentityRow(person:p,accent:accent,showPresence:relationship=="friend")}
-                .buttonStyle(.plain)
+            Button{openVisitor(p,key:"person:"+p.id)}label:{SocialIdentityRow(person:p,accent:accent,showPresence:relationship=="friend",hideAvatar:spectrum && visitorSourceKey=="person:"+p.id)}
+                .buttonStyle(MenuMotionButtonStyle())
             if relationship=="friend"{
                 if p.presence=="Online"{
                     smallButton("Invite",primary:true){onInvite(p.id)}
@@ -354,7 +449,7 @@ struct SocialHub:View{
             }
         }.padding(12).background{
             if SpectrumStyle.enabled{
-                let personal=ThemeStyle.profilePalette(symbol:p.avatar,jpeg:p.avatarJpeg,accountID:p.id)
+                let personal=visitorPalettes[p.id] ?? ThemeStyle.profilePalette(symbol:p.avatar,jpeg:nil,accountID:p.id)
                 LinearGradient(colors:[personal.accentDeep.opacity(0.45),SpectrumStyle.surface],startPoint:.leading,endPoint:.trailing)
             }else{RoundedRectangle(cornerRadius:10).fill(presentationPalette?.panel ?? ThemeStyle.panel(theme))}
         }
@@ -363,6 +458,9 @@ struct SocialHub:View{
     private var friendsContent:some View{
         VStack(alignment:.leading,spacing:13){
             if section=="Friends"{
+                if spectrum{
+                    SpectrumStatsStrip(values:[("FRIENDS",String(store.snapshot.friends.count)),("ONLINE",String(store.snapshot.online)),("REQUESTS",String(store.snapshot.incoming))])
+                }
                 Button{changeFriendTab("Add")}label:{
                     HStack{Image(systemName:"magnifyingglass");Text("Find players by @username");Spacer();Image(systemName:"chevron.right").font(.caption)}
                         .foregroundStyle(accent).padding(14).background(accent.opacity(0.12),in:RoundedRectangle(cornerRadius:13))
@@ -454,9 +552,10 @@ struct SocialHub:View{
             if notices.isEmpty && store.loaded{empty("You're all caught up","Friend requests and invitations appear here.")}
             ForEach(notices){n in
                 VStack(alignment:.leading,spacing:10){
-                    Button{visiting=n.actor}label:{
+                    Button{openVisitor(n.actor,key:"notice:"+n.id)}label:{
                         HStack(alignment:.top,spacing:10){
                             ProfileAvatar(symbol:n.actor.avatar,jpeg:n.actor.avatarJpeg,size:43,nickname:n.actor.nickname,accountID:n.actor.id)
+                                .socialAvatarFrame("notice:"+n.id).opacity(spectrum && visitorSourceKey=="notice:"+n.id ? 0:1)
                             VStack(alignment:.leading,spacing:5){
                                 Text(n.title).font(.subheadline.bold()).foregroundStyle(.white)
                                 Text(n.subtitle).font(.caption).foregroundStyle(.secondary)
@@ -477,7 +576,8 @@ struct SocialHub:View{
                             }
                         }
                     }
-                }.padding(13).background((presentationPalette?.panel ?? ThemeStyle.panel(theme)),in:RoundedRectangle(cornerRadius:10))
+                }.padding(13).background(spectrum ? SpectrumStyle.surface:(presentationPalette?.panel ?? ThemeStyle.panel(theme)),in:RoundedRectangle(cornerRadius:spectrum ? 0:10))
+                    .overlay(alignment:.leading){if spectrum && !n.read{Rectangle().fill(accent).frame(width:2).allowsHitTesting(false)}}
                     .transition(reduced ? .identity:.opacity.combined(with:.offset(y:5)))
             }
             if store.snapshot.unread>0{smallButton("Mark all as read"){Task{await store.markRead(accounts)}}}

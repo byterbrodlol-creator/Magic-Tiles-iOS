@@ -485,7 +485,14 @@ struct MapEditor:View {
     }
     private var transport:some View {
         HStack(spacing:8){
-            Button{togglePreview()}label:{Image(systemName:playing ? "pause.fill":"play.fill").font(.system(size:18,weight:.semibold)).frame(width:44,height:44).background(accent.opacity(0.20),in:RoundedRectangle(cornerRadius:8))}.accessibilityLabel(playing ? "Pause audio":"Play audio")
+            Button{togglePreview()}label:{
+                Image(systemName:playing ? "pause.fill":"play.fill").font(.system(size:18,weight:.semibold)).frame(width:44,height:44)
+                    .foregroundStyle(SpectrumStyle.enabled ? SpectrumStyle.ink(accent):accent)
+                    .background{
+                        if SpectrumStyle.enabled{SpectrumSlant(left:0,right:0.18).fill(accent)}
+                        else{RoundedRectangle(cornerRadius:8).fill(accent.opacity(0.20))}
+                    }
+            }.buttonStyle(MenuMotionButtonStyle()).accessibilityLabel(playing ? "Pause audio":"Play audio")
             VStack(alignment:.leading,spacing:2){Text(labelTime).font(.headline.monospacedDigit());Text(Self.timestamp(game.duration)).font(.caption2).foregroundStyle(.secondary)}
             Spacer()
             Menu{ForEach([0.5,0.75,1.0],id:\.self){v in Button(String(format:"%.2g×",v)){rate=v;preview?.rate=Float(v)}}}
@@ -504,7 +511,7 @@ struct MapEditor:View {
                 }
                 let x=CGFloat(time/duration)*width
                 ctx.fill(Path(CGRect(x:x,y:0,width:2,height:size.height)),with:.color(.white))
-            }.background(ThemeStyle.current.panel,in:RoundedRectangle(cornerRadius:8))
+            }.background(SpectrumStyle.enabled ? SpectrumStyle.surface:ThemeStyle.current.panel,in:RoundedRectangle(cornerRadius:SpectrumStyle.enabled ? 0:8))
                 .gesture(DragGesture(minimumDistance:0).onChanged{seek(Double($0.location.x/max(1,geo.size.width))*duration)})
                 .accessibilityLabel("Song waveform").accessibilityValue(labelTime)
                 .accessibilityAdjustableAction{direction in
@@ -525,8 +532,8 @@ struct MapEditor:View {
     }
     private func baseBoard(_ size:CGSize)->some View {
         Canvas{ctx,sz in drawBoard(ctx,sz)}
-            .background(ThemeStyle.current.panel,in:RoundedRectangle(cornerRadius:8))
-            .clipShape(RoundedRectangle(cornerRadius:8))
+            .background(SpectrumStyle.enabled ? SpectrumStyle.surface:ThemeStyle.current.panel,in:RoundedRectangle(cornerRadius:SpectrumStyle.enabled ? 0:8))
+            .clipShape(RoundedRectangle(cornerRadius:SpectrumStyle.enabled ? 0:8))
             .contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance:0).onChanged{updateDrag($0,size:size)}.onEnded{endDrag($0,size:size)})
             .contextMenu{
@@ -931,7 +938,7 @@ struct MapEditor:View {
             .padding(.horizontal,12)
             Text("Edit LRC line and enhanced word timestamps. The existing lyric engine reads the original timing syntax.").font(.caption).foregroundStyle(.secondary).padding(.horizontal,12)
             TextEditor(text:$lyrics).font(.system(.body,design:.monospaced)).scrollContentBackground(.hidden)
-                .padding(8).background(ThemeStyle.current.panel,in:RoundedRectangle(cornerRadius:12)).padding(.horizontal,12)
+                .padding(8).background(SpectrumStyle.enabled ? SpectrumStyle.surface:ThemeStyle.current.panel,in:RoundedRectangle(cornerRadius:SpectrumStyle.enabled ? 0:12)).padding(.horizontal,12)
                 .accessibilityLabel("Timed song lyrics")
             HStack{
                 Button{lyrics+=(lyrics.isEmpty ? "":"\n")+"["+labelTime+"] "}label:{Label("Line at playhead",systemImage:"plus")}
@@ -947,8 +954,8 @@ struct MapEditor:View {
                     Image(systemName:"doc.zipper").font(.system(size:32)).foregroundStyle(accent).frame(width:52,height:60)
                     VStack(alignment:.leading,spacing:4){Text(game.title+".vion").font(.headline);Text("Portable track · Vion 2").font(.caption).foregroundStyle(.secondary)}
                     Spacer()
-                }
-                Text("Includes").font(.headline)
+                }.padding(SpectrumStyle.enabled ? 12:0).background(SpectrumStyle.enabled ? SpectrumStyle.surface:Color.clear)
+                Text(SpectrumStyle.enabled ? "PACKAGE CONTENTS":"Includes").font(.headline.weight(.heavy)).modifier(SpectrumConditionalItalic(enabled:SpectrumStyle.enabled))
                 Label("Original audio",systemImage:"music.note")
                 Label("Available difficulty charts",systemImage:"square.grid.2x2")
                 Label("Lyrics and exact timestamps",systemImage:"text.alignleft")
@@ -963,7 +970,7 @@ struct MapEditor:View {
                     }.frame(minHeight:44)
                 }
                 Divider()
-                Text("Chart origin").font(.headline)
+                Text(SpectrumStyle.enabled ? "CHART ORIGIN":"Chart origin").font(.headline.weight(.heavy)).modifier(SpectrumConditionalItalic(enabled:SpectrumStyle.enabled))
                 LabeledContent("Source",value:origin.origin.capitalized)
                 LabeledContent("Engine",value:origin.engine ?? "Unknown")
                 LabeledContent("Edited",value:origin.wasEdited.map{$0 ? "Yes":"No"} ?? "Unknown")
@@ -977,7 +984,7 @@ struct MapEditor:View {
                 if let comparisonResult=comparisonResult{Text(comparisonResult).font(.caption).foregroundStyle(.secondary)}
                 Text("Origin fields are claims, not proof of generation. Imported charts remain custom/unranked.").font(.caption).foregroundStyle(.secondary)
                 Divider()
-                Text("Offline signature").font(.headline)
+                Text(SpectrumStyle.enabled ? "OFFLINE SIGNATURE":"Offline signature").font(.headline.weight(.heavy)).modifier(SpectrumConditionalItalic(enabled:SpectrumStyle.enabled))
                 signatureReceipt
                 if let signer=exportSigner,shareURL != nil {
                     Label("New export signed",systemImage:"checkmark.seal")
@@ -986,12 +993,19 @@ struct MapEditor:View {
                 }
                 Text("Every new export is signed by this installation. A valid signature from an unknown key does not establish authorship or hardware attestation.").font(.caption).foregroundStyle(.secondary)
                 if let url=shareURL {
-                    ShareLink(item:url){Label("Share or save Vion",systemImage:"square.and.arrow.up").frame(maxWidth:.infinity,minHeight:44)}.buttonStyle(.borderedProminent)
+                    if SpectrumStyle.enabled{
+                        ShareLink(item:url){SpectrumReadyLabel(title:"SHARE OR SAVE VION",accent:accent,animateOnAppear:true)}.buttonStyle(MenuMotionButtonStyle())
+                    }else{ShareLink(item:url){Label("Share or save Vion",systemImage:"square.and.arrow.up").frame(maxWidth:.infinity,minHeight:44)}.buttonStyle(.borderedProminent)}
                 }else{
                     Button{buildExport()}label:{
-                        HStack{if buildingFile{ProgressView()}else{Image(systemName:"square.and.arrow.up")};Text(buildingFile ? "Preparing Vion…":"Prepare Vion file")}
-                            .frame(maxWidth:.infinity,minHeight:44)
-                    }.buttonStyle(.borderedProminent).disabled(buildingFile || !valid)
+                        if SpectrumStyle.enabled{
+                            if buildingFile{HStack{ProgressView();Text("Preparing Vion…").font(.subheadline.bold());Spacer()}.padding(12).frame(height:52).background(SpectrumStyle.surface)}
+                            else{SpectrumReadyLabel(title:"PREPARE VION FILE",accent:accent,animateOnAppear:false)}
+                        }else{
+                            HStack{if buildingFile{ProgressView()}else{Image(systemName:"square.and.arrow.up")};Text(buildingFile ? "Preparing Vion…":"Prepare Vion file")}
+                                .frame(maxWidth:.infinity,minHeight:44)
+                        }
+                    }.buttonStyle(MenuMotionButtonStyle()).disabled(buildingFile || !valid)
                 }
                 Text("Only share music and artwork you have permission to distribute.").font(.caption).foregroundStyle(.secondary)
             }.padding(16)

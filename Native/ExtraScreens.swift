@@ -502,7 +502,72 @@ struct GameThemeEditor:View {
     @State private var deleting:SavedGameTheme?
     @State private var error=""
     private var songs:[SavedTrack]{game.library.filter{Game.displayCoverURL($0) != nil}}
+    private var studioAccent:Color{SpectrumStyle.accent(ThemeStyle.accent(theme))}
+    private func studioRow(_ title:String,_ symbol:String)->some View{
+        HStack(spacing:12){
+            SpectrumIcon(symbol:symbol,size:22).foregroundStyle(studioAccent).frame(width:44,height:44).background(SpectrumStyle.base)
+            Text(title).font(.subheadline.bold()).foregroundStyle(.white)
+            Spacer(minLength:4);SpectrumIcon(symbol:"arrow.right",size:18).foregroundStyle(studioAccent)
+        }.padding(8).frame(minHeight:60).background(SpectrumStyle.surface)
+    }
+    private var songExtraction:some View{
+        ScrollView{
+            VStack(alignment:.leading,spacing:8){
+                Text("Extraction uses the existing Adaptive algorithm.").font(.caption).foregroundStyle(.secondary)
+                if songs.isEmpty{Text("No songs with artwork yet.").foregroundStyle(.secondary)}
+                ForEach(songs){track in
+                    Button{
+                        guard let url=Game.displayCoverURL(track) else{return}
+                        draft=SavedGameTheme(name:track.displayTitle,palette:ThemeStyle.coverPalette(url))
+                    }label:{
+                        HStack(spacing:10){
+                            SongArtwork(track:track,size:48,cornerRadius:0)
+                            VStack(alignment:.leading,spacing:4){
+                                Text(track.displayTitle).font(.subheadline.bold()).foregroundStyle(.white).lineLimit(1)
+                                Text(track.artist).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                            };Spacer();SpectrumIcon(symbol:"arrow.right",size:18).foregroundStyle(studioAccent)
+                        }.padding(10).background(SpectrumStyle.surface)
+                    }.buttonStyle(MenuMotionButtonStyle())
+                }
+            }.padding(16)
+        }.background(SpectrumStyle.base.ignoresSafeArea()).navigationTitle("EXTRACT COLORS")
+    }
+    private var spectrumStudio:some View{
+        ScrollView{
+            VStack(alignment:.leading,spacing:8){
+                Text("MAGIC TILES / CUSTOMIZATION").font(.caption2.bold()).tracking(1).foregroundStyle(.secondary)
+                Text("THEME STUDIO").font(.custom("AvenirNext-Heavy",size:28)).italic()
+                VStack(spacing:8){
+                    Button{draft=SavedGameTheme(name:"New theme",palette:ThemeStyle.current)}label:{studioRow("New theme","plus")}.buttonStyle(MenuMotionButtonStyle())
+                    Button{draft=SavedGameTheme(name:"Profile colors",palette:ThemeStyle.palette("Profile Adaptive"))}label:{studioRow("Copy profile palette","person.crop.circle")}.buttonStyle(MenuMotionButtonStyle())
+                    NavigationLink{songExtraction}label:{studioRow("Extract from song","music.note.list")}.buttonStyle(MenuMotionButtonStyle())
+                }.disabled(saved.count>=40)
+                HStack{Text("MY THEMES").font(.headline.weight(.heavy)).italic();Spacer();Text("\(saved.count)/40").font(.caption).foregroundStyle(.secondary)}.padding(.top,12)
+                if saved.isEmpty{Text("Your saved themes will appear here.").font(.caption).foregroundStyle(.secondary)}
+                ForEach(saved){item in
+                    HStack(spacing:6){
+                        Button{theme=item.key}label:{
+                            HStack(spacing:10){
+                                GameThemePreview(palette:item.palette).frame(width:72,height:54)
+                                VStack(alignment:.leading,spacing:4){
+                                    Text(item.name).font(.subheadline.bold()).foregroundStyle(.white).lineLimit(2)
+                                    HStack(spacing:4){ForEach(0..<3){i in Rectangle().fill([item.palette.accent,item.palette.accentDeep,item.palette.screen][i]).frame(width:13,height:13)}}
+                                    if theme==item.key{Text("ACTIVE").font(.caption2.bold()).foregroundStyle(studioAccent)}
+                                }
+                                Spacer(minLength:0)
+                            }
+                        }.buttonStyle(MenuMotionButtonStyle())
+                        Button{draft=item}label:{SpectrumIcon(symbol:"pencil",size:18).frame(width:44,height:44)}.buttonStyle(MenuMotionButtonStyle()).accessibilityLabel("Edit "+item.name)
+                        Button{deleting=item}label:{SpectrumIcon(symbol:"trash",size:18).frame(width:44,height:44).foregroundStyle(ThemeStyle.miss)}.buttonStyle(MenuMotionButtonStyle()).accessibilityLabel("Delete "+item.name)
+                    }.padding(8).background(SpectrumStyle.surface)
+                }
+            }.padding(16)
+        }.background(SpectrumStyle.base.ignoresSafeArea())
+    }
     var body:some View {
+        Group {
+        if SpectrumStyle.enabled{spectrumStudio}
+        else{
         Form {
             Section("Create") {
                 Button {
@@ -554,9 +619,9 @@ struct GameThemeEditor:View {
                 }
                 Text("\(saved.count)/40 · Saved on this device").font(.caption).foregroundStyle(.secondary)
             }
-        }.scrollContentBackground(SpectrumStyle.enabled ? .hidden:.automatic)
-        .background(SpectrumStyle.enabled ? SpectrumStyle.base:ThemeStyle.current.screen)
-        .navigationTitle(SpectrumStyle.enabled ? "THEME STUDIO":"Theme editor")
+        }
+        }
+        }.navigationTitle(SpectrumStyle.enabled ? "THEME STUDIO":"Theme editor").navigationBarTitleDisplayMode(.inline)
         .sheet(item:$draft){item in
             GameThemeDraftScreen(initial:item){updated,apply in
                 var next=saved
@@ -616,8 +681,40 @@ private struct GameThemeDraftScreen:View {
         draft.name=String(draft.name.trimmingCharacters(in:.whitespacesAndNewlines).prefix(60))
         if onSave(draft,apply){dismiss()}else{error=true}
     }
+    private var studioAccent:Color{SpectrumStyle.accent(draft.palette.accent)}
+    private var spectrumEditor:some View{
+        ScrollView{
+            VStack(alignment:.leading,spacing:12){
+                Text("EDIT THEME").font(.custom("AvenirNext-Heavy",size:28)).italic()
+                GameThemePreview(palette:draft.palette).frame(height:200)
+                HStack{Text("Accent").font(.headline).foregroundStyle(draft.palette.accent);Spacer();Text("Menu").font(.headline).foregroundStyle(.white)}
+                    .padding(12).background(LinearGradient(colors:draft.palette.menu,startPoint:.leading,endPoint:.trailing))
+                TextField("Theme name",text:$draft.name).padding(12).frame(minHeight:44).background(SpectrumStyle.surface)
+                Text("PALETTE").font(.headline.weight(.heavy)).italic()
+                ForEach(SavedGameTheme.groups.indices,id:\.self){group in
+                    DisclosureGroup(SavedGameTheme.groups[group]){
+                        VStack(spacing:4){
+                            ForEach(draft.colors[group].indices,id:\.self){index in
+                                ColorPicker(draft.colors[group].count==1 ? "Color":"Stop \(index+1)",
+                                    selection:Binding(get:{SavedGameTheme.decodeColor(draft.colors[group][index])},
+                                    set:{draft.colors[group][index]=SavedGameTheme.encodeColor($0)}),supportsOpacity:true)
+                                    .padding(8).frame(minHeight:44)
+                            }
+                        }
+                    }.font(.subheadline.bold()).padding(12).background(SpectrumStyle.surface)
+                }
+                Button{save(true)}label:{SpectrumReadyLabel(title:"SAVE & APPLY",accent:studioAccent,animateOnAppear:false)}
+                    .buttonStyle(MenuMotionButtonStyle()).disabled(draft.name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
+                Button{save(false)}label:{Text("Save without applying").font(.subheadline.bold()).frame(maxWidth:.infinity,minHeight:44).background(SpectrumStyle.surface)}
+                    .buttonStyle(MenuMotionButtonStyle()).disabled(draft.name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
+            }.padding(16)
+        }.background(SpectrumStyle.base.ignoresSafeArea()).tint(studioAccent)
+    }
     var body:some View {
         NavigationStack {
+            Group{
+            if SpectrumStyle.enabled{spectrumEditor}
+            else{
             Form {
                 Section("Preview") {
                     GameThemePreview(palette:draft.palette).frame(height:180)
@@ -644,9 +741,9 @@ private struct GameThemeDraftScreen:View {
                     Button("Save & apply"){save(true)}.disabled(draft.name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
                     Button("Save without applying"){save(false)}.disabled(draft.name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
                 }
-            }.scrollContentBackground(SpectrumStyle.enabled ? .hidden:.automatic)
-                .background(SpectrumStyle.enabled ? SpectrumStyle.base:ThemeStyle.current.screen)
-                .navigationTitle(SpectrumStyle.enabled ? "EDIT THEME":"Edit theme")
+            }
+            }
+            }.navigationTitle(SpectrumStyle.enabled ? "EDIT THEME":"Edit theme").navigationBarTitleDisplayMode(.inline)
             .toolbar{ToolbarItem(placement:.cancellationAction){Button("Cancel"){dismiss()}}}
             .alert("Could not save theme",isPresented:$error){Button("OK",role:.cancel){}}
         }

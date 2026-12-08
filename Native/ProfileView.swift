@@ -1111,6 +1111,9 @@ struct VisitorProfileView:View {
     let member:MPMember
     var social:SocialStore?=nil
     var onSocialInvite:((String)->Void)?=nil
+    var onClose:(()->Void)?=nil
+    var heroInFlight=false
+    var onAppearanceLoaded:((ThemeStyle.Palette,ProfileAppearance)->Void)?=nil
     @Environment(\.dismiss) private var dismiss
     @State private var profile:AccountProfile?
     @State private var stats:AccountStats?
@@ -1126,7 +1129,7 @@ struct VisitorProfileView:View {
         ScrollView{
             VStack(spacing:15){
                 HStack{
-                    Button{dismiss()}label:{Image(systemName:"chevron.left").frame(width:44,height:44)}.buttonStyle(.plain)
+                    Button{if let onClose{onClose()}else{dismiss()}}label:{Image(systemName:"chevron.left").frame(width:44,height:44)}.buttonStyle(MenuMotionButtonStyle())
                     Spacer()
                     Text("PLAYER PROFILE").font(.caption.bold()).tracking(2)
                     Spacer()
@@ -1135,7 +1138,9 @@ struct VisitorProfileView:View {
                 Button{showAvatar(true)}label:{
                     ProfileAvatar(symbol:profile?.avatar ?? member.avatar,jpeg:profile == nil ? member.avatarJpeg:profile?.avatarJpeg,size:112,nickname:profile?.nickname ?? member.name,accountID:member.id)
                         .padding(5).overlay{Circle().strokeBorder(appearance.accent(palette),lineWidth:1.5)}
-                }.buttonStyle(RippleButtonStyle(radius:61,color:appearance.accent(palette))).accessibilityLabel("View avatar").modifier(ProfileArrival())
+                        .background{GeometryReader{geo in Color.clear.preference(key:ProfileDestinationKey.self,value:geo.frame(in:.global))}}
+                        .opacity(heroInFlight ? 0:1)
+                }.buttonStyle(RippleButtonStyle(radius:61,color:appearance.accent(palette),springRelease:true)).accessibilityLabel("View avatar").modifier(ProfileArrival())
                 Text(profile?.nickname ?? member.name).font(.custom("AvenirNext-Heavy",size:32)).modifier(ProfileArrival(delay:0.03))
                 if let profile {
                     Text("@"+profile.username).foregroundStyle(appearance.accent(palette)).modifier(ProfileArrival(delay:0.04))
@@ -1161,6 +1166,7 @@ struct VisitorProfileView:View {
                     let loaded=try await accounts.visitorProfile(member.id)
                     guard !Task.isCancelled else{return}
                     profile=loaded.profile;stats=loaded.stats;palette=ThemeStyle.profilePalette(symbol:loaded.profile.avatar,jpeg:loaded.profile.avatarJpeg,accountID:loaded.profile.id)
+                    onAppearanceLoaded?(palette,ProfileAppearance.decode(loaded.profile.appearance).simplified)
                 }catch{if !Task.isCancelled{self.error="Profile unavailable. Try again later."}}
             }
     }
@@ -1369,7 +1375,7 @@ private struct AvatarCropEditor:View {
                 VStack(spacing:22){
                     GeometryReader{geo in
                         preview(max(1,min(geo.size.width,geo.size.height))).frame(maxWidth:.infinity,maxHeight:.infinity)
-                    }.frame(height:300)
+                    }.frame(height:300).background(SpectrumStyle.enabled ? SpectrumStyle.surface:Color.clear)
                     Text("Drag to move · Pinch to zoom").font(.caption).foregroundStyle(.secondary)
                     VStack(alignment:.leading,spacing:8){
                         HStack{Text("Zoom");Spacer();Text(String(format:"%.1f×",zoom)).monospacedDigit()}
@@ -1384,13 +1390,16 @@ private struct AvatarCropEditor:View {
                         tool("Flip vertical","arrow.up.and.down",selected:mirrorY){mirrorY.toggle()}
                     }
                     Button("Reset crop"){zoom=1;angle=0;mirrorX=false;mirrorY=false;offset = .zero}
-                        .font(.subheadline.bold())
+                        .font(.subheadline.bold()).frame(minHeight:44).buttonStyle(MenuMotionButtonStyle())
+                    if SpectrumStyle.enabled{
+                        Button(action:save){SpectrumReadyLabel(title:"DONE",accent:SpectrumStyle.accent(accent),animateOnAppear:false)}.buttonStyle(MenuMotionButtonStyle())
+                    }
                     if !error.isEmpty{Text(error).font(.caption).foregroundStyle(.red)}
                 }.padding(20)
-            }.navigationTitle("Crop avatar").navigationBarTitleDisplayMode(.inline)
+            }.background((SpectrumStyle.enabled ? SpectrumStyle.base:Color.clear).ignoresSafeArea()).navigationTitle(SpectrumStyle.enabled ? "CROP AVATAR":"Crop avatar").navigationBarTitleDisplayMode(.inline)
             .toolbar{
                 ToolbarItem(placement:.cancellationAction){Button("Cancel"){dismiss()}}
-                ToolbarItem(placement:.confirmationAction){Button("Done",action:save).bold()}
+                ToolbarItem(placement:.confirmationAction){if !SpectrumStyle.enabled{Button("Done",action:save).bold()}}
             }
             .onChange(of:zoom){_ in offset=bounded(offset,zoom)}
             .onChange(of:angle){_ in offset=bounded(offset,zoom)}
@@ -1403,7 +1412,7 @@ private struct AvatarCropEditor:View {
                 Text(title).font(.caption2).lineLimit(2).multilineTextAlignment(.center)
             }.frame(maxWidth:.infinity).frame(height:66)
                 .foregroundStyle(selected ? Color.black:Color.white)
-                .background(selected ? accent:Color.white.opacity(0.09),in:RoundedRectangle(cornerRadius:10))
-        }.buttonStyle(.plain)
+                .background(selected ? accent:(SpectrumStyle.enabled ? SpectrumStyle.surface:Color.white.opacity(0.09)),in:RoundedRectangle(cornerRadius:SpectrumStyle.enabled ? 0:10))
+        }.buttonStyle(MenuMotionButtonStyle())
     }
 }

@@ -9,6 +9,6 @@ Base: 8be0683977de784e95fc8035064047db36beab55. The old accumulation branch is r
 - Preserve lyrics/cover tools, current charts and exports, all social actions.
 ## Remaining visual acceptance
 - Verify iOS compilation and physical-device behavior before merge. Native iOS build intentionally not run.
-- Social visitor opening currently retains native sheet; source-avatar shared-element transition and exact social mockup layout remain to be implemented/verified.
-- Vion and theme forms are initial styling passes, not complete pixel-identical rebuilds. Avatar crop layout remains existing native implementation.
+- Social visitor opening now uses measured source and destination frames, ProfilePortalMask and SpectrumFlight, with the original native sheet retained for Legacy. Verify interactive behavior and remote appearance arrival on device.
+- Theme studio uses custom Spectrum layout and every existing color group. Vion transport, tool panel and real export state styled; avatar crop geometry/gestures unchanged with new surface and buttons. Exact visual parity and a timed-lyric preview in Vion remain unverified/not implemented. No new appearance/server settings.
 - Complete remaining playlists, analysis, settings and account screens before final IPA.
