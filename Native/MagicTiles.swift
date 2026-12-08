@@ -1781,6 +1781,9 @@ struct ContentView: View {
             if value==nil && multiplayer.active {multiplayer.leave()}
         }
         .onChange(of:game.playing){playing in if playing{socialPage=nil;social.banner=nil;artworkExpanded=false}}
+        .onChange(of:game.loading){loading in
+            if !loading && game.selectedTrackID==nil && artworkExpanded{toggleArtwork(false)}
+        }
         .onChange(of:multiplayer.room?.code){code in
             guard let code,let id=pendingFriendInvite,multiplayer.host else{return}
             pendingFriendInvite=nil
@@ -1825,7 +1828,7 @@ struct ContentView: View {
                             Image(systemName:"chevron.down").font(.headline).frame(width:44,height:44)
                         }.buttonStyle(MenuMotionButtonStyle(scale:0.90)).accessibilityLabel("Collapse artwork")
                         Spacer()
-                    }.transition(.opacity)
+                    }.id("artworkTop").transition(.opacity)
                 }
                 if !artworkExpanded {
                 HStack(alignment:.center,spacing:8) {
@@ -1838,8 +1841,9 @@ struct ContentView: View {
                             VStack(alignment:.leading,spacing:4){
                                 Text(accounts.profile?.nickname ?? "Your profile").font(.custom("AvenirNext-Heavy",size:25)).lineLimit(1).minimumScaleFactor(0.65)
                                     .foregroundStyle(.white)
-                                Text(accounts.profile.map{"@"+$0.username} ?? "Sign in or create account")
-                                    .font(.caption.bold()).foregroundStyle(ThemeStyle.accent(theme)).lineLimit(1)
+                                if accounts.profile==nil{
+                                    Text("Sign in or create account").font(.caption.bold()).foregroundStyle(menuAccent).lineLimit(1)
+                                }
                             }
                             Image(systemName:"chevron.right").font(.caption.bold()).foregroundStyle(ThemeStyle.accent(theme))
                         }
@@ -1854,13 +1858,21 @@ struct ContentView: View {
                             .background(ThemeStyle.accent(theme).opacity(0.13),in:RoundedRectangle(cornerRadius:16))
                     }.buttonStyle(RippleButtonStyle()).disabled(game.loading).accessibilityLabel("Settings")
                 }
-                HStack(spacing:8) {
-                    libraryStat("TRACKS",value:"\(game.library.count)",symbol:"music.note.list",tint:ThemeStyle.accent(theme))
-                    libraryStat("COMPLETED",value:"\(game.library.filter { $0.completions > 0 }.count)",symbol:"checkmark.seal.fill",tint:ThemeStyle.complete)
+                HStack(spacing:16) {
+                    VStack(alignment:.leading,spacing:3){
+                        Text("\(game.library.count)").font(.title2.bold()).monospacedDigit()
+                        Text("Tracks").font(.caption).foregroundStyle(.secondary)
+                    }
+                    Rectangle().fill(.white.opacity(0.12)).frame(width:1,height:29)
+                    VStack(alignment:.leading,spacing:3){
+                        Text("\(game.library.filter { $0.completions > 0 }.count)").font(.title2.bold()).monospacedDigit()
+                        Text("Completed").font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
                     Button{statsSheet=true}label:{
-                        VStack(spacing:5){Image(systemName:"chart.bar.xaxis").font(.system(size:22,weight:.bold));Text("STATS").font(.system(size:9,weight:.bold))}
-                            .foregroundStyle(ThemeStyle.accent(theme)).frame(width:56,height:65).background(ThemeStyle.accent(theme).opacity(0.10),in:RoundedRectangle(cornerRadius:16))
-                    }.buttonStyle(RippleButtonStyle())
+                        Label("Statistics",systemImage:"chevron.right").font(.caption.bold()).foregroundStyle(menuAccent)
+                            .frame(minHeight:44)
+                    }.buttonStyle(MenuMotionButtonStyle(scale:0.94))
                 }
                 }
                 if game.finished && !artworkExpanded {
@@ -1878,7 +1890,7 @@ struct ContentView: View {
                     let layout=artworkExpanded ? AnyLayout(VStackLayout(alignment:.leading,spacing:16)):AnyLayout(HStackLayout(alignment:.center,spacing:13))
                     layout {
                         Button {toggleArtwork(!artworkExpanded)}label:{
-                            selectedArtwork(size:artworkExpanded ? min(geo.size.width-44,340):92)
+                            selectedArtwork(size:artworkExpanded ? max(1,min(geo.size.width-44,340)):92)
                                 .frame(maxWidth:artworkExpanded ? .infinity:nil)
                         }.buttonStyle(MenuMotionButtonStyle(scale:0.975))
                             .accessibilityLabel(artworkExpanded ? "Collapse artwork":"Expand artwork")
@@ -1909,14 +1921,19 @@ struct ContentView: View {
                         }
                     }.frame(height:58,alignment:.leading)
                         .animation(reduced ? nil:.easeInOut(duration:0.22),value:game.loading)
-                    if !game.loading && (game.selectedTrackID==nil || game.status.hasPrefix("Analysis cancelled") || game.status.hasPrefix("Audio import failed") || game.status.hasPrefix("Audio missing") || game.status.hasPrefix("Could not import")) {
+                    if !game.loading && game.selectedTrackID==nil {
+                        Text(game.status).font(.caption).foregroundStyle(.secondary)
+                    }else if !game.loading && !game.status.contains(" tiles"){
                         Text(game.status).font(.caption).foregroundStyle(.secondary)
                     }
-                    Text(!game.chartPlayable && !game.notes.isEmpty ? "Chart has structural issues. See analysis." : " ").font(.caption2).foregroundStyle(ThemeStyle.warning).lineLimit(1).frame(height:13)
+                    if !game.loading && !game.chartPlayable && !game.notes.isEmpty{
+                        Text("Chart has structural issues. See analysis.").font(.caption2).foregroundStyle(ThemeStyle.warning)
+                    }
                     HStack {
                         Text("Difficulty").font(.subheadline.bold())
                         Spacer()
-                        if !game.loading{Text("\(game.notes.count) tiles").font(.caption).foregroundStyle(.secondary)}
+                        Text("\(game.notes.count) tiles").font(.caption).foregroundStyle(.secondary)
+                            .opacity(game.loading ? 0:1).accessibilityHidden(game.loading)
                     }
                     HStack(spacing:3) {
                         ForEach(Difficulty.allCases) { mode in
@@ -1933,10 +1950,9 @@ struct ContentView: View {
                         }
                     }.padding(3).background(.black.opacity(0.15),in:RoundedRectangle(cornerRadius:10))
                         .animation(reduced ? nil:.spring(response:0.26,dampingFraction:0.78),value:game.difficulty)
-                    if !game.loading {
-                        Text("\(Int((game.difficulty.scrollSpeed/TileRules.speed*100).rounded()))% scroll speed · Best \(game.best)")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
+                    Text("\(Int((game.difficulty.scrollSpeed/TileRules.speed*100).rounded()))% scroll speed · Best \(game.best)")
+                        .font(.caption).foregroundStyle(.secondary).opacity(game.loading ? 0:1)
+                        .accessibilityHidden(game.loading)
                     Button {game.start()}label:{
                         Label("Play",systemImage:"play.fill").font(.headline).frame(maxWidth:.infinity).padding(14)
                             .foregroundStyle(.black).background(menuAccent,in:RoundedRectangle(cornerRadius:10))
@@ -1944,22 +1960,18 @@ struct ContentView: View {
                         .opacity(!game.chartPlayable || game.loading ? 0.32:1)
                         .animation(reduced ? nil:.easeOut(duration:0.26),value:game.loading)
                     if !artworkExpanded {
-                    Button { importing = true } label: {
-                        Label("Import music",systemImage:"plus.circle").font(.headline).frame(maxWidth:.infinity).padding(12)
-                            .foregroundStyle(ThemeStyle.accent(theme)).background(ThemeStyle.accent(theme).opacity(0.10),in:RoundedRectangle(cornerRadius:15))
-                    }.buttonStyle(RippleButtonStyle()).disabled(game.loading)
-                    Divider().overlay(Color.white.opacity(0.08))
-                    Button { withAnimation(reduced ? nil:.easeInOut(duration:0.25)){multiplayerOpen=true} } label:{
-                        HStack(spacing:12){
-                            Image(systemName:"person.2.fill").font(.title2).foregroundStyle(ThemeStyle.accent(theme))
-                            VStack(alignment:.leading,spacing:3){
-                                Text("Multiplayer").font(.headline).foregroundStyle(.white)
-                                Text(social.snapshot.online>0 ? "\(social.snapshot.online) friends online":"Play with friends").font(.caption).foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            Image(systemName:"chevron.right").font(.caption.bold()).foregroundStyle(ThemeStyle.accent(theme))
-                        }.padding(13).background(ThemeStyle.accent(theme).opacity(0.10),in:RoundedRectangle(cornerRadius:12))
-                    }.buttonStyle(RippleButtonStyle())
+                        HStack(spacing:8){
+                            Button {importing=true}label:{
+                                Label("Import music",systemImage:"plus.circle").font(.caption.bold())
+                                    .frame(maxWidth:.infinity,minHeight:44)
+                                    .background(menuAccent.opacity(0.10),in:RoundedRectangle(cornerRadius:9))
+                            }.buttonStyle(MenuMotionButtonStyle()).disabled(game.loading)
+                            Button {withAnimation(reduced ? nil:.easeInOut(duration:0.25)){multiplayerOpen=true}}label:{
+                                Label("Multiplayer",systemImage:"person.2.fill").font(.caption.bold())
+                                    .frame(maxWidth:.infinity,minHeight:44)
+                                    .background(menuAccent.opacity(0.10),in:RoundedRectangle(cornerRadius:9))
+                            }.buttonStyle(MenuMotionButtonStyle())
+                        }.foregroundStyle(menuAccent)
                     }
                 }
                 if !artworkExpanded {
@@ -2005,13 +2017,13 @@ struct ContentView: View {
             }.padding(.horizontal,22).padding(.vertical,24)
         }
         .onChange(of:artworkExpanded){expanded in
-            if expanded {withAnimation(reduced ? nil:.easeOut(duration:0.24)){reader.scrollTo("selectedArtwork",anchor:.top)}}
+            if expanded {withAnimation(reduced ? nil:.easeOut(duration:0.24)){reader.scrollTo("artworkTop",anchor:.top)}}
         }
         }
         }
     }
     @ViewBuilder private func selectedArtwork(size:CGFloat)->some View {
-        if let track=displayedTrack {
+        if let track=displayedTrack,Game.displayCoverURL(track) != nil || game.pendingCover == nil {
             SongArtwork(track:track,size:size).id(track.id)
         }else if let image=game.pendingCover{
             Image(uiImage:image).resizable().scaledToFill().frame(width:size,height:size).clipShape(RoundedRectangle(cornerRadius:12))
