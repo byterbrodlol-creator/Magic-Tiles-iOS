@@ -28,224 +28,406 @@ enum GamePreferences {
 }
 struct GameSettings:View {
     @ObservedObject var game:Game
-    @Environment(\.dismiss) var dismiss
-    @AppStorage("MT.theme") var theme="Classic"
-    @AppStorage("MT.particles") var particles=1.0
-    @AppStorage("MT.particlePreset") var particlePreset="Auto"
-    @AppStorage("MT.flashes") var flashes=true
-    @AppStorage("MT.beatPulse") var beatPulse=true
-    @AppStorage("MT.lyricWave") var lyricWave=false
-    @AppStorage("MT.lyricOpacity") var lyricOpacity=0.12
-    @AppStorage("MT.lyricStyle") var lyricStyle="Wave"
-    @AppStorage("MT.lyricWords") var lyricWords=true
-    @AppStorage("MT.semanticHighlighting") var semanticHighlighting=true
-    @AppStorage("MT.colorWords") var colorWords=true
-    @AppStorage("MT.kineticTransition") var kineticTransition="Auto"
-    @AppStorage("MT.cinematicEffect") var cinematicEffect="Auto"
-    @AppStorage("MT.kineticAccentLimit") var kineticAccentLimit=2
+    @Environment(\.dismiss) private var dismiss
+    @AppStorage("MT.theme") private var theme="Classic"
+    @AppStorage("MT.particles") private var particles=1.0
+    @AppStorage("MT.particlePreset") private var particlePreset="Auto"
+    @AppStorage("MT.flashes") private var flashes=true
+    @AppStorage("MT.beatPulse") private var beatPulse=true
+    @AppStorage("MT.lyricWave") private var lyricWave=false
+    @AppStorage("MT.lyricOpacity") private var lyricOpacity=0.12
+    @AppStorage("MT.lyricStyle") private var lyricStyle="Wave"
+    @AppStorage("MT.lyricWords") private var lyricWords=true
+    @AppStorage("MT.semanticHighlighting") private var semanticHighlighting=true
+    @AppStorage("MT.colorWords") private var colorWords=true
+    @AppStorage("MT.kineticTransition") private var kineticTransition="Auto"
+    @AppStorage("MT.cinematicEffect") private var cinematicEffect="Auto"
+    @AppStorage("MT.kineticAccentLimit") private var kineticAccentLimit=2
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @AppStorage("MT.hitColor") var hitColor="White"
-    @AppStorage("MT.rollingScore") var rollingScore=true
-    @AppStorage("MT.floatingPoints") var floatingPoints=true
-    @AppStorage("MT.volume") var volume=1.0
-    @AppStorage("MT.vibration") var vibration=1.0
-    @AppStorage("MT.fps") var fps=0
-    @AppStorage("MT.cloud") var cloud=false
+    @AppStorage("MT.hitColor") private var hitColor="White"
+    @AppStorage("MT.rollingScore") private var rollingScore=true
+    @AppStorage("MT.floatingPoints") private var floatingPoints=true
+    @AppStorage("MT.volume") private var volume=1.0
+    @AppStorage("MT.vibration") private var vibration=1.0
+    @AppStorage("MT.fps") private var fps=0
+    @AppStorage("MT.cloud") private var cloud=false
     @AppStorage("MT.customThemeRevision") private var customThemeRevision=0
-    private var themeKeys:[String]{ThemeStyle.builtInThemes+ThemeStyle.savedThemes.map(\.key)}
     @State private var timing=false
     @State private var playlists=false
+
+    private var themeKeys:[String]{ThemeStyle.builtInThemes+ThemeStyle.savedThemes.map(\.key)}
+    private var engineSummary:String{game.chartEngine.title}
+    private var cloudSummary:String{cloud ? "Sync enabled":"Sync disabled"}
+
     var body:some View {
         NavigationStack {
-            Form {
-                Section("Library and timing") {
-                    Button{timing=true}label:{Label("Audio Timing",systemImage:"headphones")}
-                    Button{playlists=true}label:{Label("Manage playlists",systemImage:"music.note.list")}
-                }
-                Section("Chart engine") {
-                    HStack(alignment:.top,spacing:18) {
-                        ForEach(ChartEngine.selectable){engine in
-                            VStack(alignment:.leading,spacing:8){
-                                Button{game.setChartEngine(engine)}label:{
-                                    EngineArtwork(engine:engine)
-                                        .frame(maxWidth:112)
-                                        .aspectRatio(1,contentMode:.fit)
-                                        .clipShape(RoundedRectangle(cornerRadius:13))
-                                        .padding(5)
-                                        .overlay{
-                                            RoundedRectangle(cornerRadius:17)
-                                                .strokeBorder(game.chartEngine==engine ? ThemeStyle.accent(theme):Color.clear,lineWidth:2)
-                                                .allowsHitTesting(false)
-                                        }
-                                        .frame(maxWidth:.infinity)
-                                }.buttonStyle(RippleButtonStyle())
-                                    .disabled(game.loading || game.playing)
-                                    .accessibilityLabel(engine.rawValue)
-                                    .accessibilityAddTraits(game.chartEngine==engine ? .isSelected:[])
-                                Text(engine.rawValue).font(.subheadline.bold()).lineLimit(2)
-                                Text(engine.description).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
-                            }.frame(maxWidth:.infinity,alignment:.leading)
-                        }
-                    }.padding(.vertical,8)
-                    Text(game.customActive ? "Custom map is active. The selected engine applies to automatic maps." : "Changing engine regenerates automatic maps without deleting songs, records or custom maps.").font(.caption).foregroundStyle(.secondary)
-                }
-                Section("Visual theme") {
-                    Picker("Tile theme",selection:$theme) { ForEach(themeKeys,id:\.self){Text(ThemeStyle.title($0)).tag($0)} }
-                    LazyVGrid(columns:[GridItem(.adaptive(minimum:91),spacing:10)],spacing:12){
-                        ForEach(themeKeys,id:\.self){name in
-                            Button{
-                                withAnimation(reduceMotion ? nil:.easeOut(duration:0.20)){theme=name}
-                            }label:{
-                                VStack(spacing:6){
-                                    Canvas { ctx,size in
-                                        let r=CGRect(origin:.zero,size:size)
-                                        ctx.fill(Path(r),with:.linearGradient(Gradient(colors:ThemeStyle.background(name)),startPoint:.zero,endPoint:CGPoint(x:size.width,y:size.height)))
-                                        RhythmPolish.tile(context:ctx,rect:CGRect(x:size.width*0.25,y:10,width:size.width*0.5,height:size.height-20),done:false,long:false,theme:name)
-                                    }.frame(height:70).clipShape(RoundedRectangle(cornerRadius:8))
-                                    .padding(3)
-                                    .overlay{RoundedRectangle(cornerRadius:11).strokeBorder(theme==name ? ThemeStyle.accent(name):Color.clear,lineWidth:2)}
-                                    HStack(spacing:3){
-                                        Text(ThemeStyle.title(name)).font(.caption.bold()).lineLimit(1)
-                                        if theme==name{Image(systemName:"checkmark.circle.fill").font(.caption2).foregroundStyle(ThemeStyle.accent(name))}
-                                    }.foregroundStyle(.primary)
-                                }
-                            }.buttonStyle(RippleButtonStyle(radius:11))
-                            .accessibilityLabel(ThemeStyle.title(name)+" theme")
-                            .accessibilityAddTraits(theme==name ? .isSelected:[])
-                        }
-                    }.padding(.vertical,4)
-                    NavigationLink { GameThemeEditor(game:game) } label: { Label("Theme editor",systemImage:"paintpalette") }
-                    Text("Adaptive follows the song cover. Profile Adaptive follows your saved profile colors. Save a song palette in Theme editor to keep it permanently.").font(.caption).foregroundStyle(.secondary)
-                }
-                Section("Background & particles") {
-                    Text("Particle density \(Int(particles*100))%")
-                    Slider(value:$particles,in:0...1,step:0.1)
-                    Text("Background particles").font(.subheadline.bold())
-                    LazyVGrid(columns:[GridItem(.adaptive(minimum:102),spacing:10)],spacing:12){
-                        ForEach(["Auto"]+BackdropVariation.presets,id:\.self){preset in
-                            Button{particlePreset=preset}label:{
-                                VStack(spacing:6){
-                                    ZStack{
-                                        TileBackdrop(clock:9.4,progress:0,combo:0,effect:nil,beatPulse:0,particleSeed:preset=="Auto" ? 11:0,previewPreset:preset,previewTheme:theme)
-                                        if preset=="Auto"{
-                                            Image(systemName:"shuffle").font(.system(size:24,weight:.bold)).foregroundStyle(.white).shadow(radius:3)
-                                        }
-                                    }.frame(height:78).clipShape(RoundedRectangle(cornerRadius:8))
-                                    .padding(3)
-                                    .overlay{RoundedRectangle(cornerRadius:11).strokeBorder(particlePreset==preset ? ThemeStyle.accent(theme):Color.clear,lineWidth:2)}
-                                    HStack(spacing:3){
-                                        Text(preset).font(.caption.bold())
-                                        if particlePreset==preset{Image(systemName:"checkmark.circle.fill").font(.caption2).foregroundStyle(ThemeStyle.accent(theme))}
-                                    }.foregroundStyle(.primary)
-                                }
-                            }.buttonStyle(RippleButtonStyle(radius:11))
-                            .accessibilityLabel(preset+" particles")
-                            .accessibilityAddTraits(particlePreset==preset ? .isSelected:[])
-                        }
-                    }.padding(.vertical,4)
-                    Text("Classic restores the original particles. Auto chooses a stable style for each song.").font(.caption).foregroundStyle(.secondary)
-                    Toggle("Beat-reactive background",isOn:$beatPulse)
-                }
-                Section("Gameplay feedback") {
-                    Toggle("Impact flashes",isOn:$flashes)
-                    Picker("Tile hit color",selection:$hitColor){
-                        ForEach(["White","Theme","Blue","Green","Violet","Gold","Judgment"],id:\.self){name in Text(name).tag(name)}
+            List {
+                Section("Personalize") {
+                    NavigationLink { appearanceSettings } label: {
+                        SettingsCategoryLabel(symbol:"paintpalette",title:"Appearance",detail:"Themes, backgrounds and particles",tint:ThemeStyle.accent(theme))
                     }
-                    Text("Tile flashes and particles are independent of score judgments.").font(.caption).foregroundStyle(.secondary)
-                    Toggle("Rolling score in gameplay",isOn:$rollingScore)
-                    Toggle("Floating hold points",isOn:$floatingPoints)
-                    Text("Results keep their number animations.").font(.caption).foregroundStyle(.secondary)
+                    NavigationLink { lyricsSettings } label: {
+                        SettingsCategoryLabel(symbol:"text.quote",title:"Lyrics",detail:"Animation, typography and highlights",tint:ThemeStyle.accent(theme))
+                    }
                 }
-                Section("Lyrics") {
-                    VStack(alignment:.leading,spacing:12){
-                        Toggle("Background lyrics",isOn:Binding(get:{lyricWave},set:{value in
-                            withAnimation(reduceMotion ? nil:.easeInOut(duration:0.26)){lyricWave=value}
-                        }))
-                        if lyricWave{
-                            VStack(alignment:.leading,spacing:12){
-                        Text("Lyrics animation").font(.subheadline.bold())
-                        LazyVGrid(columns:[GridItem(.adaptive(minimum:102),spacing:10)],spacing:12){
+                Section("Gameplay") {
+                    NavigationLink { gameplaySettings } label: {
+                        SettingsCategoryLabel(symbol:"square.grid.3x3.fill",title:"Gameplay",detail:engineSummary+" engine and hit feedback",tint:ThemeStyle.accent(theme))
+                    }
+                    NavigationLink { audioSettings } label: {
+                        SettingsCategoryLabel(symbol:"speaker.wave.2",title:"Audio & haptics",detail:"Volume, vibration and calibration",tint:ThemeStyle.accent(theme))
+                    }
+                    Button { playlists=true } label: {
+                        SettingsCategoryLabel(symbol:"music.note.list",title:"Library",detail:"Manage playlists and saved music",tint:ThemeStyle.accent(theme))
+                    }
+                    .foregroundStyle(.primary)
+                }
+                Section("System") {
+                    NavigationLink { performanceSettings } label: {
+                        SettingsCategoryLabel(symbol:"speedometer",title:"Performance",detail:fps==0 ? "Automatic frame rate":"\(fps) FPS",tint:ThemeStyle.accent(theme))
+                    }
+                    NavigationLink { cloudSettings } label: {
+                        SettingsCategoryLabel(symbol:"icloud",title:"iCloud",detail:cloudSummary,tint:ThemeStyle.accent(theme))
+                    }
+                }
+            }
+            .listStyle(.insetGrouped)
+            .scrollContentBackground(.hidden)
+            .background(ThemeStyle.current.screen.ignoresSafeArea())
+            .navigationTitle("Settings")
+            .navigationBarTitleDisplayMode(.large)
+            .toolbar {
+                ToolbarItem(placement:.confirmationAction) {
+                    Button("Done"){dismiss()}.font(.subheadline.weight(.semibold))
+                }
+            }
+        }
+        .onChange(of:customThemeRevision){_ in}
+        .tint(ThemeStyle.accent(theme))
+        .sheet(isPresented:$timing){TimingCalibrationView()}
+        .sheet(isPresented:$playlists){PlaylistScreen(game:game)}
+    }
+
+    private var appearanceSettings:some View {
+        Form {
+            Section("Tile theme") {
+                LazyVGrid(columns:[GridItem(.adaptive(minimum:91),spacing:10)],spacing:12) {
+                    ForEach(themeKeys,id:\.self){name in
+                        Button {
+                            withAnimation(reduceMotion ? nil:.easeOut(duration:0.20)){theme=name}
+                        } label: {
+                            VStack(spacing:7) {
+                                Canvas { ctx,size in
+                                    let rect=CGRect(origin:.zero,size:size)
+                                    ctx.fill(Path(rect),with:.linearGradient(Gradient(colors:ThemeStyle.background(name)),startPoint:.zero,endPoint:CGPoint(x:size.width,y:size.height)))
+                                    RhythmPolish.tile(context:ctx,rect:CGRect(x:size.width*0.25,y:10,width:size.width*0.5,height:size.height-20),done:false,long:false,theme:name)
+                                }
+                                .frame(height:70)
+                                .clipShape(RoundedRectangle(cornerRadius:8))
+                                .overlay {
+                                    RoundedRectangle(cornerRadius:9)
+                                        .strokeBorder(theme==name ? ThemeStyle.accent(name):Color.clear,lineWidth:2)
+                                }
+                                HStack(spacing:4) {
+                                    Text(ThemeStyle.title(name)).font(.caption.weight(.medium)).lineLimit(1)
+                                    if theme==name {
+                                        Image(systemName:"checkmark.circle.fill")
+                                            .font(.caption2).foregroundStyle(ThemeStyle.accent(name))
+                                    }
+                                }
+                                .foregroundStyle(.primary)
+                            }
+                            .frame(maxWidth:.infinity)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(RippleButtonStyle(radius:9))
+                        .accessibilityLabel(ThemeStyle.title(name)+" theme")
+                        .accessibilityAddTraits(theme==name ? .isSelected:[])
+                    }
+                }
+                .padding(.vertical,4)
+                NavigationLink { GameThemeEditor(game:game) } label: {
+                    Label("Theme editor",systemImage:"paintpalette")
+                }
+                Text("Adaptive follows the song cover. Profile Adaptive follows your saved profile colors. Save a song palette in Theme editor to keep it permanently.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Section("Background & particles") {
+                VStack(alignment:.leading,spacing:8) {
+                    LabeledContent("Particle density",value:"\(Int(particles*100))%")
+                    Slider(value:$particles,in:0...1,step:0.1)
+                }
+                Text("Background particles").font(.subheadline.weight(.semibold))
+                LazyVGrid(columns:[GridItem(.adaptive(minimum:102),spacing:10)],spacing:12) {
+                    ForEach(["Auto"]+BackdropVariation.presets,id:\.self){preset in
+                        Button {particlePreset=preset} label: {
+                            VStack(spacing:7) {
+                                ZStack {
+                                    TileBackdrop(clock:9.4,progress:0,combo:0,effect:nil,beatPulse:0,particleSeed:preset=="Auto" ? 11:0,previewPreset:preset,previewTheme:theme)
+                                    if preset=="Auto" {
+                                        Image(systemName:"shuffle").font(.system(size:24,weight:.bold)).foregroundStyle(.white).shadow(radius:3)
+                                    }
+                                }
+                                .frame(height:78)
+                                .clipShape(RoundedRectangle(cornerRadius:8))
+                                .overlay {
+                                    RoundedRectangle(cornerRadius:9)
+                                        .strokeBorder(particlePreset==preset ? ThemeStyle.accent(theme):Color.clear,lineWidth:2)
+                                }
+                                HStack(spacing:4) {
+                                    Text(preset).font(.caption.weight(.medium))
+                                    if particlePreset==preset {
+                                        Image(systemName:"checkmark.circle.fill").font(.caption2).foregroundStyle(ThemeStyle.accent(theme))
+                                    }
+                                }.foregroundStyle(.primary)
+                            }
+                            .frame(maxWidth:.infinity)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(RippleButtonStyle(radius:9))
+                        .accessibilityLabel(preset+" particles")
+                        .accessibilityAddTraits(particlePreset==preset ? .isSelected:[])
+                    }
+                }
+                .padding(.vertical,4)
+                Text("Classic restores the original particles. Auto chooses a stable style for each song.")
+                    .font(.caption).foregroundStyle(.secondary)
+                Toggle("Beat-reactive background",isOn:$beatPulse)
+            }
+        }
+        .navigationTitle("Appearance")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private var lyricsSettings:some View {
+        Form {
+            Section("Lyrics") {
+                Toggle("Background lyrics",isOn:Binding(get:{lyricWave},set:{value in
+                    withAnimation(reduceMotion ? nil:.easeInOut(duration:0.26)){lyricWave=value}
+                }))
+                if lyricWave {
+                    VStack(alignment:.leading,spacing:12) {
+                        Text("Animation style").font(.subheadline.weight(.semibold))
+                        LazyVGrid(columns:[GridItem(.adaptive(minimum:102),spacing:10)],spacing:12) {
                             ForEach(["Wave","Slide Up","Kinetic","Cinematic"],id:\.self){style in
-                                Button{withAnimation(reduceMotion ? nil:.easeOut(duration:0.18)){lyricStyle=style}}label:{
-                                    VStack(spacing:6){
+                                Button {
+                                    withAnimation(reduceMotion ? nil:.easeOut(duration:0.18)){lyricStyle=style}
+                                } label: {
+                                    VStack(spacing:7) {
                                         LyricStyleIllustration(style:style)
                                             .frame(height:78)
                                             .clipShape(RoundedRectangle(cornerRadius:8))
-                                            .padding(3)
-                                            .overlay{RoundedRectangle(cornerRadius:11).strokeBorder(lyricStyle==style ? ThemeStyle.accent(theme):Color.clear,lineWidth:2)}
-                                        HStack(spacing:3){
-                                            Text(style).font(.caption.bold())
-                                            if lyricStyle==style{Image(systemName:"checkmark.circle.fill").font(.caption2).foregroundStyle(ThemeStyle.accent(theme))}
+                                            .overlay {
+                                                RoundedRectangle(cornerRadius:9)
+                                                    .strokeBorder(lyricStyle==style ? ThemeStyle.accent(theme):Color.clear,lineWidth:2)
+                                            }
+                                        HStack(spacing:4) {
+                                            Text(style).font(.caption.weight(.medium))
+                                            if lyricStyle==style {
+                                                Image(systemName:"checkmark.circle.fill").font(.caption2).foregroundStyle(ThemeStyle.accent(theme))
+                                            }
                                         }.foregroundStyle(.primary)
                                     }
-                                }.buttonStyle(RippleButtonStyle(radius:11))
-                                    .accessibilityLabel(style+" lyrics")
-                                    .accessibilityAddTraits(lyricStyle==style ? .isSelected:[])
+                                    .frame(maxWidth:.infinity)
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(RippleButtonStyle(radius:9))
+                                .accessibilityLabel(style+" lyrics")
+                                .accessibilityAddTraits(lyricStyle==style ? .isSelected:[])
                             }
                         }
-                        if lyricStyle=="Kinetic" || lyricStyle=="Cinematic"{
-                            Toggle("Sync to word timestamps",isOn:$lyricWords)
+                    }
+                    .padding(.vertical,4)
+                }
+            }
+            if lyricWave {
+                Section("Text & highlights") {
+                    if lyricStyle=="Kinetic" || lyricStyle=="Cinematic" {
+                        Toggle("Sync to word timestamps",isOn:$lyricWords)
+                    }
+                    Toggle("Semantic highlighting",isOn:$semanticHighlighting)
+                    Text("Meaningful words use the current theme's accent colors. English and Russian; offline.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Toggle("Color words",isOn:$colorWords)
+                    Text("Color names blend with the theme. Highlights are more vivid than ordinary lyrics; rainbow uses three slowly moving neighboring hues.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    if semanticHighlighting || colorWords {
+                        SemanticHighlightPreview(theme:theme).frame(height:44)
+                        if semanticHighlighting {
+                            Text(game.lyricTicker.map{"\($0.semanticWordCount) highlighted words in this song."} ?? "Import a song with lyrics to see its highlights.")
+                                .font(.caption).foregroundStyle(.secondary)
                         }
-                        Toggle("Semantic Highlighting",isOn:$semanticHighlighting)
-                        Text("Meaningful words use the current theme's accent colors. English and Russian; offline.").font(.caption).foregroundStyle(.secondary)
-                        Toggle("Color words",isOn:$colorWords)
-                        Text("Color names blend with the theme. Highlights are more vivid than ordinary lyrics; rainbow uses three slowly moving neighboring hues.").font(.caption).foregroundStyle(.secondary)
-                        if semanticHighlighting || colorWords{
-                            SemanticHighlightPreview(theme:theme)
-                                .frame(height:44)
-                            if semanticHighlighting{
-                                Text(game.lyricTicker.map{"\($0.semanticWordCount) highlighted words in this song."} ?? "Import a song with lyrics to see its highlights.")
-                                    .font(.caption).foregroundStyle(.secondary)
-                            }
-                        }
-                        Text("Lyrics stay behind the tiles and disappear during instrumental passages.").font(.caption).foregroundStyle(.secondary)
-                        Text("Lyrics visibility").font(.caption)
+                    }
+                    Text("Lyrics stay behind the tiles and disappear during instrumental passages.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    VStack(alignment:.leading,spacing:7) {
+                        LabeledContent("Lyrics visibility",value:"\(Int(lyricOpacity*100/0.22))%")
                         Slider(value:$lyricOpacity,in:0.05...0.22,step:0.01)
-                        Text(game.lyricTicker?.wordTimingSummary ?? "No lyrics. Find or recognize them in Edit song.").font(.caption).foregroundStyle(.secondary)
-                            }.transition(.opacity.combined(with:.offset(y:-8)))
-                        }
-                    }.animation(reduceMotion ? nil:.easeInOut(duration:0.26),value:lyricWave)
-                    .animation(reduceMotion ? nil:.easeInOut(duration:0.22),value:lyricStyle)
+                    }
+                    Text(game.lyricTicker?.wordTimingSummary ?? "No lyrics. Find or recognize them in Edit song.")
+                        .font(.caption).foregroundStyle(.secondary)
                 }
-                if lyricWave && lyricStyle=="Kinetic"{
-                    Section("Kinetic typography"){
-                        Picker("Transition",selection:Binding(get:{KineticTransition.normalizedSelection(kineticTransition)},set:{kineticTransition=$0})){
-                            ForEach(KineticTransition.choices,id:\.self){name in Text(name).tag(name)}
+            }
+            if lyricWave && lyricStyle=="Kinetic" {
+                Section("Kinetic typography") {
+                    Picker("Transition",selection:Binding(get:{KineticTransition.normalizedSelection(kineticTransition)},set:{kineticTransition=$0})) {
+                        ForEach(KineticTransition.choices,id:\.self){name in Text(name).tag(name)}
+                    }
+                    Picker("Letter animation",selection:$kineticAccentLimit) {
+                        Text("Off").tag(0)
+                        Text("1 accent word").tag(1)
+                        Text("Up to 2 accent words").tag(2)
+                    }
+                    Text("Spring Type-In uses matching letter trajectories and finishes before the next word cue. Auto shuffles transitions.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            if lyricWave && lyricStyle=="Cinematic" {
+                Section("Cinematic typography") {
+                    Picker("Text effect",selection:$cinematicEffect) {
+                        ForEach(CinematicEffect.choices,id:\.self){name in Text(name).tag(name)}
+                    }
+                    Text("Chromatic Burst uses brief color separation; Morph Focus brings text into focus; 3D Camera moves through perspective. Effects remain inside the lyric area.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }
+        .navigationTitle("Lyrics")
+        .navigationBarTitleDisplayMode(.inline)
+        .animation(reduceMotion ? nil:.easeInOut(duration:0.22),value:lyricWave)
+        .animation(reduceMotion ? nil:.easeInOut(duration:0.18),value:lyricStyle)
+    }
+
+    private var gameplaySettings:some View {
+        Form {
+            Section("Chart engine") {
+                HStack(alignment:.top,spacing:18) {
+                    ForEach(ChartEngine.selectable){engine in
+                        VStack(alignment:.leading,spacing:8) {
+                            Button {game.setChartEngine(engine)} label: {
+                                EngineArtwork(engine:engine)
+                                    .frame(maxWidth:112)
+                                    .aspectRatio(1,contentMode:.fit)
+                                    .clipShape(RoundedRectangle(cornerRadius:12))
+                                    .padding(5)
+                                    .overlay {
+                                        RoundedRectangle(cornerRadius:16)
+                                            .strokeBorder(game.chartEngine==engine ? ThemeStyle.accent(theme):Color.clear,lineWidth:2)
+                                            .allowsHitTesting(false)
+                                    }
+                                    .frame(maxWidth:.infinity)
+                            }
+                            .buttonStyle(RippleButtonStyle())
+                            .disabled(game.loading || game.playing)
+                            .accessibilityLabel(engine.rawValue)
+                            .accessibilityAddTraits(game.chartEngine==engine ? .isSelected:[])
+                            Text(engine.rawValue).font(.subheadline.weight(.semibold)).lineLimit(2)
+                            Text(engine.description).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
                         }
-                        Picker("Letter animation",selection:$kineticAccentLimit){
-                            Text("Off").tag(0)
-                            Text("1 accent word").tag(1)
-                            Text("Up to 2 accent words").tag(2)
-                        }
-                        Text("Spring Type-In uses matching letter trajectories and finishes before the next word cue. Auto shuffles transitions.").font(.caption).foregroundStyle(.secondary)
+                        .frame(maxWidth:.infinity,alignment:.leading)
                     }
                 }
-                if lyricWave && lyricStyle=="Cinematic"{
-                    Section("Cinematic typography"){
-                        Picker("Text effect",selection:$cinematicEffect){
-                            ForEach(CinematicEffect.choices,id:\.self){name in Text(name).tag(name)}
-                        }
-                        Text("Chromatic Burst uses brief color separation; Morph Focus brings text into focus; 3D Camera moves through perspective. Effects remain inside the lyric area.").font(.caption).foregroundStyle(.secondary)
-                    }
+                .padding(.vertical,6)
+                Text(game.customActive ? "Custom map is active. The selected engine applies to automatic maps." : "Changing engine regenerates automatic maps without deleting songs, records or custom maps.")
+                    .font(.caption).foregroundStyle(.secondary)
+                if game.loading || game.playing {
+                    Label("Engine selection is unavailable during analysis or gameplay.",systemImage:"info.circle")
+                        .font(.caption).foregroundStyle(.secondary)
                 }
-                Section("Performance"){
-                    Picker("Frame rate",selection:$fps) { Text("Auto").tag(0); Text("60 FPS").tag(60); Text("120 FPS").tag(120) }
-                    Text("Actual refresh rate depends on display and iOS. Reduce Motion follows the system setting.").font(.caption).foregroundStyle(.secondary)
+            }
+            Section("Gameplay feedback") {
+                Toggle("Impact flashes",isOn:$flashes)
+                Picker("Tile hit color",selection:$hitColor) {
+                    ForEach(["White","Theme","Blue","Green","Violet","Gold","Judgment"],id:\.self){name in Text(name).tag(name)}
                 }
-                Section("Audio and haptics") {
-                    Text("Music volume \(Int(volume*100))%")
+                Text("Tile flashes and particles are independent of score judgments.")
+                    .font(.caption).foregroundStyle(.secondary)
+                Toggle("Rolling score in gameplay",isOn:$rollingScore)
+                Toggle("Floating hold points",isOn:$floatingPoints)
+                Text("Results keep their number animations.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .navigationTitle("Gameplay")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private var audioSettings:some View {
+        Form {
+            Section("Levels") {
+                VStack(alignment:.leading,spacing:8) {
+                    LabeledContent("Music volume",value:"\(Int(volume*100))%")
                     Slider(value:$volume,in:0...1)
-                    Text("Vibration \(Int(vibration*100))%")
+                }
+                VStack(alignment:.leading,spacing:8) {
+                    LabeledContent("Vibration",value:"\(Int(vibration*100))%")
                     Slider(value:$vibration,in:0...1,step:0.1)
                 }
-                Section("iCloud progress") {
-                    Toggle("Sync progress",isOn:$cloud).onChange(of:cloud){ enabled in if enabled { game.syncProgress() } }
-                    Button("Sync now"){game.syncProgress()}.disabled(!cloud)
-                    Text(game.cloudStatus).font(.caption)
-                    Text("Requires iCloud key-value storage entitlement in the signed app. Music files stay local.").font(.caption).foregroundStyle(.secondary)
+            }
+            Section("Audio timing") {
+                Button {timing=true} label: {
+                    Label("Calibrate audio timing",systemImage:"headphones")
                 }
-            }.navigationTitle("Settings").toolbar{ToolbarItem(placement:.confirmationAction){Button("Done"){dismiss()}}}
-        }.onChange(of:customThemeRevision){_ in }.tint(ThemeStyle.accent(theme)).sheet(isPresented:$timing){TimingCalibrationView()}.sheet(isPresented:$playlists){PlaylistScreen(game:game)}
+                Text("Calibration is saved separately for each audio output.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .navigationTitle("Audio & haptics")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private var performanceSettings:some View {
+        Form {
+            Section("Frame rate") {
+                Picker("Frame rate",selection:$fps) {
+                    Text("Auto").tag(0)
+                    Text("60 FPS").tag(60)
+                    Text("120 FPS").tag(120)
+                }
+                Text("Actual refresh rate depends on display and iOS. Reduce Motion follows the system setting.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .navigationTitle("Performance")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private var cloudSettings:some View {
+        Form {
+            Section("iCloud progress") {
+                Toggle("Sync progress",isOn:$cloud)
+                    .onChange(of:cloud){enabled in if enabled{game.syncProgress()}}
+                Button("Sync now"){game.syncProgress()}.disabled(!cloud)
+                Text(game.cloudStatus).font(.caption)
+                Text("Requires iCloud key-value storage entitlement in the signed app. Music files stay local.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .navigationTitle("iCloud")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+private struct SettingsCategoryLabel:View {
+    let symbol:String
+    let title:String
+    let detail:String
+    let tint:Color
+    var body:some View {
+        HStack(spacing:12) {
+            Image(systemName:symbol)
+                .font(.system(size:19,weight:.medium))
+                .foregroundStyle(tint)
+                .frame(width:30,height:34)
+                .accessibilityHidden(true)
+            VStack(alignment:.leading,spacing:3) {
+                Text(title).font(.body.weight(.medium)).foregroundStyle(.primary)
+                Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+            }
+            .frame(maxWidth:.infinity,alignment:.leading)
+            .padding(.vertical,4)
+        }
+        .contentShape(Rectangle())
     }
 }
 // Editing happens in a draft. Cancel does not change the active theme.
