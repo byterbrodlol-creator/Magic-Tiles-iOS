@@ -188,6 +188,7 @@ struct SocialHub:View{
     let page:SocialPage
     let onInvite:(String)->Void
     let onJoin:(SocialNotice)->Void
+    var presentationPalette:ThemeStyle.Palette?=nil
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduced
     @Namespace private var tabMotion
@@ -203,7 +204,7 @@ struct SocialHub:View{
     @State private var searching=false
     @State private var searchError=""
     @State private var visiting:SocialPerson?
-    private var accent:Color{ThemeStyle.accent(theme)}
+    private var accent:Color{presentationPalette?.accent ?? ThemeStyle.accent(theme)}
     // The native sheet owns presentation and the interactive dismissal gesture.
     // Header and tab indicator remain outside the scrolling content.
     private var friendTabs:[String]{["Friends","Add","Requests","Blocked"]}
@@ -285,7 +286,7 @@ struct SocialHub:View{
             }
             .refreshable{await refresh()}
         }
-        .background{LinearGradient(colors:ThemeStyle.menu(theme),startPoint:.topLeading,endPoint:.bottomTrailing).ignoresSafeArea()}
+        .background{LinearGradient(colors:presentationPalette?.menu ?? ThemeStyle.menu(theme),startPoint:.topLeading,endPoint:.bottomTrailing).ignoresSafeArea()}
         .preferredColorScheme(.dark).tint(accent)
         .task(id:accounts.owner){await refresh()}
         .sheet(item:$visiting){p in VisitorProfileView(accounts:accounts,member:p.member,social:store,onSocialInvite:onInvite)}
@@ -341,7 +342,7 @@ struct SocialHub:View{
             }else if !inviteOnly{
                 smallButton("+ Add",primary:true){action("request",p,success:"Friend request sent.")}
             }
-        }.padding(12).background(ThemeStyle.panel(theme),in:RoundedRectangle(cornerRadius:10))
+        }.padding(12).background((presentationPalette?.panel ?? ThemeStyle.panel(theme)),in:RoundedRectangle(cornerRadius:10))
             .transition(reduced ? .identity:.opacity.combined(with:.offset(y:5)))
     }
     private var friendsContent:some View{
@@ -374,7 +375,7 @@ struct SocialHub:View{
                         .onSubmit{runSearch()}
                         .onChange(of:query){_ in results=[];searched=false;searchError=""}
                     smallButton("Search",primary:true){runSearch()}.disabled(searching || query.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
-                }.padding(11).background(ThemeStyle.panel(theme),in:RoundedRectangle(cornerRadius:13))
+                }.padding(11).background((presentationPalette?.panel ?? ThemeStyle.panel(theme)),in:RoundedRectangle(cornerRadius:13))
                 if searching{ProgressView().frame(maxWidth:.infinity)}
                 if !searchError.isEmpty{Text(searchError).font(.caption).foregroundStyle(.secondary)}
                 if searched && results.isEmpty && !searching && searchError.isEmpty{empty("No players found","Check the exact username.")}
@@ -461,7 +462,7 @@ struct SocialHub:View{
                             }
                         }
                     }
-                }.padding(13).background(ThemeStyle.panel(theme),in:RoundedRectangle(cornerRadius:10))
+                }.padding(13).background((presentationPalette?.panel ?? ThemeStyle.panel(theme)),in:RoundedRectangle(cornerRadius:10))
                     .transition(reduced ? .identity:.opacity.combined(with:.offset(y:5)))
             }
             if store.snapshot.unread>0{smallButton("Mark all as read"){Task{await store.markRead(accounts)}}}

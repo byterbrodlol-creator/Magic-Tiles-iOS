@@ -45,6 +45,7 @@ struct ElasticProfileAvatar<Label:View>: View {
     @State private var offset: CGSize = .zero
     @State private var pressed = false
     @State private var dragged = false
+    @State private var gestureStarted:Date?
     @State private var sampleTime: Date?
     @State private var sampleOffset: CGSize = .zero
     @State private var velocity: CGSize = .zero
@@ -77,7 +78,7 @@ struct ElasticProfileAvatar<Label:View>: View {
 
     private func update(_ value: DragGesture.Value) {
         if !pressed {
-            dragged = false; velocity = .zero
+            dragged = false; velocity = .zero;gestureStarted=value.time
             sampleTime = value.time; sampleOffset = offset
             withAnimation(reduced ? nil : .easeOut(duration: 0.10)) { pressed = true }
         }
@@ -102,6 +103,7 @@ struct ElasticProfileAvatar<Label:View>: View {
 
     private func finish(_ value: DragGesture.Value) {
         let tap = !dragged && hypot(value.translation.width, value.translation.height) <= 4
+            && value.time.timeIntervalSince(gestureStarted ?? value.time)<0.28
         let age = sampleTime.map { max(0, value.time.timeIntervalSince($0)) } ?? 1
         let decay = CGFloat(exp(-max(0, age - 0.035) / 0.028))
         let vx = velocity.width * decay, vy = velocity.height * decay
@@ -113,7 +115,7 @@ struct ElasticProfileAvatar<Label:View>: View {
         let animation = Animation.interpolatingSpring(mass: 1, stiffness: 361, damping: 21.66,
                                                        initialVelocity: Double(min(20, max(-20, initial))))
         withAnimation(reduced ? nil : animation) { offset = .zero; pressed = false }
-        dragged = false; sampleTime = nil; velocity = .zero
+        dragged = false; sampleTime = nil; velocity = .zero;gestureStarted=nil
         if tap { action() }
     }
 }
@@ -191,20 +193,15 @@ struct ProfilePortalMask:AnimatableModifier {
                 let frame=geo.frame(in:.global)
                 let origin=source.isEmpty ? CGPoint(x:frame.midX,y:frame.midY):CGPoint(x:source.midX,y:source.midY)
                 let x=origin.x-frame.minX,y=origin.y-frame.minY
-                let dx=max(abs(x),abs(geo.size.width-x)),dy=max(abs(y),abs(geo.size.height-y))
-                let limit=sqrt(dx*dx+dy*dy)+8
-                let t=ProfileMotion.flightPhase(progress,closing:closing)
-                let start=min(limit,max(0,source.width/2-2))
-                // At phase zero even the starting disk is covered by the avatar;
-                // fade it in over the first small fraction, then grow continuously.
-                let radius=start+(limit-start)*CGFloat(ProfileMotion.portal(t))
-                // Draw the clip directly in fixed screen coordinates:
-                // no changing frame dimensions or layout per display tick.
-                Path { path in
-                    if t>=1{path.addRect(CGRect(origin:.zero,size:geo.size))}
-                    else if t>0{path.addEllipse(in:CGRect(x:x-radius,y:y-radius,width:radius*2,height:radius*2))}
-                }.fill(Color.white)
-                    .opacity(ProfileMotion.portal(t))
+                let t=CGFloat(ProfileMotion.portal(progress))
+                let start=max(1,source.width)
+                let w=start+(geo.size.width-start)*t
+                let h=start+(geo.size.height-start)*t
+                let cx=x+(geo.size.width/2-x)*t
+                let cy=y+(geo.size.height/2-y)*t
+                let rect=CGRect(x:cx-w/2,y:cy-h/2,width:w,height:h)
+                Path(roundedRect:rect,cornerRadius:start/2*(1-t))
+                    .fill(Color.white).opacity(min(1,Double(t)*2.5))
             }.ignoresSafeArea()
         }
     }
@@ -233,7 +230,7 @@ struct ProfileHeroFlight:View,Animatable{
             ProfileAvatar(symbol:profile.avatar,jpeg:profile.avatarJpeg,size:112,nickname:profile.nickname,accountID:profile.id)
                 .padding(5)
                 .background{ProfileAvatarRing(accent:accent,progress:flight)}
-                .scaleEffect((diameter/112)*(1+0.028*elastic))
+                .scaleEffect((diameter/112)*(1+0.012*elastic))
                 .position(x:x,y:y)
         }
     }
@@ -404,7 +401,8 @@ struct ProfileView: View {
                 }
                 if !accounts.status.isEmpty{Text(accounts.status).font(.subheadline).foregroundStyle(.secondary)}
                 // Background synchronization must not insert/remove a spinner in the layout.
-                if accounts.busy {ProgressView().accessibilityLabel("Account request in progress")}
+                ProgressView().accessibilityLabel("Account request in progress")
+                    .opacity(accounts.busy ? 1:0).accessibilityHidden(!accounts.busy)
             }.padding(20).frame(maxWidth:580).frame(maxWidth:.infinity)
         }
         .background {
@@ -910,7 +908,7 @@ struct ProfileAppearance:Codable,Equatable {
         return decoded
     }
     var simplified:Self{
-        var result=Self();result.primary=primary;result.secondary=secondary;result.preset=(BackdropVariation.presets+["Auto","Off"]).contains(preset) ? preset:"Classic";return result
+        var result=self;result.preset=(BackdropVariation.presets+["Auto","Off"]).contains(preset) ? preset:"Classic";return result
     }
     var encoded:String{(try? JSONEncoder().encode(self)).flatMap{String(data:$0,encoding:.utf8)} ?? "{}"}
     static func color(_ hex:String?)->Color?{
@@ -948,7 +946,7 @@ struct ProfileBackdrop:View {
             LinearGradient(colors:[ProfileAppearance.color(appearance.primary) ?? palette.accent,second,palette.screen],startPoint:.topLeading,endPoint:.bottomTrailing)
             Color.black.opacity(0.68)
             if appearance.preset != "Off" && appearance.density>0 && appearance.opacity>0 {
-                TimelineView(.animation(minimumInterval:compact ? 1.0/30:1.0/60,paused:motionPaused || reduced || phase != .active || appearance.speed==0)){timeline in
+                TimelineView(.animation(minimumInterval:1.0/30,paused:motionPaused || reduced || phase != .active || appearance.speed==0)){timeline in
                     let time=reduced ? 0:max(0,timeline.date.timeIntervalSince(ProfileMotion.backgroundEpoch))*appearance.speed*2
                     Canvas{ctx,size in
                         var layer=ctx
