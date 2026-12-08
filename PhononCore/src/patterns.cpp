@@ -1,4 +1,5 @@
 #include "analysis.hpp"
+#include "hold_motion.hpp"
 #include <map>
 #include <limits>
 
@@ -131,6 +132,14 @@ std::vector<PhNote> makeChart(const PhEvent *events,int count,int64_t duration,P
     for(int i=0;i<count;++i)if(events[i].type==PH_SILENCE && events[i].time_us>=0)
         rests.push_back(events[i].time_us);
     std::sort(rests.begin(),rests.end());
+    std::vector<const PhEvent*> pitchSamples;
+    for(int i=0;i<count;++i){
+        const auto& e=events[i];
+        if(e.type==PH_SUSTAINED_NOTE && e.time_us>=0 && e.time_us<duration &&
+           e.pitch>=0 && e.pitch<=127 && e.confidence>=.60f && std::isfinite(e.confidence) &&
+           e.duration_us==0 && e.voices==0)pitchSamples.push_back(&e);
+    }
+    std::stable_sort(pitchSamples.begin(),pitchSamples.end(),[](auto a,auto b){return a->time_us<b->time_us;});
     for(size_t start=0;start<chosen.size();){
         size_t end=start+1;
         while(end<chosen.size() && end-start<(opt.difficulty==0?4u:8u) &&
@@ -172,6 +181,9 @@ std::vector<PhNote> makeChart(const PhEvent *events,int count,int64_t duration,P
                 const auto spare=std::min(tail-e.time_us,next-e.time_us-gap);
                 const bool pairOK=opt.difficulty>=2 && e.voices>=2 && e.confidence>=.70f && e.importance>=.62f;
                 const bool holdOK=e.duration_us>=270000 && e.confidence>=holdThreshold[size_t(opt.difficulty)] && spare>=270000;
+                const int64_t holdCap=e.importance>.81f?1200000:720000;
+                const auto motion=holdOK && opt.difficulty>0
+                    ? holdMotion(pitchSamples,e,std::min(spare,holdCap)):HoldMotion{};
                 const int target=contours[size_t(family)][row%4];
                 std::vector<Candidate> successors;
                 successors.reserve(beam.size()*20);
@@ -184,12 +196,11 @@ std::vector<PhNote> makeChart(const PhEvent *events,int count,int64_t duration,P
                         if(mask&prior.mask)continue;
                         for(int style=0;style<4;++style){
                             if(style && (!holdOK || (paired && (opt.difficulty<3 || e.confidence<.84f))))continue;
-                            if(style>=2 && (opt.difficulty==0 || !(e.sources&PH_SOURCE_NEURAL)))continue;
-                            const int64_t hold=style?std::min({e.duration_us,spare,int64_t(e.importance>.81f?1200000:720000)}):0;
-                            if((style==2 && hold<440000)||(style==3 && hold<580000))continue;
+                            if(style>=2 && motion.count!=style)continue;
+                            const int64_t hold=style>=2?motion.duration:style?std::min({e.duration_us,spare,holdCap}):0;
                             const int pitchDelta=i>start && e.pitch>=0 && chosen[i-1]->pitch>=0 ? e.pitch-chosen[i-1]->pitch:0;
-                            int step=paired ? (lane==0?1:-1):lane==0?1:lane==3?-1:(pitchDelta>=0?1:-1);
-                            if(style<2)step=0;
+                            const int step=style>=2?motion.step:0;
+                            if(style>=2 && (lane+step<0 || lane+step+(paired?2:0)>3))continue;
                             Candidate c=prior;
                             c.rows[row]={e.time_us,hold,lane,paired,style>=2?style:0,step,0,0};
                             c.score+=lane==target?.66:-.15*std::abs(lane-target);
@@ -209,8 +220,7 @@ std::vector<PhNote> makeChart(const PhEvent *events,int count,int64_t duration,P
                             if(style){
                                 c.score+=.45+.35*double(hold)/sec;
                                 if(rapid)c.score-=.13;
-                                if(style==2)c.score+=pitchDelta?.32:.08;
-                                if(style==3)c.score+=(family==2 || family==3 || family==4)?.36:.14;
+                                if(style>=2)c.score+=.60; // verified pitch motion, not a lane family
                                 if(row>0 && prior.rows[row-1].bend_count && style>=2)c.score-=.52;
                             }
                             for(int l=0;l<4;++l)if(mask&(1<<l)){
