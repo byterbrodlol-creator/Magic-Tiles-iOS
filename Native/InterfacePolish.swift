@@ -1913,11 +1913,11 @@ private struct SpectrumTrackStripes:View,Animatable {
     }
     var body:some View {
         Canvas{ctx,size in
-            let count=8
+            let count=6
             let delay=0.045
             let duration=0.265
             let total=duration+Double(count-1)*delay
-            let step=size.width*0.085
+            let step=size.width*0.11
             for i in 0..<count{
                 // First visible stroke starts at the top-right corner.
                 // Successive strokes start farther left along the top edge.
