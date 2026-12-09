@@ -887,7 +887,7 @@ def main():
                     payload=payload.replace(old,new)
                 elif entry.filename=='apply_stage3.py':
                     old=b"ui=lifecycle(split_interface((tree/'Native/InterfacePolish.swift').read_text()))"
-                    new=old+b"\\n    ui={key:value.rstrip()+'\\\\n' for key,value in ui.items()}"
+                    new=old+bytes([10])+b"    ui={key:value.rstrip()+chr(10) for key,value in ui.items()}"
                     if payload.count(old)!=1:raise ValueError('Stage-3 UI split context changed')
                     payload=payload.replace(old,new)
                 z.writestr(entry,payload)

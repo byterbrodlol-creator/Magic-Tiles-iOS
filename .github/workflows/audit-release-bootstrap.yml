@@ -25,7 +25,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git hash-object .audit/prepare-0.42.22.py)" = 0fa6dfb22fc86459fae0dac70d39bb7c531e44c9
+          test "$(git hash-object .audit/prepare-0.42.22.py)" = 7fac78980861cb768bc8ded8c8fe4999ecb40fee
           git worktree add --detach "$RUNNER_TEMP/mt-source" b63ef7ae6e571f6471ec5b34198a1481c7518234
           python3 .audit/prepare-0.42.22.py "$RUNNER_TEMP/mt-source" --branch "audit/integration-${GITHUB_RUN_ID}"
           git -C "$RUNNER_TEMP/mt-source" diff --cached --binary > "$RUNNER_TEMP/audit-integrated.patch"
