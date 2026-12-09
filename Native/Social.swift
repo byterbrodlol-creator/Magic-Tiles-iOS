@@ -608,13 +608,58 @@ struct SocialProfileActions:View{
     let accent:Color
     var invite:((String)->Void)?
     @State private var confirm=""
+    @State private var actionsOpen=false
+    @State private var reportOpen=false
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    private var ink:Color{SpectrumStyle.accent(accent)}
     private var state:String{store.relationship(profile.id)}
     private func act(_ action:String,success:String=""){
         Task{await store.perform(accounts,action,SocialPayload(target:profile.id),success:success)}
     }
+    private func actionButton(_ title:String,icon:String,primary:Bool=false,action:@escaping ()->Void)->some View{
+        Button(action:action){SpectrumActionLabel(title:title,icon:icon,accent:ink,primary:primary)}
+            .buttonStyle(MenuMotionButtonStyle())
+    }
+    private var spectrumActions:some View{
+        VStack(spacing:8){
+            if state=="friend"{
+                if let invite{
+                    actionButton("INVITE TO PLAY",icon:"gamecontroller",primary:true){invite(profile.id)}
+                        .disabled(store.snapshot.friends.first(where:{$0.id==profile.id})?.presence != "Online")
+                }
+                HStack{SpectrumIcon(symbol:"checkmark",size:16);Text("Friends").font(.caption.bold());Spacer()}.foregroundStyle(ink)
+            }else if state=="incoming"{
+                actionButton("ACCEPT REQUEST",icon:"checkmark",primary:true){act("accept")}
+                actionButton("Decline",icon:"xmark"){act("decline")}
+            }else if state=="outgoing"{
+                actionButton("Cancel request",icon:"xmark"){act("cancel")}
+            }else if state=="blocked"{
+                actionButton("Unblock",icon:"lock.open"){act("unblock")}
+            }else{
+                actionButton("ADD FRIEND",icon:"person.badge.plus",primary:true){act("request",success:"Friend request sent.")}
+            }
+            actionButton("Player actions",icon:"ellipsis"){withAnimation(reduced ? nil:.easeOut(duration:0.22)){actionsOpen.toggle();reportOpen=false}}
+            if actionsOpen{
+                VStack(spacing:4){
+                    if state=="friend"{actionButton("Remove friend",icon:"person.badge.minus"){confirm="remove"}}
+                    if state != "blocked"{actionButton("Block player",icon:"hand.raised"){confirm="block"}}
+                    actionButton("Report profile",icon:"flag"){withAnimation(reduced ? nil:.easeOut(duration:0.22)){reportOpen.toggle()}}
+                    if reportOpen{
+                        ForEach(["name","avatar","harassment","other"],id:\.self){reason in
+                            actionButton(reason=="name" ? "Inappropriate name":reason=="avatar" ? "Inappropriate avatar":reason=="harassment" ? "Harassment":"Other",icon:"flag"){
+                                actionsOpen=false;reportOpen=false
+                                Task{await store.perform(accounts,"report",SocialPayload(target:profile.id,reason:reason),success:"Report submitted.")}
+                            }
+                        }
+                    }
+                }.padding(8).background(SpectrumStyle.base).transition(.opacity)
+            }
+        }.disabled(store.working)
+    }
     var body:some View{
         if accounts.owner != profile.id{
             VStack(spacing:9){
+                if SpectrumStyle.enabled{spectrumActions}else{
                 HStack(spacing:8){
                     if state=="friend"{
                         if let invite{
@@ -646,6 +691,7 @@ struct SocialProfileActions:View{
                     }label:{Image(systemName:"ellipsis.circle").font(.title2).frame(width:44,height:40)}
                         .accessibilityLabel("Player actions")
                 }.tint(accent).disabled(store.working)
+                }
                 if !store.message.isEmpty{Text(store.message).font(.caption).foregroundStyle(.secondary)}
             }.confirmationDialog(confirm=="block" ? "Block this player?":"Remove this friend?",
                 isPresented:Binding(get:{!confirm.isEmpty},set:{if !$0{confirm=""}}),titleVisibility:.visible){
@@ -681,12 +727,17 @@ struct SocialBannerView:View{
             if notice.pending{
                 HStack(spacing:8){
                     Spacer()
-                    Button("Decline"){respond(false)}.buttonStyle(.bordered)
-                    Button(notice.kind=="invite" ? "Join room":"Accept"){respond(true)}.buttonStyle(.borderedProminent)
+                    if SpectrumStyle.enabled{
+                        Button{respond(false)}label:{SpectrumActionLabel(title:"Decline",icon:"xmark",accent:SpectrumStyle.accent(accent))}.buttonStyle(MenuMotionButtonStyle())
+                        Button{respond(true)}label:{SpectrumActionLabel(title:notice.kind=="invite" ? "Join room":"Accept",icon:"checkmark",accent:SpectrumStyle.accent(accent),primary:true)}.buttonStyle(MenuMotionButtonStyle())
+                    }else{
+                        Button("Decline"){respond(false)}.buttonStyle(.bordered)
+                        Button(notice.kind=="invite" ? "Join room":"Accept"){respond(true)}.buttonStyle(.borderedProminent)
+                    }
                 }.font(.caption.bold()).tint(accent)
             }
-        }.padding(12).background(ThemeStyle.menu(theme).first ?? Color.black,in:RoundedRectangle(cornerRadius:15))
-            .overlay{RoundedRectangle(cornerRadius:15).strokeBorder(accent.opacity(0.35),lineWidth:1)}
+        }.padding(12).background(SpectrumStyle.enabled ? SpectrumStyle.surface:(ThemeStyle.menu(theme).first ?? Color.black),in:RoundedRectangle(cornerRadius:SpectrumStyle.enabled ? 0:15))
+            .overlay{RoundedRectangle(cornerRadius:SpectrumStyle.enabled ? 0:15).strokeBorder(accent.opacity(0.35),lineWidth:1)}
             .padding(.horizontal,18)
     }
 }

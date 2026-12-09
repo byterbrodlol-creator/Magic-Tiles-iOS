@@ -99,6 +99,8 @@ struct TimingCalibrationView: View {
     private let timer=Timer.publish(every:0.15,on:.main,in:.common).autoconnect()
     var body: some View {
         NavigationStack {
+            VStack(spacing:0){
+            if SpectrumStyle.enabled{SpectrumPageHeader(title:"AUDIO TIMING",accent:SpectrumStyle.accent(ThemeStyle.current.accent),back:{dismiss()})}
             ScrollView {
                 VStack(alignment:.leading,spacing:22) {
                     Label(route,systemImage:"headphones").font(.title2.bold())
@@ -130,16 +132,24 @@ struct TimingCalibrationView: View {
                                 .background(LinearGradient(colors:[.white,ThemeStyle.accent(GamePreferences.theme)],startPoint:.topLeading,endPoint:.bottomTrailing),in:RoundedRectangle(cornerRadius:22))
                         }
                     }.buttonStyle(MenuMotionButtonStyle())
-                    if running { Button("Cancel test") { stop(); message="Test cancelled." } }
-                    Button("Reset to 0 ms") { offset=0 }.disabled(running)
+                    if SpectrumStyle.enabled{
+                        if running{Button{stop();message="Test cancelled."}label:{SpectrumActionLabel(title:"Cancel test",icon:"xmark",accent:SpectrumStyle.accent(ThemeStyle.current.accent))}.buttonStyle(MenuMotionButtonStyle())}
+                        Button{offset=0}label:{SpectrumActionLabel(title:"Reset to 0 ms",icon:"arrow.uturn.backward",accent:SpectrumStyle.accent(ThemeStyle.current.accent))}
+                            .buttonStyle(MenuMotionButtonStyle()).disabled(running)
+                    }else{
+                        if running { Button("Cancel test") { stop(); message="Test cancelled." } }
+                        Button("Reset to 0 ms") { offset=0 }.disabled(running)
+                    }
                     Button { AudioTiming.save(offset,for:key); dismiss() } label: {
                         if SpectrumStyle.enabled{SpectrumReadyLabel(title:"SAVE CALIBRATION",accent:SpectrumStyle.accent(ThemeStyle.current.accent),animateOnAppear:false)}
                         else{Label("Save calibration",systemImage:"checkmark.circle.fill").font(.headline).frame(maxWidth:.infinity).padding(14).background(ThemeStyle.accent(GamePreferences.theme),in:RoundedRectangle(cornerRadius:10)).foregroundStyle(.black)}
                     }.buttonStyle(MenuMotionButtonStyle()).disabled(running).opacity(running ? 0.4:1)
                     Text("The tap test estimates combined audio and response delay; manual adjustment is available.").font(.caption).foregroundStyle(.secondary)
                 }.padding(24)
+            }.clipped()
             }.background((SpectrumStyle.enabled ? SpectrumStyle.base:ThemeStyle.current.screen).ignoresSafeArea())
                 .navigationTitle(SpectrumStyle.enabled ? "AUDIO TIMING":"Audio timing").navigationBarTitleDisplayMode(.inline)
+                .toolbar(SpectrumStyle.enabled ? .hidden:.visible,for:.navigationBar)
                 .toolbar { ToolbarItem(placement:.cancellationAction) { Button("Close") { dismiss() } } }
         }.preferredColorScheme(.dark)
         .onAppear { try? AVAudioSession.sharedInstance().setCategory(.playback,mode:.default); try? AVAudioSession.sharedInstance().setActive(true); refreshRoute() }

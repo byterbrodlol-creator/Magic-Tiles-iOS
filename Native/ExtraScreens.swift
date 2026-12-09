@@ -960,10 +960,21 @@ struct ResultsDetail:View {
 struct StatsScreen:View {
     @ObservedObject var game:Game
     @Environment(\.dismiss) var dismiss
+    private var ink:Color{SpectrumStyle.accent(ThemeStyle.current.accent)}
     var body:some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment:.leading,spacing:16) {
+            VStack(spacing:0){
+                if SpectrumStyle.enabled{SpectrumPageHeader(title:"STATISTICS",accent:ink,back:{dismiss()})}
+                statisticsContent
+            }.background((SpectrumStyle.enabled ? SpectrumStyle.base:ThemeStyle.current.screen).ignoresSafeArea())
+                .navigationTitle("Statistics").navigationBarTitleDisplayMode(.large)
+                .toolbar{ToolbarItem(placement:.confirmationAction){Button("Done"){dismiss()}.font(.subheadline.bold())}}
+                .toolbar(SpectrumStyle.enabled ? .hidden:.visible,for:.navigationBar)
+        }.tint(ThemeStyle.accent(GamePreferences.theme))
+    }
+    private var statisticsContent:some View{
+        ScrollView{
+            VStack(alignment:.leading,spacing:16){
                     let records=game.history
                     if SpectrumStyle.enabled{
                         SpectrumStatsStrip(values:[("SESSIONS",String(records.count)),("SONGS CLEARED",String(game.library.filter{$0.completions>0}.count)),("HOURS",String(format:"%.1f",records.reduce(0){$0+$1.seconds}/3600))])
@@ -978,12 +989,12 @@ struct StatsScreen:View {
                     }
                     if records.isEmpty { Text("Play a song to collect statistics.").foregroundStyle(.secondary) }
                     else {
-                        Text("Recent accuracy").font(.title3.bold())
+                        Text(SpectrumStyle.enabled ? "RECENT ACCURACY":"Recent accuracy").font(.title3.weight(.heavy)).modifier(SpectrumConditionalItalic(enabled:SpectrumStyle.enabled))
                         Chart(Array(records.prefix(30)).reversed()) { rec in
-                            LineMark(x:.value("Date",rec.date),y:.value("Accuracy",rec.accuracy)).foregroundStyle(.white)
-                            PointMark(x:.value("Date",rec.date),y:.value("Accuracy",rec.accuracy)).foregroundStyle(.white)
-                        }.chartYScale(domain:0...100).frame(height:150).padding(14).referenceCard()
-                        Text("Judgments").font(.title3.bold())
+                            LineMark(x:.value("Date",rec.date),y:.value("Accuracy",rec.accuracy)).foregroundStyle(SpectrumStyle.enabled ? ink:Color.white)
+                            PointMark(x:.value("Date",rec.date),y:.value("Accuracy",rec.accuracy)).foregroundStyle(SpectrumStyle.enabled ? ink:Color.white)
+                        }.chartYScale(domain:0...100).frame(height:150).padding(14).modifier(SpectrumPanelStyle())
+                        Text(SpectrumStyle.enabled ? "JUDGMENTS":"Judgments").font(.title3.weight(.heavy)).modifier(SpectrumConditionalItalic(enabled:SpectrumStyle.enabled))
                         let totals=[("Perfect",records.reduce(0){$0+$1.perfect}),("Great",records.reduce(0){$0+$1.great}),("Cool",records.reduce(0){$0+$1.cool}),("Miss",records.reduce(0){$0+$1.totalMisses})]
                         Chart {
                             ForEach(totals.indices,id:\.self){i in
@@ -991,18 +1002,20 @@ struct StatsScreen:View {
                             }
                         }.chartForegroundStyleScale(["Perfect":ThemeStyle.perfect,"Great":ThemeStyle.great,"Cool":ThemeStyle.cool,"Miss":ThemeStyle.miss])
                             .chartLegend(position:.bottom,alignment:.leading)
-                            .frame(height:170).padding(14).referenceCard()
+                            .frame(height:170).padding(14).modifier(SpectrumPanelStyle())
+                        if SpectrumStyle.enabled{Text("SESSION HISTORY").font(.title3.weight(.heavy)).italic()}
                         VStack(spacing:8){
                             ForEach(records.prefix(50)){rec in
                                 let track=game.library.first(where:{$0.fingerprint==rec.fingerprint})
                                 NavigationLink{
-                                    ScrollView{
+                                    if SpectrumStyle.enabled{SpectrumHistoryResult(game:game,record:rec,track:track,accent:ink)}
+                                    else{ScrollView{
                                         VStack{ResultsDetail(record:rec).referenceCard();if let track=track{NavigationLink("Song information and statistics"){TrackResultsScreen(game:game,trackID:track.id)}}}.padding()
-                                    }.navigationTitle("Results")
+                                    }.navigationTitle("Results")}
                                 }label:{
                                     HStack(spacing:12){
-                                        if let track=track{SongArtwork(track:track,size:50)}
-                                        else{RoundedRectangle(cornerRadius:9).fill(.white.opacity(0.08)).frame(width:50,height:50).overlay{Image(systemName:"music.note").foregroundStyle(.secondary)}}
+                                        if let track=track{SongArtwork(track:track,size:50,cornerRadius:SpectrumStyle.enabled ? 0:9)}
+                                        else{RoundedRectangle(cornerRadius:SpectrumStyle.enabled ? 0:9).fill(.white.opacity(0.08)).frame(width:50,height:50).overlay{Image(systemName:"music.note").foregroundStyle(.secondary)}}
                                         VStack(alignment:.leading,spacing:4){
                                             Text(track?.displayTitle ?? rec.title).font(.subheadline.bold()).lineLimit(2).foregroundStyle(.white)
                                             Text(rec.date.formatted(date:.abbreviated,time:.shortened)).font(.caption2).foregroundStyle(.secondary)
@@ -1011,20 +1024,39 @@ struct StatsScreen:View {
                                         Text(String(format:"%.1f%%",rec.accuracy)).font(.subheadline.bold()).monospacedDigit().foregroundStyle(ThemeStyle.accent(GamePreferences.theme))
                                         Rectangle().fill(.white.opacity(0.15)).frame(width:1,height:25)
                                         Text(rec.score.formatted()).font(.subheadline.bold()).monospacedDigit().foregroundStyle(ThemeStyle.medal)
-                                    }.padding(10).referenceCard()
-                                }.buttonStyle(RippleButtonStyle())
+                                    }.padding(10).modifier(SpectrumPanelStyle())
+                                }.buttonStyle(MenuMotionButtonStyle())
                             }
                         }.padding(.top,3)
                     }
                 }.padding(16)
-            }.background((SpectrumStyle.enabled ? SpectrumStyle.base:ThemeStyle.current.screen).ignoresSafeArea())
-            .navigationTitle("Statistics").navigationBarTitleDisplayMode(.large)
-            .toolbar{ToolbarItem(placement:.confirmationAction){Button("Done"){dismiss()}.font(.subheadline.bold())}}
-        }.tint(ThemeStyle.accent(GamePreferences.theme))
+        }.clipped()
     }
     var divider:some View{Rectangle().fill(.white.opacity(0.16)).frame(width:1,height:35)}
     func summary(_ value:String,_ label:String)->some View{
         VStack(spacing:5){Text(value).font(.title2.bold()).monospacedDigit().lineLimit(1).minimumScaleFactor(0.75);Text(label).font(.caption).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.75)}.frame(maxWidth:.infinity)
+    }
+}
+private struct SpectrumHistoryResult:View{
+    @ObservedObject var game:Game
+    let record:PlayRecord
+    let track:SavedTrack?
+    let accent:Color
+    @Environment(\.dismiss) private var dismiss
+    var body:some View{
+        VStack(spacing:0){
+            SpectrumPageHeader(title:"RESULTS",accent:accent,back:{dismiss()})
+            ScrollView{
+                VStack(spacing:12){
+                    ResultsDetail(record:record).padding(12).background(SpectrumStyle.surface)
+                    if let track{
+                        NavigationLink{TrackResultsScreen(game:game,trackID:track.id)}label:{
+                            SpectrumActionLabel(title:"Song information and statistics",icon:"chart.bar",accent:accent)
+                        }.buttonStyle(MenuMotionButtonStyle())
+                    }
+                }.padding(16)
+            }
+        }.background(SpectrumStyle.base.ignoresSafeArea()).toolbar(.hidden,for:.navigationBar)
     }
 }
 struct MapFile:FileDocument {
