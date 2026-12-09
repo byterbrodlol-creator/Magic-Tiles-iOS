@@ -167,7 +167,8 @@ test("D1 accounts, recovery, idempotent progress and authenticated rooms", {time
     const part={sha:"aa".repeat(32),size:2000};
     const song={id:crypto.randomUUID(),title:"Local Song",artist:"Fixture",ext:"wav",duration:1,count:3,format:1,
         difficulty:"Easy",engine:"Classic",mode:"Score Battle",audio:part,map:part};
-    const phonon={...song,format:2,engine:"Phonon"};
+    // A changed chart format is a new immutable manifest, as in MPFiles.host.
+    const phonon={...song,id:crypto.randomUUID(),format:2,engine:"Phonon"};
     host.send("song",{song:phonon});
     const rejected=await host.read(x=>x.type==="error");
     assert.match(rejected.message,/Phonon-compatible/);
