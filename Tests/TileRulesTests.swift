@@ -9,6 +9,33 @@ import Foundation
     }
     static func main() {
         do {
+            let events=(0..<400).map{MusicEvent(time:Double($0/3)*0.125,strength:0.7)}
+            for i in -8..<150 {
+                let start=Double(i)*0.125, end=start+Double(abs(i)%11)*0.125
+                let expected=events.filter{$0.time>=start && $0.time<=end}.map(\.time)
+                check(MusicalEventRange.closed(events,from:start,through:end).map(\.time)==expected,"Indexed contour range must equal full scan")
+            }
+            check(MusicalEventRange.closed([],from:0,through:1).isEmpty)
+            check(MusicalEventRange.closed(events,from:3,through:2).isEmpty)
+            let token=PhononCancellation()
+            token.cancel()
+            do {
+                _=try MusicAnalyzer.analyzeStreaming(sampleCount:22050,sampleRate:22050,nextChunk:{[]},checkCancellation:{try token.check()})
+                check(false,"Cancelled analysis must not complete")
+            } catch is CancellationError {} catch {check(false,"Unexpected cancellation error")}
+            let running=PhononCancellation()
+            var chunks=0
+            do {
+                _=try MusicAnalyzer.analyzeStreaming(sampleCount:22050*4,sampleRate:22050,nextChunk:{
+                    chunks+=1
+                    running.cancel()
+                    return Array(repeating:Float(0.1),count:4096)
+                },checkCancellation:{try running.check()})
+                check(false,"Analysis must stop after cancellation during streaming")
+            } catch is CancellationError {} catch {check(false,"Unexpected streaming error")}
+            check(chunks<22,"Cancellation must stop before reading all audio")
+        }
+        do {
             // Vion keeps generated vs manual vs unknown origin independently
             // from the imported flag. Old mtmap files must still decode.
             var generated=VionProvenance.generated(.phonon)

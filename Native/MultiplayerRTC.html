@@ -52,7 +52,9 @@ async function rtc(id, kind, value, ice) {
     if (kind === "control" || kind === "binary") {
         const c = p.channel;
         if (!c || c.readyState !== "open") return false;
+        const deadline=Date.now()+5000;
         while (c.bufferedAmount > 192 * 1024) {
+            if(Date.now()>deadline)return false;
             await new Promise(resolve => setTimeout(resolve, 20));
             if (peers.get(id) !== p || c.readyState !== "open") return false;
         }

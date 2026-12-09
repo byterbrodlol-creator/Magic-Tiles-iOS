@@ -57,7 +57,18 @@ int main(){
         ph_chart(main.data(),int(main.size()),10'000'000,o,notes.data(),size);
         ph_chart(split.data(),int(split.size()),10'000'000,o,again.data(),size);
         check(ph_validate(notes.data(),size,10'000'000,o),"chart passed guard");
+        // The Swift bridge can skip the count-only generation. The bound is
+        // two notes per input event, capped by the validator's note limit.
+        const auto capacity=int(std::min<size_t>(120000,main.size()*2));
+        std::vector<PhNote> once(capacity);
+        check(ph_chart(main.data(),int(main.size()),10'000'000,o,once.data(),capacity)==size,
+              "single-pass chart count");
         for(int i=0;i<size;++i){
+            const auto& a=notes[i];const auto& b=once[i];
+            check(a.time_us==b.time_us&&a.hold_us==b.hold_us&&a.lane==b.lane&&a.chord==b.chord&&
+                  a.bend_count==b.bend_count&&a.bend1==b.bend1&&a.bend2==b.bend2&&a.bend3==b.bend3&&
+                  a.bend4==b.bend4&&a.bend5==b.bend5&&a.bend6==b.bend6&&a.bend7==b.bend7,
+                  "single-pass chart must preserve every note field");
             check(notes[i].time_us==again[i].time_us&&notes[i].lane==again[i].lane&&notes[i].hold_us==again[i].hold_us,"deterministic chart");
             check(std::any_of(main.begin(),main.end(),[&](const auto& e){
                 return e.type<=PH_CHORD_CHANGE && e.time_us==notes[i].time_us;

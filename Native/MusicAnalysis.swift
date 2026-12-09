@@ -21,6 +21,23 @@ struct MusicAnalysis: Codable {
     var vocalColorLevels: [Double]? = nil
 }
 
+// The caller supplies events already sorted by finite timestamps.
+// Inclusive bounds intentionally match the previous full-array filter.
+enum MusicalEventRange {
+    static func closed(_ events:[MusicEvent],from:Double,through:Double)->ArraySlice<MusicEvent>{
+        func bound(_ value:Double,upper:Bool)->Int{
+            var lo=0,hi=events.count
+            while lo<hi {
+                let mid=lo+(hi-lo)/2
+                if events[mid].time<value || (upper && events[mid].time==value){lo=mid+1}else{hi=mid}
+            }
+            return lo
+        }
+        guard from<=through else{return events[0..<0]}
+        return events[bound(from,upper:false)..<bound(through,upper:true)]
+    }
+}
+
 // Offline multiband spectral-flux onset detection. No cloud service or random chart.
 enum MusicAnalyzer {
     static let cacheVersion = 2
@@ -92,7 +109,9 @@ enum MusicAnalyzer {
             if sent{return []};sent=true;return samples
         },progress:progress)) ?? MusicAnalysis(events:[],bpm:nil)
     }
-    static func analyzeStreaming(sampleCount:Int,sampleRate:Double,nextChunk:() throws -> [Float],progress:((Double)->Void)?=nil) throws -> MusicAnalysis {
+    static func analyzeStreaming(sampleCount:Int,sampleRate:Double,nextChunk:() throws -> [Float],
+                                 checkCancellation:() throws -> Void = {},progress:((Double)->Void)?=nil) throws -> MusicAnalysis {
+        try checkCancellation()
         guard sampleRate.isFinite,sampleRate>1000,sampleCount>0 else{return MusicAnalysis(events:[],bpm:nil)}
         let n = 2048
         let hop = max(1,Int(sampleRate*0.012))
@@ -114,6 +133,7 @@ enum MusicAnalyzer {
         let pitchLo = max(2,Int(120/hz))
         let pitchHi = min(upper,Int(1800/hz))
         for i in 0..<expectedFrames {
+            if i%64==0{try checkCancellation()}
             let center=i*hop
             let discard=max(0,center-n/2-base)
             if discard>=8192 && discard<=pending.count {pending.removeFirst(discard);base+=discard}
@@ -149,6 +169,7 @@ enum MusicAnalyzer {
                                 pitch:Double(pitchBin)*hz,tonal:pitchPeak/max(1e-12,tonalTotal)))
             if i%256==0 { progress?(Double(i)/Double(expectedFrames)*0.82) }
         }
+        try checkCancellation()
         let count=frames.count
         progress?(0.84)
         let maxEnergy = frames.map(\.energy).max() ?? 0
@@ -170,6 +191,7 @@ enum MusicAnalyzer {
         let peakRadius = max(1,Int(0.035/dt))
         var peaks: [Int] = []
         for i in 0..<count {
+            if i%256==0{try checkCancellation()}
             guard frames[i].energy >= energyFloor else { continue }
             let a = max(0,i-radius), b = min(count-1,i+radius)
             let local = (prefix[b+1]-prefix[a])/Double(b-a+1)
@@ -196,6 +218,7 @@ enum MusicAnalyzer {
             let minLag = max(1,Int(0.30/dt)), maxLag = min(count-1,Int(0.95/dt))
             if minLag <= maxLag && baseEnergy > 0 {
                 for lag in minLag...maxLag {
+                    try checkCancellation()
                     var corr = 0.0
                     for i in peaks where i>=lag {
                         let j = i-lag
@@ -223,6 +246,7 @@ enum MusicAnalyzer {
         let reference = max(0.2,percentile(peaks.map{signal[$0]},0.9))
         var events: [MusicEvent] = []
         for (index,i) in peaks.enumerated() {
+            if index%64==0{try checkCancellation()}
             let f = frames[i]
             let time = max(0,Double(i)*dt)
             let a = max(0,i-2), b = min(count-1,i+2)
@@ -284,6 +308,7 @@ enum MusicAnalyzer {
                                      motion:motion,beatWeight:beatWeight))
             if index%128==0 { progress?(0.85+0.14*Double(index)/Double(max(1,peaks.count))) }
         }
+        try checkCancellation()
         progress?(1)
         return MusicAnalysis(events:events,bpm:bpm)
     }

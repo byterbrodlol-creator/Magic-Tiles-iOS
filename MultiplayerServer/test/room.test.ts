@@ -49,7 +49,7 @@ test("four delayed clients share a verified manifest, reconnect, start together 
     };
     const [host,a,b,c]=await Promise.all([client(first,25),...others.map((s,i)=>client(s,80+i*60))]);
     const audio={sha:"aa".repeat(32),size:5000},map={sha:"bb".repeat(32),size:1200},cover={sha:"cc".repeat(32),size:100};
-    const song={id:crypto.randomUUID(),title:"Local tune",artist:"Fixture",ext:"wav",duration:1,count:5,format:1,
+    const song={id:crypto.randomUUID(),title:"Local tune",artist:"Fixture",ext:"wav",duration:1,count:3,format:1,
         difficulty:"Easy",engine:"Classic",mode:"Score Battle",audio,map,cover};
     await a.send("song",{song}); // unauthorized
     await host.send("song",{song});
@@ -70,7 +70,7 @@ test("four delayed clients share a verified manifest, reconnect, start together 
     assert.equal(new Set(started.map(x=>x.start)).size,1);
     assert.equal(new Set(started.map(x=>x.song.map.sha)).size,1);
     await sleep(Math.max(0,started[0].start-Date.now()+1100));
-    const stats={score:20,combo:0,perfect:1,great:1,cool:0,miss:1,progress:1,continues:0,state:"finished"};
+    const stats={score:5,combo:0,perfect:1,great:1,cool:0,miss:1,progress:1,continues:0,state:"finished"};
     await Promise.all([host,a,b,resumed].map(p=>p.send("stats",{round:1,stats})));
     assert.ok((await host.get(x=>x.type==="room" && x.phase==="results")).members.every((m:any)=>m.rank===1));
     await host.send("rematch");

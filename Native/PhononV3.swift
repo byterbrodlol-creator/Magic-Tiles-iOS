@@ -19,6 +19,8 @@ enum PhononV3 {
         let mix: MusicAnalysis
     }
     static func prepare(_ url: URL, fingerprint: String, token: PhononCancellation,
+                        chartDuration:Double?=nil,
+                        onValidatedCharts:(([String:[Note]])->Void)?=nil,
                         progress: (PhononStage,Double)->Void) throws -> MusicAnalysis {
         try token.check()
         guard #available(iOS 17.0, macOS 14.0, *),
@@ -53,15 +55,21 @@ enum PhononV3 {
             }
             let result=MusicAnalysis(events:pulse,bpm:base.bpm,phonon:merged,vocalColorAccents:parts.vocalColorAccents ?? [],vocalColorLevels:parts.vocalColorLevels)
             guard PhononAudio.valid(merged) else {return fallbackResult(base,progress:progress)}
-            let duration=min(parts.duration,Double(map.duration)/1_000_000)
+            let duration=chartDuration ?? min(parts.duration,Double(map.duration)/1_000_000)
+            var validated:[String:[Note]]=[:]
             for difficulty in Difficulty.allCases {
                 try token.check()
                 let notes=PhononCharts.generate(merged,duration:duration,difficulty:difficulty)
                 if !ChartReport.inspect(notes,duration:duration,mode:difficulty,analysis:result).valid {
                     return fallbackResult(base,progress:progress)
                 }
+                validated[difficulty.rawValue]=notes
             }
+            try token.check()
+            PhononAudio.storeValidatedCharts(validated,map:merged,fingerprint:fingerprint,duration:duration)
             cache.write(Stored(instruments:parts,mix:result),"instruments",revision)
+            try token.check()
+            onValidatedCharts?(validated)
             progress(.mapping,1);return result
         } catch is CancellationError {throw CancellationError()}
         catch {return fallbackResult(base,progress:progress)}

@@ -33,6 +33,7 @@ struct MPRoom: Codable {
     let phase: String
     let round: Int
     let start: Double
+    let relayAvailable:Bool?
     let song: MPSong?
     var members: [MPMember]
 }
@@ -71,7 +72,17 @@ private struct MPServerError: LocalizedError {
         let remaining: Double?
     }
 
-    private let files = MPFiles()
+    private var files = MPFiles()
+    private var transport=MPTransferState()
+    private var relayRetries=0
+    private var relayEvents:Task<Void,Never>?
+    private var relayRequests:[String:String]=[:]
+    private var rtcGeneration=UUID()
+    private var needsRoomResume=false
+    private struct Publication {let item:MPMaterial;let files:MPFiles}
+    private var pendingPublication:Publication?
+    private var publicationTimeout:Task<Void,Never>?
+    private var preparationToken:PhononCancellation?
     private var session: MPSession?
     private var socket: URLSessionWebSocketTask?
     private var loop: Task<Void,Never>?
@@ -84,13 +95,13 @@ private struct MPServerError: LocalizedError {
     private var outbound: [MPStats] = []
     private var sequence = 0
     private var clockSamples: [(offset:Double,rtt:Double)] = []
-    private var lastRound = 0
+    private var matchStart = MatchStartGate()
     private var lastPong = 0.0
     private var latestStats: MPStats?
     private var selection: String?
     private var material: MPMaterial?
     var currentCoverURL:URL? {material?.song.id == room?.song?.id ? material?.cover:nil}
-    var currentSongVerified:Bool {verified && material?.song.id == room?.song?.id && room?.song != nil}
+    var currentSongVerified:Bool {pendingPublication==nil && verified && material?.song.id == room?.song?.id && room?.song != nil}
     private var receiving = false
     private var transferBytes = 0
     private var initialTransferBytes: Int?
@@ -134,7 +145,7 @@ private struct MPServerError: LocalizedError {
                 request.httpMethod="POST"
                 request.setValue("application/json",forHTTPHeaderField:"Content-Type")
                 request.setValue("Bearer "+(try await accounts.token(for:url)),forHTTPHeaderField:"Authorization")
-                var entry:[String:Any]=["v":1,"chartFormat":ChartEngine.previewEnabled ? 4:1]
+                var entry:[String:Any]=["v":1,"chartFormat":ChartEngine.previewEnabled ? 4:1,"relay":1]
                 if let invitation{entry["invitation"]=invitation}
                 request.httpBody=try JSONSerialization.data(withJSONObject:entry)
                 let (data,response)=try await accounts.roomData(request)
@@ -144,7 +155,7 @@ private struct MPServerError: LocalizedError {
                 }
                 let session=try JSONDecoder().decode(MPSession.self,from:data)
                 guard session.v==1 else { throw MPServerError(message:"Update the game to connect.") }
-                self.session=session;sequence=0;lastRound=0;clockSamples=[]
+                self.session=session;sequence=0;matchStart=MatchStartGate();clockSamples=[]
                 iceReady=false;iceReceivedAt=0;pendingOffers=[]
                 makeRTC()
                 loop=Task { await connectionLoop(session,url:url) }
@@ -177,16 +188,16 @@ private struct MPServerError: LocalizedError {
                     let message=try await ws.receive()
                     guard self.session?.id==session.id, socket===ws else { return }
                     if !connected {
-                        connected=true;status="";clockSamples=[];delay=0.6;lastPong=CACurrentMediaTime()
+                        connected=true;needsRoomResume=true;status="";clockSamples=[];delay=0.6;lastPong=CACurrentMediaTime()
                         if !iceReady { send("turn") }
                         beginPings()
-                        if receiving && iceReady { dial() }
+                        // Resume transfer only after the authoritative room snapshot.
                     }
                     if case .string(let value)=message, let data=value.data(using:.utf8) { await process(data) }
                 }
             } catch {
                 if connected { lostAt=CACurrentMediaTime() }
-                connected=false;pings?.cancel()
+                connected=false;pings?.cancel();transport.resetDial();transferTimeout?.cancel();sendTail?.cancel();sendTail=nil
                 if Task.isCancelled || self.session?.id != session.id { return }
                 if ws.closeCode.rawValue==4003 || CACurrentMediaTime()-lostAt>deadline {
                     teardown(ws.closeReason.flatMap{String(data:$0,encoding:.utf8)} ?? "Connection expired. Join the room again.")
@@ -226,7 +237,9 @@ private struct MPServerError: LocalizedError {
         sendTail=Task {
             await previous?.value
             guard self.socket===socket,!Task.isCancelled else { return }
-            try? await socket.send(.string(value))
+            if type=="relayChunk"{do{try await Task.sleep(nanoseconds:50_000_000)}catch{return}}
+            guard self.socket===socket,!Task.isCancelled else{return}
+            do{try await socket.send(.string(value))}catch{socket.cancel(with:.goingAway,reason:nil)}
         }
     }
     private func process(_ data: Data) async {
@@ -235,21 +248,30 @@ private struct MPServerError: LocalizedError {
         switch type {
         case "room":
             guard let next=try? JSONDecoder().decode(MPRoom.self,from:data) else { return }
-            let resumed = room != nil && room?.members.first(where:{$0.id==id})?.online == false
+            let resumed=needsRoomResume;needsRoomResume=false
             let wasResults=room?.phase=="results"
             room=next
             if next.phase=="results",!wasResults {
                 Task{try? await Task.sleep(nanoseconds:1_500_000_000);await accounts?.sync()}
             }
-            if !host,verified,next.phase=="lobby",
-               next.members.first(where:{$0.id==id})?.loaded == false, let song=material?.song {
-                announceLoaded(song)
+            if host,let pending=pendingPublication,next.song?.id==pending.item.song.id {
+                let old=files;files=pending.files;material=pending.item;selection=pending.item.song.id
+                pendingPublication=nil;publicationTimeout?.cancel();busy=false;verified=true;exportURL=nil
+                invalidateRTC();status="Song and map verified."
+                Task{await old.reset()}
+            }else if host,resumed,next.phase=="lobby",let pending=pendingPublication {
+                submitPublication(pending)
             }
-            if resumed && receiving { dial() }
-            if next.song?.id != selection, !host {
+            if !host,next.song?.id != selection {
                 await changeSong(next.song)
-            }else if host,next.song==nil,material?.song.mode == .ensemble,!busy {
+            }else if host,next.song==nil,material != nil,pendingPublication==nil,!busy {
                 await changeSong(nil)
+            }
+            if verified,next.phase=="lobby",next.members.first(where:{$0.id==id})?.loaded==false,
+               let song=material?.song,song.id==next.song?.id {announceLoaded(song)}
+            if resumed && receiving,let song=next.song,song.id==selection {
+                if transport.relay{send("relayCancel",["song":song.id]);requestNext(song);armTimeout()}
+                else{transport.resetDial();if currentICE{dial()}else{send("turn")};armTimeout()}
             }
             if next.phase=="match" {
                 startIfPossible()
@@ -280,6 +302,7 @@ private struct MPServerError: LocalizedError {
         case "signal":
             guard let peer=x["from"] as? String, let manifest=x["song"] as? String, manifest==selection,
                   let signal=x["data"] as? [String:String], let kind=signal["kind"], let value=signal["value"] else { return }
+            if !host && transport.relay{return}
             if host && !currentICE {
                 if pendingOffers.count<128 { pendingOffers.append((peer,kind,value)) }
                 if pendingOffers.count==1 { send("turn") }
@@ -291,8 +314,19 @@ private struct MPServerError: LocalizedError {
             iceReady=true;iceReceivedAt=CACurrentMediaTime()
             let pending=pendingOffers;pendingOffers=[]
             for (peer,kind,value) in pending { acceptSignal(peer,kind,value) }
-            if receiving { dial() }
-        case "error": status=x["message"] as? String ?? "Room request failed."
+            if receiving && !transport.relay { dial() }
+        case "relayRequest":
+            guard host,let song=room?.song,song.id==selection,let manifest=x["song"] as? String,manifest==song.id,
+                  let peer=x["from"] as? String,let request=x["request"] as? String,UUID(uuidString:request) != nil,
+                  let kind=x["kind"] as? Int,let first=x["first"] as? Int,let count=x["count"] as? Int else{return}
+            serveRelay(peer:peer,request:request,window:.init(kind:kind,first:first,count:count),song:song)
+        case "relayChunk":
+            guard !host,receiving,let song=room?.song,song.id==selection,x["song"] as? String==song.id,
+                  let request=x["request"] as? String,transport.accepts(request),let packet=x["packet"] as? String else{return}
+            await receive(packet,song:song)
+        case "error":
+            status=x["message"] as? String ?? "Room request failed."
+            if let pending=pendingPublication{pendingPublication=nil;publicationTimeout?.cancel();busy=false;Task{await pending.files.reset()}}
         case "closed": teardown(x["message"] as? String ?? "Room closed.")
         default: break
         }
@@ -326,18 +360,23 @@ private struct MPServerError: LocalizedError {
         if receiving { dial() }
     }
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-        rtcReady=false
+        rtcReady=false;transport.resetDial()
         webView.reload()
+    }
+    private func invalidateRTC(){
+        rtcGeneration=UUID();pendingRTC=[];rtcEvents?.cancel();rtcEvents=nil
+        relayRequests=[:];relayEvents?.cancel();relayEvents=nil
+        queueRTC("","closeAll","")
     }
     private func queueRTC(_ peer: String,_ kind: String,_ value: String) {
         if !rtcReady {
             if pendingRTC.count<128 { pendingRTC.append((peer,kind,value)) }
             return
         }
-        let previous=rtcEvents
+        let previous=rtcEvents,generation=rtcGeneration
         rtcEvents=Task {
             await previous?.value
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled,self.rtcGeneration==generation else { return }
             _ = await rtc(peer,kind,value)
         }
     }
@@ -354,27 +393,27 @@ private struct MPServerError: LocalizedError {
         }
     }
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-        guard message.frameInfo.isMainFrame, let data=message.body as? [String:String],
+        guard controller === webView?.configuration.userContentController,message.frameInfo.isMainFrame, let data=message.body as? [String:String],
               let peer=data["peer"], let kind=data["kind"], let value=data["value"], let selection else { return }
         switch kind {
-        case "offer","answer","ice": send("signal",["to":peer,"song":selection,"data":["kind":kind,"value":value]])
+        case "offer","answer","ice": if !host && transport.relay{return};send("signal",["to":peer,"song":selection,"data":["kind":kind,"value":value]])
         case "open":
-            if receiving, peer==room?.host, let song=room?.song { requestNext(song) }
+            if receiving,!transport.relay,peer==room?.host,let song=room?.song { requestNext(song) }
         case "closed":
-            if receiving && peer==room?.host { status="Connection interrupted. Retry to resume, or import manually." }
+            if receiving && !transport.relay && peer==room?.host { fallbackRelay() }
         case "binary","control":
-            let previous=rtcEvents
+            let previous=rtcEvents,generation=rtcGeneration,store=files
             rtcEvents=Task {
                 await previous?.value
-                guard !Task.isCancelled,self.selection==selection,
+                guard !Task.isCancelled,self.rtcGeneration==generation,self.selection==selection,
                       let song=room?.song,song.id==selection else { return }
                 if kind=="control", host, room?.members.contains(where:{$0.id==peer && $0.online}) == true,
                    let request=try? JSONDecoder().decode(MPFiles.Request.self,from:Data(value.utf8)),
-                   let packets=try? await files.packets(request,song:song) {
+                   let packets=try? await store.packets(request,song:song) {
                     for packet in packets {
-                        guard self.selection==selection, await rtc(peer,"binary",packet.base64EncodedString()) else { break }
+                        guard self.selection==selection,self.rtcGeneration==generation, await rtc(peer,"binary",packet.base64EncodedString()) else { break }
                     }
-                } else if kind=="binary", receiving && peer==room?.host {
+                } else if kind=="binary", receiving && !transport.relay && peer==room?.host {
                     await receive(value,song:song)
                 }
             }
@@ -383,7 +422,7 @@ private struct MPServerError: LocalizedError {
     }
 
     func publish(_ track: SavedTrack, difficulty: Difficulty, engine: ChartEngine, mode: MPMode) {
-        guard host, connected, !busy, let game, let audio=game.audioURL(for:track.id) else { return }
+        guard host, connected, room?.phase=="lobby", !busy, let game,!game.loading,let audio=game.audioURL(for:track.id) else { return }
         if engine == .phonon, room?.members.contains(where:{($0.maxChartFormat ?? 1)<2}) == true{
             status="Every player needs a Phonon-compatible build.";return
         }
@@ -392,72 +431,126 @@ private struct MPServerError: LocalizedError {
             status="Ensemble requires Phonon 3 and version 0.42.5 or newer on every device.";return
         }
         let map=mode == .ensemble ? nil:game.multiplayerMap(for:track,difficulty:difficulty,engine:engine)
+        if let old=pendingPublication{pendingPublication=nil;publicationTimeout?.cancel();Task{await old.files.reset()}}
         busy=true;status="Preparing shared song…"
+        let staged=MPFiles(),token=session?.token,analysisToken=PhononCancellation()
+        preparationToken=analysisToken
         preparation=Task {
-            defer { busy=false }
-            do {
-                let item=try await files.host(track:track,audio:audio,artwork:Game.displayCoverURL(track),
-                                              difficulty:difficulty,engine:engine,mode:mode,selectedNotes:map,players:players)
-                guard active, connected, !Task.isCancelled else { return }
-                if mode == .ensemble && Set(room?.members.map(\.id) ?? []) != Set(players) {status="Players changed. Prepare Ensemble again.";verified=false;return}
-                guard let payload=try JSONSerialization.jsonObject(with:JSONEncoder().encode(item.song)) as? [String:Any] else { return }
-                queueRTC("","closeAll","");selection=item.song.id;material=item;verified=true;exportURL=nil
-                status="";send("song",["song":payload])
-            } catch { status=error.localizedDescription;verified=false;material=nil }
+            defer{if self.session?.token==token && self.pendingPublication==nil{busy=false}}
+            do{
+                let item=try await staged.host(track:track,audio:audio,artwork:Game.displayCoverURL(track),
+                                              difficulty:difficulty,engine:engine,mode:mode,selectedNotes:map,players:players,token:analysisToken)
+                guard self.session?.token==token,active,connected,host,room?.phase=="lobby",!Task.isCancelled else{await staged.reset();return}
+                if mode == .ensemble && Set(room?.members.map(\.id) ?? []) != Set(players){status="Players changed. Prepare Ensemble again.";await staged.reset();return}
+                let pending=Publication(item:item,files:staged);pendingPublication=pending;submitPublication(pending)
+            }catch{await staged.reset();if self.session?.token==token{status=error.localizedDescription}}
         }
     }
+    private func submitPublication(_ pending:Publication){
+        guard let payload=try? JSONSerialization.jsonObject(with:JSONEncoder().encode(pending.item.song)) as? [String:Any] else{return}
+        send("song",["song":payload]);publicationTimeout?.cancel()
+        let songID=pending.item.song.id
+        publicationTimeout=Task{
+            do{try await Task.sleep(nanoseconds:15_000_000_000)}catch{return}
+            guard self.pendingPublication?.item.song.id==songID else{return}
+            send("sync");busy=false;status="Song publication not confirmed. Retry selecting the song."
+        }
+    }
+    private func serveRelay(peer:String,request:String,window:MPFiles.Request,song:MPSong){
+        relayRequests[peer]=request
+        let previous=relayEvents,store=files,token=session?.token
+        relayEvents=Task{
+            await previous?.value
+            guard !Task.isCancelled,self.session?.token==token,self.selection==song.id,self.relayRequests[peer]==request,
+                  let packets=try? await store.packets(window,song:song) else{return}
+            for packet in packets{
+                guard !Task.isCancelled,self.session?.token==token,self.selection==song.id,self.relayRequests[peer]==request,self.connected else{return}
+                send("relayChunk",["to":peer,"song":song.id,"request":request,"packet":packet.base64EncodedString()])
+                await sendTail?.value
+            }
+        }
+    }
+
     private func changeSong(_ song: MPSong?) async {
-        selection=song?.id;verified=false;material=nil;canSave=false;reusedAudio=false;stopTransfer();transferBytes=0
-        queueRTC("","closeAll","")
-        await files.reset()
-        guard let song, song.valid, let game else { return }
+        stopTransfer();selection=song?.id;verified=false;material=nil;canSave=false;reusedAudio=false;transferBytes=0
+        invalidateRTC()
+        let old=files,store=MPFiles();files=store;busy=false;Task{await old.reset()}
+        guard let song,song.valid,let game else{return}
+        busy=true
+        defer{if self.files===store{busy=false}}
+        await store.begin(song);await store.useCached(song)
         let matches=game.library.filter{$0.fingerprint==song.audio.sha}.compactMap{game.audioURL(for:$0.id)}
-        let reused=await files.useLocal(matches,song:song)
-        guard selection==song.id else { return }
-        reusedAudio=reused
-        let next=await files.next(song)
-        status=next == nil ? "" : "Verify the shared song before readying up."
+        let reused=await store.useLocal(matches,song:song)
+        guard self.files===store,selection==song.id else{return}
+        reusedAudio=reused;transferBytes=await store.bytes(song)
+        if await store.next(song)==nil{await verify(song)}else{status="Verify the shared song before readying up."}
     }
     func download() {
-        guard !host, connected, let song=room?.song,song.valid else { return }
-        receiving=true;initialTransferBytes=nil;transferStart=CACurrentMediaTime();lastProgress=0
+        guard !host,connected,!busy,!receiving,!currentSongVerified,let song=room?.song,song.valid,selection==song.id else{return}
+        receiving=true;transport.begin();relayRetries=0;initialTransferBytes=nil;transferStart=CACurrentMediaTime();lastProgress=0
         status="Establishing a direct transfer…"
         let total=song.audio.size+song.map.size+(song.cover?.size ?? 0)
         transfer=Transfer(fraction:Double(transferBytes)/Double(total),size:total,bytesPerSecond:0,remaining:nil)
-        if currentICE { dial() } else { send("turn") }
+        if currentICE {dial()}else{send("turn")}
         armTimeout()
     }
     private func dial() {
-        guard receiving, rtcReady, currentICE, let peer=room?.host else { return }
+        guard receiving,connected,rtcReady,currentICE,let peer=room?.host,transport.startDial() else{return}
         queueRTC(peer,"reset","");queueRTC(peer,"dial","")
+    }
+    private func fallbackRelay(){
+        guard receiving,!transport.relay,let song=room?.song,song.id==selection else{return}
+        guard room?.relayAvailable==true else{stopTransfer();status="Direct transfer unavailable. Retry or import manually.";return}
+        transport.useRelay();relayRetries=0
+        if let peer=room?.host{queueRTC(peer,"reset","")}
+        status="Direct route unavailable. Using room relay…"
+        if connected{send("relayCancel",["song":song.id]);requestNext(song)}
+        armTimeout()
     }
     private func armTimeout() {
         transferTimeout?.cancel()
+        let attempt=transport.attempt
         transferTimeout=Task {
-            try? await Task.sleep(nanoseconds:25_000_000_000)
-            guard !Task.isCancelled,receiving else { return }
-            stopTransfer()
-            status="Transfer timed out. Retry to resume or import manually."
+            do{try await Task.sleep(nanoseconds:transport.relay ? 25_000_000_000:10_000_000_000)}catch{return}
+            guard !Task.isCancelled,receiving,transport.attempt==attempt else{return}
+            if !transport.relay{fallbackRelay();return}
+            if connected,relayRetries<2,let song=room?.song,song.id==selection{
+                relayRetries+=1;send("relayCancel",["song":song.id]);requestNext(song);armTimeout();return
+            }
+            stopTransfer();status="Transfer interrupted. Retry to resume the verified blocks."
         }
     }
-    private func requestNext(_ song: MPSong) {
-        let previous=rtcEvents
-        rtcEvents=Task {
+    private func requestNext(_ song:MPSong){
+        let store=files,attempt=transport.attempt
+        let previous=transport.relay ? nil:rtcEvents
+        let work=Task{
             await previous?.value
-            guard receiving,selection==song.id else { return }
-            if let req=await files.next(song) { await request(req) }
-            else { await verify(song) }
+            guard receiving,selection==song.id,transport.attempt==attempt,self.files===store else{return}
+            if let req=await store.next(song){
+                guard receiving,selection==song.id,transport.attempt==attempt,self.files===store else{return}
+                await request(req)
+            }else{await verify(song)}
         }
+        if !transport.relay{rtcEvents=work}
     }
-    private func request(_ req: MPFiles.Request) async {
-        guard let peer=room?.host, let data=try? JSONEncoder().encode(req) else { return }
+    private func request(_ req:MPFiles.Request) async {
+        guard receiving,connected,let song=room?.song,song.id==selection,let peer=room?.host,(1...8).contains(req.count) else{return}
         windowEnd=req.first+req.count
-        _ = await rtc(peer,"control",String(decoding:data,as:UTF8.self))
+        if transport.relay{
+            let id=transport.nextRequest()
+            send("relayRequest",["song":song.id,"request":id,"kind":req.kind,"first":req.first,"count":req.count])
+        }else if let data=try? JSONEncoder().encode(req){
+            let attempt=transport.attempt
+            if !(await rtc(peer,"control",String(decoding:data,as:UTF8.self))),transport.attempt==attempt{fallbackRelay()}
+        }
     }
     private func receive(_ value: String,song: MPSong) async {
+        let store=files,attempt=transport.attempt
+        guard receiving,selection==song.id else{return}
         do {
-            guard let receipt=try await files.receive(value,song:song,windowEnd:windowEnd),
-                  selection==song.id,receiving else { return }
+            guard let receipt=try await store.receive(value,song:song,windowEnd:windowEnd),
+                  selection==song.id,receiving,self.files===store,transport.attempt==attempt else { return }
+            if receipt.bytes>transferBytes{relayRetries=0;armTimeout()}
             let now=CACurrentMediaTime(), total=song.audio.size+song.map.size+(song.cover?.size ?? 0)
             if initialTransferBytes==nil { initialTransferBytes=receipt.bytes }
             transferBytes=receipt.bytes
@@ -467,23 +560,26 @@ private struct MPServerError: LocalizedError {
                 let fraction=Double(receipt.bytes)/Double(total)
                 transfer=Transfer(fraction:fraction,size:total,bytesPerSecond:speed,
                                   remaining:speed>1 ? Double(total-receipt.bytes)/speed:nil)
-                status="Receiving shared song"
+                status=transport.relay ? "Receiving via room relay":"Receiving shared song"
                 send("download",["song":song.id,"progress":fraction])
                 armTimeout()
             }
             if receipt.complete { await verify(song) }
             else if let next=receipt.next { await request(next) }
-        } catch { stopTransfer();status=error.localizedDescription }
+        } catch { if self.files===store && transport.attempt==attempt{stopTransfer();status=error.localizedDescription} }
     }
     private func verify(_ song: MPSong) async {
+        let store=files,attempt=transport.attempt
+        transferTimeout?.cancel()
         do {
-            let item=try await files.material(song)
-            guard selection==song.id else { return }
-            material=item;verified=true;receiving=false;transferTimeout?.cancel()
+            let item=try await store.material(song)
+            guard selection==song.id,self.files===store,transport.attempt==attempt else{return}
+            material=item;verified=true;receiving=false;transferTimeout?.cancel();transport.stop()
             transfer=nil;status="Song and map verified."
             canSave=game?.library.contains(where:{$0.fingerprint==song.audio.sha}) == false
             announceLoaded(song)
-        } catch { stopTransfer();status=error.localizedDescription }
+            Task{await store.rememberVerified(song)}
+        } catch { if self.files===store && transport.attempt==attempt{stopTransfer();status=error.localizedDescription} }
     }
     private func announceLoaded(_ song: MPSong) {
         var fields: [String:Any]=["song":song.id,"audio":song.audio.sha,"map":song.map.sha]
@@ -491,7 +587,8 @@ private struct MPServerError: LocalizedError {
         send("loaded",fields)
     }
     func stopTransfer() {
-        receiving=false;transfer=nil;transferTimeout?.cancel()
+        receiving=false;transfer=nil;transferTimeout?.cancel();transport.stop()
+        if let song=room?.song,!host{send("relayCancel",["song":song.id])}
         if let song=room?.song,!host,!verified { send("download",["song":song.id,"progress":0]) }
         if let peer=room?.host, !host { queueRTC(peer,"reset","") }
     }
@@ -502,25 +599,30 @@ private struct MPServerError: LocalizedError {
             catch { status=error.localizedDescription }
         }
     }
-    func importAudio(_ url: URL) {
-        guard let song=room?.song, song.valid else { return }
-        Task {
-            do {
-                try await files.manual(url,song:song)
-                reusedAudio=true
-                if await files.next(song)==nil { await verify(song) }
-                else { status="Audio verified. Receive or import the host’s match files." }
-            } catch { status=error.localizedDescription }
+    func importAudio(_ url:URL){
+        guard !host,!busy,let song=room?.song,song.valid,song.id==selection else{return}
+        stopTransfer();let store=files,attempt=transport.attempt;busy=true
+        Task{
+            defer{if self.files===store{busy=false}}
+            do{
+                try await store.manual(url,song:song)
+                guard self.files===store,transport.attempt==attempt,selection==song.id else{return}
+                reusedAudio=true;transferBytes=await store.bytes(song)
+                if await store.next(song)==nil{await verify(song)}else{status="Audio verified. Receive or import the host’s match files."}
+            }catch{if self.files===store{status=error.localizedDescription}}
         }
     }
-    func importMetadata(_ url: URL) {
-        guard let song=room?.song, song.valid else { return }
-        Task {
-            do {
-                try await files.importMetadata(url,song:song)
-                if await files.next(song)==nil { await verify(song) }
-                else { status="Match files verified. Import the original audio." }
-            } catch { status=error.localizedDescription }
+    func importMetadata(_ url:URL){
+        guard !host,!busy,let song=room?.song,song.valid,song.id==selection else{return}
+        stopTransfer();let store=files,attempt=transport.attempt;busy=true
+        Task{
+            defer{if self.files===store{busy=false}}
+            do{
+                try await store.importMetadata(url,song:song)
+                guard self.files===store,transport.attempt==attempt,selection==song.id else{return}
+                transferBytes=await store.bytes(song)
+                if await store.next(song)==nil{await verify(song)}else{status="Match files verified. Import the original audio."}
+            }catch{if self.files===store{status=error.localizedDescription}}
         }
     }
     func saveSong() {
@@ -531,10 +633,10 @@ private struct MPServerError: LocalizedError {
         }
     }
     func ready(_ value: Bool) {
-        guard let song=room?.song, currentSongVerified,!busy else { return }
+        guard connected,pendingPublication==nil,let song=room?.song, currentSongVerified,!busy else { return }
         send("ready",["song":song.id,"ready":value])
     }
-    func start() { send("start") }
+    func start() { guard host,connected,!busy,pendingPublication==nil,currentSongVerified else{return};send("start") }
     func rematch() { send("rematch") }
     func kick(_ id: String) { send("kick",["id":id]) }
     func leave() {
@@ -544,7 +646,9 @@ private struct MPServerError: LocalizedError {
     }
     private func teardown(_ message: String) {
         loop?.cancel();pings?.cancel();preparation?.cancel();statsLoop?.cancel();transferTimeout?.cancel()
-        rtcEvents?.cancel();pendingRTC=[]
+        rtcEvents?.cancel();pendingRTC=[];rtcGeneration=UUID();relayEvents?.cancel();relayRequests=[:];transport.stop();publicationTimeout?.cancel();preparationToken?.cancel();preparationToken=nil
+        let old=files;files=MPFiles()
+        if let pending=pendingPublication{Task{await pending.files.reset()}};pendingPublication=nil;busy=false
         socket?.cancel(with:.goingAway,reason:nil);socket=nil
         if matchGame?.multiplayerMode != nil { matchGame?.exitMultiplayer() }
         webView?.configuration.userContentController.removeScriptMessageHandler(forName:"multiplayer")
@@ -552,20 +656,23 @@ private struct MPServerError: LocalizedError {
         ice=[["urls":["stun:stun.cloudflare.com:3478"]]]
         connected=false;session=nil;room=nil;selection=nil;material=nil;transfer=nil
         verified=false;reusedAudio=false;receiving=false;exportURL=nil;canSave=false;status=message
-        outbound=[];latestStats=nil
-        Task { await files.reset() }
+        outbound=[];latestStats=nil;matchStart=MatchStartGate()
+        Task { await old.reset() }
     }
     private func startIfPossible() {
-        guard let room,room.phase=="match",room.round>lastRound,let material,let game=matchGame,
+        guard connected,let room,room.phase=="match",room.round>matchStart.startedRound,let material,let game=matchGame,
               material.song.id==room.song?.id,let sample=clockSamples.min(by:{$0.rtt<$1.rtt}) else { return }
-        lastRound=room.round
         let start=(room.start-sample.offset)/1000
+        guard matchStart.begin(round:room.round,now:CACurrentMediaTime(),deadline:start+material.song.duration) else { return }
         do {
             try game.startMultiplayer(material,at:start,playerID:id) { [weak self] stats in
                 self?.outbound.append(stats)
                 self?.latestStats=stats
                 self?.flushStats()
             }
+            matchStart.succeeded(round:room.round)
+            status=""
+            flushStats()
             statsLoop?.cancel()
             statsLoop=Task {
                 while !Task.isCancelled, room.round==self.room?.round, self.room?.phase=="match" {
@@ -574,14 +681,16 @@ private struct MPServerError: LocalizedError {
                     try? await Task.sleep(nanoseconds:250_000_000)
                 }
             }
-        } catch { status=error.localizedDescription }
+        } catch { status="Could not start match. Retrying: "+error.localizedDescription }
     }
     private func flushStats() {
-        guard connected,let room,room.phase=="match",room.round==lastRound,
+        guard connected,let room,room.phase=="match",room.round==matchStart.startedRound,
               let member=room.members.first(where:{$0.id==id}) else { return }
         while let event=outbound.first,
               member.stats.continues>event.continues ||
-              (member.stats.state==event.state && member.stats.continues==event.continues) {
+              (member.stats.state==event.state && member.stats.continues==event.continues &&
+               member.stats.perfect>=event.perfect && member.stats.great>=event.great && member.stats.cool>=event.cool &&
+               member.stats.miss>=event.miss && member.stats.progress>=event.progress && member.stats.score>=event.score) {
             outbound.removeFirst()
         }
         guard let state=outbound.first ?? latestStats, state != member.stats,

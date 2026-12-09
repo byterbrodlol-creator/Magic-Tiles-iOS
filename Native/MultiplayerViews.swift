@@ -99,7 +99,7 @@ struct MultiplayerLobby: View {
     private var spectrumInk:Color{SpectrumStyle.accent(accent)}
     private var panel:Color{spectrum ? SpectrumStyle.surface:Color.black.opacity(0.27)}
     private var selectedTrack:SavedTrack?{game.library.first{$0.id==chosen} ?? game.library.first{$0.fingerprint==client.room?.song?.audio.sha}}
-    private var locked:Bool{client.busy || !client.connected || sharing || songPicker}
+    private var locked:Bool{client.busy || game.loading || !client.connected || sharing || songPicker}
     private var canStart:Bool{
         guard let room=client.room else{return false}
         return !locked && client.currentSongVerified && room.members.count>=2 && room.members.allSatisfy{$0.ready && $0.loaded && $0.online}
@@ -217,7 +217,7 @@ struct MultiplayerLobby: View {
 
     private func publishConfirmedTrack(){
         defer{pendingTrack=nil}
-        guard client.host,client.connected,let track=game.library.first(where:{$0.id==pendingTrack}) else{return}
+        guard !game.loading,client.host,client.connected,let track=game.library.first(where:{$0.id==pendingTrack}) else{return}
         chosen=track.id
         client.publish(track,difficulty:difficulty,engine:engine,mode:mode)
     }
@@ -934,7 +934,7 @@ struct MultiplayerLobby: View {
                         }
                         Button("Cancel Transfer",action:client.stopTransfer).buttonStyle(.bordered)
                     } else if !client.currentSongVerified, !client.host {
-                        Button(client.reusedAudio ? "Receive Match Files":"Receive Song",action:client.download).buttonStyle(.borderedProminent)
+                        Button(client.reusedAudio ? "Receive Match Files":"Receive Song",action:client.download).buttonStyle(.borderedProminent).disabled(client.busy || !client.connected)
                         DisclosureGroup("Import manually") {
                             Button("Import original audio") { manualAudio=true }
                             Button("Import match files") { manualMap=true }
@@ -1058,6 +1058,8 @@ private struct MPTrackPicker:View {
     @State private var sort="Recent"
     @State private var sortOpen=false
     @State private var candidate:UUID?
+    @State private var importingTrack=false
+    @State private var importError=""
     @Environment(\.accessibilityReduceMotion) private var reduced
     private var ink:Color{SpectrumStyle.accent(accent)}
     private var tracks:[SavedTrack]{
@@ -1065,8 +1067,31 @@ private struct MPTrackPicker:View {
         let list=game.library.filter{term.isEmpty || $0.displayTitle.localizedCaseInsensitiveContains(term) || $0.artist.localizedCaseInsensitiveContains(term)}
         return sort=="Title" ? list.sorted{$0.displayTitle.localizedStandardCompare($1.displayTitle) == .orderedAscending}:list.sorted{($0.lastPlayed ?? $0.addedAt ?? .distantPast)>($1.lastPlayed ?? $1.addedAt ?? .distantPast)}
     }
-    @ViewBuilder var body:some View{
-        if SpectrumStyle.enabled{spectrumBody}else{legacyBody}
+    var body:some View{
+        Group{if SpectrumStyle.enabled{spectrumBody}else{legacyBody}}
+            .interactiveDismissDisabled(game.loading)
+            .fileImporter(isPresented:$importingTrack,allowedContentTypes:[.audio,.mpeg4Movie],allowsMultipleSelection:false){result in
+                switch result {
+                case .success(let urls):if !game.loading{game.loadMany(urls)}
+                case .failure(let error):importError=error.localizedDescription
+                }
+            }
+    }
+    @ViewBuilder private var importControl:some View {
+        if game.loading {
+            VStack(alignment:.leading,spacing:4){
+                ProgressView(value:min(1,max(0,game.analysisProgress)))
+                Text(game.status).font(.caption).foregroundStyle(.secondary)
+                if game.canCancelAnalysis{Button("Cancel import",action:game.cancelAnalysis).font(.caption.bold())}
+            }
+        }else{
+            Button{importError="";importingTrack=true}label:{
+                if SpectrumStyle.enabled{SpectrumActionLabel(title:"Import audio",icon:"square.and.arrow.down",accent:ink)}
+                else{Label("Import audio",systemImage:"square.and.arrow.down").frame(minHeight:44)}
+            }.buttonStyle(MenuMotionButtonStyle())
+            if !importError.isEmpty{Text(importError).font(.caption).foregroundStyle(.secondary)}
+            else if game.status.hasPrefix("Audio import failed") || game.status.hasPrefix("Could not import"){Text(game.status).font(.caption).foregroundStyle(.secondary)}
+        }
     }
     private var pickerHeader:some View{
         HStack(spacing:12){
@@ -1129,7 +1154,7 @@ private struct MPTrackPicker:View {
             searchPanel
             ScrollView{
                 LazyVStack(spacing:0){
-                    if tracks.isEmpty{Text(game.library.isEmpty ? "Import music from the main menu first.":"No matching songs.").font(.subheadline).foregroundStyle(.secondary).padding(24)}
+                    if tracks.isEmpty{Text(game.library.isEmpty ? "Import audio to add your first song.":"No matching songs.").font(.subheadline).foregroundStyle(.secondary).padding(24)}
                     ForEach(tracks){track in
                         spectrumRow(track)
                         Divider().overlay(Color.white.opacity(0.06))
@@ -1152,7 +1177,7 @@ private struct MPTrackPicker:View {
                 Text("PRIVATE ROOM").font(.headline.weight(.heavy)).italic()
                 Text("Participants can receive the original audio, cover, lyrics, and tile map. Use files you have permission to share.")
                     .font(.subheadline).foregroundStyle(.secondary).padding(12).frame(maxWidth:.infinity,alignment:.leading).background(SpectrumStyle.surface)
-                Button{choose(track)}label:{SpectrumReadyLabel(title:"SHARE AND PREPARE",accent:ink,animateOnAppear:false)}.buttonStyle(MenuMotionButtonStyle())
+                Button{choose(track)}label:{SpectrumReadyLabel(title:"SHARE AND PREPARE",accent:ink,animateOnAppear:false)}.buttonStyle(MenuMotionButtonStyle()).disabled(game.loading)
                 Button{withAnimation(reduced ? nil:.easeOut(duration:0.22)){candidate=nil}}label:{SpectrumActionLabel(title:"Cancel",icon:"xmark",accent:ink)}.buttonStyle(MenuMotionButtonStyle())
             }.padding(16)
         }
@@ -1160,6 +1185,7 @@ private struct MPTrackPicker:View {
     private var spectrumBody:some View{
         VStack(spacing:0){
             pickerHeader
+            if candidate==nil{importControl.padding(.horizontal,16)}
             ZStack{
                 spectrumList.accessibilityHidden(candidate != nil).allowsHitTesting(candidate==nil)
                 if let track=game.library.first(where:{$0.id==candidate}){
@@ -1186,11 +1212,12 @@ private struct MPTrackPicker:View {
                 Spacer()
                 Menu{Button("Recent"){sort="Recent"};Button("Title"){sort="Title"}}label:{Label(sort,systemImage:"arrow.up.arrow.down").font(.caption.bold()).foregroundStyle(accent)}
             }
+            importControl
             ScrollView{
                 LazyVStack(spacing:7){
-                    if tracks.isEmpty{Text(game.library.isEmpty ? "Import music from the main menu first.":"No matching songs.").font(.subheadline).foregroundStyle(.secondary).padding(24)}
+                    if tracks.isEmpty{Text(game.library.isEmpty ? "Import audio to add your first song.":"No matching songs.").font(.subheadline).foregroundStyle(.secondary).padding(24)}
                     ForEach(tracks){track in
-                        Button{choose(track)}label:{
+                        Button{if !game.loading{choose(track)}}label:{
                             HStack(spacing:12){
                                 SongArtwork(track:track,size:57,cornerRadius:SpectrumStyle.enabled ? 0:8)
                                     .padding(SpectrumStyle.enabled ? 3:0)
@@ -1270,10 +1297,12 @@ struct MultiplayerHUD: View {
                         .background(ThemeStyle.panel(theme),in:Capsule()).allowsHitTesting(false)
                 }
             }
-            if game.clock < -0.05 {
-                Text("\(max(1,Int(ceil(-game.clock))))").font(.system(size:44,weight:.heavy,design:.rounded))
-                    .monospacedDigit().padding(10).background(ThemeStyle.panel(theme),in:Circle())
-                    .allowsHitTesting(false).accessibilityLabel("Starting in \(max(1,Int(ceil(-game.clock)))) seconds")
+            GameFrameView(updates:game.frameUpdates){
+                if game.clock < -0.05 {
+                    Text("\(max(1,Int(ceil(-game.clock))))").font(.system(size:44,weight:.heavy,design:.rounded))
+                        .monospacedDigit().padding(10).background(ThemeStyle.panel(theme),in:Circle())
+                        .allowsHitTesting(false).accessibilityLabel("Starting in \(max(1,Int(ceil(-game.clock)))) seconds")
+                }
             }
             if game.multiplayerContinuePending {
                 Button("Continue −50") { game.continueMultiplayer() }

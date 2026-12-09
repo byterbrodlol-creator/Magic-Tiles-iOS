@@ -165,7 +165,7 @@ test("D1 accounts, recovery, idempotent progress and authenticated rooms", {time
     assert.equal(lobby.members.find((m:any)=>m.id===a.profile.id).name,"Updated");
     assert.equal(lobby.members.find((m:any)=>m.id===a.profile.id).avatarJpeg,avatar);
     const part={sha:"aa".repeat(32),size:2000};
-    const song={id:crypto.randomUUID(),title:"Local Song",artist:"Fixture",ext:"wav",duration:1,count:5,format:1,
+    const song={id:crypto.randomUUID(),title:"Local Song",artist:"Fixture",ext:"wav",duration:1,count:3,format:1,
         difficulty:"Easy",engine:"Classic",mode:"Score Battle",audio:part,map:part};
     const phonon={...song,format:2,engine:"Phonon"};
     host.send("song",{song:phonon});
@@ -179,7 +179,7 @@ test("D1 accounts, recovery, idempotent progress and authenticated rooms", {time
     const match=await host.read(x=>x.type==="room"&&x.phase==="match");
     await wait(Math.max(0,match.start-Date.now()+1100));
     const stats={score:9,combo:3,perfect:3,great:0,cool:0,miss:0,progress:1,continues:0,state:"finished"};
-    host.send("stats",{round:match.round,stats});guest.send("stats",{round:match.round,stats:{...stats,score:8}});
+    host.send("stats",{round:match.round,stats});guest.send("stats",{round:match.round,stats:{...stats,score:8,perfect:2,great:1}});
     await host.read(x=>x.type==="room"&&x.phase==="results");
     let result:any;
     for(let i=0;i<15;i++){

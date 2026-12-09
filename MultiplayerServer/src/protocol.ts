@@ -72,7 +72,7 @@ export function songValid(x: unknown): x is Song {
         (x.cover === undefined || part(x.cover, limits.cover));
 }
 export function statsValid(x: unknown, previous: Stats, song: Song, elapsed: number, player?:string): x is Stats {
-    if (!record(x) || terminal(previous)) return false;
+    if (!record(x) || terminal(previous) || !Number.isFinite(elapsed)) return false;
     const role=song.mode==="Ensemble" ? song.roles?.find(r=>r.player===player):undefined;
     if(song.mode==="Ensemble" && !role)return false;
     const count = role?.count ?? song.count;
@@ -87,16 +87,45 @@ export function statsValid(x: unknown, previous: Stats, song: Song, elapsed: num
     }else if(previous.xpSeconds!==undefined)return false;
     if (s.perfect + s.great + s.cool > count || s.combo > s.perfect + s.great + s.cool ||
         !["playing","continue","eliminated","finished","left"].includes(s.state)) return false;
-    if (s.state === "finished" && elapsed + 2 < song.duration) return false;
+    // Match charts are peer-to-peer. Without their note timeline the server can
+    // enforce physical/scoring bounds, not prove individual hits. Keep these
+    // constants in sync with TileRules, TimingRules and Game.completeHold.
+    const hits = s.perfect + s.great + s.cool;
+    const oldHits = previous.perfect + previous.great + previous.cool;
+    const speeds: Record<string, number | undefined> = { Easy: 0.43, Normal: 0.55, Hard: 0.83, Expert: 1.25 };
+    const speed = speeds[song.difficulty];
+    if (speed === undefined) return false;
+    const time = Math.min(song.duration, Math.max(0, elapsed) + 2);
+    // Notes are visible before their judgement time: the bottom edge enters
+    // at note.time - (hitY + height/2)/speed. Valid rows have at most two
+    // notes and do not overlap. Allow numerical slack and one boundary row.
+    const visibleThrough = Math.min(song.duration, time + 0.8325 / speed);
+    const maxRows = Math.floor((visibleThrough + 0.001) * speed / 0.225) + 1;
+    if (hits > 2 * maxRows) return false;
+    const base = 3 * s.perfect + 2 * s.great + s.cool;
+    const oldBase = 3 * previous.perfect + 2 * previous.great + previous.cool;
+    const newJudgments = hits - oldHits + s.miss - previous.miss;
+    // At most two holds run simultaneously. Each earns <=4 points per held
+    // second, with a two-point minimum for short holds. Failed partial holds
+    // can earn a bonus, so misses must be allowed in this conservative bound.
+    if (s.score > base + 2 * (hits + s.miss) + Math.ceil(8 * time)) return false;
+    if (hits === 0 && s.miss === 0 && s.score !== 0) return false;
+    if (s.state === "finished" && (elapsed + 2 < song.duration ||
+        s.progress < 0.99 || hits + s.miss < count)) return false;
     if (s.state === "continue" && ["Survival","Ensemble"].includes(song.mode) || s.state === "eliminated" && !["Survival","Ensemble"].includes(song.mode)) return false;
     if(song.mode==="Ensemble" && (s.continues!==0 || (s.state==="finished" && (s.miss!==0 || s.perfect+s.great+s.cool!==count)) ||
         (s.state==="eliminated" && s.miss===0)))return false;
     if (s.continues > previous.continues) {
         return previous.state === "continue" && s.state === "playing" && s.combo === 0 &&
-            s.score === Math.max(0, previous.score - 50);
+            hits === oldHits && s.score === Math.max(0, previous.score - 50);
     }
-    if (previous.state === "continue" && s.state === "playing") return false;
-    return s.score >= previous.score;
+    if (previous.state === "continue" && (s.state === "playing" || hits !== oldHits || s.score !== previous.score)) return false;
+    const delta = s.score - previous.score;
+    // A judgement awards 1–3 points; a hold is limited to 120 seconds on
+    // received charts, hence <=480 additional points per resolved note.
+    // An update may batch several hits during lag/reconnection.
+    return delta >= base - oldBase && delta <= base - oldBase + 480 * newJudgments &&
+        s.combo <= previous.combo + hits - oldHits;
 }
 export function accuracy(s: Stats, count: number) {
     return (3 * s.perfect + 2 * s.great + s.cool) /

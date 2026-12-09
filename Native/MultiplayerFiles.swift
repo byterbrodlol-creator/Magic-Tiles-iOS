@@ -3,105 +3,6 @@ import CryptoKit
 import AVFoundation
 import ImageIO
 
-enum MPMode: String, Codable, CaseIterable, Identifiable {
-    case score = "Score Battle", accuracy = "Accuracy Battle", survival = "Survival", ensemble = "Ensemble"
-    var id: String { rawValue }
-}
-
-struct MPPart: Codable, Equatable {
-    let sha: String
-    let size: Int
-    func valid(max: Int) -> Bool {
-        size > 0 && size <= max && sha.utf8.count == 64 &&
-        sha.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
-    }
-}
-
-struct MPRole: Codable, Equatable {
-    let player:String
-    let stems:[String]
-    let count:Int
-    let part:String?
-    var title:String {
-        let base=stems.map{$0.capitalized}.joined(separator:" + ")
-        if let part { return base+" · Part "+part }
-        return base
-    }
-}
-struct MPRoleChart: Codable {
-    let player:String
-    let notes:[Note]
-}
-struct MPSong: Codable, Equatable {
-    let id: String
-    let title: String
-    let artist: String
-    let ext: String
-    let duration: Double
-    let count: Int
-    let difficulty: String
-    let engine: String
-    let mode: MPMode
-    let format: Int
-    let audio: MPPart
-    let map: MPPart
-    let cover: MPPart?
-    var roles:[MPRole]? = nil
-    func noteCount(_ player:String)->Int {role(player)?.count ?? count}
-    func role(_ player:String)->MPRole? {roles?.first(where:{$0.player==player})}
-    static let extensions = ["mp3","wav","m4a","aac","aiff","caf","flac","mp4"]
-    var valid: Bool {
-        UUID(uuidString:id) != nil && Self.extensions.contains(ext) &&
-        ((format == 1 && engine != "Phonon") || ([2,3].contains(format) && engine == "Phonon" && ChartEngine.previewEnabled)) &&
-        ((mode == .ensemble && (format == 3 || format == 4) && validRoles) || (mode != .ensemble && format != 3 && format != 4 && roles == nil)) &&
-        (1...1800).contains(duration) && (1...20000).contains(count) &&
-        Difficulty(rawValue:difficulty) != nil && ChartEngine(rawValue:engine) != nil &&
-        audio.valid(max:80*1024*1024) && map.valid(max:4*1024*1024) &&
-        (cover?.valid(max:2*1024*1024) ?? true)
-    }
-    private var validRoles:Bool {
-        guard let roles,(2...4).contains(roles.count),Set(roles.map(\.player)).count==roles.count,
-              roles.allSatisfy({UUID(uuidString:$0.player) != nil && (1...20000).contains($0.count) && !$0.stems.isEmpty}),
-              roles.map(\.count).max()==count else{return false}
-        var owners=[String:[MPRole]]()
-        for role in roles {
-            for stem in role.stems {
-                guard ["vocals","drums","bass","other"].contains(stem) else{return false}
-                owners[stem,default:[]].append(role)
-            }
-        }
-        for assigned in owners.values {
-            if assigned.count==1 {
-                if assigned[0].part != nil{return false}
-                continue
-            }
-            guard format>=4,assigned.count<=4,assigned.allSatisfy({$0.stems.count==1}) else{return false}
-            let parsed=assigned.compactMap{Self.splitPart($0.part)}
-            guard parsed.count==assigned.count,let total=parsed.first?.total,total==assigned.count,
-                  Set(parsed.map{$0.total}).count==1,Set(parsed.map{$0.index})==Set(1...total) else{return false}
-        }
-        return true
-    }
-    private static func splitPart(_ value:String?)->(index:Int,total:Int)? {
-        guard let value else{return nil}
-        let pieces=value.split(separator:"/",omittingEmptySubsequences:false)
-        guard pieces.count==2,let index=Int(pieces[0]),let total=Int(pieces[1]),
-              (1...4).contains(index),(2...4).contains(total),index<=total else{return nil}
-        return (index,total)
-    }
-}
-
-struct MPChart: Codable {
-    let version: Int
-    var generator: Int? = nil
-    var phononRevision: Int? = nil
-    let lyrics: String
-    let bpm: Double?
-    let notes: [Note]
-    var roleCharts:[MPRoleChart]? = nil
-    func notes(for player:String)->[Note]? {version>=3 ? roleCharts?.first(where:{$0.player==player})?.notes:notes}
-}
-
 struct MPMaterial {
     let song: MPSong
     let chart: MPChart
@@ -140,6 +41,7 @@ actor MPFiles {
         let complete: Bool
     }
     private var root: URL?
+    private var manifestID:String?
     private var sources: [Kind:URL] = [:]
     private var files: [Kind:URL] = [:]
     private var received: [Kind:Int] = [:]
@@ -164,7 +66,10 @@ actor MPFiles {
     }
     func reset() {
         if let root { try? FileManager.default.removeItem(at:root) }
-        root=nil; sources=[:]; files=[:]; received=[:]; retries=0
+        root=nil; manifestID=nil; sources=[:]; files=[:]; received=[:]; retries=0
+    }
+    func begin(_ song:MPSong) {
+        reset();manifestID=song.id
     }
     private func folder() throws -> URL {
         if let root { return root }
@@ -180,7 +85,8 @@ actor MPFiles {
         return dir
     }
     func host(track: SavedTrack, audio: URL, artwork: URL?, difficulty: Difficulty, engine: ChartEngine, mode: MPMode,
-              selectedNotes: [Note]?, players:[String]=[]) throws -> MPMaterial {
+              selectedNotes: [Note]?, players:[String]=[],token:PhononCancellation=PhononCancellation()) throws -> MPMaterial {
+        try token.check()
         reset()
         let ext=audio.pathExtension.lowercased()
         guard MPSong.extensions.contains(ext) else { throw MPFileError.invalid }
@@ -188,12 +94,13 @@ actor MPFiles {
         let player=try AVAudioPlayer(contentsOf:audio)
         var roles:[MPRole]?=nil
         var roleCharts:[MPRoleChart]?=nil
+        var validatedNotes:[Note]?
         let analysis:MusicAnalysis
         if mode == .ensemble {
             #if canImport(CPhonon)
             guard #available(iOS 17.0,macOS 14.0,*),engine == .phonon,(2...4).contains(players.count),
                   Set(players).count==players.count else{throw MPFileError.instrumentUnavailable}
-            let parts=try PhononV3.instruments(audio,fingerprint:media.sha,token:PhononCancellation())
+            let parts=try PhononV3.instruments(audio,fingerprint:media.sha,token:token)
             let plan=try Self.ensemble(parts:parts,players:players.sorted(),difficulty:difficulty,duration:player.duration,seed:UInt64(media.sha.prefix(16),radix:16) ?? 0)
             roles=plan.0;roleCharts=plan.1
             analysis=MusicAnalysis(events:[],bpm:track.bpm)
@@ -203,15 +110,19 @@ actor MPFiles {
         }else{
         #if canImport(CPhonon)
         if selectedNotes==nil && engine == .phonon {
-            analysis=try PhononV3.prepare(audio,fingerprint:media.sha,token:PhononCancellation(),progress:{_,_ in})
+            analysis=try PhononV3.prepare(audio,fingerprint:media.sha,token:token,
+                                          chartDuration:player.duration,onValidatedCharts:{validatedNotes=$0[difficulty.rawValue]},progress:{_,_ in})
+            if validatedNotes==nil,let map=analysis.phonon{
+                validatedNotes=PhononAudio.chart(map,fingerprint:media.sha,duration:player.duration,difficulty:difficulty)
+            }
         }else{
-            analysis=try selectedNotes==nil ? Game.analyze(audio,progress:{_ in}):MusicAnalysis(events:[],bpm:track.bpm)
+            analysis=try selectedNotes==nil ? Game.analyze(audio,token:token,progress:{_ in}):MusicAnalysis(events:[],bpm:track.bpm)
         }
         #else
-        analysis=try selectedNotes==nil ? Game.analyze(audio,progress:{_ in}):MusicAnalysis(events:[],bpm:track.bpm)
+        analysis=try selectedNotes==nil ? Game.analyze(audio,token:token,progress:{_ in}):MusicAnalysis(events:[],bpm:track.bpm)
         #endif
         }
-        let notes=roleCharts?.first?.notes ?? selectedNotes ?? TileRules.chart(analysis,duration:player.duration,difficulty:difficulty,engine:engine)
+        let notes=roleCharts?.first?.notes ?? selectedNotes ?? validatedNotes ?? TileRules.chart(analysis,duration:player.duration,difficulty:difficulty,engine:engine)
         let format=mode == .ensemble ? 4:engine == .phonon ? 2:1
         let chart=MPChart(version:format,generator:format>=2 ? 1:nil,phononRevision:format >= 3 ? 3:format == 2 && selectedNotes == nil ? (analysis.phonon?.mode == "Neural separation 3.0" ? 3:2):nil,lyrics:track.displayLyrics,bpm:analysis.bpm,notes:notes,roleCharts:roleCharts)
         let dir=try folder()
@@ -227,7 +138,11 @@ actor MPFiles {
         let song=MPSong(id:UUID().uuidString,title:String(track.displayTitle.prefix(80)),artist:String(track.artist.prefix(80)),
                         ext:ext,duration:player.duration,count:roles?.map(\.count).max() ?? notes.count,difficulty:difficulty.rawValue,engine:engine.rawValue,
                         mode:mode,format:format,audio:media,map:try Self.part(map,max:4*1024*1024),cover:coverPart,roles:roles)
-        sources=[.audio:audio,.map:map]
+        try token.check();try Task.checkCancellation()
+        let stagedAudio=dir.appendingPathComponent("host."+ext)
+        try FileManager.default.copyItem(at:audio,to:stagedAudio)
+        manifestID=song.id
+        sources=[.audio:stagedAudio,.map:map]
         sources[.cover]=coverURL
         files=sources
         return try material(song)
@@ -262,16 +177,64 @@ actor MPFiles {
     }
     #endif
 
+    // The cache contains only files from a fully validated manifest. Copies
+    // in the session directory survive eviction; every cache hit is rehashed.
+    private static func cacheFolder() throws -> URL {
+        let dir=try FileManager.default.url(for:.cachesDirectory,in:.userDomainMask,appropriateFor:nil,create:true).appendingPathComponent("MultiplayerVerified",isDirectory:true)
+        try FileManager.default.createDirectory(at:dir,withIntermediateDirectories:true)
+        return dir
+    }
+    private static func cacheName(_ kind:Kind,_ part:MPPart,_ song:MPSong)->String {
+        "\(kind.rawValue)-\(part.sha)."+(kind == .audio ? song.ext:kind == .map ? "json":"jpg")
+    }
+    func useCached(_ song:MPSong) {
+        guard manifestID==song.id,let base=try? Self.cacheFolder(),let dir=try? folder() else{return}
+        for kind in Kind.allCases {
+            guard files[kind]==nil,let part=kind.part(song) else{continue}
+            let url=base.appendingPathComponent(Self.cacheName(kind,part,song))
+            guard (try? Self.part(url,max:part.size))==part else{try? FileManager.default.removeItem(at:url);continue}
+            let dst=dir.appendingPathComponent(Self.cacheName(kind,part,song))
+            do{try FileManager.default.copyItem(at:url,to:dst);files[kind]=dst
+                try? FileManager.default.setAttributes([.modificationDate:Date()],ofItemAtPath:url.path)
+            }catch{}
+        }
+    }
+    func rememberVerified(_ song:MPSong) {
+        guard manifestID==song.id,let base=try? Self.cacheFolder() else{return}
+        for kind in Kind.allCases {
+            guard let part=kind.part(song),let source=files[kind] else{continue}
+            let dst=base.appendingPathComponent(Self.cacheName(kind,part,song))
+            if !FileManager.default.fileExists(atPath:dst.path){
+                let temp=base.appendingPathComponent(UUID().uuidString+".tmp")
+                do{try FileManager.default.copyItem(at:source,to:temp);try FileManager.default.moveItem(at:temp,to:dst)}catch{try? FileManager.default.removeItem(at:temp)}
+            }
+            try? FileManager.default.setAttributes([.modificationDate:Date()],ofItemAtPath:dst.path)
+        }
+        let keys:Set<URLResourceKey>=[.contentModificationDateKey,.fileSizeKey,.isRegularFileKey]
+        let items=((try? FileManager.default.contentsOfDirectory(at:base,includingPropertiesForKeys:Array(keys))) ?? []).compactMap{url -> (URL,Date,Int)? in
+            guard let value=try? url.resourceValues(forKeys:keys),value.isRegularFile==true,let size=value.fileSize else{return nil}
+            return (url,value.contentModificationDate ?? .distantPast,size)
+        }.sorted{$0.1>$1.1}
+        var size=0
+        for (i,item) in items.enumerated(){size+=item.2;if i>=64 || size>192*1024*1024{try? FileManager.default.removeItem(at:item.0)}}
+    }
     func useLocal(_ candidates: [URL], song: MPSong) -> Bool {
+        guard manifestID==song.id else{return false}
+        if files[.audio] != nil{return true}
         for url in candidates {
             if let part=try? Self.part(url,max:80*1024*1024), part==song.audio {
-                files[.audio]=url
-                return true
+                guard let dir=try? folder() else{return false}
+                let dest=dir.appendingPathComponent("local."+song.ext)
+                do{try FileManager.default.copyItem(at:url,to:dest)
+                    guard try Self.part(dest,max:song.audio.size)==song.audio else{try? FileManager.default.removeItem(at:dest);continue}
+                    files[.audio]=dest;return true
+                }catch{try? FileManager.default.removeItem(at:dest);continue}
             }
         }
         return false
     }
     func manual(_ url: URL, song: MPSong) throws {
+        guard manifestID==song.id else{throw MPFileError.invalid}
         let granted=url.startAccessingSecurityScopedResource()
         defer { if granted { url.stopAccessingSecurityScopedResource() } }
         guard try Self.part(url,max:80*1024*1024) == song.audio else { throw MPFileError.corrupt }
@@ -300,6 +263,7 @@ actor MPFiles {
         return url
     }
     func importMetadata(_ url: URL,song: MPSong) throws {
+        guard manifestID==song.id else{throw MPFileError.invalid}
         let granted=url.startAccessingSecurityScopedResource()
         defer { if granted { url.stopAccessingSecurityScopedResource() } }
         let size=try url.resourceValues(forKeys:[.fileSizeKey]).fileSize ?? 0
@@ -308,6 +272,7 @@ actor MPFiles {
         try metadata(bundle.chart,cover:bundle.cover,song:song)
     }
     func next(_ song: MPSong) -> Request? {
+        guard manifestID==song.id else{return nil}
         for kind in Kind.allCases {
             guard files[kind]==nil, let part=kind.part(song) else { continue }
             let first=received[kind,default:0]
@@ -317,7 +282,7 @@ actor MPFiles {
         return nil
     }
     func packets(_ request: Request, song: MPSong) throws -> [Data] {
-        guard let kind=Kind(rawValue:request.kind), let part=kind.part(song), let url=sources[kind],
+        guard manifestID==song.id,let kind=Kind(rawValue:request.kind), let part=kind.part(song), let url=sources[kind],
               request.first>=0, request.first<(part.size+Self.chunkSize-1)/Self.chunkSize,
               (1...8).contains(request.count) else { throw MPFileError.invalid }
         let handle=try FileHandle(forReadingFrom:url)
@@ -333,11 +298,11 @@ actor MPFiles {
         }
     }
     func receive(_ encoded: String, song: MPSong, windowEnd: Int) throws -> Receipt? {
-        guard let packet=Data(base64Encoded:encoded), packet.count>40,
+        guard manifestID==song.id,encoded.utf8.count<=21900,let packet=Data(base64Encoded:encoded), packet.count>40,
               let kind=Kind(rawValue:Int(packet[0])), let want=next(song), want.kind==kind.rawValue,
               let part=kind.part(song) else { return nil }
         let index=packet[4..<8].reduce(0){$0*256+Int($1)}
-        guard index==want.first else { return nil }
+        guard index==want.first,index<windowEnd else { return nil }
         let block=packet.dropFirst(40)
         let expected=min(Self.chunkSize,part.size-index*Self.chunkSize)
         guard expected==block.count, SHA256.hash(data:block).elementsEqual(packet[8..<40]) else {
@@ -370,15 +335,24 @@ actor MPFiles {
         let following=next(song)
         return Receipt(bytes:bytes(song),next:complete || index+1>=windowEnd ? following:nil,complete:following==nil)
     }
-    private func bytes(_ song: MPSong) -> Int {
+    func bytes(_ song: MPSong) -> Int {
         Kind.allCases.reduce(0) { total, kind in
             let size=kind.part(song)?.size ?? 0
             return total+(files[kind] == nil ? min(size,received[kind,default:0]*Self.chunkSize):size)
         }
     }
     func material(_ song: MPSong) throws -> MPMaterial {
-        guard song.valid, let audio=files[.audio], let map=files[.map], song.cover == nil || files[.cover] != nil,
+        guard manifestID==song.id,song.valid, let audio=files[.audio], let map=files[.map], song.cover == nil || files[.cover] != nil,
               let difficulty=Difficulty(rawValue:song.difficulty) else { throw MPFileError.invalid }
+        // This includes manually imported and reused files, not only network blocks.
+        for kind in Kind.allCases {
+            if let part=kind.part(song){
+                guard let url=files[kind],(try? Self.part(url,max:part.size))==part else{
+                    if let bad=files.removeValue(forKey:kind){try? FileManager.default.removeItem(at:bad)}
+                    received[kind]=0;throw MPFileError.corrupt
+                }
+            }
+        }
         let chart=try JSONDecoder().decode(MPChart.self,from:Data(contentsOf:map))
         func valid(_ notes:[Note],count:Int)->Bool{
             notes.count==count && notes.allSatisfy{$0.bends.count<=32 && $0.hold<=120} &&

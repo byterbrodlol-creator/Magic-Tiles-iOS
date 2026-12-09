@@ -232,7 +232,8 @@ enum TileRules {
             guard hold >= 0.48 else { return [] }
             var p = e.motion
             if p.count < 2 {
-                let phrase = all.filter { $0.time >= e.time && $0.time <= e.time+hold && $0.pitch>0 && $0.strength>=0.18 }
+                let phrase = MusicalEventRange.closed(all,from:e.time,through:e.time+hold)
+                    .filter { $0.pitch>0 && $0.strength>=0.18 }
                 if phrase.count>=2 {
                     let step = max(1,phrase.count/5)
                     let pitches = stride(from:0,to:phrase.count,by:step).prefix(5).map { phrase[$0].pitch }

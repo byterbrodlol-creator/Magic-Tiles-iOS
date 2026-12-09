@@ -5,15 +5,16 @@ import { accountRoute, identity, sessionAlive, PasswordAuth, visibleNickname } f
 import type { AccountProfile } from "./accounts";
 import { xpActivity, xpDay } from "./xp";
 import { blockedBetween, resolveInvitation, consumeInvitation } from "./social";
+import { openRelay, acceptRelay, cancelRelay, maxRelayMessage, type RelayBudget } from "./relay";
 export { PasswordAuth };
 
 export interface Env { ROOM: DurableObjectNamespace<Room>; ENTRY_LIMIT: RateLimit; DB: D1Database;
-    PASSWORD_AUTH: DurableObjectNamespace<PasswordAuth>; AUTH_LIMIT: RateLimit; TURN_KEY_ID?: string; TURN_API_TOKEN?: string }
+    PASSWORD_AUTH: DurableObjectNamespace<PasswordAuth>; AUTH_LIMIT: RateLimit; TURN_KEY_ID?: string; TURN_API_TOKEN?: string; RELAY_ENABLED?:string }
 type Member = { id: string; token: string; name: string; avatar: string; ready: boolean; loaded: boolean;
-    download: number; ping: number; seq: number; last: number; stats: Stats; account?: boolean; maxChartFormat?:number; avatarJpeg?: string; maxCombo?:number };
+    download: number; ping: number; seq: number; last: number; stats: Stats; account?: boolean; maxChartFormat?:number; avatarJpeg?: string; maxCombo?:number; relayCapable?:boolean; relaySong?:string; relayBytes?:number };
 type State = { code: string; instance?:string; host: string; members: Member[]; expires: number; song?: Song;
-    round: number; start: number; end: number; matchId?: string; resultsPending?: boolean; phase: "lobby" | "match" | "results" };
-type Attachment = { id: string; window: number; requests: number; stats: number; turn: number; accountSession?: string; checkedAt?: number };
+    round: number; start: number; end: number; matchId?: string; resultsPending?: boolean; closing?:boolean; phase: "lobby" | "match" | "results" };
+type Attachment = { id: string; window: number; requests: number; stats: number; turn: number; accountSession?: string; checkedAt?: number; relay?:RelayBudget };
 
 const lifetime = 20 * 60_000;
 const grace = 45_000;
@@ -90,7 +91,7 @@ export default {
         }
         for (let attempt = 0; attempt < (create ? 8 : 1); attempt++) {
             const code = route?.[1] ?? roomCode();
-            const result = await env.ROOM.getByName(roomKey(code)).enter(code, name, avatar, create,user?.profile, user && input.chartFormat===4 ? 4:user && input.chartFormat===3 ? 3:user && input.chartFormat===2 ? 2:1,invitation ? {instance:invitation.instance,host:invitation.actor}:undefined);
+            const result = await env.ROOM.getByName(roomKey(code)).enter(code, name, avatar, create,user?.profile, user && input.chartFormat===4 ? 4:user && input.chartFormat===3 ? 3:user && input.chartFormat===2 ? 2:1,invitation ? {instance:invitation.instance,host:invitation.actor}:undefined,input.relay===1);
             if(result.status===200 && invitation && user)await consumeInvitation(env.DB,invitation.id,user.profile.id).catch(()=>{});
             if (!create || result.status !== 409) return json(result.value, result.status);
         }
@@ -102,6 +103,8 @@ export class Room extends DurableObject<Env> {
     private room?: State;
     private sql: SqlStorage;
     private alarmAt = 0;
+    private lastStatsSave=0;
+    private messageTails=new Map<WebSocket,{tail:Promise<void>;pending:number}>();
 
     constructor(ctx: DurableObjectState, env: Env) {
         super(ctx, env);
@@ -128,12 +131,12 @@ export class Room extends DurableObject<Env> {
         const sorted = room.phase === "results" && room.song
             ? [...room.members].sort((a,b) => compare(a.stats,b.stats,room.song!)) : room.members;
         let rank = 1;
-        const members = sorted.map(({ token, seq, last, ...m }, i) => {
+        const members = sorted.map(({ token, seq, last, relaySong, relayBytes, ...m }, i) => {
             if (i && room.song && compare(sorted[i-1].stats, m.stats, room.song) !== 0) rank = i + 1;
             return { ...m, online: this.connected(m.id), rank: room.phase === "results" ? rank : 0 };
         });
         const fields = { code:room.code, host:room.host, song:room.song, round:room.round,
-            phase:room.phase, start:room.start, members };
+            phase:room.phase, start:room.start, members, relayAvailable:this.env.RELAY_ENABLED!=="0" && room.members.find(m=>m.id===room.host)?.relayCapable===true };
         if (ws) this.send(ws,"room",fields);
         else this.broadcast("room",fields);
     }
@@ -141,7 +144,7 @@ export class Room extends DurableObject<Env> {
         const r = this.room;
         if (!r) return;
         const deadlines = [r.expires, ...(r.resultsPending ? [Date.now()+10_000] : []), ...(r.phase === "match" ? [r.end] : []),
-            ...r.members.filter(m => !this.connected(m.id) && (r.phase !== "match" || !terminal(m.stats)))
+            ...r.members.filter(m => !r.closing && !this.connected(m.id) && (r.phase !== "match" || !terminal(m.stats)))
                 .map(m => m.last + grace)];
         const next = Math.max(Date.now() + 10, Math.min(...deadlines));
         if (next !== this.alarmAt) {
@@ -158,13 +161,14 @@ export class Room extends DurableObject<Env> {
         return {instance:r.instance};
     }
 
-    async enter(code: string, name: string, avatar: string, create: boolean, user?:AccountProfile, maxChartFormat=1, expected?:{instance:string;host:string}) {
+    async enter(code: string, name: string, avatar: string, create: boolean, user?:AccountProfile, maxChartFormat=1, expected?:{instance:string;host:string}, relayCapable=false) {
         const token = uid() + uid();
         const digest = await hash(token);
         await this.expire();
         if (create && this.room) return { status: 409, value: { error: "Room exists" } };
         if (!create && !this.room) return { status: 404, value: { error: "Room not found" } };
         if(expected && (!this.room || this.room.instance!==expected.instance || this.room.host!==expected.host || this.room.phase!=="lobby"))return {status:409,value:{error:"Invitation expired or unavailable."}};
+        if(this.room?.closing)return {status:409,value:{error:"Room is closed."}};
         const checkedRoom=this.room;
         if(user && checkedRoom){
             const blocked=await Promise.all(checkedRoom.members.filter(m=>m.account && m.id!==user.id).map(m=>blockedBetween(this.env.DB,user.id,m.id)));
@@ -179,8 +183,15 @@ export class Room extends DurableObject<Env> {
             return {status:409,value:{error:"Update Magic Tiles to join this Phonon room."}};
         const existing=user ? r.members.find(m=>m.id===id) : undefined;
         if(existing && existing.stats.state!=="left" && existing.token){
+            // A new HTTP entry replaces the device/session, unlike socket resume.
+            // A restarted app has no reliable local mid-match judgment history.
+            if(r.phase==="match")return {status:409,value:{error:"Match in progress. Reconnect from the original session."}};
+            if(r.phase==="lobby"){
+                existing.loaded=false;existing.ready=false;existing.download=0;
+                if(r.host===id){r.song=undefined;for(const p of r.members){p.loaded=false;p.ready=false;p.download=0;}}
+            }
             for(const ws of this.ctx.getWebSockets(id)) ws.close(4003,"Room opened on another device");
-            Object.assign(existing,{token:digest,last:now,seq:0,name,avatar,maxChartFormat,avatarJpeg:user?.avatarJpeg ?? undefined});
+            Object.assign(existing,{token:digest,last:now,seq:0,name,avatar,maxChartFormat,relayCapable,avatarJpeg:user?.avatarJpeg ?? undefined});
             this.save();
             await this.schedule();
             return { status:200,value:{code,id,token,v:version} };
@@ -188,7 +199,7 @@ export class Room extends DurableObject<Env> {
         if(r.song?.mode==="Ensemble")return {status:409,value:{error:"Host must choose a new song before additional players join."}};
         if (r.phase !== "lobby" || r.members.length >= 4) return { status: 409, value: { error: "Room full or match in progress" } };
         r.members.push({ id, token:digest, name, avatar, ready:false, loaded:false, download:0,
-            ping:0, seq:0, last:now, stats:initialStats(),account:!!user,maxChartFormat,avatarJpeg:user?.avatarJpeg ?? undefined });
+            ping:0, seq:0, last:now, stats:initialStats(),account:!!user,maxChartFormat,relayCapable,avatarJpeg:user?.avatarJpeg ?? undefined });
         r.expires = now+lifetime;
         this.save();
         this.snapshot();
@@ -215,9 +226,20 @@ export class Room extends DurableObject<Env> {
         return new Response(null, { status:101, webSocket:pair[0] });
     }
 
-    async webSocketMessage(ws: WebSocket, payload: string | ArrayBuffer) {
-        if (typeof payload !== "string" || payload.length > 20_000) { ws.close(1009, "Invalid message size"); return; }
-        const meta = ws.deserializeAttachment() as Attachment;
+    async webSocketMessage(ws: WebSocket,payload:string|ArrayBuffer){
+        // Preserve WebSocket ordering even when an authorization lookup awaits D1.
+        if(typeof payload!=="string"||payload.length>maxRelayMessage){ws.close(1009,"Invalid message size");return;}
+        let queue=this.messageTails.get(ws);
+        if(!queue){queue={tail:Promise.resolve(),pending:0};this.messageTails.set(ws,queue);}
+        if(queue.pending>=64){ws.close(1008,"Too many pending messages");return;}
+        queue.pending++;
+        const job=queue.tail.then(()=>this.handleMessage(ws,payload));
+        queue.tail=job.catch(()=>{if(ws.readyState===WebSocket.OPEN)ws.close(1011,"Room request failed");});
+        try{await queue.tail;}finally{queue.pending--;if(!queue.pending&&this.messageTails.get(ws)===queue)this.messageTails.delete(ws);}
+    }
+    private async handleMessage(ws: WebSocket, payload: string | ArrayBuffer) {
+        if (typeof payload !== "string" || payload.length > maxRelayMessage) { ws.close(1009, "Invalid message size"); return; }
+        let meta = ws.deserializeAttachment() as Attachment;
         const r = this.room;
         const m = r?.members.find(p => p.id === meta.id);
         if (!r || !m || m.stats.state === "left" || ws.readyState !== WebSocket.OPEN) return;
@@ -226,8 +248,8 @@ export class Room extends DurableObject<Env> {
             if (!meta.accountSession || !await sessionAlive(this.env.DB,meta.accountSession,m.id)) {
                 ws.close(4002,"Account authorization expired"); return;
             }
-            meta.checkedAt=now;
             if (this.room!==r || !r.members.includes(m) || ws.readyState!==WebSocket.OPEN) return;
+            meta=ws.deserializeAttachment() as Attachment;meta.checkedAt=now;
         }
         if (meta.window + 1000 <= now) Object.assign(meta,{window:now,requests:0});
         meta.requests++;
@@ -236,8 +258,9 @@ export class Room extends DurableObject<Env> {
         let x: unknown;
         try { x = JSON.parse(payload); } catch { return; }
         if (!record(x) || x.v !== version || !integer(x.seq, m.seq+1, Number.MAX_SAFE_INTEGER)) return;
+        if(payload.length>20_000 && x.type!=="relayChunk"){ws.close(1009,"Invalid message size");return;}
         m.seq = x.seq;
-        if (now + lifetime - r.expires >= 60_000) { r.expires=now+lifetime; this.save(); await this.schedule(); }
+        if (now + lifetime - r.expires >= 60_000) { r.expires=now+lifetime; this.save(); void this.schedule(); }
         const host = r.host === m.id;
         switch (x.type) {
         case "ping":
@@ -261,8 +284,38 @@ export class Room extends DurableObject<Env> {
             for (const target of this.ctx.getWebSockets(x.to)) this.send(target,"signal",{from:m.id,song:x.song,data:x.data});
             return;
         }
+        case "sync": this.snapshot(ws);return;
+        case "relayRequest": {
+            if(this.env.RELAY_ENABLED==="0"||host||r.phase!=="lobby"||!r.song||m.loaded||!m.relayCapable||!r.members.find(p=>p.id===r.host)?.relayCapable)return;
+            const stored=m.relaySong===r.song.id?{song:r.song.id,bytes:m.relayBytes??0}:undefined;
+            const previous=meta.relay?.song===r.song.id?meta.relay:stored;
+            const budget=openRelay(r.song,x,previous,now);
+            if(!budget)return;
+            meta.relay=budget;ws.serializeAttachment(meta);
+            for(const target of this.ctx.getWebSockets(r.host))this.send(target,"relayRequest",{from:m.id,song:r.song.id,request:x.request,kind:x.kind,first:x.first,count:x.count});
+            return;
+        }
+        case "relayCancel":
+            if(!host&&r.phase==="lobby"&&x.song===r.song?.id){meta.relay=cancelRelay(meta.relay);ws.serializeAttachment(meta);}return;
+        case "relayChunk": {
+            if(this.env.RELAY_ENABLED==="0"||!host||r.phase!=="lobby"||!r.song||!m.relayCapable||!str(x.to,36)||x.to===m.id)return;
+            const guest=r.members.find(p=>p.id===x.to&&p.relayCapable&&!p.loaded);if(!guest)return;
+            for(const target of this.ctx.getWebSockets(x.to)){
+                if(target.readyState!==WebSocket.OPEN)continue;
+                const receiver=target.deserializeAttachment() as Attachment;
+                const budget=acceptRelay(r.song,x,receiver.relay);
+                if(!budget)continue;
+                receiver.relay=budget;target.serializeAttachment(receiver);
+                const prior=guest.relaySong===r.song.id?guest.relayBytes??0:0;
+                guest.relaySong=r.song.id;guest.relayBytes=Math.max(prior,budget.bytes);
+                // Persist a coarse quota checkpoint, not one SQLite write per block.
+                if(Math.floor(prior/1048576)!==Math.floor(guest.relayBytes/1048576))this.save();
+                this.send(target,"relayChunk",{song:r.song.id,request:x.request,packet:x.packet});
+            }
+            return;
+        }
         case "song":
-            if (!host || r.phase !== "lobby" || !songValid(x.song)) return;
+            if (!host || r.phase !== "lobby" || !songValid(x.song)) {this.send(ws,"error",{message:"Invalid shared song or room state."});return;}
             const offered=x.song;
             const format=offered.format;
             if(offered.mode==="Ensemble" && (offered.roles?.length!==r.members.length || !r.members.every(p=>offered.roles?.some(role=>role.player===p.id)))){
@@ -272,16 +325,23 @@ export class Room extends DurableObject<Env> {
                 this.send(ws,"error",{message:"Every player needs a Phonon-compatible build."});
                 return;
             }
-            r.song = x.song;
-            for (const p of r.members) { p.loaded=p.id===m.id; p.download=0; p.ready=false; }
+            if(r.song?.id===offered.id){this.snapshot(ws);return;}
+            r.song = offered;
+            for (const p of r.members) { p.loaded=p.id===m.id && !m.relayCapable; p.download=0; p.ready=false;p.relaySong=undefined;p.relayBytes=0; }
             break;
         case "loaded":
         case "download":
         case "ready":
             if (r.phase !== "lobby" || !r.song || x.song !== r.song.id) return;
             if (x.type === "loaded" && x.audio === r.song.audio.sha && x.map === r.song.map.sha && x.cover === r.song.cover?.sha) {
-                m.loaded=true; m.download=0;
-            } else if (x.type === "download" && number(x.progress,0,1)) { m.download=x.progress; m.ready=false; }
+                m.loaded=true; m.download=0;meta.relay=cancelRelay(meta.relay);ws.serializeAttachment(meta);
+            } else if (x.type === "download" && number(x.progress,0,1)) {
+                const changed=m.loaded||m.ready;
+                m.download=x.progress;m.ready=false;m.loaded=false;
+                if(changed)this.save();
+                // Progress is ephemeral; do not write SQLite for every block.
+                this.snapshot();return;
+            }
             else if (x.type === "ready" && m.loaded && typeof x.ready === "boolean") m.ready=x.ready;
             else return;
             break;
@@ -295,20 +355,22 @@ export class Room extends DurableObject<Env> {
             break;
         case "stats":
             if (r.phase !== "match" || !r.song || x.round !== r.round || now < r.start-1000 ||
-                !statsValid(x.stats,m.stats,r.song,(now-r.start)/1000,m.id)) return;
+                !statsValid(x.stats,m.stats,r.song,(now-r.start)/1000,m.id) || x.stats.state==="left") return;
             if (x.stats.state === m.stats.state && x.stats.continues === m.stats.continues && now-meta.stats<180) return;
             meta.stats=now; ws.serializeAttachment(meta);
             m.stats=x.stats;
             m.maxCombo=Math.max(m.maxCombo ?? 0,x.stats.combo);
             if (!this.finishIfNeeded(now)) {
-                if (terminal(m.stats) || m.stats.state !== "playing" || m.stats.continues > 0 && m.stats.combo === 0) this.save();
+                if (terminal(m.stats) || m.stats.state !== "playing" || m.stats.continues > 0 && m.stats.combo === 0 || now-this.lastStatsSave>=3000){this.lastStatsSave=now;this.save();}
                 this.broadcast("stats",{id:m.id,stats:m.stats,round:r.round});
                 return;
             }
             break;
         case "rematch":
             if (!host || r.phase !== "results") return;
+            const finishedMatch=r.matchId;
             await this.persistResults();
+            if(this.room!==r||r.phase!=="results"||r.matchId!==finishedMatch||r.host!==m.id||!r.members.includes(m)||ws.readyState!==WebSocket.OPEN)return;
             if(r.resultsPending){this.send(ws,"error",{message:"Saving match results. Try again shortly."});return;}
             r.phase="lobby"; r.start=0;
             r.members=r.members.filter(p => p.stats.state!=="left" && this.connected(p.id));
@@ -320,6 +382,7 @@ export class Room extends DurableObject<Env> {
             this.remove(x.id,"Removed by host");
             break;
         case "leave":
+            if(host&&r.phase==="results"&&r.resultsPending){await this.persistResults();if(this.room!==r||!r.members.includes(m))return;}
             this.remove(m.id,"Left room");
             break;
         default: return;
@@ -355,6 +418,7 @@ export class Room extends DurableObject<Env> {
     private async persistResults(){
         const r=this.room, song=r?.song;
         if(!r?.resultsPending || !song || !r.matchId || r.phase!=="results")return;
+        const matchId=r.matchId;
         const sorted=[...r.members].sort((a,b)=>compare(a.stats,b.stats,song));
         let rank=1;
         const entries=sorted.flatMap((m,i)=>{
@@ -374,7 +438,7 @@ export class Room extends DurableObject<Env> {
         });
         try {
             if(entries.length) await this.env.DB.batch(entries);
-            if(this.room===r && r.phase==="results"){r.resultsPending=false;this.save();}
+            if(this.room===r && r.phase==="results" && r.matchId===matchId){r.resultsPending=false;this.save();}
         } catch { /* The room alarm retries this idempotent batch. */ }
     }
     private remove(id: string, reason: string) {
@@ -386,7 +450,11 @@ export class Room extends DurableObject<Env> {
             for (const ws of this.ctx.getWebSockets()) {
                 this.send(ws,"closed",{message:"Host left the room"}); ws.close(4003,"Host left");
             }
-            this.clear();
+            if(r.phase==="results"&&r.resultsPending){
+                r.closing=true;r.expires=Date.now()+lifetime;
+                for(const p of r.members)p.token="";
+                this.save();void this.schedule();
+            }else this.clear();
         } else if (r.phase === "match") {
             if (!terminal(member.stats)) member.stats.state="left";
             member.token="";
@@ -403,6 +471,11 @@ export class Room extends DurableObject<Env> {
         const r=this.room;
         if (!r) return;
         const now=Date.now();
+        if(r.closing){
+            await this.persistResults();
+            if(this.room===r&&(!r.resultsPending||now>=r.expires))this.clear();
+            return;
+        }
         if (now>=r.expires) {
             for (const ws of this.ctx.getWebSockets()) ws.close(4003,"Room expired");
             this.clear(); return;
@@ -412,7 +485,7 @@ export class Room extends DurableObject<Env> {
             if (p.stats.state === "left" || !this.connected(p.id) && p.last+grace<=now) {
                 if (p.stats.state === "left" && r.phase === "match") continue;
                 this.remove(p.id,"Reconnect window expired"); changed=true;
-                if (!this.room) return;
+                if (!this.room || this.room.closing) return;
             }
         }
         if (this.finishIfNeeded(now) || changed) { this.save(); this.snapshot(); }

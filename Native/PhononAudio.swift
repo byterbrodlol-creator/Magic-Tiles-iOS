@@ -4,18 +4,6 @@ import CoreML
 import CPhonon
 import Foundation
 
-final class PhononCancellation: @unchecked Sendable {
-    private let lock=NSLock()
-    private var stopped=false
-    func cancel(){lock.lock();stopped=true;lock.unlock()}
-    func check() throws{
-        lock.lock()
-        let cancelled=stopped
-        lock.unlock()
-        if cancelled{throw CancellationError()}
-    }
-}
-
 private enum PhononError: LocalizedError {
     case audio, core, prediction
     var errorDescription: String? {
@@ -142,13 +130,13 @@ struct PhononDiskCache {
         try? FileManager.default.setAttributes([.modificationDate:Date()],ofItemAtPath:file.path)
         return value
     }
-    func write<T:Encodable>(_ object:T,_ kind:String,_ suffix:String){
+    func write<T:Encodable>(_ object:T,_ kind:String,_ suffix:String,pruneAfter:Bool=true){
         guard let file=url(kind,suffix),let data=try? JSONEncoder().encode(object),data.count<=24*1024*1024 else{return}
         try? FileManager.default.createDirectory(at:file.deletingLastPathComponent(),withIntermediateDirectories:true)
         try? data.write(to:file,options:.atomic)
-        prune()
+        if pruneAfter{prune()}
     }
-    private func prune(){
+    func prune(){
         guard let root else{return}
         let keys:Set<URLResourceKey>=[.contentModificationDateKey,.fileSizeKey,.isRegularFileKey]
         guard let files=FileManager.default.enumerator(at:root,includingPropertiesForKeys:Array(keys),options:[.skipsHiddenFiles]) else{return}
@@ -270,9 +258,15 @@ enum PhononAudio {
         return result
     }
 
+    private static func chartSuffix(_ map:PhononEventMap,duration:Double,difficulty:Difficulty)->String?{
+        guard duration.isFinite,duration>0,duration<=2700 else{return nil}
+        let time=min(map.duration,Int64((duration*1_000_000).rounded(.down)))
+        guard time>0 else{return nil}
+        return "-g\(PH_GENERATOR_VERSION)-\(map.seed)-\(map.mode)-\(difficulty.rawValue)-t\(time)"
+    }
     static func chart(_ map:PhononEventMap, fingerprint:String, duration:Double, difficulty:Difficulty)->[Note]{
+        guard let suffix=chartSuffix(map,duration:duration,difficulty:difficulty) else{return []}
         let cache=PhononDiskCache(fingerprint)
-        let suffix="-g\(PH_GENERATOR_VERSION)-\(map.seed)-\(map.mode)-\(difficulty.rawValue)"
         if let cached:[Note]=cache.read("charts",suffix),!cached.isEmpty,
            ChartReport.inspect(cached,duration:duration,mode:difficulty,analysis:MusicAnalysis(events:[],bpm:nil)).valid {
             return cached
@@ -280,6 +274,17 @@ enum PhononAudio {
         let notes=PhononCharts.generate(map,duration:duration,difficulty:difficulty)
         if !notes.isEmpty{cache.write(notes,"charts",suffix)}
         return notes
+    }
+    // Called only after all four generated maps passed the existing guard.
+    static func storeValidatedCharts(_ charts:[String:[Note]],map:PhononEventMap,
+                                     fingerprint:String,duration:Double){
+        let cache=PhononDiskCache(fingerprint)
+        for difficulty in Difficulty.allCases {
+            guard let notes=charts[difficulty.rawValue],!notes.isEmpty,
+                  let suffix=chartSuffix(map,duration:duration,difficulty:difficulty) else{continue}
+            cache.write(notes,"charts",suffix,pruneAfter:false)
+        }
+        cache.prune()
     }
 
     static func valid(_ map: PhononEventMap) -> Bool{
