@@ -97,7 +97,13 @@ import Foundation
         check(motion.frame(at:1.7)?.style==4,"Treble vector cue")
         check(motion.frame(at:2.9)?.style==6,"Pitch change carousel cue")
         check(motion.frame(at:5)==nil,"Motion persists through silence")
-        check(MotionDesignTimeline.presets.count==8,"Motion presets missing")
+        check(MotionDesignTimeline.presets == ["Motion Mix"],"Motion must be a single selectable effect")
+        check(MotionDesignTimeline.compositions.count==7,"Internal compositions missing")
+        for name in MotionDesignTimeline.compositions {
+            check(MotionDesignTimeline.canonicalPreset(name)=="Motion Mix","Old motion selection not migrated")
+        }
+        check(MotionDesignTimeline.canonicalPreset("Classic")=="Classic","Legacy particle preference changed")
+        check(motion.frame(at:1.6)?.previousStyle==0 && motion.frame(at:1.6)?.phase==0,"Morph did not start from previous composition")
         check(BackdropVariation.preset("Classic",seed:12)=="Classic","Classic particles unavailable")
         let blue=CoverHarmony.hsv(0.66,0.95,0.8)
         check(CoverHarmony.bounded(blue,minimum:0.24).luminance>=0.23999,"Accent too dark")

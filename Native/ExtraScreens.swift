@@ -6,7 +6,7 @@ import Charts
 
 enum GamePreferences {
     static var theme:String { UserDefaults.standard.string(forKey:"MT.theme") ?? "Classic" }
-    static var particlePreset:String {UserDefaults.standard.string(forKey:"MT.particlePreset") ?? "Auto"}
+    static var particlePreset:String {MotionDesignTimeline.canonicalPreset(UserDefaults.standard.string(forKey:"MT.particlePreset") ?? "Auto")}
     static var particles:Double { UserDefaults.standard.object(forKey:"MT.particles") as? Double ?? 1 }
     static var rollingScore:Bool { UserDefaults.standard.object(forKey:"MT.rollingScore") as? Bool ?? true }
     static var floatingPoints:Bool { UserDefaults.standard.object(forKey:"MT.floatingPoints") as? Bool ?? true }
@@ -274,16 +274,16 @@ struct GameSettings:View {
                     }
                 }
                 .padding(.vertical,4)
-                if MotionDesignTimeline.presets.contains(particlePreset) {
+                if MotionDesignTimeline.canonicalPreset(particlePreset)==MotionDesignTimeline.preset {
                     TimelineView(.animation(minimumInterval:1.0/30)) { timeline in
                         let time=timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy:12)
                         TileBackdrop(clock:time,progress:0,combo:0,effect:nil,beatPulse:0,particleSeed:0,
-                                     previewPreset:particlePreset,previewTheme:theme)
+                                     previewPreset:MotionDesignTimeline.preset,previewTheme:theme)
                             .aspectRatio(9.0/19.5,contentMode:.fit)
                             .frame(height:230).clipped()
                     }
                     .accessibilityLabel("Animated motion preview")
-                    Text("Motion Mix selects compositions from musical attacks, bass, treble and pitch. Individual presets keep their geometry but react to the same music.")
+                    Text("Motion Mix is one continuous music-reactive effect: edge panels, soft lines, seven morphing compositions and a 3D carousel.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Text("Classic restores the original particles. Auto chooses a stable style for each song.")
@@ -293,6 +293,10 @@ struct GameSettings:View {
         }
         .navigationTitle("Appearance")
         .navigationBarTitleDisplayMode(.inline)
+        .onAppear {
+            let migrated=MotionDesignTimeline.canonicalPreset(particlePreset)
+            if migrated != particlePreset { particlePreset=migrated }
+        }
     }
 
     private var lyricsSettings:some View {

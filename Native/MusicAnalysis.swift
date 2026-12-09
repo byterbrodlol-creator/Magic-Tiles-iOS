@@ -308,7 +308,14 @@ struct MotionDesignFrame {
 }
 
 struct MotionDesignTimeline {
-    static let presets = ["Motion Mix", "Unfold", "Split", "Morph", "Assemble", "Vector", "Cascade", "3D Carousel"]
+    // One selectable effect, seven internal states. Old preview selections
+    // are migrated to the unified effect instead of losing the user's choice.
+    static let preset = "Motion Mix"
+    static let presets = [preset]
+    static let compositions = ["Unfold", "Split", "Morph", "Assemble", "Vector", "Cascade", "3D Carousel"]
+    static func canonicalPreset(_ value:String)->String {
+        compositions.contains(value) ? preset:value
+    }
     struct Cue {
         let event: MusicEvent
         let style: Int

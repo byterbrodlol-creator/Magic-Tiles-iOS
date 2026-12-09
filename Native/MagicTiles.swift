@@ -3249,13 +3249,13 @@ struct TileBackdrop: View {
     func drawParticles(_ ctx:GraphicsContext,size:CGSize,time:Double,theme:String){
         let w=size.width,h=size.height
         let density=profileDensity ?? (previewPreset==nil ? min(1,max(0,GamePreferences.particles)):1)
-        let requested=previewPreset ?? GamePreferences.particlePreset
+        let requested=MotionDesignTimeline.canonicalPreset(previewPreset ?? GamePreferences.particlePreset)
         guard requested != "Off" else{return}
         if MotionDesignTimeline.presets.contains(requested) {
             guard density>0,!reduced else{return}
             let frame=motionFrame ?? (previewPreset != nil && profileDensity == nil ? MotionDesignTimeline.preview.frame(at:time):nil)
             if let frame=frame {
-                MusicMotionRenderer.draw(ctx,size:size,frame:frame,preset:requested,density:density,theme:theme)
+                MusicMotionRenderer.draw(ctx,size:size,frame:frame,density:density,theme:theme)
             }
             return
         }
@@ -3309,7 +3309,7 @@ struct TileBackdrop: View {
             ctx.fill(full,with:.radialGradient(Gradient(colors:[.white.opacity(theme=="Minimal" ? 0.06:0.32),.white.opacity(theme=="Minimal" ? 0.02:0.06),.clear]),center:CGPoint(x:w*0.52,y:h*0.43),startRadius:0,endRadius:h*0.54))
             // New motion presets use only music-driven geometry: no ambient
             // free-running legacy silhouettes or parallax layered underneath.
-            if MotionDesignTimeline.presets.contains(previewPreset ?? GamePreferences.particlePreset) {
+            if MotionDesignTimeline.presets.contains(MotionDesignTimeline.canonicalPreset(previewPreset ?? GamePreferences.particlePreset)) {
                 drawParticles(ctx,size:size,time:t,theme:theme)
             } else {
             if theme=="Minimal" {
@@ -3632,10 +3632,10 @@ private enum MusicMotionRenderer {
             return a
         }
         // Each layer has its own musical envelope, phase and deformation.
-        let delay=Double(index%5)*0.018
-        let attack=max(0,frame.age-delay)
-        let local=sin(pi*ease(attack/0.55))
         let gain=[bass,high,melody,sustain][index%4]
+        // Layer responses remain continuous across cue boundaries: the
+        // previous event's envelope decays while the next attack rises.
+        let local=ease(unit(strength*(0.6+Double(index%5)*0.1)+gain*0.4))
         let reach=1+0.22*bass+0.12*gain*local
         let norm=max(1,hypot(a.x,a.y))
         let bend=Double(index%4)*4*local*melody
@@ -3679,10 +3679,9 @@ private enum MusicMotionRenderer {
             context.fill(path(0.28,0.4),with:.color(colors[2].opacity(alpha*a.face*0.6)))
         }
     }
-    static func draw(_ ctx:GraphicsContext,size:CGSize,frame:MotionDesignFrame,preset:String,density:Double,theme:String) {
-        let selected=MotionDesignTimeline.presets.firstIndex(of:preset) ?? 0
-        let mode=selected==0 ? frame.style:selected-1
-        let previous=selected==0 ? frame.previousStyle:mode
+    static func draw(_ ctx:GraphicsContext,size:CGSize,frame:MotionDesignFrame,density:Double,theme:String) {
+        let mode=frame.style
+        let previous=frame.previousStyle
         let colors:[Color]=theme=="Minimal" ? [.black,.gray,.black]:[ThemeStyle.accent(theme),TileBackdrop.backgroundPalette(clock:0,theme:theme).last ?? .purple,.white]
         let motion=unit(density)
         let enter=ease(frame.entryAge/0.22)
