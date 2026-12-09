@@ -1,0 +1,45 @@
+name: Publish verified 0.42.22 IPA
+on:
+  push:
+    branches: [release/0.42.22]
+    paths:
+      - .github/workflows/publish-0.42.22.yml
+permissions:
+  actions: read
+  contents: write
+concurrency:
+  group: publish-native-v0.42.22
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.event.before == '7dd0e066a20ac1f2ac12ad9dccef86db589b0269'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Verify successful build and deployment
+        run: |
+          set -euo pipefail
+          gh api "repos/$GH_REPO/actions/runs/48377214181" | jq -e '.conclusion == "success" and .head_sha == "d48b6b16212e859074d4304444d92d50650c11d2"'
+          gh api "repos/$GH_REPO/actions/runs/48383401481" | jq -e '.conclusion == "success" and .head_sha == "7dd0e066a20ac1f2ac12ad9dccef86db589b0269"'
+          gh api "repos/$GH_REPO/actions/artifacts/16323891269" | jq -e '.name == "Magic-Tiles-IPA" and .expired == false and .workflow_run.id == 48377214181 and .digest == "sha256:c8fff5a7c432e8b14f4dcd7ac06162ba0f8ffaeb429260cff15deeaf8400f055"'
+      - name: Download verified IPA artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: Magic-Tiles-IPA
+          run-id: 48377214181
+          github-token: ${{ github.token }}
+      - name: Publish new public release without overwriting
+        run: |
+          set -euo pipefail
+          TAG=native-v0.42.22
+          IPA=Magic-Tiles-0.42.22.ipa
+          test -s "$IPA"
+          unzip -t "$IPA"
+          python3 -c 'import plistlib,zipfile,sys; p=plistlib.loads(zipfile.ZipFile(sys.argv[1]).read("Payload/MagicTiles.app/Info.plist")); assert p["CFBundleShortVersionString"]=="0.42.22" and p["CFBundleVersion"]=="113"' "$IPA"
+          if gh release view "$TAG" >/dev/null 2>&1; then echo 'Release already exists; refusing overwrite'; exit 1; fi
+          if gh api "repos/$GH_REPO/git/ref/tags/$TAG" >/dev/null 2>&1; then echo 'Tag already exists; refusing reuse'; exit 1; fi
+          gh release create "$TAG" "$IPA" --target d48b6b16212e859074d4304444d92d50650c11d2 --title 'Magic Tiles iOS 0.42.22' --notes 'Four audit stages: reliability, performance, architecture and multiplayer stabilization. Build 113. Production Worker deployment verified. Unsigned IPA; device signing required.' --latest
+          gh release view "$TAG" --json isDraft,assets,tagName | jq -e --arg ipa "$IPA" '.isDraft == false and .tagName == "native-v0.42.22" and any(.assets[]; .name == $ipa and .size > 0)'
