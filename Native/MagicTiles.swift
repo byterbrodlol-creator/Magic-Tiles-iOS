@@ -1574,6 +1574,12 @@ private struct MenuAnalysisProgress:View {
     }
 }
 
+// The scroll geometry is only needed when the user opens a hero transition.
+ // Keep it outside observable view state until that moment.
+private final class SpectrumLibraryAnchors {
+    var banner:CGRect = .zero
+    var artwork:CGRect = .zero
+}
 struct ContentView: View {
     @StateObject private var soloGame = Game()
     @StateObject private var onlineGame = Game()
@@ -1723,6 +1729,7 @@ struct ContentView: View {
     @State private var spectrumTab=1
     @State private var spectrumBanner:CGRect = .zero
     @State private var spectrumArt:CGRect = .zero
+    @State private var spectrumLibraryAnchors=SpectrumLibraryAnchors()
     @State private var spectrumDestination:CGRect = .zero
     @State private var spectrumPreview=false
     @State private var spectrumPhase=0.0
@@ -2006,24 +2013,25 @@ struct ContentView: View {
             ZStack{
                 if spectrumTab==1{
                     ScrollView(showsIndicators:false){
-                        VStack(alignment:.leading,spacing:12){
+                        LazyVStack(alignment:.leading,spacing:0){
                             spectrumHeader("RHYTHM",subtitle:"MAGIC TILES / SPECTRUM"){
                                 Button{importing=true}label:{SpectrumToolbarIcon(symbol:"plus",accent:.white,size:24)}
                                     .buttonStyle(MenuMotionButtonStyle()).disabled(game.loading).accessibilityLabel("Import music")
-                            }
+                            }.padding(.bottom,12)
                             if game.finished{
                                 HStack{
                                     SpectrumLabel(title:"SONG COMPLETE",symbol:"trophy.fill").font(.caption.bold()).foregroundStyle(ThemeStyle.medal)
                                     Spacer();RollingNumber(value:game.score,size:25,animateEntry:true)
-                                }.padding(10).background(SpectrumStyle.surface)
+                                }.padding(10).background(SpectrumStyle.surface).padding(.bottom,12)
                             }
-                            spectrumSongBanner
-                            spectrumSongControls
+                            spectrumSongBanner.padding(.bottom,12)
+                            spectrumSongControls.padding(.bottom,12)
                             spectrumLibrary
-                            Text("Audio and records are saved on this device.").font(.caption2).foregroundStyle(.secondary)
+                            Text("Audio and records are saved on this device.").font(.caption2).foregroundStyle(.secondary).padding(.top,12)
                         }.padding(16).padding(.bottom,12)
-                    }.onPreferenceChange(SpectrumBannerAnchor.self){if !spectrumPreview && !$0.isEmpty && spectrumBanner != $0{spectrumBanner=$0}}
-                     .onPreferenceChange(SpectrumArtworkAnchor.self){if !spectrumPreview && !$0.isEmpty && spectrumArt != $0{spectrumArt=$0}}
+                    }.clipped()
+                     .onPreferenceChange(SpectrumBannerAnchor.self){if !spectrumPreview{spectrumLibraryAnchors.banner=$0}}
+                     .onPreferenceChange(SpectrumArtworkAnchor.self){if !spectrumPreview{spectrumLibraryAnchors.artwork=$0}}
                 }else if spectrumTab==0{
                     spectrumProfileTab
                 }else{
@@ -2163,7 +2171,10 @@ struct ContentView: View {
              }.contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityAddTraits(selected ? .isSelected:[])
     }
-    private var spectrumLibrary:some View{
+    // Keep controls and rows separate so the outer lazy stack owns row realization.
+    @ViewBuilder private var spectrumLibrary:some View{
+        let tracks=filteredTracks
+        let medals=spectrumLibraryMedals
         VStack(alignment:.leading,spacing:8){
             HStack{
                 Text("TRACKLIST").font(.title2.weight(.heavy)).italic()
@@ -2190,16 +2201,24 @@ struct ContentView: View {
                 }.padding(.horizontal,2)
                  .animation(reduced ? nil:SpectrumStyle.selection,value:spectrumFilterKey)
             }
-            let tracks=filteredTracks
             Text("\(tracks.count) tracks").font(.caption2).foregroundStyle(.secondary)
             if tracks.isEmpty{Text("No matching tracks. Import music to get started.").font(.subheadline).foregroundStyle(.secondary)}
-            LazyVStack(spacing:0){
-                ForEach(Array(tracks.enumerated()),id:\.element.id){entry in
-                    let track=entry.element
-                    SpectrumSongRow(track:track,index:entry.offset+1,stars:spectrumMedalCount(track).0,crowns:spectrumMedalCount(track).1,selected:(game.pendingTitle != nil ? game.pendingTrack?.id:game.selectedTrackID)==track.id,busy:game.loading,accent:spectrumAccent,select:{game.select(track)},favorite:{game.toggleFavorite(track)},stats:{openTrackStatistics(track)},remove:{deleteTrack=track},addPlaylist:{playlistTrack=track})
-                }
-            }
+        }.padding(.bottom,8)
+        // Direct children of the outer LazyVStack; keep original row geometry.
+        ForEach(Array(tracks.enumerated()),id:\.element.id){entry in
+            let track=entry.element
+            let count=medals[track.fingerprint] ?? (0,0)
+            SpectrumSongRow(track:track,index:entry.offset+1,stars:count.0,crowns:count.1,selected:(game.pendingTitle != nil ? game.pendingTrack?.id:game.selectedTrackID)==track.id,busy:game.loading,accent:spectrumAccent,select:{game.select(track)},favorite:{game.toggleFavorite(track)},stats:{openTrackStatistics(track)},remove:{deleteTrack=track},addPlaylist:{playlistTrack=track})
+                .modifier(SpectrumLibraryScrollMotion())
         }
+    }
+    private var spectrumLibraryMedals:[String:(Int,Int)]{
+        var counts:[String:(Int,Int)]=[:]
+        for record in game.history where !record.custom{
+            let previous=counts[record.fingerprint] ?? (0,0)
+            counts[record.fingerprint]=(max(previous.0,record.stars),max(previous.1,record.crowns))
+        }
+        return counts
     }
     private var spectrumProfileTab:some View {
         ScrollView(showsIndicators:false){
@@ -2243,7 +2262,11 @@ struct ContentView: View {
         }.onPreferenceChange(SpectrumBannerAnchor.self){if !profileSheet && !$0.isEmpty && spectrumBanner != $0{spectrumBanner=$0}}
     }
     private func openSpectrumPreview(){
-        guard !spectrumPreview,!spectrumBanner.isEmpty else{return}
+        guard !spectrumPreview else{return}
+        let banner=spectrumLibraryAnchors.banner
+        guard !banner.isEmpty else{return}
+        spectrumBanner=banner
+        spectrumArt=spectrumLibraryAnchors.artwork
         spectrumMotionTask?.cancel();spectrumClosing=false;spectrumDestination = .zero
         spectrumFlying = !reduced && !spectrumArt.isEmpty
         spectrumPhase=reduced ? 1:0;spectrumPreview=true

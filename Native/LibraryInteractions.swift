@@ -298,6 +298,7 @@ struct SongArtwork:View {
     let track:SavedTrack
     let size:CGFloat
     var cornerRadius:CGFloat=12
+    var compactScrolling=false
     @AppStorage("MT.theme") private var theme="Classic"
     @Environment(\.accessibilityReduceMotion) private var reduced
     @State private var displayed:UIImage?
@@ -317,9 +318,19 @@ struct SongArtwork:View {
         }.frame(width:size,height:size).clipShape(RoundedRectangle(cornerRadius:cornerRadius))
         .task(id:(path ?? "")+"#"+String(revision)){
             guard let url=url else{displayed=nil;loadedPath=nil;return}
+            if let cached=CoverCache.shared.cached(url){
+                loadedPath=url.path;displayed=cached
+                return
+            }
             let next=await Task.detached(priority:.utility){CoverCache.shared.image(url)}.value
             guard !Task.isCancelled else{return}
-            withAnimation(reduced ? nil:.easeOut(duration:0.23)){loadedPath=url.path;displayed=next}
+            if compactScrolling || reduced{
+                var transaction=Transaction(animation:nil)
+                transaction.disablesAnimations=true
+                withTransaction(transaction){loadedPath=url.path;displayed=next}
+            }else{
+                withAnimation(.easeOut(duration:0.23)){loadedPath=url.path;displayed=next}
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for:CoverCache.changed)){event in
             if (event.object as? String)==path{displayed=nil;loadedPath=nil;revision+=1}
@@ -1129,6 +1140,19 @@ struct TrackResultsScreen:View {
 }
 
 
+// Position-driven compositing: no per-row timer, layout offset or scroll state.
+// iOS 17+ uses the native scroll transition; older systems retain static rows.
+struct SpectrumLibraryScrollMotion:ViewModifier{
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @ViewBuilder func body(content:Content)->some View{
+        if #available(iOS 17.0,*),!reduced{
+            content.scrollTransition(.interactive,axis:.vertical){view,phase in
+                view.offset(x:phase.isIdentity ? 0:(phase == .topLeading ? 12:-18))
+                    .opacity(phase.isIdentity ? 1:0.78)
+            }
+        }else{content}
+    }
+}
 // Dedicated Spectrum track list. The legacy row remains unchanged for Legacy.
 struct SpectrumSongRow:View {
     let track:SavedTrack
@@ -1161,7 +1185,7 @@ struct SpectrumSongRow:View {
                 HStack(spacing:10){
                     Text(String(format:"%02d",index)).font(.caption2.weight(.heavy)).italic()
                         .monospacedDigit().foregroundStyle(.secondary).frame(width:22,alignment:.leading)
-                    SongArtwork(track:track,size:43,cornerRadius:0)
+                    SongArtwork(track:track,size:43,cornerRadius:0,compactScrolling:true)
                         .padding(3)
                         .overlay{if selected{SpectrumCoverBorder(accent:accent,radius:0,paused:offset != 0)}}
                         .modifier(SpectrumCoverPulse(trigger:selected ? track.id:nil))
