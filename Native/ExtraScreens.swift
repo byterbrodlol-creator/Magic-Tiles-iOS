@@ -276,14 +276,14 @@ struct GameSettings:View {
                 .padding(.vertical,4)
                 if MotionDesignTimeline.canonicalPreset(particlePreset)==MotionDesignTimeline.preset {
                     TimelineView(.animation(minimumInterval:1.0/30)) { timeline in
-                        let time=timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy:12)
+                        let time=timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy:26)
                         TileBackdrop(clock:time,progress:0,combo:0,effect:nil,beatPulse:0,particleSeed:0,
                                      previewPreset:MotionDesignTimeline.preset,previewTheme:theme)
                             .aspectRatio(9.0/19.5,contentMode:.fit)
                             .frame(height:230).clipped()
                     }
                     .accessibilityLabel("Animated motion preview")
-                    Text("Motion Mix is one continuous music-reactive effect: edge panels, soft lines, seven morphing compositions and a 3D carousel.")
+                    Text("Motion Mix continuously animates its shapes. Musical accents guide a varied, non-repeating sequence of seven morphing compositions, including the 3D carousel.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Text("Classic restores the original particles. Auto chooses a stable style for each song.")

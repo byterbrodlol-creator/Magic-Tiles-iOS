@@ -305,6 +305,8 @@ struct MotionDesignFrame {
     let age: Double
     let entryAge: Double
     let exit: Double
+    let motionTime: Double
+    let seed: UInt64
 }
 
 struct MotionDesignTimeline {
@@ -325,32 +327,75 @@ struct MotionDesignTimeline {
     }
     let events: [MusicEvent]
     let cues: [Cue]
+    let seed: UInt64
     init(_ analysis: MusicAnalysis) {
         events = analysis.events.filter { $0.time.isFinite && $0.time >= 0 }.sorted { $0.time < $1.time }
+        var state: UInt64 = 14695981039346656037
+        for e in events.prefix(256) {
+            state = (state ^ e.time.bitPattern) &* 1099511628211
+            state = (state ^ e.strength.bitPattern) &* 1099511628211
+        }
+        seed = state
+        func random() -> Double {
+            state = state &* 6364136223846793005 &+ 1442695040888963407
+            return Double(state >> 11) / 9007199254740992.0
+        }
         var result: [Cue] = []
         var last = -10.0
+        var lastEvent = -10.0
         var turn = 0
         var previousPitch = 0.0
         var entryTime = -10.0
+        var remaining = Array(0..<7)
+        var sinceCarousel = 0
         for e in events {
+            let entry = e.time-lastEvent > 3.2
+            lastEvent=e.time
             let gap = e.time-last
-            guard e.strength >= 0.28, gap >= 0.36 else { continue }
-            let entry = gap > 1.65
+            let attack = e.strength >= 0.38 || e.beatWeight >= 0.48
+            // Leave enough time for a complete morph, then use an actual
+            // musical attack. Quiet passages can use a weaker next event.
+            guard entry || (gap >= 1.15 && (attack || gap >= 2.4)) else { continue }
             if entry { entryTime=e.time }
-            let style: Int
-            if e.bass >= 0.58 && e.strength >= 0.68 { style = 0 }
-            else if e.layered >= 0.65 && e.strength >= 0.55 { style = 3 }
-            else if e.high >= 0.52 { style = 4 }
-            else if e.sustain >= 0.48 { style = 5 }
-            else if e.pitch > 0 && previousPitch > 0 && abs(log2(e.pitch/previousPitch)) >= 0.18 { style = 6 }
-            else if e.pitch > 0 && e.bass < 0.45 { style = 2 }
-            else { style = 1 }
-            if e.pitch > 0 { previousPitch = e.pitch }
-            if style == 6 || e.beatWeight >= 0.45 || e.strength >= 0.65 { turn += 1 }
+            if remaining.isEmpty {
+                remaining=Array(0..<7)
+            }
+            let pitchJump = e.pitch>0 && previousPitch>0 ? min(1,abs(log2(e.pitch/previousPitch))):0
+            let bass=Self.unit(e.bass), high=Self.unit(e.high)
+            let layered=Self.unit(e.layered), sustain=Self.unit(e.sustain)
+            let strength=Self.unit(e.strength)
+            let tonal=e.pitch>0 ? 1.0:0.0
+            // Music biases a shuffle bag instead of excluding other forms.
+            // Every form gets a turn, with the carousel promoted after
+            // three non-carousel transitions whenever it is available.
+            let weights:[Double] = [1+4*bass,1+2*strength,1+3*tonal,
+                1+4*layered,1+4*high,1+4*sustain,1+3*pitchJump+2*tonal]
+            let previous=result.last?.style
+            let candidates=remaining.filter{$0 != previous}
+            let pool=candidates.isEmpty ? remaining:candidates
+            let style:Int
+            if sinceCarousel>=3 && pool.contains(6) {style=6}
+            else {
+                let total=pool.reduce(0.0){$0+weights[$1]}
+                var pick=random()*total
+                var chosen=pool.last ?? 0
+                for candidate in pool {
+                    pick -= weights[candidate]
+                    if pick<=0 {chosen=candidate;break}
+                }
+                style=chosen
+            }
+            remaining.removeAll{$0==style}
+            sinceCarousel=style==6 ? 0:sinceCarousel+1
+            if e.pitch>0 { previousPitch=e.pitch }
+            turn += 1
             result.append(Cue(event:e,style:style,turn:turn,entry:entry,entryTime:entryTime))
-            last = e.time
+            last=e.time
         }
-        cues = result
+        cues=result
+    }
+    private static func unit(_ x:Double)->Double {
+        x.isFinite ? min(1,max(0,x)):0
     }
     private func upperBound<T>(_ values: [T], time: Double, timestamp: (T)->Double) -> Int {
         var lo=0, hi=values.count
@@ -365,32 +410,36 @@ struct MotionDesignTimeline {
         let i=upperBound(cues,time:time){$0.event.time}-1
         guard i>=0 else{return nil}
         let cue=cues[i], age=time-cue.event.time
-        guard age<1.65 else{return nil}
-        let prev=i>0 ? cues[i-1]:cue
-        let transition=min(0.65,max(0.25,i+1<cues.count ? cues[i+1].event.time-cue.event.time:0.65))
-        let phase=min(1,max(0,age/transition))
         let n=upperBound(events,time:time){$0.time}
+        guard n>0 else{return nil}
+        let quietAge=time-events[n-1].time
+        guard quietAge<3.2 else{return nil}
+        let prev=i>0 && !cue.entry ? cues[i-1]:cue
+        let transition=min(1.05,max(0.35,i+1<cues.count ? cues[i+1].event.time-cue.event.time:1.05))
+        let phase=min(1,max(0,age/transition))
         var bass=0.0, percussion=0.0, melody=0.0, sustain=0.0, strength=0.0
         for j in max(0,n-32)..<n {
             let e=events[j], a=time-e.time
-            if a>1.3 {continue}
-            // A short continuous attack avoids a discontinuity on the onset.
-            let attack=min(1,a/0.035)
-            let fast=attack*exp(-a*9)
-            let slow=attack*exp(-a*2.7)
+            if a>2.8 {continue}
+            // Soft attack and release, with a much longer melodic tail.
+            // The final window tapers instead of cutting an envelope off.
+            let tail=1-Self.ease((a-2.4)/0.4)
+            let attack=Self.ease(a/0.075)
+            let fast=attack*exp(-a*4.5)*tail
+            let slow=attack*exp(-a*1.35)*tail
             bass=max(bass,e.bass*fast)
             percussion=max(percussion,e.high*fast)
             melody=max(melody,(e.pitch>0 ? e.strength:0)*slow)
             sustain=max(sustain,e.sustain*slow)
             strength=max(strength,e.strength*fast)
         }
-        let endsPhrase = i+1==cues.count || cues[i+1].event.time-cue.event.time>1.65
-        let exit = endsPhrase ? min(1,max(0,(age-0.85)/0.8)):0
-        let visible = endsPhrase ? min(1,max(0,(1.65-age)/0.22)):1
+        let endsPhrase = n==events.count || events[n].time-events[n-1].time>3.2
+        let exit = endsPhrase ? Self.unit((quietAge-2.0)/1.2):0
+        let visible = endsPhrase ? 1-Self.ease((quietAge-2.95)/0.25):1
         let turn=Double(prev.turn)+Double(cue.turn-prev.turn)*Self.ease(phase)
         return MotionDesignFrame(style:cue.style,previousStyle:prev.style,phase:phase,entry:cue.entry,
             strength:strength,bass:bass,percussion:percussion,melody:melody,sustain:sustain,
-            pitch:cue.event.pitch,turn:turn,visibility:visible,age:age,entryAge:time-cue.entryTime,exit:exit)
+            pitch:cue.event.pitch,turn:turn,visibility:visible,age:age,entryAge:time-cue.entryTime,exit:exit,motionTime:time,seed:seed)
     }
     static func ease(_ value:Double)->Double {
         let x=min(1,max(0,value));return x*x*x*(x*(x*6-15)+10)
@@ -398,7 +447,7 @@ struct MotionDesignTimeline {
     // Only the settings preview is allowed to use synthetic cues.
     static let preview: MotionDesignTimeline = {
         var events: [MusicEvent] = []
-        for i in 0..<24 {
+        for i in 0..<48 {
             let time: Double = Double(i) * 0.55
             let band: Int = i % 4
             var event = MusicEvent(time: time, strength: 0.85)

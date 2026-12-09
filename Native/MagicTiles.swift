@@ -3615,13 +3615,21 @@ private enum MusicMotionRenderer {
         var a=base
         let strength=unit(frame.strength),bass=unit(frame.bass),high=unit(frame.percussion)
         let melody=unit(frame.melody),sustain=unit(frame.sustain)
+        let time=frame.motionTime
+        let salt=Double(frame.seed % 10007)*0.001
+        let n=Double(index)
+        let phase=n*2.399963+salt
+        let drift=sin(time*(0.95+Double(index%5)*0.16)+phase)
+        let wave=sin(time*2.1+phase*0.71)
         if a.card>=0 {
-            let f=(Double(a.card)+frame.turn*2.35)/21
+            // Continuous orbit with music-driven additional turns.
+            let f=(Double(a.card)+frame.turn*1.8+time*2.4)/21
             let theta=(f-floor(f))*2*pi-pi
             let front=(1+cos(theta))/2
             let featured=pow(max(0,cos(theta*1.2)),6)
-            a.x=(112*sin(theta)+24*cos(theta))*(0.9+bass*0.15)
-            a.y=(-128*sin(theta)+48*cos(theta)-16)*(0.9+bass*0.15)
+            let fan=0.94+bass*0.15+0.07*sin(time*1.7)
+            a.x=(112*sin(theta)+24*cos(theta))*fan
+            a.y=(-128*sin(theta)+48*cos(theta)-16)*fan
             a.depth=cos(theta)*84+sin(theta)*14
             a.tilt=sin(theta)*0.75
             a.w=(16+featured*50+front*6)*(1+bass*0.12)
@@ -3636,17 +3644,23 @@ private enum MusicMotionRenderer {
         // Layer responses remain continuous across cue boundaries: the
         // previous event's envelope decays while the next attack rises.
         let local=ease(unit(strength*(0.6+Double(index%5)*0.1)+gain*0.4))
-        let reach=1+0.22*bass+0.12*gain*local
+        // Deterministic pseudo-random phases, never new random values per frame.
+        // Independent orbit-free radial and tangential paths continue between attacks.
+        let reach=0.94+0.17*drift+0.26*bass+0.14*gain*local
         let norm=max(1,hypot(a.x,a.y))
-        let bend=Double(index%4)*4*local*melody
+        let bend=13*wave+Double(index%4)*4*local*melody
         let x=a.x,y=a.y
-        a.x=x*reach-y/norm*bend;a.y=y*reach+x/norm*bend
-        let stretch=1+0.58*sustain+0.25*high*local
-        a.w *= (1+0.24*gain)*(index%2==0 ? stretch:1/sqrt(stretch))
-        a.h *= (1+0.24*gain)*(index%2==0 ? 1/sqrt(stretch):stretch)
-        a.diamond=mix(a.diamond,1-a.diamond,melody*local*0.45)
-        a.fill *= 0.75+0.25*strength
-        a.stroke *= 0.75+0.25*high
+        a.x=x*reach-y/norm*bend+7*drift
+        a.y=y*reach+x/norm*bend+9*wave
+        let stretch=1+0.23*wave+0.58*sustain+0.25*high*local
+        let scale=0.92+0.19*drift+0.24*gain
+        a.w *= scale*(index%2==0 ? stretch:1/sqrt(stretch))
+        a.h *= scale*(index%2==0 ? 1/sqrt(stretch):stretch)
+        let morph=0.28*(0.5+0.5*wave)+melody*local*0.45
+        a.diamond=mix(a.diamond,1-a.diamond,unit(morph))
+        a.fill *= 0.68+0.20*drift+0.12*strength
+        a.stroke *= 0.78+0.22*high
+        a.alpha *= 0.85+0.15*wave
         return a
     }
     private static func drawShape(_ a:Shape,context:GraphicsContext,size:CGSize,colors:[Color],opacity:Double,line:Double) {
@@ -3665,7 +3679,20 @@ private enum MusicMotionRenderer {
             }
             p.closeSubpath();return p
         }
-        let color=colors[min(2,max(0,Int(a.ink.rounded())))]
+        let ink=unit(a.ink/2)*2
+        let lower=min(1,Int(ink))
+        let fraction=ink-Double(lower)
+        let first=UIColor(colors[lower]),second=UIColor(colors[lower+1])
+        var r1:CGFloat=0,g1:CGFloat=0,b1:CGFloat=0,a1:CGFloat=0
+        var r2:CGFloat=0,g2:CGFloat=0,b2:CGFloat=0,a2:CGFloat=0
+        let ok=first.getRed(&r1,green:&g1,blue:&b1,alpha:&a1)
+        let ok2=second.getRed(&r2,green:&g2,blue:&b2,alpha:&a2)
+        let color:Color
+        if ok && ok2 {
+            color=Color(red:mix(Double(r1),Double(r2),fraction),
+                        green:mix(Double(g1),Double(g2),fraction),
+                        blue:mix(Double(b1),Double(b2),fraction))
+        }else{color=colors[lower]}
         let alpha=unit(a.alpha*opacity)
         if a.face>0.01 {
             context.fill(path(1,-5*a.face),with:.color(colors[1].opacity(alpha*0.8*a.face)))
@@ -3682,7 +3709,7 @@ private enum MusicMotionRenderer {
     static func draw(_ ctx:GraphicsContext,size:CGSize,frame:MotionDesignFrame,density:Double,theme:String) {
         let mode=frame.style
         let previous=frame.previousStyle
-        let colors:[Color]=theme=="Minimal" ? [.black,.gray,.black]:[ThemeStyle.accent(theme),TileBackdrop.backgroundPalette(clock:0,theme:theme).last ?? .purple,.white]
+        let colors:[Color]=theme=="Minimal" ? [.black,.gray,.black]:[ThemeStyle.accent(theme),TileBackdrop.backgroundPalette(clock:frame.motionTime,theme:theme).last ?? .purple,.white]
         let motion=unit(density)
         let enter=ease(frame.entryAge/0.22)
         let reveal=ease((frame.entryAge-0.22)/0.55)
@@ -3692,6 +3719,7 @@ private enum MusicMotionRenderer {
         let opacity=motion*frame.visibility*0.56
         if opacity<0.001{return}
         let morph=ease(frame.phase)
+        let profile=zip(profiles[previous],profiles[mode]).map{mix($0.0,$0.1,morph)}
         // Smooth continuous Bezier ribbons, attached to the top/bottom edges.
         let sx=Double(size.width)/360,sy=Double(size.height)/780
         let flowOpacity=opacity*open*0.65
@@ -3700,8 +3728,8 @@ private enum MusicMotionRenderer {
                 for side in [-1.0,1.0] {
                     for j in 0..<4 {
                         let gap=(Double(j)-1.5)*(8+frame.bass*4)
-                        let profile=zip(profiles[previous],profiles[mode]).map{mix($0.0,$0.1,morph)}
-                        let sway=frame.melody*12*side
+                        let linePhase=frame.motionTime*1.35+Double(j)*0.24+sign*0.6
+                        let sway=(sin(linePhase)*10+frame.melody*12)*side
                         func point(_ x:Double,_ y:Double)->CGPoint {
                             CGPoint(x:CGFloat((180+x)*sx),y:CGFloat((390+y)*sy))
                         }
@@ -3726,7 +3754,12 @@ private enum MusicMotionRenderer {
             edge.h *= 1+0.08*frame.bass
             let p=posed(layouts[previous][i],index:i,frame:frame)
             let q=posed(layouts[mode][i],index:i,frame:frame)
-            let target=blend(p,q,morph)
+            let delay=Double(i%5)*0.025
+            let localMorph=ease((frame.phase-delay)/(1-delay))
+            var target=blend(p,q,localMorph)
+            let travel=sin(pi*localMorph)
+            target.x += Double(i%2==0 ? -1:1)*travel*Double(8+i%4*3)
+            target.h *= 1+0.22*travel
             let stagger=Double(i%5)*0.025
             let u=ease((open-stagger)/(1-stagger))
             var shape=blend(edge,target,u)
