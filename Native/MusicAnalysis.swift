@@ -285,3 +285,113 @@ enum MusicAnalyzer {
         return MusicAnalysis(events:events,bpm:bpm)
     }
 }
+
+
+// A seekable, deterministic motion score. All timestamps are in source-audio
+// seconds; no display-link timer or artificial BPM drives gameplay visuals.
+struct MotionDesignFrame {
+    let style: Int
+    let previousStyle: Int
+    let phase: Double
+    let entry: Bool
+    let strength: Double
+    let bass: Double
+    let percussion: Double
+    let melody: Double
+    let sustain: Double
+    let pitch: Double
+    let turn: Double
+    let visibility: Double
+    let age: Double
+    let entryAge: Double
+    let exit: Double
+}
+
+struct MotionDesignTimeline {
+    static let presets = ["Motion Mix", "Unfold", "Split", "Morph", "Assemble", "Vector", "Cascade", "3D Carousel"]
+    struct Cue {
+        let event: MusicEvent
+        let style: Int
+        let turn: Int
+        let entry: Bool
+        let entryTime: Double
+    }
+    let events: [MusicEvent]
+    let cues: [Cue]
+    init(_ analysis: MusicAnalysis) {
+        events = analysis.events.filter { $0.time.isFinite && $0.time >= 0 }.sorted { $0.time < $1.time }
+        var result: [Cue] = []
+        var last = -10.0
+        var turn = 0
+        var previousPitch = 0.0
+        var entryTime = -10.0
+        for e in events {
+            let gap = e.time-last
+            guard e.strength >= 0.28, gap >= 0.36 else { continue }
+            let entry = gap > 1.65
+            if entry { entryTime=e.time }
+            let style: Int
+            if e.bass >= 0.58 && e.strength >= 0.68 { style = 0 }
+            else if e.layered >= 0.65 && e.strength >= 0.55 { style = 3 }
+            else if e.high >= 0.52 { style = 4 }
+            else if e.sustain >= 0.48 { style = 5 }
+            else if e.pitch > 0 && previousPitch > 0 && abs(log2(e.pitch/previousPitch)) >= 0.18 { style = 6 }
+            else if e.pitch > 0 && e.bass < 0.45 { style = 2 }
+            else { style = 1 }
+            if e.pitch > 0 { previousPitch = e.pitch }
+            if style == 6 || e.beatWeight >= 0.45 || e.strength >= 0.65 { turn += 1 }
+            result.append(Cue(event:e,style:style,turn:turn,entry:entry,entryTime:entryTime))
+            last = e.time
+        }
+        cues = result
+    }
+    private func upperBound<T>(_ values: [T], time: Double, timestamp: (T)->Double) -> Int {
+        var lo=0, hi=values.count
+        while lo<hi {
+            let mid=(lo+hi)/2
+            if timestamp(values[mid])<=time { lo=mid+1 } else { hi=mid }
+        }
+        return lo
+    }
+    func frame(at time: Double) -> MotionDesignFrame? {
+        guard time.isFinite,time>=0 else{return nil}
+        let i=upperBound(cues,time:time){$0.event.time}-1
+        guard i>=0 else{return nil}
+        let cue=cues[i], age=time-cue.event.time
+        guard age<1.65 else{return nil}
+        let prev=i>0 ? cues[i-1]:cue
+        let transition=min(0.65,max(0.25,i+1<cues.count ? cues[i+1].event.time-cue.event.time:0.65))
+        let phase=min(1,max(0,age/transition))
+        let n=upperBound(events,time:time){$0.time}
+        var bass=0.0, percussion=0.0, melody=0.0, sustain=0.0, strength=0.0
+        for j in max(0,n-32)..<n {
+            let e=events[j], a=time-e.time
+            if a>1.3 {continue}
+            // A short continuous attack avoids a discontinuity on the onset.
+            let attack=min(1,a/0.035)
+            let fast=attack*exp(-a*9)
+            let slow=attack*exp(-a*2.7)
+            bass=max(bass,e.bass*fast)
+            percussion=max(percussion,e.high*fast)
+            melody=max(melody,(e.pitch>0 ? e.strength:0)*slow)
+            sustain=max(sustain,e.sustain*slow)
+            strength=max(strength,e.strength*fast)
+        }
+        let endsPhrase = i+1==cues.count || cues[i+1].event.time-cue.event.time>1.65
+        let exit = endsPhrase ? min(1,max(0,(age-0.85)/0.8)):0
+        let visible = endsPhrase ? min(1,max(0,(1.65-age)/0.22)):1
+        let turn=Double(prev.turn)+Double(cue.turn-prev.turn)*Self.ease(phase)
+        return MotionDesignFrame(style:cue.style,previousStyle:prev.style,phase:phase,entry:cue.entry,
+            strength:strength,bass:bass,percussion:percussion,melody:melody,sustain:sustain,
+            pitch:cue.event.pitch,turn:turn,visibility:visible,age:age,entryAge:time-cue.entryTime,exit:exit)
+    }
+    static func ease(_ value:Double)->Double {
+        let x=min(1,max(0,value));return x*x*x*(x*(x*6-15)+10)
+    }
+    // Only the settings preview is allowed to use synthetic cues.
+    static let preview = MotionDesignTimeline(MusicAnalysis(events:(0..<24).map { i in
+        MusicEvent(time:Double(i)*0.55,strength:0.85,bass:i%4==0 ? 0.9:0.22,
+                   high:i%4==1 ? 0.8:0.18,layered:i%4==2 ? 0.8:0.2,
+                   sustain:i%4==3 ? 0.7:0.15,pitch:220+Double(i%5)*90,beatWeight:0.8)
+    },bpm:109))
+}

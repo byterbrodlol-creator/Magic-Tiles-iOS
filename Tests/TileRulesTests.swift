@@ -86,6 +86,18 @@ import Foundation
         check(abs(CoverHarmony.secondary(primary:0.1,candidate:0.6)-0.19)<0.0001,"Opposite hue should not interrupt analogous harmony")
         check(abs(CoverHarmony.secondary(primary:0.1,candidate:0.2)-0.2)<0.0001,"Nearby cover color discarded")
         check(CoverHarmony.distance(0.97,CoverHarmony.secondary(primary:0.97,candidate:nil))<0.10,"Hue wrap breaks harmony")
+        let motion=MotionDesignTimeline(MusicAnalysis(events:[
+            MusicEvent(time:1,strength:0.95,bass:0.9),
+            MusicEvent(time:1.6,strength:0.8,high:0.9),
+            MusicEvent(time:2.2,strength:0.8,pitch:220),
+            MusicEvent(time:2.8,strength:0.8,pitch:440)
+        ],bpm:nil))
+        check(motion.frame(at:0.5)==nil,"Motion started before audio")
+        check(motion.frame(at:1.1)?.style==0 && motion.frame(at:1.1)?.entry==true,"Bass entry")
+        check(motion.frame(at:1.7)?.style==4,"Treble vector cue")
+        check(motion.frame(at:2.9)?.style==6,"Pitch change carousel cue")
+        check(motion.frame(at:5)==nil,"Motion persists through silence")
+        check(MotionDesignTimeline.presets.count==8,"Motion presets missing")
         check(BackdropVariation.preset("Classic",seed:12)=="Classic","Classic particles unavailable")
         let blue=CoverHarmony.hsv(0.66,0.95,0.8)
         check(CoverHarmony.bounded(blue,minimum:0.24).luminance>=0.23999,"Accent too dark")

@@ -238,7 +238,7 @@ struct GameSettings:View {
                 }
                 Text("Background particles").font(.subheadline.weight(.semibold))
                 LazyVGrid(columns:[GridItem(.adaptive(minimum:102),spacing:10)],spacing:12) {
-                    ForEach(["Auto"]+BackdropVariation.presets,id:\.self){preset in
+                    ForEach(["Auto"]+BackdropVariation.presets+MotionDesignTimeline.presets,id:\.self){preset in
                         Button {particlePreset=preset} label: {
                             VStack(spacing:7) {
                                 ZStack {
@@ -274,6 +274,18 @@ struct GameSettings:View {
                     }
                 }
                 .padding(.vertical,4)
+                if MotionDesignTimeline.presets.contains(particlePreset) {
+                    TimelineView(.animation(minimumInterval:1.0/30)) { timeline in
+                        let time=timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy:12)
+                        TileBackdrop(clock:time,progress:0,combo:0,effect:nil,beatPulse:0,particleSeed:0,
+                                     previewPreset:particlePreset,previewTheme:theme)
+                            .aspectRatio(9.0/19.5,contentMode:.fit)
+                            .frame(height:230).clipped()
+                    }
+                    .accessibilityLabel("Animated motion preview")
+                    Text("Motion Mix selects compositions from musical attacks, bass, treble and pitch. Individual presets keep their geometry but react to the same music.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
                 Text("Classic restores the original particles. Auto chooses a stable style for each song.")
                     .font(.caption).foregroundStyle(.secondary)
                 Toggle("Beat-reactive background",isOn:$beatPulse)
