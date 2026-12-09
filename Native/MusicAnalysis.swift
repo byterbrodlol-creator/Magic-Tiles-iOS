@@ -389,9 +389,21 @@ struct MotionDesignTimeline {
         let x=min(1,max(0,value));return x*x*x*(x*(x*6-15)+10)
     }
     // Only the settings preview is allowed to use synthetic cues.
-    static let preview = MotionDesignTimeline(MusicAnalysis(events:(0..<24).map { i in
-        MusicEvent(time:Double(i)*0.55,strength:0.85,bass:i%4==0 ? 0.9:0.22,
-                   high:i%4==1 ? 0.8:0.18,layered:i%4==2 ? 0.8:0.2,
-                   sustain:i%4==3 ? 0.7:0.15,pitch:220+Double(i%5)*90,beatWeight:0.8)
-    },bpm:109))
+    static let preview: MotionDesignTimeline = {
+        var events: [MusicEvent] = []
+        for i in 0..<24 {
+            let time: Double = Double(i) * 0.55
+            let band: Int = i % 4
+            var event = MusicEvent(time: time, strength: 0.85)
+            event.bass = band == 0 ? 0.9 : 0.22
+            event.high = band == 1 ? 0.8 : 0.18
+            event.layered = band == 2 ? 0.8 : 0.2
+            event.sustain = band == 3 ? 0.7 : 0.15
+            event.pitch = 220.0 + Double(i % 5) * 90.0
+            event.beatWeight = 0.8
+            events.append(event)
+        }
+        let analysis = MusicAnalysis(events: events, bpm: 109.0)
+        return MotionDesignTimeline(analysis)
+    }()
 }
