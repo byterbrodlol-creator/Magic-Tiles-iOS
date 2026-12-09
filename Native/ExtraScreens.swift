@@ -131,7 +131,7 @@ struct GameSettings:View {
         }.padding(.horizontal,12).frame(minHeight:58).background(SpectrumStyle.surface).contentShape(Rectangle())
     }
     private func spectrumDestination<V:View>(_ symbol:String,_ title:String,_ detail:String,@ViewBuilder destination:()->V)->some View{
-        NavigationLink{destination().toolbar(.visible,for:.navigationBar)}label:{
+        NavigationLink{SpectrumSettingsDestination(title:title,accent:spectrumInk,content:destination())}label:{
             spectrumCategory(symbol,title,detail)
         }.buttonStyle(MenuMotionButtonStyle())
     }
@@ -234,7 +234,7 @@ struct GameSettings:View {
             settingsSection("Background & particles") {
                 VStack(alignment:.leading,spacing:8) {
                     LabeledContent("Particle density",value:"\(Int(particles*100))%")
-                    Slider(value:$particles,in:0...1,step:0.1)
+                    SpectrumValueSlider(value:$particles,bounds:0...1,step:0.1,accent:spectrumInk,label:"Particle density")
                 }
                 Text("Background particles").font(.subheadline.weight(.semibold))
                 LazyVGrid(columns:[GridItem(.adaptive(minimum:102),spacing:10)],spacing:12) {
@@ -351,7 +351,7 @@ struct GameSettings:View {
                         .font(.caption).foregroundStyle(.secondary)
                     VStack(alignment:.leading,spacing:7) {
                         LabeledContent("Lyrics visibility",value:"\(Int(lyricOpacity*100/0.22))%")
-                        Slider(value:$lyricOpacity,in:0.05...0.22,step:0.01)
+                        SpectrumValueSlider(value:$lyricOpacity,bounds:0.05...0.22,step:0.01,accent:spectrumInk,label:"Lyrics visibility")
                     }
                     Text(game.lyricTicker?.wordTimingSummary ?? "No lyrics. Find or recognize them in Edit song.")
                         .font(.caption).foregroundStyle(.secondary)
@@ -454,11 +454,11 @@ struct GameSettings:View {
             settingsSection("Levels") {
                 VStack(alignment:.leading,spacing:8) {
                     LabeledContent("Music volume",value:"\(Int(volume*100))%")
-                    Slider(value:$volume,in:0...1)
+                    SpectrumValueSlider(value:$volume,bounds:0...1,accent:spectrumInk,label:"Music volume")
                 }
                 VStack(alignment:.leading,spacing:8) {
                     LabeledContent("Vibration",value:"\(Int(vibration*100))%")
-                    Slider(value:$vibration,in:0...1,step:0.1)
+                    SpectrumValueSlider(value:$vibration,bounds:0...1,step:0.1,accent:spectrumInk,label:"Vibration")
                 }
             }
             settingsSection("Audio timing") {

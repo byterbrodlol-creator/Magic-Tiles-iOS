@@ -108,9 +108,10 @@ struct TimingCalibrationView: View {
                     }else{
                         Text(String(format:"%+.0f ms",offset)).font(.system(size:50,weight:.heavy,design:.rounded)).foregroundStyle(ThemeStyle.accent(GamePreferences.theme)).monospacedDigit()
                     }
-                    Slider(value:$offset,in:-250...350,step:5).tint(ThemeStyle.accent(GamePreferences.theme)).disabled(running)
+                    SpectrumValueSlider(value:$offset,bounds:-250...350,step:5,accent:ThemeStyle.accent(GamePreferences.theme),label:"Audio offset").tint(ThemeStyle.accent(GamePreferences.theme)).disabled(running)
                     HStack { Text("Earlier"); Spacer(); Text("Later") }.font(.caption).foregroundStyle(.secondary)
-                    Toggle("Show EARLY / LATE",isOn:$showTiming).tint(ThemeStyle.accent(GamePreferences.theme))
+                    if SpectrumStyle.enabled{Toggle("Show EARLY / LATE",isOn:$showTiming).toggleStyle(SpectrumToggleStyle(accent:SpectrumStyle.accent(ThemeStyle.accent(GamePreferences.theme))))}
+                    else{Toggle("Show EARLY / LATE",isOn:$showTiming).tint(ThemeStyle.accent(GamePreferences.theme))}
                     Divider()
                     Text("RHYTHM CALIBRATION").font(.caption.bold()).tracking(2).foregroundStyle(ThemeStyle.accent(GamePreferences.theme))
                     Text(message).font(.subheadline)

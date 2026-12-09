@@ -1322,8 +1322,9 @@ private struct ProfileAppearanceEditor:View {
                         Spacer()
                         Text(appearance.preset).font(.caption.bold()).foregroundStyle(accent)
                         Image(systemName:"chevron.down").font(.caption.bold()).rotationEffect(.degrees(effectsExpanded ? 180:0)).foregroundStyle(.secondary)
-                    }.padding(.vertical,4)
-                }.buttonStyle(RippleButtonStyle(color:accent))
+                    }.padding(.horizontal,SpectrumStyle.enabled ? 10:0).frame(minHeight:44)
+                        .background(SpectrumStyle.enabled ? SpectrumStyle.base:Color.clear)
+                }.buttonStyle(MenuMotionButtonStyle())
                 .accessibilityLabel("Background effects: "+appearance.preset)
                 if effectsExpanded{
                     LazyVGrid(columns:Array(repeating:GridItem(.flexible(),spacing:8),count:3),spacing:9){
@@ -1340,15 +1341,12 @@ private struct ProfileAppearanceEditor:View {
                                             if preset=="Auto"{Image(systemName:"shuffle").font(.headline).foregroundStyle(.white)}
                                         }
                                     }.frame(height:54).clipShape(RoundedRectangle(cornerRadius:SpectrumStyle.enabled ? 0:7)).allowsHitTesting(false)
-                                    Text(preset).font(.caption2.bold()).lineLimit(1)
-                                        .foregroundStyle(SpectrumStyle.enabled && appearance.preset==preset ? SpectrumStyle.ink(SpectrumStyle.accent(accent)):appearance.preset==preset ? accent:.white)
-                                        .frame(maxWidth:.infinity).padding(.vertical,5)
-                                        .background{
-                                            if SpectrumStyle.enabled && appearance.preset==preset{SpectrumSlant(left:0,right:0.15).fill(SpectrumStyle.accent(accent))}
-                                        }
-                                }.padding(3).background(SpectrumStyle.enabled ? SpectrumStyle.surface:Color.clear).overlay{
-                                    RoundedRectangle(cornerRadius:SpectrumStyle.enabled ? 0:9).strokeBorder(appearance.preset==preset ? accent:Color.white.opacity(0.08),lineWidth:appearance.preset==preset ? 1.5:1)
-                                }
+                                    if SpectrumStyle.enabled{
+                                        SpectrumSettingCaption(title:preset,selected:appearance.preset==preset,accent:SpectrumStyle.accent(accent))
+                                    }else{
+                                        Text(preset).font(.caption2.bold()).foregroundStyle(appearance.preset==preset ? accent:.white)
+                                    }
+                                }.modifier(SpectrumSettingsCardModifier(selected:appearance.preset==preset,accent:SpectrumStyle.accent(accent),spectrum:SpectrumStyle.enabled))
                             }.buttonStyle(MenuMotionButtonStyle())
                              .accessibilityAddTraits(appearance.preset==preset ? .isSelected:[])
                         }
@@ -1356,10 +1354,10 @@ private struct ProfileAppearanceEditor:View {
                     ColorPicker("Particle color",selection:Binding(get:{ProfileAppearance.color(appearance.particleColor) ?? accent},set:{appearance.particleColor=ProfileAppearance.hex($0)}),supportsOpacity:false)
                     Button("Use automatic particle color"){appearance.particleColor=nil}.font(.caption)
                     VStack(alignment:.leading,spacing:8){
-                        LabeledContent("Density",value:"\(Int(appearance.density*100))%");Slider(value:$appearance.density,in:0...1)
-                        LabeledContent("Speed",value:"\(Int(appearance.speed*100))%");Slider(value:$appearance.speed,in:0...1)
-                        LabeledContent("Size",value:"\(Int(appearance.size*100))%");Slider(value:$appearance.size,in:0...1)
-                        LabeledContent("Opacity",value:"\(Int(appearance.opacity*100))%");Slider(value:$appearance.opacity,in:0...1)
+                        LabeledContent("Density",value:"\(Int(appearance.density*100))%");SpectrumValueSlider(value:$appearance.density,bounds:0...1,accent:accent,label:"density")
+                        LabeledContent("Speed",value:"\(Int(appearance.speed*100))%");SpectrumValueSlider(value:$appearance.speed,bounds:0...1,accent:accent,label:"speed")
+                        LabeledContent("Size",value:"\(Int(appearance.size*100))%");SpectrumValueSlider(value:$appearance.size,bounds:0...1,accent:accent,label:"size")
+                        LabeledContent("Opacity",value:"\(Int(appearance.opacity*100))%");SpectrumValueSlider(value:$appearance.opacity,bounds:0...1,accent:accent,label:"opacity")
                     }.tint(accent)
                 }
             }.padding(13).background(SpectrumStyle.enabled ? SpectrumStyle.surface:Color.black.opacity(0.24),in:RoundedRectangle(cornerRadius:SpectrumStyle.enabled ? 0:12))
@@ -1732,9 +1730,9 @@ private struct AvatarCropEditor:View {
                     Text("Drag to move · Pinch to zoom").font(.caption).foregroundStyle(.secondary)
                     VStack(alignment:.leading,spacing:8){
                         HStack{Text("Zoom");Spacer();Text(String(format:"%.1f×",zoom)).monospacedDigit()}
-                        Slider(value:$zoom,in:1...5)
+                        SpectrumValueSlider(value:$zoom,bounds:1...5,accent:accent,label:"Zoom")
                         HStack{Text("Rotation");Spacer();Text("\(Int(angle.rounded()))°").monospacedDigit()}
-                        Slider(value:$angle,in:-180...180,step:1)
+                        SpectrumValueSlider(value:$angle,bounds:-180...180,step:1,accent:accent,label:"Rotation")
                     }
                     HStack(spacing:12){
                         tool("Rotate left","rotate.left"){angle=normalizedAngle(angle-90)}

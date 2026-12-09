@@ -1915,9 +1915,12 @@ struct ContentView: View {
         .onChange(of:game.playlists.map{$0.id}){ids in if let id=playlistFilter,!ids.contains(id){playlistFilter=nil;filter="All"}}
         .fullScreenCover(isPresented:$editorSheet){MapEditor(game:game)}
         .onOpenURL { url in if url.pathExtension.lowercased()=="vion" && !soloGame.loading && !onlineGame.playing {soloGame.loadMany([url])} }
-        .sheet(item:$socialPage){page in
+        .sheet(item:Binding<SocialPage?>(get:{spectrumEnabled ? nil:socialPage},set:{socialPage=$0})){page in
             SocialHub(store:social,accounts:accounts,client:multiplayer,page:page,onInvite:inviteFriend,onJoin:joinInvitation,presentationPalette:multiplayerOpen || profileSheet ? ThemeStyle.followingProfile(profilePalette,appearance:ProfileAppearance.decode(accounts.profile?.appearance)):nil)
                 .presentationDragIndicator(.visible)
+        }
+        .fullScreenCover(item:Binding<SocialPage?>(get:{spectrumEnabled ? socialPage:nil},set:{socialPage=$0})){page in
+            SocialHub(store:social,accounts:accounts,client:multiplayer,page:page,onInvite:inviteFriend,onJoin:joinInvitation,presentationPalette:multiplayerOpen || profileSheet ? ThemeStyle.followingProfile(profilePalette,appearance:ProfileAppearance.decode(accounts.profile?.appearance)):nil)
         }
         .task(id:profilePaletteIdentity){prepareProfilePalette()}
         .onChange(of:customThemeRevision){_ in }

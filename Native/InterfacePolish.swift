@@ -1966,7 +1966,7 @@ struct SpectrumSegments:View {
                     .animation(reduced ? nil:SpectrumStyle.selection,value:selected)
                 HStack(spacing:0){
                     ForEach(labels.indices,id:\.self){i in
-                        Button{action(i)}label:{
+                        Button{withAnimation(reduced ? nil:SpectrumStyle.selection){action(i)}}label:{
                             VStack(spacing:4){
                                 if icons.indices.contains(i){SpectrumIcon(symbol:icons[i],size:21)}
                                 Text(labels[i]).font(.system(size:12,weight:.bold)).lineLimit(1).minimumScaleFactor(0.75)
@@ -1974,7 +1974,7 @@ struct SpectrumSegments:View {
                                 .foregroundStyle(selected==i ? SpectrumStyle.ink(accent):Color.white.opacity(0.75))
                                 .background(Color.clear)
                                 .contentShape(Rectangle())
-                        }.buttonStyle(.plain).accessibilityAddTraits(selected==i ? .isSelected:[])
+                        }.buttonStyle(MenuMotionButtonStyle()).accessibilityAddTraits(selected==i ? .isSelected:[])
                     }
                 }
             }
@@ -2892,6 +2892,7 @@ struct SpectrumToggleStyle:ToggleStyle {
                     Rectangle().fill(configuration.isOn ? SpectrumStyle.ink(accent):Color.white.opacity(0.65))
                         .frame(width:15,height:15).offset(x:configuration.isOn ? 23:4)
                 }.frame(width:42,height:23)
+                    .animation(reduced ? nil:.spring(response:0.26,dampingFraction:0.70),value:configuration.isOn)
             }.frame(maxWidth:.infinity,minHeight:44,alignment:.leading).contentShape(Rectangle())
         }.buttonStyle(MenuMotionButtonStyle())
         .disabled(!enabled).opacity(enabled ? 1:0.5)
@@ -3094,5 +3095,119 @@ struct SpectrumPlaylistRow:View {
         }.padding(10).frame(minHeight:82).background(SpectrumStyle.surface)
             .overlay(alignment:.leading){if selected{Rectangle().fill(accent).frame(width:3)}}
             .contentShape(Rectangle())
+    }
+}
+
+
+// SPECTRUM shared slider — continuous drag, step snapping and VoiceOver.
+struct SpectrumValueSlider:View {
+    @Binding var value:Double
+    let bounds:ClosedRange<Double>
+    var step:Double?=nil
+    let accent:Color
+    let label:String
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @Environment(\.isEnabled) private var enabled
+    @GestureState private var dragging=false
+    private var fraction:CGFloat{CGFloat(max(0,min(1,(value-bounds.lowerBound)/max(0.000001,bounds.upperBound-bounds.lowerBound))))}
+    private var ink:Color{SpectrumStyle.accent(accent)}
+    private func set(_ raw:Double){
+        let snapped=step.map{bounds.lowerBound+((raw-bounds.lowerBound)/$0).rounded()*$0} ?? raw
+        value=min(bounds.upperBound,max(bounds.lowerBound,snapped))
+    }
+    private var custom:some View{
+        GeometryReader{geo in
+            let travel=max(1,geo.size.width-20)
+            ZStack(alignment:.leading){
+                Rectangle().fill(SpectrumStyle.base).frame(height:6).padding(.horizontal,10)
+                Rectangle().fill(ink).frame(width:travel*fraction,height:6).offset(x:10)
+                SpectrumSlant(left:0.15,right:0.15).fill(ink)
+                    .frame(width:20,height:22)
+                    .overlay{Rectangle().fill(SpectrumStyle.ink(ink)).frame(width:2,height:10)}
+                    .scaleEffect(dragging && !reduced ? 1.16:1)
+                    .offset(x:travel*fraction)
+                    .animation(reduced ? nil:.spring(response:0.25,dampingFraction:0.69),value:dragging)
+            }.frame(maxHeight:.infinity).contentShape(Rectangle())
+                .gesture(DragGesture(minimumDistance:0).updating($dragging){_,state,_ in state=true}
+                    .onChanged{gesture in
+                        guard enabled else{return}
+                        let t=Double(max(0,min(1,(gesture.location.x-10)/travel)))
+                        set(bounds.lowerBound+t*(bounds.upperBound-bounds.lowerBound))
+                    })
+        }.frame(height:44).opacity(enabled ? 1:0.42)
+            .accessibilityElement(children:.ignore).accessibilityLabel(label)
+            .accessibilityValue(String(format:"%.2f",value))
+            .accessibilityAdjustableAction{direction in
+                guard enabled else{return}
+                let delta=step ?? (bounds.upperBound-bounds.lowerBound)/20
+                switch direction{case .increment:set(value+delta);case .decrement:set(value-delta);@unknown default:break}
+            }
+    }
+    @ViewBuilder var body:some View{
+        if SpectrumStyle.enabled{custom}
+        else if let step{Slider(value:$value,in:bounds,step:step)}
+        else{Slider(value:$value,in:bounds)}
+    }
+}
+struct SpectrumPageHeader:View{
+    let title:String
+    let accent:Color
+    let back:()->Void
+    var body:some View{
+        HStack(spacing:12){
+            Button(action:back){SpectrumIcon(symbol:"chevron.left",size:20).foregroundStyle(accent).frame(width:44,height:44).background(SpectrumStyle.surface)}
+                .buttonStyle(MenuMotionButtonStyle()).accessibilityLabel("Back")
+            VStack(alignment:.leading,spacing:4){
+                Text("MAGIC TILES / SPECTRUM").font(.caption2.bold()).tracking(1).foregroundStyle(.secondary)
+                Text(title.uppercased()).font(.custom("AvenirNext-Heavy",size:26)).italic().lineLimit(2).foregroundStyle(.white)
+            };Spacer(minLength:0)
+        }.padding(.horizontal,16).padding(.vertical,8).background(SpectrumStyle.base)
+    }
+}
+struct SpectrumSettingsDestination<Content:View>:View{
+    let title:String
+    let accent:Color
+    let content:Content
+    @Environment(\.dismiss) private var dismiss
+    var body:some View{
+        VStack(spacing:0){
+            SpectrumPageHeader(title:title,accent:accent,back:{dismiss()})
+            content
+        }.background(SpectrumStyle.base.ignoresSafeArea()).toolbar(.hidden,for:.navigationBar)
+    }
+}
+struct SpectrumEditorPicker:View{
+    let title:String
+    @Binding var selection:String
+    let options:[(String,String)]
+    let accent:Color
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @State private var expanded=false
+    var body:some View{
+        VStack(spacing:0){
+            Button{withAnimation(reduced ? nil:.easeOut(duration:0.24)){expanded.toggle()}}label:{
+                HStack(spacing:8){
+                    Text(title).font(.subheadline.bold()).foregroundStyle(.white)
+                    Spacer(minLength:4)
+                    Text(options.first(where:{$0.1==selection})?.0 ?? selection).font(.caption.bold()).lineLimit(1).foregroundStyle(accent)
+                    SpectrumIcon(symbol:"chevron.down",size:16).rotationEffect(.degrees(expanded ? 180:0)).foregroundStyle(accent)
+                }.padding(12).frame(minHeight:48).background(SpectrumStyle.base)
+            }.buttonStyle(MenuMotionButtonStyle())
+            if expanded{
+                VStack(spacing:2){
+                    ForEach(options.indices,id:\.self){i in
+                        let option=options[i],chosen=option.1==selection
+                        Button{withAnimation(reduced ? nil:.spring(response:0.25,dampingFraction:0.76)){selection=option.1;expanded=false}}label:{
+                            HStack{
+                                Text(option.0).font(.subheadline.weight(.semibold))
+                                Spacer();if chosen{SpectrumIcon(symbol:"checkmark",size:16)}
+                            }.foregroundStyle(chosen ? SpectrumStyle.ink(accent):Color.white)
+                                .padding(.horizontal,12).frame(minHeight:44)
+                                .background{SpectrumSlant(left:0,right:chosen ? 0.12:0).fill(chosen ? accent:SpectrumStyle.surface)}
+                        }.buttonStyle(MenuMotionButtonStyle()).accessibilityAddTraits(chosen ? .isSelected:[])
+                    }
+                }.padding(4).background(SpectrumStyle.base).transition(.opacity.combined(with:.offset(y:-4)))
+            }
+        }
     }
 }

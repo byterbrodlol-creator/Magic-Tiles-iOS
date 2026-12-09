@@ -313,7 +313,7 @@ struct SocialHub:View{
                     Button{dismiss()}label:{
                         Image(systemName:"chevron.left").font(.headline).frame(width:44,height:44)
                     }.buttonStyle(RippleButtonStyle(radius:12,color:accent)).accessibilityLabel("Close")
-                    Text(SpectrumStyle.enabled ? page.rawValue.uppercased():page.rawValue).font(.custom("AvenirNext-Heavy",size:27,relativeTo:.title)).modifier(SpectrumConditionalItalic(enabled:SpectrumStyle.enabled)).foregroundStyle(.primary)
+                    Text(SpectrumStyle.enabled ? page.rawValue.uppercased():page.rawValue).font(.custom("AvenirNext-Heavy",size:27,relativeTo:.title)).modifier(SpectrumConditionalItalic(enabled:SpectrumStyle.enabled)).foregroundStyle(spectrum ? Color.white:accent)
                         .accessibilityAddTraits(.isHeader)
                     Spacer(minLength:2)
                     if page == .friends{
@@ -463,13 +463,13 @@ struct SocialHub:View{
                 }
                 Button{changeFriendTab("Add")}label:{
                     HStack{Image(systemName:"magnifyingglass");Text("Find players by @username");Spacer();Image(systemName:"chevron.right").font(.caption)}
-                        .foregroundStyle(accent).padding(14).background(accent.opacity(0.12),in:RoundedRectangle(cornerRadius:13))
-                }.buttonStyle(RippleButtonStyle(radius:13,color:accent))
+                        .foregroundStyle(accent).padding(14).background(accent.opacity(0.12),in:RoundedRectangle(cornerRadius:spectrum ? 0:13))
+                }.buttonStyle(MenuMotionButtonStyle())
                 if store.snapshot.incoming>0{
                     Button{changeFriendTab("Requests")}label:{
                         HStack{Image(systemName:"person.badge.plus");Text("Friend requests");Spacer();Text(String(store.snapshot.incoming)).bold();Image(systemName:"chevron.right").font(.caption)}
-                            .padding(13).foregroundStyle(accent).background(accent.opacity(0.12),in:RoundedRectangle(cornerRadius:13))
-                    }.buttonStyle(RippleButtonStyle(radius:13,color:accent))
+                            .padding(13).foregroundStyle(accent).background(accent.opacity(0.12),in:RoundedRectangle(cornerRadius:spectrum ? 0:13))
+                    }.buttonStyle(MenuMotionButtonStyle())
                 }
                 if store.snapshot.friends.isEmpty && store.loaded{
                     empty("No friends yet","Find a player by username and send a request.",symbol:"person.2",actionTitle:"Find friends",action:{changeFriendTab("Add")})
@@ -488,7 +488,7 @@ struct SocialHub:View{
                         .onSubmit{runSearch()}
                         .onChange(of:query){_ in results=[];searched=false;searchError=""}
                     smallButton("Search",primary:true){runSearch()}.disabled(searching || query.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
-                }.padding(11).background((presentationPalette?.panel ?? ThemeStyle.panel(theme)),in:RoundedRectangle(cornerRadius:13))
+                }.padding(11).background((presentationPalette?.panel ?? ThemeStyle.panel(theme)),in:RoundedRectangle(cornerRadius:spectrum ? 0:13))
                 if searching{ProgressView().frame(maxWidth:.infinity)}
                 if !searchError.isEmpty{Text(searchError).font(.caption).foregroundStyle(.secondary)}
                 if searched && results.isEmpty && !searching && searchError.isEmpty{empty("No players found","Check the exact username.")}
@@ -535,7 +535,7 @@ struct SocialHub:View{
             Image(systemName:symbol ?? (page == .notifications ? "bell.slash":"person.2"))
                 .font(.system(size:30,weight:.light)).foregroundStyle(accent)
                 .frame(width:58,height:58)
-                .background(accent.opacity(0.08),in:RoundedRectangle(cornerRadius:17))
+                .background(accent.opacity(0.08),in:RoundedRectangle(cornerRadius:spectrum ? 0:17))
                 .accessibilityHidden(true)
             Text(title).font(.title3.bold())
             Text(detail).font(.subheadline).foregroundStyle(.secondary)
