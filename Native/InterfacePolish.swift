@@ -3274,3 +3274,50 @@ struct SpectrumDisclosureStyle:DisclosureGroupStyle {
         }
     }
 }
+
+
+struct SpectrumActionLabel:View{
+    let title:String
+    let icon:String
+    let accent:Color
+    var primary=false
+    var body:some View{
+        HStack(spacing:8){
+            if !icon.isEmpty{SpectrumIcon(symbol:icon,size:18)}
+            Text(title).font(.subheadline.weight(.semibold)).lineLimit(2)
+            Spacer(minLength:2)
+            SpectrumIcon(symbol:"chevron.right",size:15)
+        }.foregroundStyle(primary ? SpectrumStyle.ink(accent):Color.white)
+            .padding(.horizontal,12).frame(minHeight:48)
+            .background{SpectrumSlant(left:0,right:primary ? 0.12:0).fill(primary ? accent:SpectrumStyle.surface)}
+            .contentShape(Rectangle())
+    }
+}
+struct SpectrumPanelStyle:ViewModifier{
+    var radius:CGFloat=12
+    @ViewBuilder func body(content:Content)->some View{
+        if SpectrumStyle.enabled{content.background(SpectrumStyle.surface)}
+        else{content.referenceCard(radius)}
+    }
+}
+struct SpectrumChoiceList:View{
+    let options:[String]
+    let selected:Int
+    let accent:Color
+    let action:(Int)->Void
+    var body:some View{
+        VStack(spacing:2){
+            ForEach(options.indices,id:\.self){i in
+                Button{action(i)}label:{
+                    HStack{
+                        Text(options[i]).font(.subheadline.weight(.semibold))
+                        Spacer()
+                        if i==selected{SpectrumIcon(symbol:"checkmark",size:16)}
+                    }.foregroundStyle(i==selected ? SpectrumStyle.ink(accent):Color.white)
+                        .padding(.horizontal,12).frame(minHeight:44)
+                        .background{SpectrumSlant(left:0,right:i==selected ? 0.12:0).fill(i==selected ? accent:SpectrumStyle.surface)}
+                }.buttonStyle(MenuMotionButtonStyle()).accessibilityAddTraits(i==selected ? .isSelected:[])
+            }
+        }.padding(4).background(SpectrumStyle.base)
+    }
+}

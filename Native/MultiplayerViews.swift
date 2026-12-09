@@ -169,9 +169,14 @@ struct MultiplayerLobby: View {
         .onChange(of:client.active){active in if !active{resetCopy()}}
         .onDisappear{resetCopy();connectTask?.cancel();entryPending=false;createPending=false}
         .fullScreenCover(item:$visiting){member in VisitorProfileView(accounts:accounts,member:member,social:social,onSocialInvite:inviteFriend)}
-        .sheet(isPresented:$songPicker,onDismiss:{
+        .sheet(isPresented:Binding(get:{songPicker && !spectrum},set:{songPicker=$0}),onDismiss:{
             if pendingTrack != nil {sharing=true}
         }){
+            MPTrackPicker(game:game,accent:accent,background:palette.screen,selected:chosen){track in
+                pendingTrack=track.id;songPicker=false
+            }
+        }
+        .fullScreenCover(isPresented:Binding(get:{songPicker && spectrum},set:{songPicker=$0}),onDismiss:publishConfirmedTrack){
             MPTrackPicker(game:game,accent:accent,background:palette.screen,selected:chosen){track in
                 pendingTrack=track.id;songPicker=false
             }
@@ -199,6 +204,13 @@ struct MultiplayerLobby: View {
         .fileImporter(isPresented:$manualMap,allowedContentTypes:[.json]) { result in
             if case .success(let url)=result { client.importMetadata(url) }
         }
+    }
+
+    private func publishConfirmedTrack(){
+        defer{pendingTrack=nil}
+        guard client.host,client.connected,let track=game.library.first(where:{$0.id==pendingTrack}) else{return}
+        chosen=track.id
+        client.publish(track,difficulty:difficulty,engine:engine,mode:mode)
     }
 
     private func beginEntry(code:String?){
@@ -687,11 +699,15 @@ struct MultiplayerLobby: View {
     private func readyButton(_ me:MPMember)->some View {
         let color=me.ready ? Color.mint:accent
         return Button{client.ready(!me.ready)}label:{
+            if spectrum{
+                SpectrumActionLabel(title:me.ready ? "READY · TAP TO CANCEL":"READY",icon:me.ready ? "checkmark":"plus",accent:SpectrumStyle.accent(color),primary:me.ready)
+            }else{
             Label(me.ready ? "Ready · tap to cancel":"Ready",systemImage:me.ready ? "checkmark.circle.fill":"checkmark.circle")
                 .font(.headline).frame(maxWidth:.infinity).padding(13)
                 .foregroundStyle(color)
-                .background(color.opacity(0.12),in:RoundedRectangle(cornerRadius:spectrum ? 0:12))
-        }.buttonStyle(RippleButtonStyle(color:accent)).disabled(locked)
+                .background(color.opacity(0.12),in:RoundedRectangle(cornerRadius:12))
+            }
+        }.buttonStyle(MenuMotionButtonStyle()).disabled(locked)
     }
 
     private func startSection(_ room:MPRoom)->some View {
@@ -788,12 +804,120 @@ private struct MPTrackPicker:View {
     @Environment(\.dismiss) private var dismiss
     @State private var query=""
     @State private var sort="Recent"
+    @State private var sortOpen=false
+    @State private var candidate:UUID?
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    private var ink:Color{SpectrumStyle.accent(accent)}
     private var tracks:[SavedTrack]{
         let term=query.trimmingCharacters(in:.whitespacesAndNewlines)
         let list=game.library.filter{term.isEmpty || $0.displayTitle.localizedCaseInsensitiveContains(term) || $0.artist.localizedCaseInsensitiveContains(term)}
         return sort=="Title" ? list.sorted{$0.displayTitle.localizedStandardCompare($1.displayTitle) == .orderedAscending}:list.sorted{($0.lastPlayed ?? $0.addedAt ?? .distantPast)>($1.lastPlayed ?? $1.addedAt ?? .distantPast)}
     }
-    var body:some View{
+    @ViewBuilder var body:some View{
+        if SpectrumStyle.enabled{spectrumBody}else{legacyBody}
+    }
+    private var pickerHeader:some View{
+        HStack(spacing:12){
+            Button{if candidate != nil{withAnimation(reduced ? nil:.easeOut(duration:0.22)){candidate=nil}}else{dismiss()}}label:{
+                SpectrumToolbarIcon(symbol:candidate==nil ? "xmark":"chevron.left",accent:ink)
+            }.buttonStyle(MenuMotionButtonStyle()).accessibilityLabel(candidate==nil ? "Close":"Back")
+            VStack(alignment:.leading,spacing:4){
+                Text("MAGIC TILES / SPECTRUM").font(.caption2.weight(.heavy)).tracking(1).foregroundStyle(.secondary)
+                Text(candidate==nil ? "CHOOSE A SONG":"SHARE TRACK").font(.custom("AvenirNext-Heavy",size:26)).italic().lineLimit(2)
+            };Spacer(minLength:0)
+        }.padding(.horizontal,16).padding(.vertical,8).background(SpectrumStyle.base)
+    }
+    private var searchPanel:some View{
+        VStack(spacing:8){
+            HStack(spacing:10){
+                SpectrumIcon(symbol:"magnifyingglass",size:20).foregroundStyle(ink)
+                TextField("Search songs or artists",text:$query).autocorrectionDisabled().tint(ink)
+                if !query.isEmpty{
+                    Button{query=""}label:{SpectrumIcon(symbol:"xmark",size:16).frame(width:44,height:44)}
+                        .buttonStyle(MenuMotionButtonStyle()).accessibilityLabel("Clear search")
+                }
+            }.padding(.leading,12).padding(.trailing,4).frame(minHeight:48).background(SpectrumStyle.surface)
+            HStack{
+                Text("\(tracks.count) TRACKS").font(.caption2.weight(.heavy)).tracking(1).foregroundStyle(.secondary)
+                Spacer()
+                Button{withAnimation(reduced ? nil:.easeOut(duration:0.22)){sortOpen.toggle()}}label:{
+                    HStack(spacing:7){
+                        SpectrumIcon(symbol:"arrow.up.arrow.down",size:18)
+                        Text(sort).font(.caption.weight(.heavy))
+                        SpectrumIcon(symbol:"chevron.down",size:14).rotationEffect(.degrees(sortOpen ? 180:0))
+                    }.foregroundStyle(ink).frame(minHeight:44)
+                }.buttonStyle(MenuMotionButtonStyle()).accessibilityLabel("Sort: "+sort)
+            }
+            if sortOpen{
+                SpectrumChoiceList(options:["Recent","Title"],selected:sort=="Recent" ? 0:1,accent:ink){i in
+                    withAnimation(reduced ? nil:.spring(response:0.26,dampingFraction:0.77)){sort=i==0 ? "Recent":"Title";sortOpen=false}
+                }.transition(.opacity.combined(with:.offset(y:-4)))
+            }
+        }.padding(.horizontal,16)
+    }
+    private func spectrumRow(_ track:SavedTrack)->some View{
+        Button{
+            withAnimation(reduced ? nil:.easeOut(duration:0.22)){candidate=track.id}
+        }label:{
+            HStack(spacing:12){
+                SongArtwork(track:track,size:57,cornerRadius:0).padding(3)
+                    .overlay{if selected==track.id{SpectrumCoverBorder(accent:ink,radius:0)}}
+                VStack(alignment:.leading,spacing:4){
+                    Text(track.displayTitle).font(.subheadline.weight(.heavy)).foregroundStyle(.white).lineLimit(1)
+                    Text(track.artist).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    if let bpm=track.bpm{Text("\(Int(bpm.rounded())) BPM").font(.caption2.weight(.bold)).foregroundStyle(ink)}
+                };Spacer(minLength:4)
+                Text(track.timeLabel).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                SpectrumIcon(symbol:selected==track.id ? "checkmark":"chevron.right",size:16).foregroundStyle(ink)
+            }.padding(.vertical,7).frame(minHeight:77).contentShape(Rectangle())
+        }.buttonStyle(MenuMotionButtonStyle()).accessibilityAddTraits(selected==track.id ? .isSelected:[])
+    }
+    private var spectrumList:some View{
+        VStack(spacing:0){
+            searchPanel
+            ScrollView{
+                LazyVStack(spacing:0){
+                    if tracks.isEmpty{Text(game.library.isEmpty ? "Import music from the main menu first.":"No matching songs.").font(.subheadline).foregroundStyle(.secondary).padding(24)}
+                    ForEach(tracks){track in
+                        spectrumRow(track)
+                        Divider().overlay(Color.white.opacity(0.06))
+                    }
+                }.padding(.horizontal,16)
+            }.scrollDismissesKeyboard(.interactively).clipped()
+        }
+    }
+    private func sharePage(_ track:SavedTrack)->some View{
+        ScrollView{
+            VStack(alignment:.leading,spacing:14){
+                HStack(spacing:12){
+                    VStack(alignment:.leading,spacing:6){
+                        Text("SELECTED TRACK").font(.caption2.weight(.heavy)).tracking(1).foregroundStyle(ink)
+                        Text(track.displayTitle.uppercased()).font(.custom("AvenirNext-Heavy",size:24)).italic().lineLimit(3)
+                        Text(track.artist+" · "+track.timeLabel).font(.caption).foregroundStyle(.white.opacity(0.75))
+                    }.frame(maxWidth:.infinity,alignment:.leading)
+                    SongArtwork(track:track,size:82,cornerRadius:0)
+                }.padding(16).background{SpectrumBannerPaint(palette:ThemeStyle.current,number:"")}
+                Text("PRIVATE ROOM").font(.headline.weight(.heavy)).italic()
+                Text("Participants can receive the original audio, cover, lyrics, and tile map. Use files you have permission to share.")
+                    .font(.subheadline).foregroundStyle(.secondary).padding(12).frame(maxWidth:.infinity,alignment:.leading).background(SpectrumStyle.surface)
+                Button{choose(track)}label:{SpectrumReadyLabel(title:"SHARE AND PREPARE",accent:ink,animateOnAppear:false)}.buttonStyle(MenuMotionButtonStyle())
+                Button{withAnimation(reduced ? nil:.easeOut(duration:0.22)){candidate=nil}}label:{SpectrumActionLabel(title:"Cancel",icon:"xmark",accent:ink)}.buttonStyle(MenuMotionButtonStyle())
+            }.padding(16)
+        }
+    }
+    private var spectrumBody:some View{
+        VStack(spacing:0){
+            pickerHeader
+            ZStack{
+                spectrumList.accessibilityHidden(candidate != nil).allowsHitTesting(candidate==nil)
+                if let track=game.library.first(where:{$0.id==candidate}){
+                    sharePage(track).frame(maxWidth:.infinity,maxHeight:.infinity).background(SpectrumStyle.base)
+                        .transition(.offset(x:20).combined(with:.opacity))
+                }
+            }.clipped()
+        }.background(SpectrumStyle.base.ignoresSafeArea()).preferredColorScheme(.dark)
+    }
+    private var legacyBody:some View{
         VStack(alignment:.leading,spacing:14){
             HStack{
                 Text("Choose a song").font(.custom("AvenirNext-Heavy",size:26))
@@ -842,10 +966,10 @@ private struct MPRemoteArtwork:View {
     @State private var image:UIImage?
     var body:some View{
         ZStack{
-            RoundedRectangle(cornerRadius:10).fill(accent.opacity(0.15))
+            RoundedRectangle(cornerRadius:SpectrumStyle.enabled ? 0:10).fill(accent.opacity(0.15))
             if let image{Image(uiImage:image).resizable().scaledToFill()}
             else{Image(systemName:"music.note").font(.title2).foregroundStyle(accent)}
-        }.frame(width:60,height:60).clipShape(RoundedRectangle(cornerRadius:10))
+        }.frame(width:60,height:60).clipShape(RoundedRectangle(cornerRadius:SpectrumStyle.enabled ? 0:10))
         .task(id:url){
             image=nil
             guard let url else{return}
