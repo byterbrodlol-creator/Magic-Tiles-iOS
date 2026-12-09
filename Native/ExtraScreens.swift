@@ -286,7 +286,7 @@ struct GameSettings:View {
                             .frame(height:230).clipped()
                     }
                     .accessibilityLabel("Animated motion preview")
-                    Text("Motion Mix continuously animates its shapes. Musical accents guide a varied, non-repeating sequence of seven morphing compositions, including the 3D carousel.")
+                    Text("Motion Mix follows musical phrases: calm passages use softer motion, builds expand, drops trigger faster morphs, and melodic sections favor flowing shapes and the 3D carousel. Seven compositions remain one continuous effect.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Text("Classic restores the original particles. Auto chooses a stable style for each song.")

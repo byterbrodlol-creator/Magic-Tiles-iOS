@@ -136,6 +136,37 @@ import Foundation
         }
         check(motion.frame(at:1.8)?.motionTime==1.8,"Motion clock froze between cues")
         check(motion.frame(at:44)==nil,"Motion persists through silence")
+        // Synthetic contrast: a quiet phrase, rising activity, then a
+        // sustained strong bass entrance. No semantic verse labels assumed.
+        var phraseEvents:[MusicEvent]=[]
+        for index in 0..<12 {
+            var e=MusicEvent(time:Double(index)*0.5,strength:0.22)
+            e.pitch=220;e.sustain=0.7
+            phraseEvents.append(e)
+        }
+        for index in 0..<8 {
+            var e=MusicEvent(time:6+Double(index)*0.25,strength:0.96)
+            e.bass=0.95;e.layered=0.8;e.beatWeight=0.9
+            phraseEvents.append(e)
+        }
+        for index in 0..<40 {
+            var e=MusicEvent(time:8+Double(index)*0.25,strength:0.88)
+            e.bass=0.75;e.high=0.65
+            phraseEvents.append(e)
+        }
+        let directed=MotionDesignTimeline(MusicAnalysis(events:phraseEvents,bpm:120))
+        check(directed.cues.first?.context.phrase == .calm,"Quiet phrase not recognized")
+        check(directed.cues.contains{$0.context.phrase == .drop},"Strong sustained entrance not recognized")
+        if let drop=directed.cues.first(where:{$0.context.phrase == .drop}) {
+            check(drop.duration<0.6,"Drop morph too slow")
+            let start=directed.frame(at:drop.event.time)
+            let middle=directed.frame(at:drop.event.time+drop.duration/2)
+            check(start?.impact==0 && (middle?.impact ?? 0)>0.9,"Drop accent envelope discontinuity or missing")
+        }
+        for index in 1..<directed.cues.count {
+            let prior=directed.cues[index-1],next=directed.cues[index]
+            check(next.event.time-prior.event.time>=prior.duration,"Phrase morph interrupted")
+        }
         let blueInk=MotionDesignInk.palette(background:[SIMD3(0.35,0.78,0.98),SIMD3(0.46,0.91,1.0),SIMD3(0.25,0.40,0.86)],darkInk:true)
         let greenInk=MotionDesignInk.palette(background:[SIMD3(0.30,0.80,0.30),SIMD3(0.40,0.97,0.58),SIMD3(0.12,0.68,0.51)],darkInk:true)
         check(blueInk.count==3 && greenInk.count==3,"Missing motion ink roles")

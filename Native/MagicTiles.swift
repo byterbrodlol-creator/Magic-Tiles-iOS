@@ -3745,6 +3745,9 @@ private enum MusicMotionRenderer {
         let strength=unit(frame.strength),bass=unit(frame.bass),high=unit(frame.percussion)
         let melody=unit(frame.melody),sustain=unit(frame.sustain)
         let time=frame.motionTime
+        let drive=unit(frame.drive)
+        let impact=unit(frame.impact)
+        let movement=0.60+drive*0.55
         let salt=Double(frame.seed % 10007)*0.001
         let n=Double(index)
         let phase=n*2.399963+salt
@@ -3756,7 +3759,7 @@ private enum MusicMotionRenderer {
             let theta=(f-floor(f))*2*pi-pi
             let front=(1+cos(theta))/2
             let featured=pow(max(0,cos(theta*1.2)),6)
-            let fan=0.94+bass*0.15+0.07*sin(time*1.7)
+            let fan=0.83+drive*0.13+bass*0.15+impact*0.22+0.07*sin(time*1.7)
             a.x=(112*sin(theta)+24*cos(theta))*fan
             a.y=(-128*sin(theta)+48*cos(theta)-16)*fan
             a.depth=cos(theta)*84+sin(theta)*14
@@ -3775,14 +3778,14 @@ private enum MusicMotionRenderer {
         let local=ease(unit(strength*(0.6+Double(index%5)*0.1)+gain*0.4))
         // Deterministic pseudo-random phases, never new random values per frame.
         // Independent orbit-free radial and tangential paths continue between attacks.
-        let reach=0.94+0.17*drift+0.26*bass+0.14*gain*local
+        let reach=0.87+0.09*drive+0.17*drift*movement+0.26*bass+0.14*gain*local+0.25*impact
         let norm=max(1,hypot(a.x,a.y))
-        let bend=13*wave+Double(index%4)*4*local*melody
+        let bend=13*wave*movement+Double(index%4)*4*local*melody
         let x=a.x,y=a.y
         a.x=x*reach-y/norm*bend+7*drift
         a.y=y*reach+x/norm*bend+9*wave
         let stretch=1+0.23*wave+0.58*sustain+0.25*high*local
-        let scale=0.92+0.19*drift+0.24*gain
+        let scale=0.86+drive*0.09+0.19*drift*movement+0.24*gain+0.18*impact
         a.w *= scale*(index%2==0 ? stretch:1/sqrt(stretch))
         a.h *= scale*(index%2==0 ? 1/sqrt(stretch):stretch)
         let morph=0.28*(0.5+0.5*wave)+melody*local*0.45
@@ -3844,13 +3847,13 @@ private enum MusicMotionRenderer {
         let collect=ease(frame.exit*1.5)
         let retract=ease((frame.exit-0.65)/0.35)
         let open=reveal*(1-collect)
-        let opacity=motion*frame.visibility*0.56
+        let opacity=motion*frame.visibility*(0.38+0.18*frame.drive+0.10*frame.impact)
         if opacity<0.001{return}
         let morph=ease(frame.phase)
         let profile=zip(profiles[previous],profiles[mode]).map{mix($0.0,$0.1,morph)}
         // Smooth continuous Bezier ribbons, attached to the top/bottom edges.
         let sx=Double(size.width)/360,sy=Double(size.height)/780
-        let flowOpacity=opacity*open*0.65
+        let flowOpacity=opacity*open*(0.48+0.17*frame.drive+0.12*frame.impact)
         if flowOpacity>0.001 {
             for sign in [-1.0,1.0] {
                 for side in [-1.0,1.0] {
@@ -3887,7 +3890,7 @@ private enum MusicMotionRenderer {
             var target=blend(p,q,localMorph)
             let travel=sin(pi*localMorph)
             target.x += Double(i%2==0 ? -1:1)*travel*Double(8+i%4*3)
-            target.h *= 1+0.22*travel
+            target.h *= 1+(0.15+0.15*frame.drive+0.18*frame.impact)*travel
             let stagger=Double(i%5)*0.025
             let u=ease((open-stagger)/(1-stagger))
             var shape=blend(edge,target,u)

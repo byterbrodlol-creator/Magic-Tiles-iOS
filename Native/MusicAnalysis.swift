@@ -309,6 +309,88 @@ struct MotionDesignFrame {
     let exit: Double
     let motionTime: Double
     let seed: UInt64
+    let phrase: MotionPhrase
+    let drive: Double
+    let impact: Double
+}
+
+// Structural estimates for the visual score only. No changes to chart
+// generation or the separately gated beat-reactive background color.
+enum MotionPhrase: String {
+    case calm, groove, build, drop, peak, melodic
+}
+struct MotionPhraseContext {
+    let phrase: MotionPhrase
+    let drive: Double
+}
+private struct MotionPhraseAnalyzer {
+    let times: [Double]
+    let energy: [Double]
+    let pitched: [Double]
+    let reference: Double
+    init(_ events:[MusicEvent]) {
+        let ts=events.map(\.time)
+        var en=[0.0], tones=[0.0]
+        for e in events {
+            let strength=Self.unit(e.strength)
+            let weight=strength*(0.6+0.25*Self.unit(e.bass)+0.15*Self.unit(e.layered))
+            en.append(en.last!+weight)
+            tones.append(tones.last!+(e.pitch>0 && e.pitch.isFinite ? weight:0))
+        }
+        times=ts;energy=en;pitched=tones
+        // Track-relative reference from nonempty two-second windows.
+        var samples:[Double]=[]
+        var start=0
+        while start<ts.count {
+            let end=Self.lower(ts,ts[start]+2)
+            let next=max(start+1,end)
+            samples.append((en[next]-en[start])/2)
+            start=next
+        }
+        samples.sort()
+        reference=max(0.10,samples.isEmpty ? 0:samples[Int(Double(samples.count-1)*0.70)])
+    }
+    private static func unit(_ x:Double)->Double {x.isFinite ? min(1,max(0,x)):0}
+    private static func lower(_ a:[Double],_ value:Double)->Int {
+        var lo=0,hi=a.count
+        while lo<hi {
+            let mid=(lo+hi)/2
+            if a[mid]<value {lo=mid+1}else{hi=mid}
+        }
+        return lo
+    }
+    private func sum(_ values:[Double],_ start:Double,_ end:Double)->Double {
+        let lo=Self.lower(times,start),hi=Self.lower(times,end)
+        return values[hi]-values[lo]
+    }
+    func context(_ event:MusicEvent)->MotionPhraseContext {
+        let t=event.time
+        let now=sum(energy,t-0.65,t+1.35)/2
+        let prior=sum(energy,t-3.0,t-0.10)/2.9
+        let early=sum(energy,t-4.5,t-2.0)/2.5
+        let recent=sum(energy,t-2.0,t)/2
+        let future=sum(energy,t,t+1.6)/1.6
+        let tonal=sum(pitched,t-0.65,t+1.35)/max(0.001,now*2)
+        let enoughHistory=t-(times.first ?? t)>=3
+        let relative=now/reference
+        let drive=Self.unit(relative/1.45)
+        // Drops require a strong onset plus sustained activity after it,
+        // compared with the preceding phrase, not just one loud event.
+        if enoughHistory && event.strength>=0.68 && (event.bass>=0.48 || event.layered>=0.62)
+            && future>=max(reference*0.78,prior*1.65) && future-prior>=reference*0.30 {
+            return .init(phrase:.drop,drive:max(0.8,drive))
+        }
+        if enoughHistory && recent>=early*1.25 && recent-early>=reference*0.12
+            && future>=recent*0.90 && relative>=0.58 {
+            return .init(phrase:.build,drive:max(0.40,drive))
+        }
+        if relative<0.58 {return .init(phrase:.calm,drive:drive)}
+        if relative>=1.18 {return .init(phrase:.peak,drive:max(0.72,drive))}
+        if tonal>=0.66 && event.bass<0.60 {
+            return .init(phrase:.melodic,drive:drive)
+        }
+        return .init(phrase:.groove,drive:drive)
+    }
 }
 
 // 50 ms RMS windows in original PCM units. Absolute gates prevent a quiet
@@ -464,6 +546,8 @@ struct MotionDesignTimeline {
         let turn: Int
         let entry: Bool
         let entryTime: Double
+        let context: MotionPhraseContext
+        let duration: Double
     }
     let events: [MusicEvent]
     let cues: [Cue]
@@ -488,14 +572,51 @@ struct MotionDesignTimeline {
         var entryTime = -10.0
         var remaining = Array(0..<7)
         var sinceCarousel = 0
-        for e in events {
+        let phraseAnalyzer=MotionPhraseAnalyzer(events)
+        let contexts=events.map { phraseAnalyzer.context($0) }
+        let beatSeconds:Double
+        if let bpm=analysis.bpm,bpm.isFinite,bpm>=45,bpm<=240 {
+            beatSeconds=60/bpm
+        }else{beatSeconds=0.5}
+        for (index,e) in events.enumerated() {
+            let context=contexts[index]
+            let phrase=context.phrase
             let entry = e.time-lastEvent > 3.2
             lastEvent=e.time
             let gap = e.time-last
             let attack = e.strength >= 0.38 || e.beatWeight >= 0.48
-            // Leave enough time for a complete morph, then use an actual
-            // musical attack. Quiet passages can use a weaker next event.
-            guard entry || (gap >= 1.15 && (attack || gap >= 2.4)) else { continue }
+            // Slow sections hold a composition longer. Accents in active
+            // sections can change it sooner, but cannot interrupt a morph.
+            let minimumGap:Double
+            let fallbackGap:Double
+            let duration:Double
+            switch phrase {
+            case .calm:
+                minimumGap=max(2.1,beatSeconds*4);fallbackGap=4.0;duration=1.35
+            case .melodic:
+                minimumGap=max(1.65,beatSeconds*3);fallbackGap=3.0;duration=1.10
+            case .build:
+                minimumGap=max(1.15,beatSeconds*2);fallbackGap=2.1;duration=0.82
+            case .drop:
+                minimumGap=1.15;fallbackGap=1.15;duration=0.48
+            case .peak:
+                minimumGap=max(1.15,beatSeconds*2);fallbackGap=1.8;duration=0.68
+            case .groove:
+                minimumGap=max(1.15,beatSeconds*2);fallbackGap=2.4;duration=0.95
+            }
+            let completed=max(minimumGap,(result.last?.duration ?? 0)+0.08)
+            guard entry || (gap>=completed && (attack || gap>=fallbackGap || phrase == .drop)) else {continue}
+            // Reserve room for a nearby upcoming drop instead of spending
+            // the morph budget on a weaker event immediately before it.
+            if !entry && phrase != .drop {
+                var j=index+1
+                var reserve=false
+                while j<events.count && events[j].time-e.time<max(1.15,duration+0.08) {
+                    if contexts[j].phrase == .drop {reserve=true;break}
+                    j+=1
+                }
+                if reserve {continue}
+            }
             if entry { entryTime=e.time }
             if remaining.isEmpty {
                 remaining=Array(0..<7)
@@ -508,8 +629,18 @@ struct MotionDesignTimeline {
             // Music biases a shuffle bag instead of excluding other forms.
             // Every form gets a turn, with the carousel promoted after
             // three non-carousel transitions whenever it is available.
-            let weights:[Double] = [1+4*bass,1+2*strength,1+3*tonal,
+            let base:[Double] = [1+4*bass,1+2*strength,1+3*tonal,
                 1+4*layered,1+4*high,1+4*sustain,1+3*pitchJump+2*tonal]
+            let bias:[Double]
+            switch phrase {
+            case .calm:    bias=[0.55,0.8,2.4,1.4,0.55,2.3,1.0]
+            case .groove:  bias=[1.0,1.5,1.0,1.3,1.3,1.0,1.0]
+            case .build:   bias=[2.6,1.8,1.2,1.3,2.5,1.7,1.0]
+            case .drop:    bias=[4.5,2.7,0.7,3.8,1.9,0.6,2.3]
+            case .peak:    bias=[1.7,2.0,1.0,2.1,2.2,0.8,2.5]
+            case .melodic: bias=[0.7,0.8,2.4,0.9,0.8,1.7,4.0]
+            }
+            let weights=zip(base,bias).map{$0.0*$0.1}
             let previous=result.last?.style
             let candidates=remaining.filter{$0 != previous}
             let pool=candidates.isEmpty ? remaining:candidates
@@ -529,7 +660,7 @@ struct MotionDesignTimeline {
             sinceCarousel=style==6 ? 0:sinceCarousel+1
             if e.pitch>0 { previousPitch=e.pitch }
             turn += 1
-            result.append(Cue(event:e,style:style,turn:turn,entry:entry,entryTime:entryTime))
+            result.append(Cue(event:e,style:style,turn:turn,entry:entry,entryTime:entryTime,context:context,duration:duration))
             last=e.time
         }
         cues=result
@@ -555,7 +686,9 @@ struct MotionDesignTimeline {
         let quietAge=time-events[n-1].time
         guard quietAge<3.2 else{return nil}
         let prev=i>0 && !cue.entry ? cues[i-1]:cue
-        let transition=min(1.05,max(0.35,i+1<cues.count ? cues[i+1].event.time-cue.event.time:1.05))
+        let transition=cue.duration
+        // Both structural energy and the drop pulse are continuous at cue
+        // boundaries; motion is always evaluated from the audio clock.
         let phase=min(1,max(0,age/transition))
         var bass=0.0, percussion=0.0, melody=0.0, sustain=0.0, strength=0.0
         for j in max(0,n-32)..<n {
@@ -576,10 +709,13 @@ struct MotionDesignTimeline {
         let endsPhrase = n==events.count || events[n].time-events[n-1].time>3.2
         let exit = endsPhrase ? Self.unit((quietAge-2.0)/1.2):0
         let visible = endsPhrase ? 1-Self.ease((quietAge-2.95)/0.25):1
-        let turn=Double(prev.turn)+Double(cue.turn-prev.turn)*Self.ease(phase)
+        let eased=Self.ease(phase)
+        let turn=Double(prev.turn)+Double(cue.turn-prev.turn)*eased
+        let drive=prev.context.drive+(cue.context.drive-prev.context.drive)*eased
+        let impact=cue.context.phrase == .drop ? sin(Double.pi*eased):0
         return MotionDesignFrame(style:cue.style,previousStyle:prev.style,phase:phase,entry:cue.entry,
             strength:strength,bass:bass,percussion:percussion,melody:melody,sustain:sustain,
-            pitch:cue.event.pitch,turn:turn,visibility:visible,age:age,entryAge:time-cue.entryTime,exit:exit,motionTime:time,seed:seed)
+            pitch:cue.event.pitch,turn:turn,visibility:visible,age:age,entryAge:time-cue.entryTime,exit:exit,motionTime:time,seed:seed,phrase:cue.context.phrase,drive:drive,impact:impact)
     }
     static func ease(_ value:Double)->Double {
         let x=min(1,max(0,value));return x*x*x*(x*(x*6-15)+10)
