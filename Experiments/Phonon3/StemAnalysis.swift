@@ -16,6 +16,7 @@ struct InstrumentAnalysis: Codable {
     let modelRevision: String
     let duration: Double
     let parts: [InstrumentPart]
+    var vocalColorAccents: [Double]? = nil
 
     // All notes use the original song timeline. Never concatenate stem audio.
     func chart(for kinds: Set<StemKind>, difficulty: Difficulty, seed: UInt64) -> [Note] {
@@ -57,6 +58,7 @@ enum StemAnalysis {
         var frames=0
         var energy=[Double](repeating:0,count:4)
         var peak=[Double](repeating:0,count:4)
+        var vocalRMS=ColorRMSAccumulator(sampleRate:44100)
         do {
             // Close writers and release model before sequential Basic Pitch analyses.
             let writers=try urls.map{try AVAudioFile(forWriting:$0,settings:format.settings,commonFormat:.pcmFormatFloat32,interleaved:false)}
@@ -78,6 +80,11 @@ enum StemAnalysis {
                         }
                     }
                     try writers[s].write(from:pcm)
+                }
+                // Demucs output order matches StemKind: vocals are the first stereo pair.
+                for i in 0..<n {
+                    let l=Double(block[0][i]),r=Double(block[1][i])
+                    vocalRMS.add(power:(l*l+r*r)*0.5)
                 }
                 frames+=n
             })
@@ -104,7 +111,7 @@ enum StemAnalysis {
             try FileManager.default.removeItem(at:urls[i])
         }
         progress("Instrument analysis complete",1)
-        return InstrumentAnalysis(revision:3,modelRevision:"htdemucs-coreml-d6fe735f-fp16-7.8",duration:duration,parts:parts)
+        return InstrumentAnalysis(revision:3,modelRevision:"htdemucs-coreml-d6fe735f-fp16-7.8",duration:duration,parts:parts,vocalColorAccents:ColorLoudnessEnvelope(levels:vocalRMS.finish()).accents(vocal:true))
     }
 }
 #endif

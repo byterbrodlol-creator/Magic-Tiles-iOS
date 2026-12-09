@@ -280,7 +280,7 @@ struct GameSettings:View {
                     TimelineView(.animation(minimumInterval:1.0/30)) { timeline in
                         let time=timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy:26)
                         TileBackdrop(clock:time,progress:0,combo:0,effect:nil,beatPulse:0,particleSeed:0,
-                                     reactiveColorFrame:beatReactiveColor ? MotionDesignTimeline.preview.colorTimeline.frame(at:time):nil,
+                                     reactiveColorFrame:beatReactiveColor ? BeatReactiveColorTimeline(times:[1,3.8,6.6,9.4,12.2,15,17.8,20.6,23.4]).frame(at:time):nil,
                                      previewPreset:MotionDesignTimeline.preset,previewTheme:theme)
                             .aspectRatio(9.0/19.5,contentMode:.fit)
                             .frame(height:230).clipped()
@@ -293,7 +293,15 @@ struct GameSettings:View {
                     .font(.caption).foregroundStyle(.secondary)
                 Toggle("Beat-reactive background",isOn:$beatPulse)
                 Toggle("Beat-reactive color",isOn:$beatReactiveColor)
-                Text("Changes the background palette on melodic changes with a spring pixel transition. Motion Mix follows the same colors. Classic uses only music-driven color changes while enabled.")
+                if beatReactiveColor {
+                    TimelineView(.animation(minimumInterval:1.0/30)) { timeline in
+                        let time=timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy:8)
+                        let frame=BeatReactiveColorTimeline(times:[1,3.5,6]).frame(at:time)
+                        TileBackdrop(clock:time,progress:0,combo:0,effect:nil,beatPulse:0,particleSeed:0,reactiveColorFrame:frame,previewPreset:"Off",previewTheme:theme)
+                            .aspectRatio(9.0/19.5,contentMode:.fit).frame(height:180).clipped()
+                    }.accessibilityLabel("Beat-reactive color preview")
+                }
+                Text("Adaptive reacts to loud musical accents. Phonon reacts to strong beats and genuinely loud separated vocals. Classic uses only music-driven color changes while enabled.")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }

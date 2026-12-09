@@ -6,7 +6,7 @@ import CPhonon
 enum PhononV3 {
     static let mode = "Neural separation 3.0"
     private static let lock = NSLock()
-    private static let revision = "-demucs-d6fe735f-fp16-78-fusion1"
+    private static let revision = "-demucs-d6fe735f-fp16-78-fusion1-color2"
     static func withSeparationLock<T>(token:PhononCancellation,_ work:() throws -> T) throws -> T {
         try token.check()
         while !lock.try(){try token.check();Thread.sleep(forTimeInterval:0.05)}
@@ -51,7 +51,7 @@ enum PhononV3 {
             let pulse=merged.events.filter{$0.kind<=4}.map{
                 MusicEvent(time:Double($0.time)/1_000_000,strength:Double($0.intensity),sustain:Double($0.duration)/1_000_000)
             }
-            let result=MusicAnalysis(events:pulse,bpm:base.bpm,phonon:merged)
+            let result=MusicAnalysis(events:pulse,bpm:base.bpm,phonon:merged,vocalColorAccents:parts.vocalColorAccents ?? [])
             guard PhononAudio.valid(merged) else {return fallbackResult(base,progress:progress)}
             let duration=min(parts.duration,Double(map.duration)/1_000_000)
             for difficulty in Difficulty.allCases {

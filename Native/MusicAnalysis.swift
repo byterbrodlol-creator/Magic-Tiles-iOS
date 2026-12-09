@@ -16,6 +16,8 @@ struct MusicAnalysis: Codable {
     let events: [MusicEvent]
     let bpm: Double?
     var phonon: PhononEventMap? = nil
+    // Optional for backward-compatible decoding of older song caches.
+    var vocalColorAccents: [Double]? = nil
 }
 
 // Offline multiband spectral-flux onset detection. No cloud service or random chart.
@@ -309,8 +311,79 @@ struct MotionDesignFrame {
     let seed: UInt64
 }
 
-// A separate, seekable color score. Never derives color changes from chart notes,
- // percussion-only attacks, a free-running timer, or the selected particle effect.
+// 50 ms RMS windows in original PCM units. Absolute gates prevent a quiet
+// source from becoming a loud accent merely through track normalization.
+struct ColorLoudnessEnvelope {
+    static let step = 0.05
+    let levels: [Double]
+    private var reference: Double {
+        let active=levels.filter{$0.isFinite && $0>=0.008}.sorted()
+        guard !active.isEmpty else{return 0}
+        return active[Int(Double(active.count-1)*0.90)]
+    }
+    func accents(vocal:Bool=false,strict:Bool=false)->[Double] {
+        let ref=reference
+        let floor=max(vocal ? 0.035 : (strict ? 0.055 : 0.025),ref*(vocal ? 0.82 : (strict ? 0.88 : 0.70)))
+        guard levels.count>=4,ref>0 else{return []}
+        var prefix=[0.0]
+        for v in levels {prefix.append(prefix.last!+max(0,v.isFinite ? v:0))}
+        func mean(_ a:Int,_ b:Int)->Double {
+            let lo=max(0,min(levels.count,a)),hi=max(lo,min(levels.count,b))
+            return hi>lo ? (prefix[hi]-prefix[lo])/Double(hi-lo):0
+        }
+        var result:[Double]=[]
+        var armed=true
+        for i in 2..<levels.count {
+            let now=mean(i-1,i+2)
+            let previous=mean(i-15,i-3)
+            if now<floor*0.76 || now<previous*0.92 {armed=true}
+            let rise=vocal ? 1.38 : (strict ? 1.24 : 1.13)
+            guard armed,now>=floor,now>=max(previous*rise,previous+(vocal ? 0.010:0.005)) else{continue}
+            // Vocal accents require sustained energy, not a single consonant/click.
+            if vocal && mean(i,i+4)<floor*0.90 {continue}
+            let time=Double(i)*Self.step
+            if let last=result.last,time-last<1.35 {continue}
+            result.append(time);armed=false
+        }
+        return result
+    }
+    func strongBeatTimes(_ map:PhononEventMap)->[Double] {
+        guard !levels.isEmpty else{return []}
+        let floor=max(0.035,reference*0.68)
+        var times:[Double]=[]
+        for event in map.events {
+            // Phonon types: 0 transient, 1 percussion, 2 bass onset.
+            // Grid beats and pitched notes alone cannot trigger the effect.
+            guard (event.kind==0 || event.kind==1 || event.kind==2),
+                  event.intensity>=0.72,event.confidence>=0.42 else{continue}
+            let time=Double(event.time)/1_000_000
+            let i=Int((time/Self.step).rounded(.down))
+            guard i>=0,i<levels.count else{continue}
+            let peak=levels[max(0,i-1)...min(levels.count-1,i+2)].max() ?? 0
+            guard peak>=floor else{continue}
+            times.append(time)
+        }
+        return times
+    }
+}
+struct ColorRMSAccumulator {
+    let window:Int
+    private var sum=0.0
+    private var count=0
+    private(set) var levels:[Double]=[]
+    init(sampleRate:Double){window=max(1,Int((sampleRate*ColorLoudnessEnvelope.step).rounded()))}
+    mutating func add(power:Double) {
+        sum += power.isFinite ? max(0,power):0
+        count += 1
+        if count>=window {levels.append(sqrt(sum/Double(count)));sum=0;count=0}
+    }
+    mutating func finish()->[Double] {
+        if count>0 {levels.append(sqrt(sum/Double(count)));sum=0;count=0}
+        return levels
+    }
+}
+
+// A seekable musical accent score; no free-running color timer.
 struct BeatReactiveColorFrame: Equatable {
     let previous: Int
     let current: Int
@@ -322,24 +395,20 @@ struct BeatReactiveColorTimeline {
     static let columns = 11
     static let bounce = 0.39
     let cues: [Double]
-    init(events: [MusicEvent]) {
-        var result: [Double] = []
-        var referencePitch: Double?
-        var last = -Double.infinity
-        let tonal = events.filter {
-            $0.time.isFinite && $0.time >= 0 && $0.pitch.isFinite && $0.pitch > 0 &&
-            $0.strength.isFinite && $0.strength >= 0.28
-        }.sorted { $0.time < $1.time }
-        for event in tonal {
-            guard let pitch=referencePitch else { referencePitch=event.pitch; continue }
-            let semitones=abs(12*(log2(event.pitch)-log2(pitch)))
-            // A stable/repeated pitch does not change the background.
-            guard semitones >= 2 && event.time-last >= Self.duration else { continue }
-            result.append(event.time)
-            last=event.time
-            referencePitch=event.pitch
+    init(times:[Double]) {
+        var result:[Double]=[]
+        for time in times.filter({$0.isFinite && $0>=0}).sorted() {
+            if let last=result.last,time-last<1.35 {continue}
+            result.append(time)
         }
         cues=result
+    }
+    init(analysis:MusicAnalysis,envelope:ColorLoudnessEnvelope,phonon:Bool) {
+        if phonon,let map=analysis.phonon {
+            self.init(times:envelope.strongBeatTimes(map)+(analysis.vocalColorAccents ?? []))
+        }else{
+            self.init(times:envelope.accents(strict:phonon))
+        }
     }
     func frame(at time: Double, rate: Double=1) -> BeatReactiveColorFrame {
         guard time.isFinite,time>=0 else{return .initial}
@@ -398,11 +467,9 @@ struct MotionDesignTimeline {
     }
     let events: [MusicEvent]
     let cues: [Cue]
-    let colorTimeline: BeatReactiveColorTimeline
     let seed: UInt64
     init(_ analysis: MusicAnalysis) {
         events = analysis.events.filter { $0.time.isFinite && $0.time >= 0 }.sorted { $0.time < $1.time }
-        colorTimeline=BeatReactiveColorTimeline(events:events)
         var state: UInt64 = 14695981039346656037
         for e in events.prefix(256) {
             state = (state ^ e.time.bitPattern) &* 1099511628211

@@ -218,11 +218,12 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
     @Published private(set) var difficulty: Difficulty = .normal
     private var rawChart = MusicAnalysis(events:[],bpm:nil)
     private var motionTimeline:MotionDesignTimeline?
+    private var colorTimeline:BeatReactiveColorTimeline?
     private var motionRequest=UUID()
     var reactiveColorFrame:BeatReactiveColorFrame? {
         guard GamePreferences.beatReactiveColor else{return nil}
         guard clock>=0 else{return .initial}
-        return motionTimeline?.colorTimeline.frame(at:lyricTime,rate:playbackRate) ?? .initial
+        return colorTimeline?.frame(at:lyricTime,rate:playbackRate) ?? .initial
     }
     var motionFrame:MotionDesignFrame? {
         guard GamePreferences.beatPulse,clock>=0,
@@ -802,6 +803,8 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
                     chart=try Self.cachedAnalysis(url,fingerprint:fingerprint,progress:legacyProgress)
                     #endif
                 }
+                let envelope=(try? Self.colorEnvelope(url,fingerprint:fingerprint)) ?? ColorLoudnessEnvelope(levels:[])
+                let colorScore=BeatReactiveColorTimeline(analysis:chart,envelope:envelope,phonon:engine == .phonon)
                 let preparedPlayer=try AVAudioPlayer(contentsOf:url)
                 let measuredDuration=preparedPlayer.duration
                 var maps=cached?.maps ?? [:]
@@ -906,6 +909,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
                         self.rawChart = chart
                         self.motionRequest=UUID()
                         self.motionTimeline=MotionDesignTimeline(chart)
+                        self.colorTimeline=colorScore
                         self.preparedCharts=maps;self.preparedKeys=keys;self.chartReports=reports; self.detectedAttacks=chart.events.count
                         self.detectedBPM = chart.bpm
                         self.difficulty = mode
@@ -932,6 +936,34 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         }
     }
 
+    // Independent of chart engine and chart caches. Stream actual stereo PCM
+    // once, off the main thread; never normalize quiet songs into loud ones.
+    private static func colorEnvelope(_ url:URL,fingerprint:String)throws->ColorLoudnessEnvelope {
+        let root=try FileManager.default.url(for:.cachesDirectory,in:.userDomainMask,appropriateFor:nil,create:true)
+        let folder=root.appendingPathComponent("BeatColor",isDirectory:true)
+        try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true)
+        let cache=folder.appendingPathComponent("rms-v1-"+fingerprint+".json")
+        if let data=try? Data(contentsOf:cache),let values=try? JSONDecoder().decode([Double].self,from:data),
+           !values.isEmpty,values.allSatisfy({$0.isFinite && $0>=0}) {return ColorLoudnessEnvelope(levels:values)}
+        let file=try AVAudioFile(forReading:url,commonFormat:.pcmFormatFloat32,interleaved:false)
+        let format=file.processingFormat
+        guard format.sampleRate.isFinite,format.sampleRate>0,
+              let buffer=AVAudioPCMBuffer(pcmFormat:format,frameCapacity:8192) else{throw CocoaError(.fileReadCorruptFile)}
+        var rms=ColorRMSAccumulator(sampleRate:format.sampleRate)
+        while file.framePosition<file.length {
+            try file.read(into:buffer,frameCount:8192)
+            let n=Int(buffer.frameLength),channels=Int(format.channelCount)
+            guard n>0,channels>0,let data=buffer.floatChannelData else{break}
+            for i in 0..<n {
+                var power=0.0
+                for c in 0..<channels {let v=Double(data[c][i]);power+=v*v}
+                rms.add(power:power/Double(channels))
+            }
+        }
+        let values=rms.finish()
+        if let data=try? JSONEncoder().encode(values){try? data.write(to:cache,options:.atomic)}
+        return ColorLoudnessEnvelope(levels:values)
+    }
     private static func cachedAnalysis(_ url: URL, fingerprint: String, progress: @escaping (Double)->Void) throws -> MusicAnalysis {
         let root = try FileManager.default.url(for:.cachesDirectory,in:.userDomainMask,appropriateFor:nil,create:true)
         let folder = root.appendingPathComponent("MusicAnalysis",isDirectory:true)
@@ -1054,15 +1086,18 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         difficulty=Difficulty(rawValue:item.song.difficulty) ?? .normal
         rawChart=MusicAnalysis(events:assigned.map{MusicEvent(time:$0.time,strength:0.6)},bpm:item.chart.bpm)
         // Do not mistake player-assigned chart notes for the full music.
-        motionTimeline=nil
+        motionTimeline=nil;colorTimeline=nil
         let request=UUID();motionRequest=request
         let audioURL=item.audio, fingerprint=item.song.audio.sha
         DispatchQueue.global(qos:.utility).async { [weak self] in
             guard let analysis=try? Self.cachedAnalysis(audioURL,fingerprint:fingerprint,progress:{_ in}) else{return}
             let timeline=MotionDesignTimeline(analysis)
+            let envelope=(try? Self.colorEnvelope(audioURL,fingerprint:fingerprint)) ?? ColorLoudnessEnvelope(levels:[])
+            let colorScore=BeatReactiveColorTimeline(analysis:analysis,envelope:envelope,phonon:false)
             DispatchQueue.main.async {
                 guard let self=self,self.motionRequest==request,self.multiplayerMode != nil else{return}
                 self.motionTimeline=timeline
+                self.colorTimeline=colorScore
             }
         }
         detectedBPM=item.chart.bpm
@@ -1109,7 +1144,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         player?.stop();player=nil;session=nil;playing=false;waitingForStart=false;failed=false
         ThemeStyle.adaptivePalette=multiplayerPreviousPalette;multiplayerPreviousPalette=nil
         multiplayerMode=nil;multiplayerContinuePending=false;multiplayerEvent=nil
-        motionRequest=UUID();motionTimeline=nil
+        motionRequest=UUID();motionTimeline=nil;colorTimeline=nil
     }
 
     private func completeAudioEnd() {
@@ -3183,9 +3218,10 @@ struct TileBackdrop: View {
             return palettes[index%palettes.count].map{Color(red:$0.x,green:$0.y,blue:$0.z)}
         }
         let palette=ThemeStyle.palette(theme)
-        guard index>0 else{return palette.background}
-        let accent=index%2==1 ? palette.accent:palette.accentDeep
-        let amount=theme=="Neon" ? 0.20:0.36
+        let slot=index%3
+        guard slot != 0 else{return palette.background}
+        let accent=slot==1 ? palette.accentDeep:palette.accent
+        let amount=theme=="Neon" ? (slot==1 ? 0.72:0.48):0.70
         return palette.background.map{mixColor($0,accent,amount:amount)}
     }
     private static func mixColor(_ first:Color,_ second:Color,amount:Double)->Color {
@@ -3238,17 +3274,22 @@ struct TileBackdrop: View {
         let cell=size.width/CGFloat(BeatReactiveColorTimeline.columns)
         let nx=Int(ceil(size.width/cell/2))+1,ny=Int(ceil(size.height/cell/2))+1
         let maxD=BeatReactiveColorTimeline.distance(x:nx,y:ny)
-        var mask=Path()
+        var mask=Path(),shadow=Path()
         for y in -ny...ny {
             for x in -nx...nx {
                 let scale=BeatReactiveColorTimeline.squareScale(progress:frame.progress,x:x,y:y,maxDistance:maxD)
                 guard scale>0.0001 else{continue}
                 let side=cell*CGFloat(scale)+0.04
                 let cx=size.width/2+CGFloat(x)*cell,cy=size.height/2+CGFloat(y)*cell
-                mask.addRect(CGRect(x:cx-side/2,y:cy-side/2,width:side,height:side))
+                let rect=CGRect(x:cx-side/2,y:cy-side/2,width:side,height:side)
+                mask.addRect(rect)
+                // Subtle dark offset under moving squares, gone as they settle.
+                let offset=cell*0.10*CGFloat(min(1,max(0,(1.02-scale)/0.28)))
+                if offset>0.01 {shadow.addRect(rect.offsetBy(dx:-offset,dy:offset))}
             }
         }
         // One gradient and one nonzero-winding mask; no view per square.
+        ctx.fill(shadow,with:.color(.black.opacity(0.30)))
         var layer=ctx
         layer.clip(to:mask)
         layer.fill(full,with:.linearGradient(Gradient(colors:to),startPoint:.zero,endPoint:end))

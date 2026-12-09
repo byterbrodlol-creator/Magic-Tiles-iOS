@@ -44,23 +44,28 @@ import Foundation
             check(!VionChartComparison.matches(comparable,reference:[],mode:.normal))
         }
         do {
-            let melody=[
-                MusicEvent(time:0,strength:0.9,pitch:220),
-                MusicEvent(time:0.4,strength:1,bass:1),
-                MusicEvent(time:0.8,strength:0.9,pitch:221),
-                MusicEvent(time:1,strength:0.8,pitch:330),
-                MusicEvent(time:1.2,strength:0.8,pitch:440),
-                MusicEvent(time:2,strength:0.8,pitch:440)]
-            let colors=BeatReactiveColorTimeline(events:melody)
-            check(colors.cues == [1,2],"Color changes must follow melodic changes, not bass or a timer")
+            let colors=BeatReactiveColorTimeline(times:[2,1.2,1,3,Double.nan])
+            check(colors.cues == [1,3],"Color cue spacing and sorting")
             check(colors.frame(at:0.9) == .initial)
             check(colors.frame(at:1).progress==0)
             check(abs(colors.frame(at:1.4375).progress-0.5)<0.000001)
             check(colors.frame(at:1.875).progress==1)
-            check(colors.frame(at:2).previous==1 && colors.frame(at:2).current==2)
+            check(colors.frame(at:3).previous==1 && colors.frame(at:3).current==2)
             check(colors.frame(at:100).current==2)
-            check(BeatReactiveColorTimeline(events:melody.reversed().map{$0}).cues==colors.cues)
-            check(BeatReactiveColorTimeline(events:[MusicEvent(time:1,strength:1,bass:1)]).cues.isEmpty)
+            let quiet=ColorLoudnessEnvelope(levels:Array(repeating:0.009,count:100))
+            check(quiet.accents().isEmpty && quiet.accents(vocal:true).isEmpty,"Quiet audio must not be normalized into loud accents")
+            let quietVoice=ColorLoudnessEnvelope(levels:(0..<100).map{$0%20<10 ? 0.008:0.022})
+            check(quietVoice.accents(vocal:true).isEmpty,"Quiet fluctuating vocals must not trigger")
+            let loud=ColorLoudnessEnvelope(levels:Array(repeating:0.012,count:20)+Array(repeating:0.15,count:30)+Array(repeating:0.012,count:20)+Array(repeating:0.16,count:30))
+            check(loud.accents().count==2,"Adaptive must find both loud passages")
+            check(loud.accents(vocal:true).count==2,"Loud vocal phrases should trigger once each")
+            let sustained=ColorLoudnessEnvelope(levels:Array(repeating:0.1,count:100))
+            check(sustained.accents(vocal:true).count<=1,"Sustained vocals must not repeatedly trigger")
+            let beat=PhononEvent(time:1_100_000,duration:0,intensity:0.95,confidence:0.8,importance:0.9,beatPhase:0,kind:1,pitch:-1,band:0,section:0,motif:0,sources:1,voices:0)
+            let map=PhononEventMap(duration:5_000_000,events:[beat],mode:"Fixture",seed:1)
+            let analysis=MusicAnalysis(events:[],bpm:120,phonon:map,vocalColorAccents:[3.5])
+            check(BeatReactiveColorTimeline(analysis:analysis,envelope:loud,phonon:true).cues==[1.1,3.5],"Phonon must react to strong beats without pitch and separated loud vocals")
+            check(quiet.strongBeatTimes(map).isEmpty,"A normalized strong beat in quiet PCM must not trigger")
             check(BeatReactiveColorTimeline.scale(0)==0 && BeatReactiveColorTimeline.scale(1)==1)
             check(abs(BeatReactiveColorTimeline.scale(0.612745)-1.05265)<0.000001)
             check(abs(BeatReactiveColorTimeline.scale(0.81)-0.9571)<0.000001)
