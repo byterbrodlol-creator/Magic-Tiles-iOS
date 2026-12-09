@@ -62,6 +62,7 @@ struct MultiplayerLobby: View {
     @State private var pendingTrack:UUID?
     @State private var palette=ThemeStyle.fallbackAdaptive
     @State private var leaving=false
+    @State private var returnedResultsKey:String?
     private struct MemberStyle {
         let appearance:ProfileAppearance
         let palette:ThemeStyle.Palette
@@ -139,8 +140,14 @@ struct MultiplayerLobby: View {
             .frame(maxWidth:.infinity)
         }
     }
+    private var matchResultsKey:String?{
+        guard let room=client.room,room.phase=="results",room.song != nil else{return nil}
+        return room.code+"|"+String(room.round)
+    }
     @ViewBuilder private var lobbySurface:some View{
-        if spectrum{
+        if spectrum,let room=client.room,let song=room.song,let key=matchResultsKey,returnedResultsKey != key{
+            spectrumMatchResults(room,song:song).id(key)
+        }else if spectrum{
             VStack(spacing:0){
                 lobbyHeader.padding(.horizontal,18).padding(.vertical,8)
                     .frame(maxWidth:580).frame(maxWidth:.infinity)
@@ -165,7 +172,8 @@ struct MultiplayerLobby: View {
             palette=ThemeStyle.profilePalette(symbol:accounts.profile?.avatar ?? "music.note",jpeg:accounts.profile?.avatarJpeg,accountID:accounts.profile?.id)
         }
         .task(id:memberStyleKey){await loadMemberStyles()}
-        .onChange(of:client.room?.code){_ in chosen=nil;pendingTrack=nil;resetCopy()}
+        .onChange(of:client.room?.code){_ in chosen=nil;pendingTrack=nil;returnedResultsKey=nil;resetCopy()}
+        .onChange(of:matchResultsKey){key in if key==nil{returnedResultsKey=nil}}
         .onChange(of:client.active){active in if !active{resetCopy()}}
         .onDisappear{resetCopy();connectTask?.cancel();entryPending=false;createPending=false}
         .fullScreenCover(item:$visiting){member in VisitorProfileView(accounts:accounts,member:member,social:social,onSocialInvite:inviteFriend)}
@@ -436,6 +444,22 @@ struct MultiplayerLobby: View {
                 else{RoundedRectangle(cornerRadius:spectrum ? 0:13).fill(panel)}
             }
             if room.phase=="results", let song=room.song {
+                if spectrum{
+                    Text("MATCH COMPLETE").font(.title3.weight(.heavy)).italic()
+                    Button{
+                        withAnimation(reduced ? nil:.easeOut(duration:0.22)){returnedResultsKey=nil}
+                    }label:{SpectrumReadyLabel(title:"MATCH RESULTS",accent:spectrumInk,animateOnAppear:false)}
+                        .buttonStyle(MenuMotionButtonStyle())
+                    ForEach(room.members){member in
+                        spectrumResultMember(member,room:room,song:song,index:0)
+                    }
+                    if client.host{
+                        Button(action:client.rematch){SpectrumReadyLabel(title:"REMATCH",accent:spectrumInk,animateOnAppear:false)}
+                            .buttonStyle(MenuMotionButtonStyle()).disabled(!client.connected || client.busy)
+                    }else{
+                        Text("Waiting for the host to start a rematch.").font(.caption).foregroundStyle(.secondary)
+                    }
+                }else{
                 Text(song.mode == .ensemble ? (room.members.allSatisfy{$0.stats.state=="finished" && $0.stats.miss==0} ? "Ensemble cleared":"Ensemble failed"):"Results").font(.title2.bold())
                 if song.mode == .ensemble {
                     if spectrum{
@@ -461,6 +485,7 @@ struct MultiplayerLobby: View {
                 if client.host {
                     if SpectrumStyle.enabled{Button(action:client.rematch){SpectrumReadyLabel(title:"REMATCH",accent:SpectrumStyle.accent(accent))}.buttonStyle(.plain)}
                     else{Button("Rematch",action:client.rematch).buttonStyle(.borderedProminent)}
+                }
                 }
             } else {
                 HStack{Text(spectrum ? "PLAYERS":"Players").font(.headline.weight(.heavy)).modifier(SpectrumConditionalItalic(enabled:spectrum));Spacer();Text("\(room.members.count) / 4").font(.caption).foregroundStyle(.secondary)}
@@ -498,6 +523,111 @@ struct MultiplayerLobby: View {
         }
     }
 
+    // The result screen is a local presentation of the authoritative finished room.
+    // Returning to Lobby does not reset results or bypass the host-only rematch.
+    private func spectrumMatchResults(_ room:MPRoom,song:MPSong)->some View{
+        let team=song.mode == .ensemble
+        let ordered=team ? room.members:room.members.sorted{$0.rank<$1.rank}
+        let local=room.members.first(where:{$0.id==client.id})
+        let cleared=room.members.allSatisfy{$0.stats.state=="finished" && $0.stats.miss==0}
+        let victory=local?.rank==1 && local?.stats.state != "left" && room.members.contains{$0.id != client.id && $0.stats.state != "left"}
+        return VStack(spacing:0){
+            HStack(spacing:10){
+                VStack(alignment:.leading,spacing:4){
+                    Text("MAGIC TILES / "+song.mode.rawValue.uppercased())
+                        .font(.caption2.weight(.heavy)).tracking(1).foregroundStyle(.secondary)
+                    Text("MATCH RESULTS").font(.custom("AvenirNext-Heavy",size:28)).italic()
+                        .lineLimit(1).minimumScaleFactor(0.65).accessibilityAddTraits(.isHeader)
+                }
+                Spacer(minLength:4)
+                VStack(alignment:.trailing,spacing:3){
+                    Text(String(room.members.count)+"/"+String(room.members.count)).font(.caption.weight(.heavy)).monospacedDigit()
+                    Text("PLAYERS").font(.caption2).foregroundStyle(.secondary)
+                }
+            }.padding(.horizontal,18).padding(.vertical,10).background(SpectrumStyle.base)
+            ScrollView{
+                VStack(alignment:.leading,spacing:12){
+                    spectrumResultBanner(song,count:room.members.count,outcome:team ? (cleared ? "TEAM CLEAR":"TEAM FAILED"):(victory ? "VICTORY":"MATCH OVER"))
+                    spectrumResultSummary(room,song:song,local:local,cleared:cleared)
+                    HStack{
+                        Text(team ? "TEAM MEMBERS":"FINAL RANKING").font(.headline.weight(.heavy)).italic()
+                        Spacer(minLength:4)
+                        Text(song.mode.rawValue.uppercased()).font(.caption2.bold()).foregroundStyle(.secondary)
+                    }.padding(.top,5)
+                    ForEach(Array(ordered.enumerated()),id:\.element.id){entry in
+                        spectrumResultMember(entry.element,room:room,song:song,index:entry.offset)
+                    }
+                    if team{Text("One miss ends the entire match.").font(.caption).foregroundStyle(.secondary)}
+                    if !client.status.isEmpty{Text(client.status).font(.caption).foregroundStyle(.secondary)}
+                    if !social.message.isEmpty{Text(social.message).font(.caption).foregroundStyle(spectrumInk)}
+                    Button(role:.destructive){leaving=true}label:{
+                        Label("Leave room",systemImage:"rectangle.portrait.and.arrow.right")
+                            .font(.subheadline.bold()).frame(maxWidth:.infinity).frame(minHeight:44)
+                            .foregroundStyle(Color(red:1,green:0.66,blue:0.66))
+                    }.buttonStyle(MenuMotionButtonStyle())
+                }.padding(.horizontal,18).padding(.bottom,12).frame(maxWidth:580).frame(maxWidth:.infinity)
+            }.clipped()
+            HStack(spacing:8){
+                if client.host{
+                    Button(action:client.rematch){
+                        SpectrumReadyLabel(title:"REMATCH",accent:spectrumInk,trigger:room.round)
+                    }.buttonStyle(MenuMotionButtonStyle()).disabled(!client.connected || client.busy)
+                        .opacity(!client.connected || client.busy ? 0.45:1)
+                }
+                Button{
+                    withAnimation(reduced ? nil:.easeOut(duration:0.22)){returnedResultsKey=matchResultsKey}
+                }label:{
+                    HStack(spacing:6){
+                        Text("LOBBY").font(.subheadline.weight(.heavy)).italic()
+                        SpectrumIcon(symbol:"arrow.right",size:18)
+                    }.padding(.horizontal,14).frame(minHeight:52)
+                        .frame(maxWidth:client.host ? nil:.infinity)
+                        .background(SpectrumStyle.surface)
+                }.buttonStyle(MenuMotionButtonStyle())
+            }.padding(.horizontal,18).padding(.vertical,8).background(SpectrumStyle.base)
+        }
+    }
+    private func spectrumResultBanner(_ song:MPSong,count:Int,outcome:String)->some View{
+        VStack(alignment:.leading,spacing:8){
+            Text("PRIVATE MATCH / "+song.difficulty.uppercased()).font(.caption2.weight(.heavy)).tracking(1.2).foregroundStyle(.white.opacity(0.78))
+            Text(outcome).font(.custom("AvenirNext-Heavy",size:38)).italic().foregroundStyle(spectrumInk)
+                .lineLimit(1).minimumScaleFactor(0.55)
+            Text(song.title+" · "+song.artist).font(.subheadline.weight(.semibold))
+                .foregroundStyle(.white).lineLimit(2)
+        }.padding(16).frame(maxWidth:.infinity,alignment:.leading).frame(minHeight:126)
+            .background{SpectrumBannerPaint(palette:palette,number:String(format:"%02d",count))}
+    }
+    private func spectrumResultSummary(_ room:MPRoom,song:MPSong,local:MPMember?,cleared:Bool)->some View{
+        let team=song.mode == .ensemble
+        let title=team ? "TEAM SCORE":song.mode == .accuracy ? "YOUR ACCURACY":song.mode == .survival ? "YOUR PROGRESS":"YOUR SCORE"
+        let value:Double=team ? Double(room.members.reduce(0){$0+$1.stats.score}):local.map{SpectrumMatchMetric.value($0,song:song)} ?? 0
+        return HStack(spacing:12){
+            VStack(alignment:.leading,spacing:4){
+                Text(title).font(.caption2.weight(.heavy)).tracking(0.7)
+                if team || local != nil{
+                    SpectrumMatchCount(value:value,percent:!team && (song.mode == .accuracy || song.mode == .survival),size:30)
+                }else{Text("—").font(.title.bold())}
+            }.frame(maxWidth:.infinity,alignment:.leading)
+                .padding(.leading,9).overlay(alignment:.leading){Rectangle().fill(Color.black).frame(width:2)}
+            VStack(alignment:.leading,spacing:4){
+                Text(team ? "RESULT":"POSITION").font(.caption2.weight(.heavy)).tracking(0.7)
+                Text(team ? (cleared ? "CLEAR":"FAIL"):local.map{"#"+String(format:"%02d",$0.rank)} ?? "—")
+                    .font(.system(size:30,weight:.heavy)).italic().lineLimit(1).minimumScaleFactor(0.6)
+            }.frame(maxWidth:.infinity,alignment:.leading)
+                .padding(.leading,9).overlay(alignment:.leading){Rectangle().fill(Color.black).frame(width:2)}
+        }.padding(13).foregroundStyle(Color.black)
+            .background{SpectrumSlant(left:0,right:0.035).fill(Color(red:0.941,green:0.937,blue:0.906))}
+    }
+    private func spectrumResultMember(_ member:MPMember,room:MPRoom,song:MPSong,index:Int)->some View{
+        let mine=member.id==accounts.owner
+        let memberAppearance=mine ? appearance:(memberStyles[member.id]?.appearance ?? ProfileAppearance())
+        let memberPalette=mine ? palette:(memberStyles[member.id]?.palette ?? ThemeStyle.fallbackAdaptive)
+        return SpectrumMatchMemberCard(member:member,song:song,appearance:memberAppearance,palette:memberPalette,
+            matchAccent:spectrumInk,mine:mine,index:index,paused:profilePresented || visiting != nil,
+            avatarHidden:profileFlying && mine){
+                if mine{openProfile()}else{visiting=member}
+            }
+    }
     private func memberRow(_ member: MPMember,room: MPRoom) -> some View {
         let mine=member.id==accounts.owner
         let memberAppearance=mine ? appearance:(memberStyles[member.id]?.appearance ?? ProfileAppearance())
@@ -1053,5 +1183,134 @@ private struct SpectrumConnectionSweep:View{
                 }.clipped()
             }
         }.frame(height:12).accessibilityLabel("Connecting")
+    }
+}
+
+
+// Results use actual per-player progress/accuracy, score, server rank and Ensemble roles.
+private enum SpectrumMatchMetric{
+    static func value(_ member:MPMember,song:MPSong)->Double{
+        switch song.mode{
+        case .accuracy:return member.stats.accuracy(song.noteCount(member.id))
+        case .survival:return min(1,max(0,member.stats.progress))
+        case .score,.ensemble:return Double(member.stats.score)
+        }
+    }
+    static func format(_ value:Double,percent:Bool)->String{
+        percent ? value.formatted(.percent.precision(.fractionLength(1))):Int(value.rounded()).formatted()
+    }
+}
+private struct SpectrumMatchAnimatedText:View,Animatable{
+    var value:Double
+    let percent:Bool
+    let size:CGFloat
+    var animatableData:Double{get{value}set{value=newValue}}
+    var body:some View{
+        Text(SpectrumMatchMetric.format(value,percent:percent))
+            .font(.system(size:size,weight:.heavy)).italic().monospacedDigit()
+            .lineLimit(1).minimumScaleFactor(0.5)
+    }
+}
+private struct SpectrumMatchCount:View{
+    let value:Double
+    let percent:Bool
+    let size:CGFloat
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @State private var shown=false
+    var body:some View{
+        SpectrumMatchAnimatedText(value:shown || reduced ? value:0,percent:percent,size:size)
+            .accessibilityLabel(SpectrumMatchMetric.format(value,percent:percent))
+            .onAppear{
+                if reduced{shown=true}
+                else{withAnimation(.easeOut(duration:0.65)){shown=true}}
+            }
+    }
+}
+private struct SpectrumMatchMemberCard:View{
+    let member:MPMember
+    let song:MPSong
+    let appearance:ProfileAppearance
+    let palette:ThemeStyle.Palette
+    let matchAccent:Color
+    let mine:Bool
+    let index:Int
+    let paused:Bool
+    let avatarHidden:Bool
+    let action:()->Void
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @State private var appeared=false
+    private var team:Bool{song.mode == .ensemble}
+    private var winner:Bool{!team && member.rank==1 && member.stats.state != "left"}
+    private var ink:Color{SpectrumStyle.accent(appearance.accent(palette))}
+    private var percent:Bool{song.mode == .accuracy || song.mode == .survival}
+    private var detail:String{
+        if team{return song.role(member.id)?.title ?? "Part"}
+        if song.mode == .survival{
+            switch member.stats.state{
+            case "finished":return "Finished"
+            case "eliminated":return "Eliminated"
+            case "left":return "Left match"
+            default:return member.stats.state.capitalized
+            }
+        }
+        if winner{return "WINNER"}
+        return member.stats.accuracy(song.noteCount(member.id)).formatted(.percent.precision(.fractionLength(1)))+" accuracy"
+    }
+    private var portrait:some View{
+        ProfileAvatar(symbol:member.avatar,jpeg:member.avatarJpeg,size:42,nickname:member.name,accountID:member.id)
+            .background(GeometryReader{geo in Color.clear.preference(key:AvatarAnchorKey.self,value:mine ? geo.frame(in:.global):.zero)})
+            .padding(3).overlay{Circle().strokeBorder(ink,lineWidth:1.5)}
+            .opacity(avatarHidden ? 0:1)
+    }
+    private var identity:some View{
+        VStack(alignment:.leading,spacing:5){
+            HStack(spacing:4){
+                Text(member.name).font(.subheadline.weight(.heavy)).foregroundStyle(.white).lineLimit(1)
+                if mine{
+                    Text("YOU").font(.system(size:8,weight:.heavy)).foregroundStyle(SpectrumStyle.ink(ink))
+                        .padding(.horizontal,4).padding(.vertical,2).background(ink)
+                }
+            }
+            Text(detail).font(.caption2.weight(.medium)).foregroundStyle(.white.opacity(0.86))
+                .lineLimit(2).minimumScaleFactor(0.75)
+        }.frame(maxWidth:.infinity,alignment:.leading)
+    }
+    private var metric:some View{
+        VStack(alignment:.trailing,spacing:4){
+            SpectrumMatchCount(value:SpectrumMatchMetric.value(member,song:song),percent:percent,size:25)
+                .foregroundStyle(winner ? matchAccent:Color.white)
+            Text(percent ? member.stats.score.formatted()+" pts":team ? "PART SCORE":"POINTS")
+                .font(.caption2.weight(.medium)).foregroundStyle(.white.opacity(0.82)).lineLimit(1)
+        }.frame(minWidth:62,maxWidth:112,alignment:.trailing)
+    }
+    var body:some View{
+        Button(action:action){
+            HStack(spacing:8){
+                if !team{
+                    Text(String(format:"%02d",member.rank)).font(.system(size:22,weight:.heavy)).italic()
+                        .foregroundStyle(winner ? matchAccent:ink).lineLimit(1).minimumScaleFactor(0.7).frame(width:30)
+                }
+                portrait
+                identity
+                metric
+            }.padding(10).frame(minHeight:winner ? 90:78)
+                .background{
+                    ProfileBackdrop(palette:palette,appearance:appearance,seed:BackdropVariation.seed(member.id),motionPaused:paused,compact:true)
+                        .clipped().allowsHitTesting(false)
+                }
+                .overlay{Rectangle().strokeBorder(winner ? matchAccent:ink.opacity(0.30),lineWidth:winner ? 1.5:1).allowsHitTesting(false)}
+                .contentShape(Rectangle())
+        }.buttonStyle(MenuMotionButtonStyle())
+            .opacity(appeared || reduced ? 1:0)
+            .offset(y:appeared || reduced ? 0:12)
+            .task{
+                guard !appeared else{return}
+                if reduced{appeared=true;return}
+                try? await Task.sleep(nanoseconds:UInt64(max(0,index))*75_000_000)
+                guard !Task.isCancelled else{return}
+                withAnimation(.easeOut(duration:0.28)){appeared=true}
+            }
+            .accessibilityElement(children:.combine)
+            .accessibilityHint("Open player profile")
     }
 }
