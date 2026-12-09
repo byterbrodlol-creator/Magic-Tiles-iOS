@@ -288,6 +288,8 @@ struct MapEditor:View {
     @State private var shareURL:URL?
     @State private var buildingFile=false
     @State private var tempoSheet=false
+    @State private var snapOpen=false
+    @State private var rateOpen=false
     @State private var tempoInput="120"
     @State private var bendInput=""
     @State private var resetAlert=false
@@ -393,12 +395,14 @@ struct MapEditor:View {
             switch result{case .success:message="Legacy chart exported";case .failure(let e):message=e.localizedDescription}
         }
         .sheet(isPresented:$tempoSheet){
+            if SpectrumStyle.enabled{spectrumTempoPage}else{
             NavigationStack{Form{
                 Section("Tempo at "+labelTime){TextField("BPM",text:$tempoInput).keyboardType(.decimalPad)
                     Button("Add or replace tempo marker"){setTempo();tempoSheet=false}}
                 Section("Tempo markers"){ForEach(tempo.indices,id:\.self){i in HStack{Text(Self.timestamp(tempo[i].time));Spacer();Text(String(format:"%.2f BPM",tempo[i].bpm))
                     Button(role:.destructive){var updated=tempo;updated.remove(at:i);changeTempo(updated)}label:{Image(systemName:"trash")}}}}
             }.navigationTitle("Tempo").toolbar{ToolbarItem(placement:.cancellationAction){Button("Done"){tempoSheet=false}}}}
+            }
         }
         .alert("Confirm author fingerprint",isPresented:$confirmingSigner){
             TextField("64 hex characters",text:$confirmedFingerprint).autocapitalization(.none).disableAutocorrection(true)
@@ -442,14 +446,48 @@ struct MapEditor:View {
             }else{Button("Save"){save()}.font(.subheadline.bold()).buttonStyle(.borderedProminent).controlSize(.large).disabled(!dirty || !valid)}
         }.padding(.horizontal,12)
     }
+    private var spectrumTempoPage:some View{
+        VStack(spacing:0){
+            SpectrumPageHeader(title:"TEMPO",accent:accent,back:{tempoSheet=false})
+            ScrollView{
+                VStack(alignment:.leading,spacing:12){
+                    Text("TEMPO AT "+labelTime).font(.headline.weight(.heavy)).italic()
+                    VStack(alignment:.leading,spacing:6){
+                        Text("BPM").font(.caption2.weight(.heavy)).tracking(1).foregroundStyle(.secondary)
+                        TextField("BPM",text:$tempoInput).keyboardType(.decimalPad).frame(minHeight:44)
+                    }.padding(12).background(SpectrumStyle.surface)
+                    Button{setTempo();tempoSheet=false}label:{SpectrumReadyLabel(title:"ADD OR REPLACE MARKER",accent:accent,animateOnAppear:false)}
+                        .buttonStyle(MenuMotionButtonStyle())
+                        .disabled(!(Double(tempoInput.replacingOccurrences(of:",",with:".")).map{(20...400).contains($0)} ?? false))
+                    Text("TEMPO MARKERS").font(.headline.weight(.heavy)).italic()
+                    ForEach(tempo.indices,id:\.self){i in
+                        HStack{
+                            Text(Self.timestamp(tempo[i].time)).font(.caption.monospacedDigit())
+                            Spacer()
+                            Text(String(format:"%.2f BPM",tempo[i].bpm)).font(.subheadline.bold())
+                            Button(role:.destructive){var updated=tempo;updated.remove(at:i);changeTempo(updated)}label:{SpectrumIcon(symbol:"trash",size:18).frame(width:44,height:44)}
+                                .buttonStyle(MenuMotionButtonStyle()).accessibilityLabel("Delete tempo marker")
+                        }.padding(.leading,12).background(SpectrumStyle.surface)
+                    }
+                    if tempo.isEmpty{Text("No custom tempo markers.").font(.caption).foregroundStyle(.secondary)}
+                    Button{tempoSheet=false}label:{SpectrumReadyLabel(title:"DONE",accent:accent,animateOnAppear:false)}.buttonStyle(MenuMotionButtonStyle())
+                }.padding(16)
+            }
+        }.background(SpectrumStyle.base.ignoresSafeArea())
+    }
     private var chartPage:some View {
         VStack(spacing:8){
             transport
             waveformView
             HStack(spacing:4){
-                Menu{
+                if SpectrumStyle.enabled{
+                    Button{withAnimation(motion){snapOpen.toggle();rateOpen=false}}label:{
+                        HStack(spacing:4){SpectrumIcon(symbol:"grid",size:16);Text(snap==0 ? "Free":"1/\(snap)").font(.caption.bold());SpectrumIcon(symbol:"chevron.down",size:12)}
+                            .padding(.horizontal,8).frame(minHeight:44).background(SpectrumStyle.surface)
+                    }.buttonStyle(MenuMotionButtonStyle())
+                }else{Menu{
                     ForEach([4,8,16,32,0],id:\.self){v in Button(v==0 ? "Free":"1/\(v)"){snap=v}}
-                }label:{Label(snap==0 ? "Free":"1/\(snap)",systemImage:"grid").font(.subheadline).frame(minHeight:44)}
+                }label:{Label(snap==0 ? "Free":"1/\(snap)",systemImage:"grid").font(.subheadline).frame(minHeight:44)}}
                 Button{tempoInput=String(format:"%.1f",bpm);tempoSheet=true}label:{Text(String(format:"%.0f BPM",bpm)).font(.caption.bold()).frame(minHeight:44)}
                 Spacer()
                 icon("arrow.uturn.backward","Undo"){undoChange()}.disabled(undo.isEmpty).keyboardShortcut("z",modifiers:.command)
@@ -466,6 +504,11 @@ struct MapEditor:View {
                 }label:{Image(systemName:"ellipsis.circle").font(.system(size:20)).frame(width:44,height:44)}
                 .accessibilityLabel("More chart actions")
             }.padding(.horizontal,12)
+            if SpectrumStyle.enabled && snapOpen{
+                SpectrumChoiceList(options:["1/4","1/8","1/16","1/32","Free"],selected:[4,8,16,32,0].firstIndex(of:snap) ?? 1,accent:accent){i in
+                    withAnimation(motion){snap=[4,8,16,32,0][i];snapOpen=false}
+                }.padding(.horizontal,12)
+            }
             if horizontalSize == .regular {
                 HStack(spacing:12){board; if !selected.isEmpty{inspector.frame(width:280)}}
             }else{
@@ -484,6 +527,17 @@ struct MapEditor:View {
         }.frame(maxHeight:.infinity)
     }
     private var transport:some View {
+        VStack(spacing:4){
+        transportRow
+        if SpectrumStyle.enabled && rateOpen{
+            SpectrumChoiceList(options:["0.5×","0.75×","1×"],selected:[0.5,0.75,1.0].firstIndex(of:rate) ?? 2,accent:accent){i in
+                let v=[0.5,0.75,1.0][i];rate=v;preview?.rate=Float(v)
+                withAnimation(motion){rateOpen=false}
+            }.padding(.horizontal,12).transition(.opacity)
+        }
+        }
+    }
+    private var transportRow:some View{
         HStack(spacing:8){
             Button{togglePreview()}label:{
                 Image(systemName:playing ? "pause.fill":"play.fill").font(.system(size:18,weight:.semibold)).frame(width:44,height:44)
@@ -495,8 +549,13 @@ struct MapEditor:View {
             }.buttonStyle(MenuMotionButtonStyle()).accessibilityLabel(playing ? "Pause audio":"Play audio")
             VStack(alignment:.leading,spacing:2){Text(labelTime).font(.headline.monospacedDigit());Text(Self.timestamp(game.duration)).font(.caption2).foregroundStyle(.secondary)}
             Spacer()
-            Menu{ForEach([0.5,0.75,1.0],id:\.self){v in Button(String(format:"%.2g×",v)){rate=v;preview?.rate=Float(v)}}}
-            label:{Text(String(format:"%.2g×",rate)).font(.subheadline.bold()).frame(minWidth:44,minHeight:44)}
+            if SpectrumStyle.enabled{
+                Button{withAnimation(motion){rateOpen.toggle();snapOpen=false}}label:{
+                    HStack(spacing:3){Text(String(format:"%.2g×",rate)).font(.caption.bold());SpectrumIcon(symbol:"chevron.down",size:12)}
+                        .padding(.horizontal,6).frame(minHeight:44).background(SpectrumStyle.surface)
+                }.buttonStyle(MenuMotionButtonStyle())
+            }else{Menu{ForEach([0.5,0.75,1.0],id:\.self){v in Button(String(format:"%.2g×",v)){rate=v;preview?.rate=Float(v)}}}
+            label:{Text(String(format:"%.2g×",rate)).font(.subheadline.bold()).frame(minWidth:44,minHeight:44)}}
             icon("backward.end","Back 50 milliseconds"){seek(time-0.05)}
             icon("forward.end","Forward 50 milliseconds"){seek(time+0.05)}
         }.padding(.horizontal,12)
