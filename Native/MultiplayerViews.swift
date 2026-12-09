@@ -50,6 +50,7 @@ struct MultiplayerLobby: View {
     @State private var confirmSave=false
     @State private var manualAudio=false
     @State private var manualMap=false
+    @State private var manualTransferOpen=false
     @State private var copied=false
     @State private var copyReset:Task<Void,Never>?
     @State private var copyPulse=false
@@ -800,7 +801,131 @@ struct MultiplayerLobby: View {
         }.buttonStyle(RippleButtonStyle(color:accent)).disabled(locked)
     }
 
-    private var transferSection:some View {
+    @ViewBuilder private var transferSection:some View {
+        if spectrum{spectrumTransferSection}else{legacyTransferSection}
+    }
+    private var spectrumTransferSection:some View{
+        VStack(alignment:.leading,spacing:10){
+            HStack(spacing:8){
+                Text("MATCH FILES").font(.headline.weight(.heavy)).italic()
+                Spacer(minLength:4)
+                if client.currentSongVerified{
+                    Rectangle().fill(Color.mint).frame(width:6,height:6)
+                    Text("VERIFIED").font(.caption2.weight(.heavy)).tracking(0.7).foregroundStyle(Color.mint)
+                }else if client.reusedAudio{
+                    Text("AUDIO REUSED").font(.caption2.weight(.heavy)).foregroundStyle(spectrumInk)
+                }
+            }
+            if let progress=client.transfer{
+                spectrumTransferProgress(progress)
+                Button(action:client.stopTransfer){
+                    HStack(spacing:9){
+                        SpectrumIcon(symbol:"xmark",size:18)
+                        Text("CANCEL TRANSFER").font(.subheadline.weight(.heavy)).italic()
+                        Spacer(minLength:4)
+                    }.foregroundStyle(Color(red:1,green:0.72,blue:0.72))
+                        .padding(.horizontal,12).frame(minHeight:48).background(SpectrumStyle.base)
+                        .overlay{Rectangle().strokeBorder(Color(red:1,green:0.66,blue:0.66).opacity(0.5)).allowsHitTesting(false)}
+                }.buttonStyle(MenuMotionButtonStyle())
+            }else if !client.currentSongVerified && !client.host{
+                if let song=client.room?.song{
+                    HStack(spacing:8){
+                        SpectrumIcon(symbol:"square.and.arrow.down",size:23).foregroundStyle(spectrumInk)
+                        VStack(alignment:.leading,spacing:4){
+                            Text(client.reusedAudio ? "MATCH DATA":"SHARED SONG").font(.caption2.weight(.heavy)).tracking(0.7).foregroundStyle(.secondary)
+                            Text(song.title).font(.subheadline.weight(.semibold)).lineLimit(2)
+                        };Spacer(minLength:4)
+                        Text(bytes(song.audio.size+song.map.size+(song.cover?.size ?? 0)))
+                            .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                    }.padding(12).background(SpectrumStyle.base)
+                }
+                Button(action:client.download){
+                    SpectrumReadyLabel(title:client.reusedAudio ? "RECEIVE MATCH FILES":"RECEIVE SONG",accent:spectrumInk,animateOnAppear:false)
+                }.buttonStyle(MenuMotionButtonStyle())
+                Button{
+                    withAnimation(reduced ? nil:.spring(response:0.28,dampingFraction:0.78)){manualTransferOpen.toggle()}
+                }label:{
+                    HStack(spacing:10){
+                        SpectrumIcon(symbol:"square.and.arrow.down",size:20).foregroundStyle(spectrumInk)
+                        Text("IMPORT MANUALLY").font(.subheadline.weight(.heavy))
+                        Spacer(minLength:4)
+                        SpectrumIcon(symbol:"chevron.down",size:16).foregroundStyle(spectrumInk)
+                            .rotationEffect(.degrees(manualTransferOpen ? 180:0))
+                    }.padding(12).frame(minHeight:48).background(SpectrumStyle.base).contentShape(Rectangle())
+                }.buttonStyle(MenuMotionButtonStyle()).accessibilityValue(manualTransferOpen ? "Expanded":"Collapsed")
+                if manualTransferOpen{
+                    VStack(spacing:6){
+                        Text("Use the original audio and the match files from the host.").font(.caption)
+                            .foregroundStyle(.secondary).frame(maxWidth:.infinity,alignment:.leading).padding(8)
+                        Button{manualAudio=true}label:{
+                            SpectrumActionLabel(title:"Import original audio",icon:"music.note.list",accent:spectrumInk)
+                        }.buttonStyle(MenuMotionButtonStyle())
+                        Button{manualMap=true}label:{
+                            SpectrumActionLabel(title:"Import match files",icon:"square.and.arrow.down",accent:spectrumInk)
+                        }.buttonStyle(MenuMotionButtonStyle())
+                    }.padding(4).background(SpectrumStyle.base).transition(reduced ? .identity:.opacity.combined(with:.offset(y:-4)))
+                }
+            }
+            if client.canSave{
+                Button{confirmSave=true}label:{
+                    SpectrumReadyLabel(title:"SAVE TO LIBRARY",accent:spectrumInk,animateOnAppear:false)
+                }.buttonStyle(MenuMotionButtonStyle())
+            }
+            if client.host{
+                Text("MANUAL SHARING").font(.caption2.weight(.heavy)).tracking(1).foregroundStyle(.secondary)
+                if let url=client.exportURL{
+                    ShareLink(item:url){
+                        SpectrumActionLabel(title:"Share match files",icon:"square.and.arrow.up",accent:spectrumInk,primary:true)
+                    }.buttonStyle(MenuMotionButtonStyle())
+                }else{
+                    Button(action:client.exportMetadata){
+                        SpectrumActionLabel(title:"Prepare manual match files",icon:"square.and.arrow.up",accent:spectrumInk)
+                    }.buttonStyle(MenuMotionButtonStyle())
+                }
+            }
+        }.padding(12).frame(maxWidth:.infinity,alignment:.leading).background(SpectrumStyle.surface)
+            .onChange(of:client.room?.song?.id){_ in manualTransferOpen=false}
+    }
+    private func spectrumTransferProgress(_ progress:MultiplayerClient.Transfer)->some View{
+        let fraction=progress.fraction.isFinite ? min(1,max(0,progress.fraction)):0
+        let amount=Int(Double(max(0,progress.size))*fraction)
+        let speed=progress.bytesPerSecond.isFinite ? max(0,progress.bytesPerSecond):0
+        let remaining=progress.remaining.flatMap{$0.isFinite && $0>=0 ? $0:nil}
+        return VStack(alignment:.leading,spacing:12){
+            HStack(alignment:.top,spacing:8){
+                VStack(alignment:.leading,spacing:5){
+                    Text("RECEIVING / MATCH FILES").font(.caption2.weight(.heavy)).tracking(0.7).foregroundStyle(spectrumInk)
+                    Text(client.status.isEmpty ? "Receiving shared song":client.status)
+                        .font(.caption).foregroundStyle(.white.opacity(0.8)).lineLimit(3)
+                }.frame(maxWidth:.infinity,alignment:.leading)
+                Text(fraction.formatted(.percent.precision(.fractionLength(0))))
+                    .font(.system(size:34,weight:.heavy)).italic().monospacedDigit().foregroundStyle(spectrumInk)
+                    .lineLimit(1).minimumScaleFactor(0.7)
+            }
+            GeometryReader{geo in
+                ZStack(alignment:.leading){
+                    Rectangle().fill(SpectrumStyle.surface)
+                    Rectangle().fill(spectrumInk)
+                        .frame(width:geo.size.width*CGFloat(fraction))
+                }.clipped()
+            }.frame(height:10)
+                .animation(reduced ? nil:.linear(duration:0.22),value:fraction)
+                .accessibilityLabel("Transfer progress").accessibilityValue(fraction.formatted(.percent.precision(.fractionLength(0))))
+            Text(bytes(amount)+" / "+bytes(progress.size)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+            HStack(spacing:12){
+                transferMetric("SPEED",value:speed>0 ? bytes(Int(min(speed,Double(Int32.max))))+"/s":"—")
+                transferMetric("REMAINING",value:remaining.map{String(Int(min($0.rounded(.up),Double(Int32.max))))+" s"} ?? "—")
+            }
+        }.padding(12).background(SpectrumStyle.base)
+    }
+    private func transferMetric(_ title:String,value:String)->some View{
+        VStack(alignment:.leading,spacing:4){
+            Text(title).font(.caption2.weight(.heavy)).tracking(0.7).foregroundStyle(.secondary)
+            Text(value).font(.system(size:20,weight:.heavy)).italic().monospacedDigit().lineLimit(1).minimumScaleFactor(0.65)
+        }.frame(maxWidth:.infinity,alignment:.leading)
+            .padding(.leading,8).overlay(alignment:.leading){Rectangle().fill(spectrumInk).frame(width:2)}
+    }
+    private var legacyTransferSection:some View {
         VStack(alignment:.leading,spacing:10){
             if let progress=client.transfer {
                         ProgressView(value:min(1,progress.fraction))

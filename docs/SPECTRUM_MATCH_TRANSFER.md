@@ -1,0 +1,5 @@
+# Spectrum — Match file transfer
+
+Redesign only the existing multiplayer transfer block in Spectrum. The displayed fraction, total bytes, speed and ETA are supplied by MultiplayerClient.Transfer. Unknown speed and ETA use a dash; no fabricated progress or completion. Receiving, cancel, receive reused-audio match files, manual import of original audio and match metadata, save confirmation, host prepare/export and native ShareLink keep their original callbacks and visibility conditions. The Legacy block remains available. The file selection and system share sheets remain native. No server, RTC, validation, storage, game engine or version changes.
+
+Acceptance: test fresh and reused audio, reconnect/resume, timeout, cancellation, verification errors, manual audio/map in either order, host metadata preparation and share, guest save and ready, and switching songs. Check actual progress, long status text, contrast, safe area and Reduce Motion. Native build and real device verification pending.
