@@ -6,7 +6,7 @@ extern "C" {
 #endif
 
 enum {
-    PH_ABI_VERSION = 1, PH_ANALYSIS_VERSION = 3, PH_GENERATOR_VERSION = 4,
+    PH_ABI_VERSION = 2, PH_ANALYSIS_VERSION = 4, PH_GENERATOR_VERSION = 5,
     PH_SAMPLE_RATE = 22050, PH_MODEL_SAMPLES = 43844, PH_MODEL_FRAMES = 172,
     PH_MODEL_PITCHES = 88, PH_MODEL_TRIM = 15, PH_MODEL_HOP = 36164
 };
@@ -30,7 +30,7 @@ typedef struct {
 typedef struct {
     int64_t time_us, hold_us;
     int32_t lane, chord, bend_count;
-    int32_t bend1, bend2, bend3;
+    int32_t bend1, bend2, bend3, bend4, bend5, bend6, bend7;
 } PhNote;
 
 typedef struct {

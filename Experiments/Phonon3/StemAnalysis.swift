@@ -25,7 +25,11 @@ struct InstrumentAnalysis: Codable {
         guard !maps.isEmpty else { return [] }
         let maxTime=Int64((duration*1_000_000).rounded(.down))
         // A silent interval in only one stem must not suppress a different stem.
-        let events=maps.flatMap(\.events).filter{$0.kind != 9 && $0.time < maxTime}
+        let events=parts.filter { kinds.contains($0.stem) }.flatMap { part -> [PhononEvent] in
+            guard let map=part.map else {return []}
+            let tag: Int32 = part.stem == .vocals ? -2 : part.stem == .bass ? -3 : part.stem == .other ? -4 : -1
+            return map.events.filter { part.stem != .drums || $0.kind != 5 }.map { $0.taggedPitchTrack(tag) }
+        }.filter{$0.kind != 9 && $0.time < maxTime}
             .sorted { a,b in a.time != b.time ? a.time < b.time : a.importance > b.importance }
         let combined=PhononEventMap(duration:maxTime,events:events,mode:"Separated prototype",seed:seed)
         return PhononCharts.generate(combined,duration:duration,difficulty:difficulty)

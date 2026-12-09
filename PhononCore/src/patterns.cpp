@@ -16,7 +16,10 @@ uint64_t mix(uint64_t a){
     a=(a^(a>>27))*0x94d049bb133111ebULL;
     return a^(a>>31);
 }
-int value(const PhNote& n,int i){return i==0?0:i==1?n.bend1:i==2?n.bend2:n.bend3;}
+int value(const PhNote& n,int i){
+    const int offsets[]{0,n.bend1,n.bend2,n.bend3,n.bend4,n.bend5,n.bend6,n.bend7};
+    return offsets[i];
+}
 std::vector<const PhEvent*> select(const PhEvent *events,int count,int64_t duration,PhChartOptions opt){
     std::vector<const PhEvent*> candidates,silences;
     for(int i=0;i<count;++i){
@@ -116,7 +119,7 @@ bool validOptions(PhChartOptions o){
 }
 
 std::vector<PhNote> makeChart(const PhEvent *events,int count,int64_t duration,PhChartOptions opt){
-    const auto chosen=select(events,count,duration,opt);
+    auto chosen=select(events,count,duration,opt);
     std::vector<PhNote> notes;
     std::map<Signature,PhraseMemory> memory;
     Candidate previous;
@@ -126,14 +129,60 @@ std::vector<PhNote> makeChart(const PhEvent *events,int count,int64_t duration,P
     for(int i=0;i<count;++i)if(events[i].type==PH_SILENCE && events[i].time_us>=0)
         rests.push_back(events[i].time_us);
     std::sort(rests.begin(),rests.end());
-    std::vector<const PhEvent*> pitchSamples;
+    std::array<std::vector<const PhEvent*>,4> pitchTracks;
     for(int i=0;i<count;++i){
         const auto& e=events[i];
         if(e.type==PH_SUSTAINED_NOTE && e.time_us>=0 && e.time_us<duration &&
            e.pitch>=0 && e.pitch<=127 && e.confidence>=.60f && std::isfinite(e.confidence) &&
-           e.duration_us==0 && e.voices==0)pitchSamples.push_back(&e);
+           e.duration_us==0 && e.voices==0){
+            // -1 is the original mix; -2/-3/-4 are isolated pitched stems.
+            const int track=e.band>=-4 && e.band<=-2?-e.band-1:0;
+            pitchTracks[size_t(track)].push_back(&e);
+        }
     }
-    std::stable_sort(pitchSamples.begin(),pitchSamples.end(),[](auto a,auto b){return a->time_us<b->time_us;});
+    for(auto& track:pitchTracks)
+        std::stable_sort(track.begin(),track.end(),[](auto a,auto b){return a->time_us<b->time_us;});
+    auto motionFor=[&](const PhEvent& e,int64_t limit){
+        HoldMotion best;
+        double bestScore=0;
+        for(size_t t=0;t<pitchTracks.size();++t){
+            auto motion=holdMotion(pitchTracks[t],e,limit);
+            const double score=motion.count>=2 ? (motion.count>=3?2.0:0.5)
+                +0.25*motion.count+0.3*double(motion.duration)/sec+(t?0.12:0):0;
+            if(score>bestScore){best=motion;bestScore=score;}
+        }
+        return best;
+    };
+    // A long phrase needs room. Reserve only measured zigzags on pitched
+    // attacks, and trade weaker intervening attacks for that sustained phrase.
+    // Strong independent accents, section boundaries and silence remain hard stops.
+    if(opt.difficulty>0){
+        std::vector<const PhEvent*> reserved;
+        for(size_t i=0;i<chosen.size();){
+            const auto& e=*chosen[i];
+            reserved.push_back(chosen[i]);
+            size_t next=i+1;
+            if(e.pitch>=0 && e.confidence>=.60f && e.importance>=.68f){
+                int64_t end=std::min(duration,e.time_us+maxMovingHold+gap);
+                const auto rest=std::upper_bound(rests.begin(),rests.end(),e.time_us);
+                if(rest!=rests.end())end=std::min(end,*rest);
+                for(size_t j=i+1;j<chosen.size() && chosen[j]->time_us<end;++j){
+                    const auto& a=*chosen[j];
+                    if(a.section!=e.section || a.importance>=.90f ||
+                       (a.type==PH_CHORD_CHANGE && a.importance>=.82f)){
+                        end=a.time_us;break;
+                    }
+                }
+                const auto motion=motionFor(e,std::min(maxMovingHold,end-e.time_us-gap));
+                if(motion.count>=3){
+                    while(next<chosen.size() && chosen[next]->time_us<e.time_us+motion.duration+gap &&
+                          chosen[next]->time_us<end)++next;
+                }
+            }
+            i=next;
+        }
+        chosen=std::move(reserved);
+    }
     for(size_t start=0;start<chosen.size();){
         size_t end=start+1;
         while(end<chosen.size() && end-start<(opt.difficulty==0?4u:8u) &&
@@ -163,8 +212,8 @@ std::vector<PhNote> makeChart(const PhEvent *events,int count,int64_t duration,P
             const bool pairOK=opt.difficulty>=2 && e.voices>=2 && e.confidence>=.70f && e.importance>=.62f;
             const bool holdOK=e.duration_us>=270000 && e.confidence>=holdThreshold[size_t(opt.difficulty)] && spare>=270000;
             const int64_t holdCap=e.importance>.81f?1200000:720000;
-            const auto motion=holdOK && opt.difficulty>0
-                ? holdMotion(pitchSamples,e,std::min(spare,holdCap)):HoldMotion{};
+            const auto motion=opt.difficulty>0 && e.confidence>=.55f
+                ? motionFor(e,std::min(spare,maxMovingHold)):HoldMotion{};
             const auto* preceding=i>start?chosen[i-1]:priorEvent;
             const bool melodic=preceding && e.pitch>=0 && e.pitch<=127 &&
                 preceding->pitch>=0 && preceding->pitch<=127 &&
@@ -185,14 +234,21 @@ std::vector<PhNote> makeChart(const PhEvent *events,int count,int64_t duration,P
                     if(paired && (!pairOK || lane>1 || prior.lastPair))continue;
                     const int mask=(1<<lane)|(paired?(1<<(lane+2)):0);
                     if(mask&prior.mask)continue;
-                    for(int style=0;style<4;++style){
-                        if(style && (!holdOK || (paired && (opt.difficulty<3 || e.confidence<.84f))))continue;
-                        if(style>=2 && motion.count!=style)continue;
-                        const int64_t hold=style>=2?motion.duration:style?std::min({e.duration_us,spare,holdCap}):0;
-                        const int step=style>=2?motion.step:0;
-                        if(style>=2 && (lane+step<0 || lane+step+(paired?2:0)>3))continue;
+                    for(int style=0;style<3;++style){
+                        if(style==1 && (!holdOK || (paired && (opt.difficulty<3 || e.confidence<.84f))))continue;
+                        if(style==2 && (motion.count<2 || (paired &&
+                           (opt.difficulty<2 || e.confidence<(opt.difficulty==2?.78f:.70f) ||
+                            (opt.difficulty==2 && (motion.count<3 || e.importance<.75f))))))continue;
+                        const int64_t hold=style==2?motion.duration:style?std::min({e.duration_us,spare,holdCap}):0;
+                        const auto offsets=style==2?motion.offsets:std::array<int,maxBendPoints>{};
+                        bool fits=true;
+                        if(style==2)for(int b=0;b<motion.count;++b){
+                            if(lane+offsets[b]<0 || lane+offsets[b]+(paired?2:0)>3)fits=false;
+                        }
+                        if(!fits)continue;
                         Candidate c=prior;
-                        c.rows[row]={e.time_us,hold,lane,paired,style>=2?style:0,step,0,0};
+                        c.rows[row]={e.time_us,hold,lane,paired,style==2?motion.count:0,
+                            offsets[1],offsets[2],offsets[3],offsets[4],offsets[5],offsets[6],offsets[7]};
                         // Search every legal lane/articulation at every attack.
                         // The audio supplies preferences, never a lane schedule.
                         const double center=lane+(paired?1.:0.);
@@ -217,7 +273,7 @@ std::vector<PhNote> makeChart(const PhEvent *events,int count,int64_t duration,P
                         if(style){
                             c.score+=.45+.35*double(hold)/sec;
                             if(rapid)c.score-=.13;
-                            if(style>=2)c.score+=.60; // verified pitch motion, not a lane family
+                            if(style==2)c.score+=motion.count>=3?1.50+.10*(motion.count-3):.72; // measured movement
                             if(row>0 && prior.rows[row-1].bend_count && style>=2)c.score-=.52;
                         }
                         for(int l=0;l<4;++l)if(mask&(1<<l)){
@@ -225,7 +281,7 @@ std::vector<PhNote> makeChart(const PhEvent *events,int count,int64_t duration,P
                             c.usage[l]++;
                         }
                         c.olderLane=prior.lane;c.lane=lane;c.mask=mask;c.hold=hold;c.time=e.time_us;c.lastPair=paired;
-                        c.tail=lane+(style==2?step:0);
+                        c.tail=lane+(style==2?offsets[motion.count-1]:0);
                         successors.push_back(c);
                     }
                 }
@@ -266,20 +322,20 @@ bool validate(const PhNote *notes,int count,int64_t duration,PhChartOptions opt)
         const int first=i++;
         const auto &head=notes[first];
         if(head.time_us<0||head.time_us>=duration||head.hold_us<0||head.hold_us>duration-head.time_us||
-           head.hold_us>1200000||head.time_us-oldTime<oldHold+(first==0?0:gap))return false;
+           head.hold_us>maxMovingHold||head.time_us-oldTime<oldHold+(first==0?0:gap))return false;
         while(i<count && notes[i].time_us==head.time_us)++i;
         const int width=i-first;
         if(width>2||(width==2&&oldWidth==2)||head.chord!=(width==2))return false;
         if(width==2){
             const auto &partner=notes[first+1];
             if(partner.lane-head.lane!=2||partner.chord!=1||head.hold_us!=partner.hold_us||
-                head.bend_count!=partner.bend_count||head.bend1!=partner.bend1||head.bend2!=partner.bend2||
-                head.bend3!=partner.bend3)return false;
+                head.bend_count!=partner.bend_count || head.bend_count<0 || head.bend_count>maxBendPoints)return false;
+            for(int b=1;b<head.bend_count;++b)if(value(head,b)!=value(partner,b))return false;
         }
         int mask=0;
         for(int k=first;k<i;++k){
             const auto &n=notes[k];
-            if(n.lane<0||n.lane>3||n.bend_count<0||n.bend_count>4||n.bend_count==1||
+            if(n.lane<0||n.lane>3||n.bend_count<0||n.bend_count>maxBendPoints||n.bend_count==1||
                (n.bend_count>0&&n.hold_us<int64_t(n.bend_count-1)*150000))return false;
             for(int j=1;j<n.bend_count;++j){
                 const auto bend=value(n,j);

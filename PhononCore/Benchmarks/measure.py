@@ -34,7 +34,8 @@ class Options(C.Structure):
 class Note(C.Structure):
     _fields_ = [("time", C.c_int64), ("hold", C.c_int64),
                 ("lane", C.c_int32), ("chord", C.c_int32), ("count", C.c_int32),
-                ("bend1", C.c_int32), ("bend2", C.c_int32), ("bend3", C.c_int32)]
+                ("bend1", C.c_int32), ("bend2", C.c_int32), ("bend3", C.c_int32),
+                ("bend4", C.c_int32), ("bend5", C.c_int32), ("bend6", C.c_int32), ("bend7", C.c_int32)]
 
 
 def library(path):
@@ -107,6 +108,9 @@ def analyze(dll, ptr, audio, model):
             "tiles_per_four_seconds":density,
             "tiles": count, "holds": sum(n.hold > 0 for n in notes),
             "zigzags": sum(n.count > 2 for n in notes),
+            "double_zigzag_rows": sum(n.chord and n.count > 2 for n in rows),
+            "longest_zigzag_seconds": max((n.hold/1_000_000 for n in notes if n.count > 2), default=0),
+            "max_zigzag_points": max((n.count for n in notes), default=0),
             "doubles": sum(n.chord for n in notes)//2,
             "lane_counts": [sum(n.lane == lane for n in notes) for lane in range(4)],
         })

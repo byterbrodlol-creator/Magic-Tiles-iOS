@@ -182,6 +182,41 @@ int main(){
         }),"DSP exports real pitch observations");
     }
     {
+        // Realistic spaced pitch observations: a long vocal phrase with
+        // several reversals, competing mix observations, and weak beat attacks.
+        for(int difficulty=1;difficulty<=3;++difficulty){
+            const PhChartOptions o{difficulty,std::array<double,4>{.43,.55,.83,1.25}[difficulty],.225,42};
+            std::vector<PhEvent> events{{500000,200000,.9f,.94f,.95f,.03f,
+                PH_MELODY_ONSET,60,3,0,-1,PH_SOURCE_NEURAL,difficulty==1?1u:2u}};
+            for(int i=0;i<=36;++i){
+                const int phase=i%12;
+                const int pitch=60+(phase<=6?phase:12-phase);
+                events.push_back({500000+i*80000,0,.8f,.9f,0,-1,
+                    PH_SUSTAINED_NOTE,pitch,-2,0,-1,PH_SOURCE_DSP,0});
+                events.push_back({500000+i*80000,0,.8f,.9f,0,-1,
+                    PH_SUSTAINED_NOTE,70,-1,0,-1,PH_SOURCE_DSP,0});
+                if(i>0 && i%5==0)events.push_back({500000+i*80000,0,.5f,.8f,.60f,-1,
+                    PH_PERCUSSION,-1,0,0,-1,PH_SOURCE_DSP,1});
+            }
+            PhNote chart[32]{};
+            const auto count=ph_chart(events.data(),int(events.size()),5000000,o,chart,32);
+            check(count>0 && ph_validate(chart,count,5000000,o),"long separated contour validates");
+            check(chart[0].hold_us>2000000 && chart[0].bend_count>=5,"long multi-turn zigzag");
+            if(difficulty>=2)check(chart[0].chord && chart[1].chord && chart[0].bend_count==chart[1].bend_count,
+                "double multi-turn zigzag");
+        }
+        // Five observations support a short 360 ms reversal.
+        const PhChartOptions o{3,1.25,.225,42};
+        std::vector<PhEvent> shortPhrase{{500000,300000,.9f,.9f,.9f,0,
+            PH_MELODY_ONSET,60,3,0,-1,PH_SOURCE_DSP,1}};
+        const int contour[]{60,62,64,62,60};
+        for(int i=0;i<5;++i)shortPhrase.push_back({500000+i*80000,0,.9f,.9f,0,-1,
+            PH_SUSTAINED_NOTE,contour[i],-1,0,-1,PH_SOURCE_DSP,0});
+        PhNote shortNote{};
+        check(ph_chart(shortPhrase.data(),int(shortPhrase.size()),2000000,o,&shortNote,1)==1 &&
+            shortNote.bend_count==3 && shortNote.hold_us>=350000 && shortNote.hold_us<580000,"short measured reversal");
+    }
+    {
         Analysis corrupt(ph_create(),ph_destroy);
         check(!ph_finish(corrupt.get()),"empty PCM rejected");
         check(!ph_push(corrupt.get(),nullptr,9),"missing buffer rejected");

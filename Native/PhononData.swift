@@ -34,6 +34,13 @@ extension PhononEvent {
         motif=raw.motif; sources=raw.sources; voices=raw.voices
     }
 
+    // Pitch observations from each stem have independent continuity.
+    func taggedPitchTrack(_ track: Int32) -> PhononEvent {
+        var raw=core
+        if kind==5 && duration==0 && voices==0 { raw.band=track }
+        return PhononEvent(raw)
+    }
+
     var core: PhEvent {
         PhEvent(time_us:time,duration_us:duration,intensity:intensity,confidence:confidence,
                 importance:importance,beat_phase:beatPhase,type:kind,pitch:pitch,band:band,
@@ -58,7 +65,7 @@ enum PhononCharts {
             }
             guard written==count else { return [] }
             return output.enumerated().map { id, tile in
-                let offsets=[Int32(0),tile.bend1,tile.bend2,tile.bend3]
+                let offsets=[Int32(0),tile.bend1,tile.bend2,tile.bend3,tile.bend4,tile.bend5,tile.bend6,tile.bend7]
                 return Note(id:id,time:Double(tile.time_us)/1_000_000,lane:Int(tile.lane),
                             hold:Double(tile.hold_us)/1_000_000,chord:tile.chord != 0,
                             scrollSpeed:difficulty.scrollSpeed,bends:offsets.prefix(Int(tile.bend_count)).map(Double.init),

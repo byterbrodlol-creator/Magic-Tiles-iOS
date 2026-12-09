@@ -6,7 +6,7 @@ import CPhonon
 enum PhononV3 {
     static let mode = "Neural separation 3.0"
     private static let lock = NSLock()
-    private static let revision = "-demucs-d6fe735f-fp16-78-fusion1-color3"
+    private static let revision = "-demucs-d6fe735f-fp16-78-fusion2-color3"
     static func withSeparationLock<T>(token:PhononCancellation,_ work:() throws -> T) throws -> T {
         try token.check()
         while !lock.try(){try token.check();Thread.sleep(forTimeInterval:0.05)}
@@ -103,7 +103,7 @@ enum PhononV3 {
             return (part.stem,map.events.filter{$0.kind<=4 && $0.confidence>=0.55})
         }
         var cursors=[Int](repeating:0,count:sources.count)
-        let events=base.events.map { event -> PhononEvent in
+        var events=base.events.map { event -> PhononEvent in
             guard event.kind<=4 else{return event}
             var best:PhononEvent?
             var bestWeight:Float = 0
@@ -137,6 +137,20 @@ enum PhononV3 {
                 type:event.kind,pitch:pitch,band:event.band,section:event.section,motif:event.motif,
                 sources:event.sources | (best?.sources ?? 0),voices:max(event.voices,best?.voices ?? 0))
             return PhononEvent(raw)
+        }
+        // Keep separated pitch contours as non-playable observations. Do not
+        // interleave different instruments into a fictitious melodic contour.
+        for part in parts.parts where part.stem != .drums {
+            guard let map=part.map else {continue}
+            let tag: Int32 = part.stem == .vocals ? -2 : part.stem == .bass ? -3 : -4
+            events += map.events.filter { $0.kind==5 && $0.duration==0 && $0.voices==0 && $0.time<base.duration }
+                .map { $0.taggedPitchTrack(tag) }
+        }
+        events.sort { a,b in
+            if a.time != b.time {return a.time<b.time}
+            if a.kind != b.kind {return a.kind<b.kind}
+            if a.band != b.band {return a.band<b.band}
+            return a.pitch<b.pitch
         }
         return PhononEventMap(duration:base.duration,events:events,mode:mode,seed:base.seed)
     }
