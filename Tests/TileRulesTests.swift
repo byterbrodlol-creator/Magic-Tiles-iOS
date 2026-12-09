@@ -131,6 +131,16 @@ import Foundation
         }
         check(motion.frame(at:1.8)?.motionTime==1.8,"Motion clock froze between cues")
         check(motion.frame(at:44)==nil,"Motion persists through silence")
+        let blueInk=MotionDesignInk.palette(background:[SIMD3(0.35,0.78,0.98),SIMD3(0.46,0.91,1.0),SIMD3(0.25,0.40,0.86)],darkInk:true)
+        let greenInk=MotionDesignInk.palette(background:[SIMD3(0.30,0.80,0.30),SIMD3(0.40,0.97,0.58),SIMD3(0.12,0.68,0.51)],darkInk:true)
+        check(blueInk.count==3 && greenInk.count==3,"Missing motion ink roles")
+        check(zip(blueInk,greenInk).allSatisfy{$0.0 != $0.1},"A motion accent stayed static across a palette change")
+        let darkRGB=SIMD3<Double>(0.12,0.05,0.25)
+        let brightInk=MotionDesignInk.palette(background:[darkRGB,darkRGB,darkRGB],darkInk:false)
+        check(brightInk.allSatisfy{MotionDesignInk.luminance($0)>MotionDesignInk.luminance(darkRGB)},"Dark theme motion ink lacks contrast")
+        let lightRGB=SIMD3<Double>(0.8,0.7,0.9)
+        let darkInk=MotionDesignInk.palette(background:[lightRGB,lightRGB,lightRGB],darkInk:true)
+        check(darkInk.allSatisfy{MotionDesignInk.luminance($0)<MotionDesignInk.luminance(lightRGB)},"Light theme motion ink lacks contrast")
         check(MotionDesignTimeline.presets == ["Motion Mix"],"Motion must be a single selectable effect")
         check(MotionDesignTimeline.compositions.count==7,"Internal compositions missing")
         for name in MotionDesignTimeline.compositions {

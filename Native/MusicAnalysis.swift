@@ -536,3 +536,28 @@ struct MotionDesignTimeline {
         return MotionDesignTimeline(analysis)
     }()
 }
+
+
+// Pure RGB mapping shared by all Motion Mix layer roles. Derive contrast
+// from the theme's resting palette, not from a threshold on the changing
+// palette, so a color morph cannot switch abruptly between light/dark ink.
+enum MotionDesignInk {
+    static func luminance(_ rgb:SIMD3<Double>)->Double {
+        rgb.x*0.2126 + rgb.y*0.7152 + rgb.z*0.0722
+    }
+    static func mix(_ a:SIMD3<Double>,_ b:SIMD3<Double>,amount:Double)->SIMD3<Double> {
+        let p=min(1,max(0,amount))
+        return a*(1-p)+b*p
+    }
+    static func palette(background:[SIMD3<Double>],darkInk:Bool)->[SIMD3<Double>] {
+        guard let first=background.first,let last=background.last else{return []}
+        let middle=background[background.count/2]
+        let target=SIMD3<Double>(repeating:darkInk ? 0:1)
+        // Keep the hue of all three gradient stops, including the highlight,
+        // with different contrast levels for fills, contours and card insets.
+        let amounts:[Double]=darkInk ? [0.58,0.42,0.69]:[0.43,0.30,0.65]
+        return zip([first,last,middle],amounts).map { pair in
+            mix(pair.0,target,amount:pair.1)
+        }
+    }
+}

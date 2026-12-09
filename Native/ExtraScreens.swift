@@ -280,6 +280,7 @@ struct GameSettings:View {
                     TimelineView(.animation(minimumInterval:1.0/30)) { timeline in
                         let time=timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy:26)
                         TileBackdrop(clock:time,progress:0,combo:0,effect:nil,beatPulse:0,particleSeed:0,
+                                     reactiveColorFrame:beatReactiveColor ? MotionDesignTimeline.preview.colorTimeline.frame(at:time):nil,
                                      previewPreset:MotionDesignTimeline.preset,previewTheme:theme)
                             .aspectRatio(9.0/19.5,contentMode:.fit)
                             .frame(height:230).clipped()
@@ -292,7 +293,7 @@ struct GameSettings:View {
                     .font(.caption).foregroundStyle(.secondary)
                 Toggle("Beat-reactive background",isOn:$beatPulse)
                 Toggle("Beat-reactive color",isOn:$beatReactiveColor)
-                Text("Changes the background palette on melodic changes with a spring pixel transition. Classic uses only music-driven color changes while enabled.")
+                Text("Changes the background palette on melodic changes with a spring pixel transition. Motion Mix follows the same colors. Classic uses only music-driven color changes while enabled.")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }

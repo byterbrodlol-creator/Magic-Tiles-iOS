@@ -3202,6 +3202,28 @@ struct TileBackdrop: View {
         let p=MotionDesignTimeline.ease(frame.progress)
         return zip(from,to).map{mixColor($0.0,$0.1,amount:p)}
     }
+    private static func motionRGB(_ color:Color)->SIMD3<Double>? {
+        var r:CGFloat=0,g:CGFloat=0,b:CGFloat=0,a:CGFloat=0
+        guard UIColor(color).getRed(&r,green:&g,blue:&b,alpha:&a) else{return nil}
+        return SIMD3(Double(r),Double(g),Double(b))
+    }
+    // Motion Mix reads the very same palette and clock as the backdrop.
+    // Beat-reactive color overrides Classic's free-running color cycle.
+    static func motionInkPalette(theme:String,clock:Double,reactiveFrame:BeatReactiveColorFrame?)->[Color] {
+        let fallback:[Color]=theme=="Minimal" ? [.black,.gray,.black]:[
+            ThemeStyle.accent(theme),backgroundPalette(clock:clock,theme:theme).last ?? .purple,.white
+        ]
+        guard theme=="Classic" || reactiveFrame != nil else{return fallback}
+        let background=reactiveFrame.map{reactiveDisplayPalette(theme:theme,frame:$0)}
+            ?? backgroundPalette(clock:clock,theme:theme)
+        let rgb=background.compactMap{motionRGB($0)}
+        let resting=backgroundPalette(clock:0,theme:theme).compactMap{motionRGB($0)}
+        guard !rgb.isEmpty,!resting.isEmpty else{return fallback}
+        let lightness=resting.reduce(0.0){$0+MotionDesignInk.luminance($1)}/Double(resting.count)
+        let darkInk=theme=="Classic" || theme=="Minimal" || lightness>=0.5
+        let colors=MotionDesignInk.palette(background:rgb,darkInk:darkInk)
+        return colors.map{Color(red:$0.x,green:$0.y,blue:$0.z)}
+    }
     private func drawReactiveBackground(_ ctx:GraphicsContext,size:CGSize,theme:String,frame:BeatReactiveColorFrame) {
         let full=Path(CGRect(origin:.zero,size:size))
         let end=CGPoint(x:size.width,y:size.height)
@@ -3316,7 +3338,8 @@ struct TileBackdrop: View {
             guard density>0,!reduced else{return}
             let frame=motionFrame ?? (previewPreset != nil && profileDensity == nil ? MotionDesignTimeline.preview.frame(at:time):nil)
             if let frame=frame {
-                MusicMotionRenderer.draw(ctx,size:size,frame:frame,density:density,theme:theme,reactivePalette:reactiveColorFrame.map{Self.reactiveDisplayPalette(theme:theme,frame:$0)})
+                let colors=Self.motionInkPalette(theme:theme,clock:clock,reactiveFrame:reactiveColorFrame)
+                MusicMotionRenderer.draw(ctx,size:size,frame:frame,density:density,colors:colors)
             }
             return
         }
@@ -3771,10 +3794,9 @@ private enum MusicMotionRenderer {
             context.fill(path(0.28,0.4),with:.color(colors[2].opacity(alpha*a.face*0.6)))
         }
     }
-    static func draw(_ ctx:GraphicsContext,size:CGSize,frame:MotionDesignFrame,density:Double,theme:String,reactivePalette:[Color]?=nil) {
+    static func draw(_ ctx:GraphicsContext,size:CGSize,frame:MotionDesignFrame,density:Double,colors:[Color]) {
         let mode=frame.style
         let previous=frame.previousStyle
-        let colors:[Color]=theme=="Minimal" ? [.black,.gray,.black]:[ThemeStyle.accent(theme),(reactivePalette ?? TileBackdrop.backgroundPalette(clock:frame.motionTime,theme:theme)).last ?? .purple,.white]
         let motion=unit(density)
         let enter=ease(frame.entryAge/0.22)
         let reveal=ease((frame.entryAge-0.22)/0.55)
