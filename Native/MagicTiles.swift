@@ -219,6 +219,11 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
     private var rawChart = MusicAnalysis(events:[],bpm:nil)
     private var motionTimeline:MotionDesignTimeline?
     private var motionRequest=UUID()
+    var reactiveColorFrame:BeatReactiveColorFrame? {
+        guard GamePreferences.beatReactiveColor else{return nil}
+        guard clock>=0 else{return .initial}
+        return motionTimeline?.colorTimeline.frame(at:lyricTime,rate:playbackRate) ?? .initial
+    }
     var motionFrame:MotionDesignFrame? {
         guard GamePreferences.beatPulse,clock>=0,
               MotionDesignTimeline.presets.contains(GamePreferences.particlePreset) else{return nil}
@@ -2639,10 +2644,10 @@ struct ContentView: View {
             let hudTop=max(h*0.055+6,max(safeTop,geo.safeAreaInsets.top)+4)
             ZStack(alignment: .topLeading) {
                 ZStack {
-                TileBackdrop(clock: game.clock, progress: max(0, min(1, game.clock / max(0.01,game.duration))), combo: game.combo, effect: game.hitEffect,beatPulse:game.beatPulse,particleSeed:game.backgroundSeed,motionFrame:game.motionFrame)
+                TileBackdrop(clock: game.clock, progress: max(0, min(1, game.clock / max(0.01,game.duration))), combo: game.combo, effect: game.hitEffect,beatPulse:game.beatPulse,particleSeed:game.backgroundSeed,motionFrame:game.motionFrame,reactiveColorFrame:game.reactiveColorFrame)
                     .frame(width: width, height: h)
                 if GamePreferences.lyricWave,let timeline=game.lyricTicker{
-                    BackgroundLyrics(timeline:timeline,clock:game.lyricTime,backgroundClock:game.clock,rate:game.playbackRate,opacity:GamePreferences.lyricOpacity,theme:theme,style:GamePreferences.lyricStyle)
+                    BackgroundLyrics(timeline:timeline,clock:game.lyricTime,backgroundClock:game.clock,rate:game.playbackRate,opacity:GamePreferences.lyricOpacity,theme:theme,style:GamePreferences.lyricStyle,reactiveColorFrame:game.reactiveColorFrame)
                         .frame(width:width,height:h).allowsHitTesting(false)
                 }
                 TileBoard(notes: game.waitingForStart || game.stageRemaining>0 ? [] : game.notes, removed: game.removed,
@@ -3142,6 +3147,7 @@ struct TileBackdrop: View {
     let beatPulse:Double
     let particleSeed:Int
     var motionFrame:MotionDesignFrame?=nil
+    var reactiveColorFrame:BeatReactiveColorFrame?=nil
     var previewPreset:String?=nil
     var previewTheme:String?=nil
     var profileDensity:Double?=nil
@@ -3169,6 +3175,61 @@ struct TileBackdrop: View {
             let v=(pair.0*(1-blend)+pair.1*blend)*scale
             return Color(red:v.x,green:v.y,blue:v.z)
         }
+    }
+    // Keep the theme's original light/dark character while borrowing its own accents.
+    static func reactivePalette(theme:String,index:Int)->[Color] {
+        let index=max(0,index)
+        if theme=="Classic" {
+            return palettes[index%palettes.count].map{Color(red:$0.x,green:$0.y,blue:$0.z)}
+        }
+        let palette=ThemeStyle.palette(theme)
+        guard index>0 else{return palette.background}
+        let accent=index%2==1 ? palette.accent:palette.accentDeep
+        let amount=theme=="Neon" ? 0.20:0.36
+        return palette.background.map{mixColor($0,accent,amount:amount)}
+    }
+    private static func mixColor(_ first:Color,_ second:Color,amount:Double)->Color {
+        var r:CGFloat=0,g:CGFloat=0,b:CGFloat=0,a:CGFloat=0
+        var rr:CGFloat=0,gg:CGFloat=0,bb:CGFloat=0,aa:CGFloat=0
+        guard UIColor(first).getRed(&r,green:&g,blue:&b,alpha:&a),
+              UIColor(second).getRed(&rr,green:&gg,blue:&bb,alpha:&aa) else{return first}
+        let t=CGFloat(min(1,max(0,amount)))
+        return Color(red:Double(r+(rr-r)*t),green:Double(g+(gg-g)*t),blue:Double(b+(bb-b)*t))
+    }
+    static func reactiveDisplayPalette(theme:String,frame:BeatReactiveColorFrame)->[Color] {
+        let from=reactivePalette(theme:theme,index:frame.previous)
+        let to=reactivePalette(theme:theme,index:frame.current)
+        let p=MotionDesignTimeline.ease(frame.progress)
+        return zip(from,to).map{mixColor($0.0,$0.1,amount:p)}
+    }
+    private func drawReactiveBackground(_ ctx:GraphicsContext,size:CGSize,theme:String,frame:BeatReactiveColorFrame) {
+        let full=Path(CGRect(origin:.zero,size:size))
+        let end=CGPoint(x:size.width,y:size.height)
+        let to=Self.reactivePalette(theme:theme,index:frame.current)
+        if reduced || frame.progress>=1 || frame.previous==frame.current {
+            ctx.fill(full,with:.linearGradient(Gradient(colors:to),startPoint:.zero,endPoint:end))
+            return
+        }
+        let from=Self.reactivePalette(theme:theme,index:frame.previous)
+        ctx.fill(full,with:.linearGradient(Gradient(colors:from),startPoint:.zero,endPoint:end))
+        guard size.width>0,size.height>0,frame.progress>0 else{return}
+        let cell=size.width/CGFloat(BeatReactiveColorTimeline.columns)
+        let nx=Int(ceil(size.width/cell/2))+1,ny=Int(ceil(size.height/cell/2))+1
+        let maxD=BeatReactiveColorTimeline.distance(x:nx,y:ny)
+        var mask=Path()
+        for y in -ny...ny {
+            for x in -nx...nx {
+                let scale=BeatReactiveColorTimeline.squareScale(progress:frame.progress,x:x,y:y,maxDistance:maxD)
+                guard scale>0.0001 else{continue}
+                let side=cell*CGFloat(scale)+0.04
+                let cx=size.width/2+CGFloat(x)*cell,cy=size.height/2+CGFloat(y)*cell
+                mask.addRect(CGRect(x:cx-side/2,y:cy-side/2,width:side,height:side))
+            }
+        }
+        // One gradient and one nonzero-winding mask; no view per square.
+        var layer=ctx
+        layer.clip(to:mask)
+        layer.fill(full,with:.linearGradient(Gradient(colors:to),startPoint:.zero,endPoint:end))
     }
     private func color(_ v: SIMD3<Double>) -> Color { Color(red:v.x,green:v.y,blue:v.z) }
     private func unit(_ x: Double) -> Double { x-floor(x) }
@@ -3255,7 +3316,7 @@ struct TileBackdrop: View {
             guard density>0,!reduced else{return}
             let frame=motionFrame ?? (previewPreset != nil && profileDensity == nil ? MotionDesignTimeline.preview.frame(at:time):nil)
             if let frame=frame {
-                MusicMotionRenderer.draw(ctx,size:size,frame:frame,density:density,theme:theme)
+                MusicMotionRenderer.draw(ctx,size:size,frame:frame,density:density,theme:theme,reactivePalette:reactiveColorFrame.map{Self.reactiveDisplayPalette(theme:theme,frame:$0)})
             }
             return
         }
@@ -3305,7 +3366,11 @@ struct TileBackdrop: View {
             let theme=previewTheme ?? GamePreferences.theme
             let palette=Self.backgroundPalette(clock:t,theme:theme)
             let full = Path(CGRect(origin:.zero,size:size))
-            ctx.fill(full,with:.linearGradient(Gradient(colors:palette),startPoint:.zero,endPoint:CGPoint(x:w,y:h)))
+            if let frame=reactiveColorFrame {
+                drawReactiveBackground(ctx,size:size,theme:theme,frame:frame)
+            }else{
+                ctx.fill(full,with:.linearGradient(Gradient(colors:palette),startPoint:.zero,endPoint:CGPoint(x:w,y:h)))
+            }
             ctx.fill(full,with:.radialGradient(Gradient(colors:[.white.opacity(theme=="Minimal" ? 0.06:0.32),.white.opacity(theme=="Minimal" ? 0.02:0.06),.clear]),center:CGPoint(x:w*0.52,y:h*0.43),startRadius:0,endRadius:h*0.54))
             // New motion presets use only music-driven geometry: no ambient
             // free-running legacy silhouettes or parallax layered underneath.
@@ -3706,10 +3771,10 @@ private enum MusicMotionRenderer {
             context.fill(path(0.28,0.4),with:.color(colors[2].opacity(alpha*a.face*0.6)))
         }
     }
-    static func draw(_ ctx:GraphicsContext,size:CGSize,frame:MotionDesignFrame,density:Double,theme:String) {
+    static func draw(_ ctx:GraphicsContext,size:CGSize,frame:MotionDesignFrame,density:Double,theme:String,reactivePalette:[Color]?=nil) {
         let mode=frame.style
         let previous=frame.previousStyle
-        let colors:[Color]=theme=="Minimal" ? [.black,.gray,.black]:[ThemeStyle.accent(theme),TileBackdrop.backgroundPalette(clock:frame.motionTime,theme:theme).last ?? .purple,.white]
+        let colors:[Color]=theme=="Minimal" ? [.black,.gray,.black]:[ThemeStyle.accent(theme),(reactivePalette ?? TileBackdrop.backgroundPalette(clock:frame.motionTime,theme:theme)).last ?? .purple,.white]
         let motion=unit(density)
         let enter=ease(frame.entryAge/0.22)
         let reveal=ease((frame.entryAge-0.22)/0.55)

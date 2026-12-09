@@ -852,11 +852,12 @@ private enum SemanticLyricPaint {
         if s<0.08{return color}
         return Color(hue:Double(h),saturation:max(saturation,Double(s)),brightness:max(value,Double(b)))
     }
-    static func colors(theme:String,clock:Double=0)->[Color]{
+    static func colors(theme:String,clock:Double=0,reactiveColorFrame:BeatReactiveColorFrame?=nil)->[Color]{
         if theme=="Classic"{
             // Preserve substantially more of the backdrop hue, while
             // keeping it darker than the background itself.
-            return TileBackdrop.backgroundPalette(clock:clock,theme:theme,scale:0.86).map{vivid($0,saturation:0.86,value:0.83)}
+            let background=reactiveColorFrame.map{TileBackdrop.reactiveDisplayPalette(theme:theme,frame:$0)} ?? TileBackdrop.backgroundPalette(clock:clock,theme:theme,scale:0.86)
+            return background.map{vivid($0,saturation:0.86,value:0.83)}
         }
         if theme=="Neon"{
             return [Color(red:0.23,green:0.065,blue:0.40),
@@ -1271,6 +1272,7 @@ struct BackgroundLyrics:View {
     let opacity:Double
     let theme:String
     let style:String
+    var reactiveColorFrame:BeatReactiveColorFrame?=nil
     @Environment(\.accessibilityReduceMotion) private var reduced
     private var ink:Color{
         ThemeStyle.darkLyrics(theme) ? .black:.white
@@ -1278,7 +1280,7 @@ struct BackgroundLyrics:View {
     var body:some View {
         GeometryReader{geo in
             if let display=timeline.display(at:clock,rate:rate,reduced:reduced){
-                let semanticColors=SemanticLyricPaint.colors(theme:theme,clock:backgroundClock)
+                let semanticColors=SemanticLyricPaint.colors(theme:theme,clock:backgroundClock,reactiveColorFrame:reactiveColorFrame)
                 Group{
                     if style=="Kinetic"{
                         if let phrase=timeline.wordFrame(at:clock,rate:rate,reduced:reduced,incremental:GamePreferences.lyricWords){

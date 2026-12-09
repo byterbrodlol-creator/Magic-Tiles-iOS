@@ -20,6 +20,7 @@ enum GamePreferences {
     static var lyricStyle:String {UserDefaults.standard.string(forKey:"MT.lyricStyle") ?? "Wave"}
     static var lyricOpacity:Double {min(0.22,max(0.05,UserDefaults.standard.object(forKey:"MT.lyricOpacity") as? Double ?? 0.12))}
     static var beatPulse:Bool {UserDefaults.standard.object(forKey:"MT.beatPulse") as? Bool ?? true}
+    static var beatReactiveColor:Bool {UserDefaults.standard.bool(forKey:"MT.beatReactiveColor")}
     static var hitColor:String {UserDefaults.standard.string(forKey:"MT.hitColor") ?? "White"}
     static var flashes:Bool { UserDefaults.standard.object(forKey:"MT.flashes") as? Bool ?? true }
     static var volume:Double { UserDefaults.standard.object(forKey:"MT.volume") as? Double ?? 1 }
@@ -36,6 +37,7 @@ struct GameSettings:View {
     @AppStorage("MT.particlePreset") private var particlePreset="Auto"
     @AppStorage("MT.flashes") private var flashes=true
     @AppStorage("MT.beatPulse") private var beatPulse=true
+    @AppStorage("MT.beatReactiveColor") private var beatReactiveColor=false
     @AppStorage("MT.lyricWave") private var lyricWave=false
     @AppStorage("MT.lyricOpacity") private var lyricOpacity=0.12
     @AppStorage("MT.lyricStyle") private var lyricStyle="Wave"
@@ -289,6 +291,9 @@ struct GameSettings:View {
                 Text("Classic restores the original particles. Auto chooses a stable style for each song.")
                     .font(.caption).foregroundStyle(.secondary)
                 Toggle("Beat-reactive background",isOn:$beatPulse)
+                Toggle("Beat-reactive color",isOn:$beatReactiveColor)
+                Text("Changes the background palette on melodic changes with a spring pixel transition. Classic uses only music-driven color changes while enabled.")
+                    .font(.caption).foregroundStyle(.secondary)
             }
         }
         .navigationTitle("Appearance")

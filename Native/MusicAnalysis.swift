@@ -309,6 +309,77 @@ struct MotionDesignFrame {
     let seed: UInt64
 }
 
+// A separate, seekable color score. Never derives color changes from chart notes,
+ // percussion-only attacks, a free-running timer, or the selected particle effect.
+struct BeatReactiveColorFrame: Equatable {
+    let previous: Int
+    let current: Int
+    let progress: Double
+    static let initial = Self(previous:0,current:0,progress:1)
+}
+struct BeatReactiveColorTimeline {
+    static let duration = 0.875
+    static let columns = 11
+    static let bounce = 0.39
+    let cues: [Double]
+    init(events: [MusicEvent]) {
+        var result: [Double] = []
+        var referencePitch: Double?
+        var last = -Double.infinity
+        let tonal = events.filter {
+            $0.time.isFinite && $0.time >= 0 && $0.pitch.isFinite && $0.pitch > 0 &&
+            $0.strength.isFinite && $0.strength >= 0.28
+        }.sorted { $0.time < $1.time }
+        for event in tonal {
+            guard let pitch=referencePitch else { referencePitch=event.pitch; continue }
+            let semitones=abs(12*(log2(event.pitch)-log2(pitch)))
+            // A stable/repeated pitch does not change the background.
+            guard semitones >= 2 && event.time-last >= Self.duration else { continue }
+            result.append(event.time)
+            last=event.time
+            referencePitch=event.pitch
+        }
+        cues=result
+    }
+    func frame(at time: Double, rate: Double=1) -> BeatReactiveColorFrame {
+        guard time.isFinite,time>=0 else{return .initial}
+        var lo=0, hi=cues.count
+        while lo<hi {
+            let mid=(lo+hi)/2
+            if cues[mid]<=time {lo=mid+1}else{hi=mid}
+        }
+        guard lo>0 else{return .initial}
+        let start=cues[lo-1]
+        let normal=Self.duration*(rate.isFinite ? max(0.01,rate):1)
+        let duration=lo<cues.count ? min(normal,cues[lo]-start):normal
+        let p=min(1,max(0,(time-start)/duration))
+        return .init(previous:lo-1,current:lo,progress:p)
+    }
+    // Same smootherstep segments and constants as the approved interactive demo.
+    private static func ease(_ value:Double)->Double {
+        let x=min(1,max(0,value))
+        return x*x*x*(10+x*(-15+6*x))
+    }
+    static func scale(_ u:Double)->Double {
+        if u<=0{return 0}
+        if u>=1{return 1}
+        let over=1+0.135*bounce,under=1-0.11*bounce
+        if u<0.612745{return over*ease(u/0.612745)}
+        if u<0.81{return over+(under-over)*ease((u-0.612745)/(0.81-0.612745))}
+        return under+(1-under)*ease((u-0.81)/0.19)
+    }
+    static func distance(x:Int,y:Int)->Double {
+        pow(pow(Double(abs(x)),1.25)+pow(Double(abs(y)),1.25),0.8)
+    }
+    static func squareScale(progress:Double,x:Int,y:Int,maxDistance:Double)->Double {
+        let distance=Self.distance(x:x,y:y)/max(1,maxDistance)
+        let parity=Double(abs(x+y)%2)
+        let delay=0.465*pow(distance,0.88)+0.015*parity
+        return scale((progress-delay)/0.51)
+    }
+}
+
+
 struct MotionDesignTimeline {
     // One selectable effect, seven internal states. Old preview selections
     // are migrated to the unified effect instead of losing the user's choice.
@@ -327,9 +398,11 @@ struct MotionDesignTimeline {
     }
     let events: [MusicEvent]
     let cues: [Cue]
+    let colorTimeline: BeatReactiveColorTimeline
     let seed: UInt64
     init(_ analysis: MusicAnalysis) {
         events = analysis.events.filter { $0.time.isFinite && $0.time >= 0 }.sorted { $0.time < $1.time }
+        colorTimeline=BeatReactiveColorTimeline(events:events)
         var state: UInt64 = 14695981039346656037
         for e in events.prefix(256) {
             state = (state ^ e.time.bitPattern) &* 1099511628211

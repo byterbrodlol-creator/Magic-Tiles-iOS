@@ -43,6 +43,29 @@ import Foundation
             check(!VionChartComparison.matches(comparable,reference:reference,mode:.normal))
             check(!VionChartComparison.matches(comparable,reference:[],mode:.normal))
         }
+        do {
+            let melody=[
+                MusicEvent(time:0,strength:0.9,pitch:220),
+                MusicEvent(time:0.4,strength:1,bass:1),
+                MusicEvent(time:0.8,strength:0.9,pitch:221),
+                MusicEvent(time:1,strength:0.8,pitch:330),
+                MusicEvent(time:1.2,strength:0.8,pitch:440),
+                MusicEvent(time:2,strength:0.8,pitch:440)]
+            let colors=BeatReactiveColorTimeline(events:melody)
+            check(colors.cues == [1,2],"Color changes must follow melodic changes, not bass or a timer")
+            check(colors.frame(at:0.9) == .initial)
+            check(colors.frame(at:1).progress==0)
+            check(abs(colors.frame(at:1.4375).progress-0.5)<0.000001)
+            check(colors.frame(at:1.875).progress==1)
+            check(colors.frame(at:2).previous==1 && colors.frame(at:2).current==2)
+            check(colors.frame(at:100).current==2)
+            check(BeatReactiveColorTimeline(events:melody.reversed().map{$0}).cues==colors.cues)
+            check(BeatReactiveColorTimeline(events:[MusicEvent(time:1,strength:1,bass:1)]).cues.isEmpty)
+            check(BeatReactiveColorTimeline.scale(0)==0 && BeatReactiveColorTimeline.scale(1)==1)
+            check(abs(BeatReactiveColorTimeline.scale(0.612745)-1.05265)<0.000001)
+            check(abs(BeatReactiveColorTimeline.scale(0.81)-0.9571)<0.000001)
+            check(abs(BeatReactiveColorTimeline.squareScale(progress:0.3125,x:0,y:0,maxDistance:20)-1.05265)<0.000001)
+        }
         // Dense syncopated synthetic onset map: difficult modes must add actual
         // attacks, not simply increase the rate of the same notes.
         let raw = (0..<450).map { i -> MusicEvent in
