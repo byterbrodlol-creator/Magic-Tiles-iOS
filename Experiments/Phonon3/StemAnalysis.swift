@@ -17,6 +17,7 @@ struct InstrumentAnalysis: Codable {
     let duration: Double
     let parts: [InstrumentPart]
     var vocalColorAccents: [Double]? = nil
+    var vocalColorLevels: [Double]? = nil
 
     // All notes use the original song timeline. Never concatenate stem audio.
     func chart(for kinds: Set<StemKind>, difficulty: Difficulty, seed: UInt64) -> [Note] {
@@ -111,7 +112,8 @@ enum StemAnalysis {
             try FileManager.default.removeItem(at:urls[i])
         }
         progress("Instrument analysis complete",1)
-        return InstrumentAnalysis(revision:3,modelRevision:"htdemucs-coreml-d6fe735f-fp16-7.8",duration:duration,parts:parts,vocalColorAccents:ColorLoudnessEnvelope(levels:vocalRMS.finish()).accents(vocal:true))
+        let vocalLevels=vocalRMS.finish()
+        return InstrumentAnalysis(revision:3,modelRevision:"htdemucs-coreml-d6fe735f-fp16-7.8",duration:duration,parts:parts,vocalColorAccents:ColorLoudnessEnvelope(levels:vocalLevels).accents(vocal:true),vocalColorLevels:vocalLevels)
     }
 }
 #endif

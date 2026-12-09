@@ -21,6 +21,7 @@ enum GamePreferences {
     static var lyricOpacity:Double {min(0.22,max(0.05,UserDefaults.standard.object(forKey:"MT.lyricOpacity") as? Double ?? 0.12))}
     static var beatPulse:Bool {UserDefaults.standard.object(forKey:"MT.beatPulse") as? Bool ?? true}
     static var beatReactiveColor:Bool {UserDefaults.standard.bool(forKey:"MT.beatReactiveColor")}
+    static var colorSensitivity:Double {ColorSensitivity.unit(UserDefaults.standard.object(forKey:"MT.colorSensitivity") as? Double ?? ColorSensitivity.defaultValue)}
     static var hitColor:String {UserDefaults.standard.string(forKey:"MT.hitColor") ?? "White"}
     static var flashes:Bool { UserDefaults.standard.object(forKey:"MT.flashes") as? Bool ?? true }
     static var volume:Double { UserDefaults.standard.object(forKey:"MT.volume") as? Double ?? 1 }
@@ -38,6 +39,7 @@ struct GameSettings:View {
     @AppStorage("MT.flashes") private var flashes=true
     @AppStorage("MT.beatPulse") private var beatPulse=true
     @AppStorage("MT.beatReactiveColor") private var beatReactiveColor=false
+    @AppStorage("MT.colorSensitivity") private var colorSensitivity=ColorSensitivity.defaultValue
     @AppStorage("MT.lyricWave") private var lyricWave=false
     @AppStorage("MT.lyricOpacity") private var lyricOpacity=0.12
     @AppStorage("MT.lyricStyle") private var lyricStyle="Wave"
@@ -280,7 +282,7 @@ struct GameSettings:View {
                     TimelineView(.animation(minimumInterval:1.0/30)) { timeline in
                         let time=timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy:26)
                         TileBackdrop(clock:time,progress:0,combo:0,effect:nil,beatPulse:0,particleSeed:0,
-                                     reactiveColorFrame:beatReactiveColor ? BeatReactiveColorTimeline(times:[1,3.8,6.6,9.4,12.2,15,17.8,20.6,23.4]).frame(at:time):nil,
+                                     reactiveColorFrame:beatReactiveColor ? BeatReactiveColorTimeline(times:[1,3.8,6.6,9.4,12.2,15,17.8,20.6,23.4],sensitivity:colorSensitivity).frame(at:time):nil,
                                      previewPreset:MotionDesignTimeline.preset,previewTheme:theme)
                             .aspectRatio(9.0/19.5,contentMode:.fit)
                             .frame(height:230).clipped()
@@ -292,16 +294,29 @@ struct GameSettings:View {
                 Text("Classic restores the original particles. Auto chooses a stable style for each song.")
                     .font(.caption).foregroundStyle(.secondary)
                 Toggle("Beat-reactive background",isOn:$beatPulse)
-                Toggle("Beat-reactive color",isOn:$beatReactiveColor)
+                Toggle("Beat-reactive color",isOn:Binding(get:{beatReactiveColor},set:{value in
+                    withAnimation(reduceMotion ? nil:.spring(response:0.32,dampingFraction:0.88)){beatReactiveColor=value}
+                }))
                 if beatReactiveColor {
+                    VStack(alignment:.leading,spacing:8) {
+                        LabeledContent("Color sensitivity",value:"\(Int((ColorSensitivity.unit(colorSensitivity)*100).rounded()))%")
+                        SpectrumValueSlider(value:$colorSensitivity,bounds:0...1,step:0.1,accent:spectrumInk,label:"Color sensitivity")
+                        HStack {
+                            Text("Strongest accents")
+                            Spacer()
+                            Text("More reactive")
+                        }.font(.caption2).foregroundStyle(.secondary)
+                    }
+                    .transition(reduceMotion ? .identity:.opacity.combined(with:.offset(y:-6)))
                     TimelineView(.animation(minimumInterval:1.0/30)) { timeline in
-                        let time=timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy:8)
-                        let frame=BeatReactiveColorTimeline(times:[1,3.5,6]).frame(at:time)
+                        let time=timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy:18)
+                        let frame=BeatReactiveColorTimeline(times:[1,2.4,3.8,5.2,6.6,8,9.4,10.8,12.2,13.6,15,16.4],sensitivity:colorSensitivity).frame(at:time)
                         TileBackdrop(clock:time,progress:0,combo:0,effect:nil,beatPulse:0,particleSeed:0,reactiveColorFrame:frame,previewPreset:"Off",previewTheme:theme)
                             .aspectRatio(9.0/19.5,contentMode:.fit).frame(height:180).clipped()
                     }.accessibilityLabel("Beat-reactive color preview")
+                    .transition(reduceMotion ? .identity:.opacity)
                 }
-                Text("Adaptive reacts to loud musical accents. Phonon reacts to strong beats and genuinely loud separated vocals. Classic uses only music-driven color changes while enabled.")
+                Text("Lower sensitivity selects stronger, less frequent accents. Adaptive follows loud music; Phonon follows powerful beats and loud separated vocals. Quiet vocals are always filtered.")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }

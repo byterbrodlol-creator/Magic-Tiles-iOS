@@ -218,12 +218,12 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
     @Published private(set) var difficulty: Difficulty = .normal
     private var rawChart = MusicAnalysis(events:[],bpm:nil)
     private var motionTimeline:MotionDesignTimeline?
-    private var colorTimeline:BeatReactiveColorTimeline?
+    private var colorTimeline:BeatReactiveColorScores?
     private var motionRequest=UUID()
     var reactiveColorFrame:BeatReactiveColorFrame? {
         guard GamePreferences.beatReactiveColor else{return nil}
         guard clock>=0 else{return .initial}
-        return colorTimeline?.frame(at:lyricTime,rate:playbackRate) ?? .initial
+        return colorTimeline?.frame(at:lyricTime,rate:playbackRate,sensitivity:GamePreferences.colorSensitivity) ?? .initial
     }
     var motionFrame:MotionDesignFrame? {
         guard GamePreferences.beatPulse,clock>=0,
@@ -804,7 +804,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
                     #endif
                 }
                 let envelope=(try? Self.colorEnvelope(url,fingerprint:fingerprint)) ?? ColorLoudnessEnvelope(levels:[])
-                let colorScore=BeatReactiveColorTimeline(analysis:chart,envelope:envelope,phonon:engine == .phonon)
+                let colorScore=BeatReactiveColorScores(analysis:chart,envelope:envelope,phonon:engine == .phonon)
                 let preparedPlayer=try AVAudioPlayer(contentsOf:url)
                 let measuredDuration=preparedPlayer.duration
                 var maps=cached?.maps ?? [:]
@@ -1093,7 +1093,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
             guard let analysis=try? Self.cachedAnalysis(audioURL,fingerprint:fingerprint,progress:{_ in}) else{return}
             let timeline=MotionDesignTimeline(analysis)
             let envelope=(try? Self.colorEnvelope(audioURL,fingerprint:fingerprint)) ?? ColorLoudnessEnvelope(levels:[])
-            let colorScore=BeatReactiveColorTimeline(analysis:analysis,envelope:envelope,phonon:false)
+            let colorScore=BeatReactiveColorScores(analysis:analysis,envelope:envelope,phonon:false)
             DispatchQueue.main.async {
                 guard let self=self,self.motionRequest==request,self.multiplayerMode != nil else{return}
                 self.motionTimeline=timeline

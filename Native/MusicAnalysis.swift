@@ -18,6 +18,7 @@ struct MusicAnalysis: Codable {
     var phonon: PhononEventMap? = nil
     // Optional for backward-compatible decoding of older song caches.
     var vocalColorAccents: [Double]? = nil
+    var vocalColorLevels: [Double]? = nil
 }
 
 // Offline multiband spectral-flux onset detection. No cloud service or random chart.
@@ -395,6 +396,20 @@ private struct MotionPhraseAnalyzer {
 
 // 50 ms RMS windows in original PCM units. Absolute gates prevent a quiet
 // source from becoming a loud accent merely through track normalization.
+enum ColorSensitivity {
+    static let defaultValue=0.3
+    static let steps=10
+    static func unit(_ value:Double)->Double {
+        value.isFinite ? min(1,max(0,value)):defaultValue
+    }
+    static func index(_ value:Double)->Int {
+        Int((unit(value)*Double(steps)).rounded())
+    }
+    // A lower setting both rejects weaker sounds and leaves more resting time.
+    static func minimumGap(_ value:Double)->Double {
+        1.35+6.65*(1-unit(value))
+    }
+}
 struct ColorLoudnessEnvelope {
     static let step = 0.05
     let levels: [Double]
@@ -403,9 +418,12 @@ struct ColorLoudnessEnvelope {
         guard !active.isEmpty else{return 0}
         return active[Int(Double(active.count-1)*0.90)]
     }
-    func accents(vocal:Bool=false,strict:Bool=false)->[Double] {
+    func accents(vocal:Bool=false,strict:Bool=false,sensitivity:Double=1)->[Double] {
         let ref=reference
-        let floor=max(vocal ? 0.035 : (strict ? 0.055 : 0.025),ref*(vocal ? 0.82 : (strict ? 0.88 : 0.70)))
+        let resistance=1-ColorSensitivity.unit(sensitivity)
+        let absolute=(vocal ? 0.035 : (strict ? 0.055 : 0.025))+resistance*(vocal ? 0.025:0.018)
+        let relative=(vocal ? 0.82 : (strict ? 0.88 : 0.70))+resistance*(vocal ? 0.18:0.24)
+        let floor=max(absolute,ref*relative)
         guard levels.count>=4,ref>0 else{return []}
         var prefix=[0.0]
         for v in levels {prefix.append(prefix.last!+max(0,v.isFinite ? v:0))}
@@ -419,25 +437,27 @@ struct ColorLoudnessEnvelope {
             let now=mean(i-1,i+2)
             let previous=mean(i-15,i-3)
             if now<floor*0.76 || now<previous*0.92 {armed=true}
-            let rise=vocal ? 1.38 : (strict ? 1.24 : 1.13)
+            let rise=(vocal ? 1.38 : (strict ? 1.24 : 1.13))+resistance*(vocal ? 0.35:0.25)
             guard armed,now>=floor,now>=max(previous*rise,previous+(vocal ? 0.010:0.005)) else{continue}
             // Vocal accents require sustained energy, not a single consonant/click.
             if vocal && mean(i,i+4)<floor*0.90 {continue}
             let time=Double(i)*Self.step
-            if let last=result.last,time-last<1.35 {continue}
+            if let last=result.last,time-last<ColorSensitivity.minimumGap(sensitivity) {continue}
             result.append(time);armed=false
         }
         return result
     }
-    func strongBeatTimes(_ map:PhononEventMap)->[Double] {
+    func strongBeatTimes(_ map:PhononEventMap,sensitivity:Double=1)->[Double] {
         guard !levels.isEmpty else{return []}
-        let floor=max(0.035,reference*0.68)
+        let resistance=1-ColorSensitivity.unit(sensitivity)
+        let floor=max(0.035+0.025*resistance,reference*(0.68+0.24*resistance))
+        let intensity=0.72+0.24*resistance
         var times:[Double]=[]
         for event in map.events {
             // Phonon types: 0 transient, 1 percussion, 2 bass onset.
             // Grid beats and pitched notes alone cannot trigger the effect.
             guard (event.kind==0 || event.kind==1 || event.kind==2),
-                  event.intensity>=0.72,event.confidence>=0.42 else{continue}
+                  Double(event.intensity)>=intensity,event.confidence>=0.42 else{continue}
             let time=Double(event.time)/1_000_000
             let i=Int((time/Self.step).rounded(.down))
             guard i>=0,i<levels.count else{continue}
@@ -477,19 +497,22 @@ struct BeatReactiveColorTimeline {
     static let columns = 11
     static let bounce = 0.39
     let cues: [Double]
-    init(times:[Double]) {
+    init(times:[Double],sensitivity:Double=1) {
         var result:[Double]=[]
         for time in times.filter({$0.isFinite && $0>=0}).sorted() {
-            if let last=result.last,time-last<1.35 {continue}
+            if let last=result.last,time-last<ColorSensitivity.minimumGap(sensitivity) {continue}
             result.append(time)
         }
         cues=result
     }
-    init(analysis:MusicAnalysis,envelope:ColorLoudnessEnvelope,phonon:Bool) {
+    init(analysis:MusicAnalysis,envelope:ColorLoudnessEnvelope,phonon:Bool,sensitivity:Double=1) {
         if phonon,let map=analysis.phonon {
-            self.init(times:envelope.strongBeatTimes(map)+(analysis.vocalColorAccents ?? []))
+            let voice=analysis.vocalColorLevels.map {
+                ColorLoudnessEnvelope(levels:$0).accents(vocal:true,sensitivity:sensitivity)
+            } ?? (analysis.vocalColorAccents ?? [])
+            self.init(times:envelope.strongBeatTimes(map,sensitivity:sensitivity)+voice,sensitivity:sensitivity)
         }else{
-            self.init(times:envelope.accents(strict:phonon))
+            self.init(times:envelope.accents(strict:phonon,sensitivity:sensitivity),sensitivity:sensitivity)
         }
     }
     func frame(at time: Double, rate: Double=1) -> BeatReactiveColorFrame {
@@ -530,6 +553,20 @@ struct BeatReactiveColorTimeline {
     }
 }
 
+// Compute the small set of seekable scores on the existing background worker.
+// Adjusting the slider never runs FFT, stem separation or cue selection per frame.
+struct BeatReactiveColorScores {
+    let timelines:[BeatReactiveColorTimeline]
+    init(analysis:MusicAnalysis,envelope:ColorLoudnessEnvelope,phonon:Bool) {
+        timelines=(0...ColorSensitivity.steps).map {
+            BeatReactiveColorTimeline(analysis:analysis,envelope:envelope,phonon:phonon,
+                                      sensitivity:Double($0)/Double(ColorSensitivity.steps))
+        }
+    }
+    func frame(at time:Double,rate:Double=1,sensitivity:Double)->BeatReactiveColorFrame {
+        timelines[ColorSensitivity.index(sensitivity)].frame(at:time,rate:rate)
+    }
+}
 
 struct MotionDesignTimeline {
     // One selectable effect, seven internal states. Old preview selections
