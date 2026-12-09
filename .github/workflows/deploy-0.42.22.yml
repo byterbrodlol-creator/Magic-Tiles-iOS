@@ -1,0 +1,18 @@
+name: Deploy validated 0.42.22 Worker
+on:
+  push:
+    branches: [release/0.42.22]
+    paths:
+      - .github/workflows/deploy-0.42.22.yml
+permissions:
+  contents: read
+concurrency:
+  group: multiplayer-production-deploy
+  cancel-in-progress: false
+jobs:
+  deploy:
+    if: github.event.before == 'd48b6b16212e859074d4304444d92d50650c11d2'
+    uses: ./.github/workflows/multiplayer.yml
+    with:
+      publish: true
+    secrets: inherit
