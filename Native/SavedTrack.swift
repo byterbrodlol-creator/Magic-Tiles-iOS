@@ -1,0 +1,48 @@
+import SwiftUI
+import UIKit
+import QuartzCore
+import AVFoundation
+import UniformTypeIdentifiers
+import Combine
+import CryptoKit
+
+struct SavedTrack: Codable, Identifiable {
+    let id: UUID
+    let title: String
+    let filename: String
+    let fingerprint: String
+    let duration: Double
+    var best: Int = 0
+    var completions: Int = 0
+    var lastPlayed: Date? = nil
+    var modeBests: [String:Int]? = nil
+    var modeCompletions: [String:Int]? = nil
+    var deviceClears:[String:[String:Int]]? = nil
+    var lastDifficulty: String? = nil
+    var metadata: TrackMetadata? = nil
+    var bpm: Double? = nil
+    var favorite: Bool? = nil
+    var addedAt: Date? = nil
+    var userTitle: String? = nil
+    var userArtist: String? = nil
+    var customCover: Bool? = nil
+    var userLyrics:String? = nil
+    var vionLyricsEdited:Bool? = nil
+    var vionImported:Bool? = nil
+    var vionSignerFingerprint:String? = nil
+    var vionTheme:SavedGameTheme? = nil
+    var displayLyrics:String {userLyrics ?? metadata?.lyrics ?? ""}
+    var displayTitle: String { if let value=userTitle, !value.isEmpty{return value};if let value=metadata?.title, !value.isEmpty { return value }; return title }
+    var artist: String { if let value=userArtist{return value.isEmpty ? "Unknown artist":value};if let value=metadata?.artist, !value.isEmpty { return value }; return "Unknown artist" }
+    func record(for mode: Difficulty,engine:ChartEngine=ChartEngine.saved) -> Int { RecordIdentity.best(modeBests ?? [:],engine:engine,mode:mode) }
+    func clears(for mode: Difficulty,engine:ChartEngine=ChartEngine.saved) -> Int {
+        (modeCompletions ?? [:]).filter{$0.key.hasPrefix(RecordIdentity.preferredPrefix(modeCompletions ?? [:],engine:engine,mode:mode))}.values.reduce(0,+)
+    }
+    var legacyBest:Int {
+        max((modeBests ?? [:]).filter{!$0.key.contains("|")}.values.max() ?? 0,modeBests == nil ? best:0)
+    }
+    var timeLabel: String {
+        let seconds = Int(duration)
+        return "\(seconds/60):\(String(format: "%02d",seconds%60))"
+    }
+}
