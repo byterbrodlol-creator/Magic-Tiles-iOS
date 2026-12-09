@@ -2223,7 +2223,7 @@ struct SpectrumFlight<Artwork:View>:View,Animatable {
 struct SpectrumIcon:View {
     let symbol:String
     var size:CGFloat=20
-    private static let supported:Set<String>=["person.crop.circle","person.crop.circle.fill","gamecontroller","play.fill","play","slider.horizontal.3","person.2.fill","person.2","waveform.path","waveform","pencil.and.outline","pencil","chart.bar","chart.bar.fill","music.note.list","heart","heart.fill","square.and.arrow.down","import","bell","bell.fill","arrow.up.left.and.arrow.down.right","plus","xmark","xmark.circle.fill","arrow.right","chevron.left","chevron.right","chevron.down","arrow.up.arrow.down","magnifyingglass","paintpalette","text.quote","square.grid.3x3.fill","speaker.wave.2","speedometer","icloud","trash","checkmark.seal.fill","checkmark","trophy.fill"]
+    private static let supported:Set<String>=["person.crop.circle","person.crop.circle.fill","gamecontroller","play.fill","play","slider.horizontal.3","person.2.fill","person.2","waveform.path","waveform","pencil.and.outline","pencil","chart.bar","chart.bar.fill","music.note.list","heart","heart.fill","square.and.arrow.down","import","bell","bell.fill","arrow.up.left.and.arrow.down.right","plus","xmark","xmark.circle.fill","arrow.right","chevron.left","chevron.right","chevron.down","arrow.up.arrow.down","magnifyingglass","paintpalette","text.quote","square.grid.3x3.fill","speaker.wave.2","speedometer","icloud","trash","checkmark.seal.fill","checkmark","trophy.fill","song.split","song.browser","song.cover","song.restore"]
     var body:some View {
         Group {
             if Self.supported.contains(symbol) {
@@ -2465,6 +2465,29 @@ private struct SpectrumIconShape:Shape {
             p.move(to:point(12,16))
             p.addLine(to:point(17,21))
             p.addLine(to:point(22,16))
+        case "song.split":
+            p.move(to:point(3,12));p.addLine(to:point(9,12))
+            p.addLine(to:point(16,5));p.addLine(to:point(22,5))
+            p.move(to:point(17,1));p.addLine(to:point(22,5));p.addLine(to:point(17,9))
+            p.move(to:point(9,12));p.addLine(to:point(16,19));p.addLine(to:point(22,19))
+            p.move(to:point(17,15));p.addLine(to:point(22,19));p.addLine(to:point(17,23))
+        case "song.browser":
+            p.move(to:point(5,3));p.addLine(to:point(19,3));p.addLine(to:point(22,6))
+            p.addLine(to:point(22,18));p.addLine(to:point(19,21));p.addLine(to:point(5,21))
+            p.addLine(to:point(2,18));p.addLine(to:point(2,6));p.closeSubpath()
+            p.move(to:point(7,17));p.addLine(to:point(10,9));p.addLine(to:point(17,7))
+            p.addLine(to:point(14,15));p.closeSubpath()
+        case "song.cover":
+            p.move(to:point(2,3));p.addLine(to:point(22,3));p.addLine(to:point(22,21))
+            p.addLine(to:point(2,21));p.closeSubpath()
+            p.move(to:point(2,18));p.addLine(to:point(9,11));p.addLine(to:point(14,16))
+            p.addLine(to:point(18,12));p.addLine(to:point(22,16))
+            p.addEllipse(in:CGRect(x:point(15,6).x,y:point(15,6).y,width:rect.width*3/24,height:rect.height*3/24))
+        case "song.restore":
+            p.move(to:point(3,10));p.addLine(to:point(3,3));p.addLine(to:point(10,3))
+            p.move(to:point(3,10));p.addLine(to:point(9,4));p.addLine(to:point(17,4))
+            p.addLine(to:point(21,8));p.addLine(to:point(21,17));p.addLine(to:point(17,21))
+            p.addLine(to:point(8,21));p.addLine(to:point(3,16))
         case "magnifyingglass":
             p.move(to:point(5,3))
             p.addLine(to:point(13,3))

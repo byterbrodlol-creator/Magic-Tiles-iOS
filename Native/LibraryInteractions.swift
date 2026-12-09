@@ -571,47 +571,94 @@ struct TrackResultsScreen:View {
     @State private var historyOpen=false
     @State private var selectedSession:PlayRecord?
     @State private var editing=false
-    @State private var editorTab=0
     private var spectrum:Bool{SpectrumStyle.enabled}
     private var statsAccent:Color{SpectrumStyle.accent(ThemeStyle.current.accent)}
 
     private var songEditHeader:some View{
-        HStack(spacing:10){
-            Button{cancelLookup();editing=false}label:{SpectrumIcon(symbol:"chevron.left",size:20).frame(width:44,height:44).background(SpectrumStyle.surface)}
-                .buttonStyle(MenuMotionButtonStyle()).accessibilityLabel("Cancel")
+        HStack(spacing:12){
+            Button{cancelLookup();editing=false}label:{
+                SpectrumIcon(symbol:"chevron.left",size:21).foregroundStyle(.white)
+                    .frame(width:44,height:44).background(SpectrumStyle.surface)
+            }.buttonStyle(MenuMotionButtonStyle()).accessibilityLabel("Cancel")
             VStack(alignment:.leading,spacing:4){
-                Text("MAGIC TILES / SPECTRUM").font(.caption2.bold()).tracking(1).foregroundStyle(.secondary)
-                Text("EDIT SONG").font(.custom("AvenirNext-Heavy",size:26)).italic()
-            };Spacer(minLength:0)
-            Button{
-                error=game.updateSongInfo(trackID,title:name,artist:artist,cover:pendingCover,restoreCover:removeCover,lyrics:lyrics)
-                if error.isEmpty{editing=false}
-            }label:{Text("SAVE").font(.subheadline.weight(.heavy)).italic().foregroundStyle(SpectrumStyle.ink(statsAccent)).padding(.horizontal,15).frame(minHeight:44).background{SpectrumSlant(left:0,right:0.14).fill(statsAccent)}}
-                .buttonStyle(MenuMotionButtonStyle()).disabled(name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || editorBusy)
-                .opacity(name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || editorBusy ? 0.4:1)
-        }.padding(.horizontal,16).padding(.vertical,8).background(SpectrumStyle.base)
+                Text("MAGIC TILES / SPECTRUM").font(.caption2.weight(.heavy)).tracking(1.6).foregroundStyle(.secondary)
+                Text("EDIT SONG").font(.custom("AvenirNext-Heavy",size:30)).italic().lineLimit(1).minimumScaleFactor(0.7)
+            }
+            Spacer(minLength:0)
+        }.padding(.horizontal,16).padding(.vertical,10).background(SpectrumStyle.base)
+    }
+    private func songEditBanner(_ track:SavedTrack)->some View{
+        let number=String(format:"%02d",(game.library.firstIndex(where:{$0.id==trackID}) ?? 0)+1)
+        return HStack(spacing:12){
+            VStack(alignment:.leading,spacing:9){
+                Text("TRACK / "+number).font(.caption2.weight(.heavy)).tracking(1.6).foregroundStyle(statsAccent)
+                Text((name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty ? track.displayTitle:name).uppercased())
+                    .font(.custom("AvenirNext-Heavy",size:26)).italic().lineLimit(3).minimumScaleFactor(0.68)
+                    .foregroundStyle(.white)
+                Text((artist.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty ? "Unknown artist":artist)+" · "+track.timeLabel)
+                    .font(.caption).foregroundStyle(.white.opacity(0.72)).lineLimit(2)
+            }.frame(maxWidth:.infinity,alignment:.leading)
+            Group{
+                if let pendingCover,let image=UIImage(data:pendingCover){
+                    Image(uiImage:image).resizable().scaledToFill().frame(width:86,height:86).clipped()
+                }else{SongArtwork(track:track,size:86,cornerRadius:0)}
+            }.padding(4).overlay{SpectrumCoverBorder(accent:statsAccent,radius:0)}
+        }.padding(16).frame(minHeight:144)
+            .background{SpectrumBannerPaint(palette:ThemeStyle.current,number:"",stripeTrigger:track.id.uuidString)}
+    }
+    private func songEditField(_ title:String,placeholder:String,text:Binding<String>)->some View{
+        VStack(alignment:.leading,spacing:10){
+            Text(title).font(.caption2.weight(.heavy)).tracking(1).foregroundStyle(.secondary)
+            TextField(placeholder,text:text).font(.body).foregroundStyle(.white).tint(statsAccent)
+                .textInputAutocapitalization(.words).submitLabel(.done).frame(minHeight:32)
+        }.padding(13).frame(maxWidth:.infinity,alignment:.leading).background(SpectrumStyle.surface)
     }
     private var songEditMetadata:some View{
-        VStack(alignment:.leading,spacing:10){
-                            Text("TITLE").font(.caption2.bold()).tracking(1).foregroundStyle(.secondary)
-                            TextField("Title",text:$name).font(.body).padding(12).background(SpectrumStyle.base)
-                            Divider()
-                            Text("ARTIST").font(.caption2.bold()).tracking(1).foregroundStyle(.secondary)
-                            TextField("Artist",text:$artist).font(.body).padding(12).background(SpectrumStyle.base)
-                            if let fields=splitFields{
-                                Button{
-                                    withAnimation(reduced ? nil:.easeOut(duration:0.22)){artist=fields.0;name=fields.1}
-                                }label:{
-                                    HStack{Image(systemName:"arrow.left.arrow.right");Text("Split artist & title").font(.subheadline.bold());Spacer();SpectrumIcon(symbol:"arrow.right",size:18)}
-                                        .foregroundStyle(statsAccent).padding(10).frame(minHeight:44)
-                                        .overlay{Rectangle().strokeBorder(statsAccent.opacity(0.7))}
-                                }.buttonStyle(MenuMotionButtonStyle()).disabled(editorBusy)
-                            }
-        }.padding(12).background(SpectrumStyle.surface)
+        VStack(alignment:.leading,spacing:8){
+            songEditField("TITLE",placeholder:"Title",text:$name)
+            songEditField("ARTIST",placeholder:"Unknown artist",text:$artist)
+            if let fields=splitFields{
+                Button{
+                    withAnimation(reduced ? nil:.spring(response:0.26,dampingFraction:0.77)){artist=fields.0;name=fields.1}
+                }label:{
+                    HStack(spacing:10){
+                        SpectrumIcon(symbol:"song.split",size:20)
+                        Text("Split artist & title").font(.subheadline.weight(.heavy))
+                        Spacer(minLength:4);SpectrumIcon(symbol:"arrow.right",size:21)
+                    }.foregroundStyle(statsAccent).padding(.horizontal,14).frame(minHeight:46)
+                        .overlay{Rectangle().strokeBorder(statsAccent,lineWidth:1)}
+                        .contentShape(Rectangle())
+                }.buttonStyle(MenuMotionButtonStyle()).disabled(editorBusy)
+                Text("Artist - Title → separate fields").font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+    private var songEditSave:some View{
+        Button{
+            error=game.updateSongInfo(trackID,title:name,artist:artist,cover:pendingCover,restoreCover:removeCover,lyrics:lyrics)
+            if error.isEmpty{editing=false}
+        }label:{
+            SpectrumReadyLabel(title:"SAVE",accent:statsAccent,animateOnAppear:false)
+        }.buttonStyle(MenuMotionButtonStyle())
+            .disabled(name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || editorBusy)
+            .opacity(name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || editorBusy ? 0.4:1)
+    }
+    private func songEditorAction(_ title:String,icon:String)->some View{
+        HStack(spacing:10){
+            SpectrumIcon(symbol:icon,size:21).foregroundStyle(statsAccent)
+            Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(.white).fixedSize(horizontal:false,vertical:true)
+            Spacer(minLength:4)
+            SpectrumIcon(symbol:"chevron.right",size:15).foregroundStyle(statsAccent)
+        }.padding(.horizontal,12).padding(.vertical,9).frame(minHeight:44)
+            .background(SpectrumStyle.base).contentShape(Rectangle())
+    }
+    private func songEditorSection(_ title:String)->some View{
+        Text(title).font(.custom("AvenirNext-Heavy",size:21)).italic().foregroundStyle(.white)
+            .frame(maxWidth:.infinity,alignment:.leading).padding(.top,8)
     }
     private var songEditLyrics:some View{
         VStack(alignment:.leading,spacing:10){
-                            Text("Background lyrics").font(.subheadline.bold()).padding(.top,12)
+                            Text("BACKGROUND LYRICS").font(.caption2.weight(.heavy)).tracking(1).foregroundStyle(.secondary)
                             TextEditor(text:$lyrics).font(.subheadline).scrollContentBackground(.hidden).frame(minHeight:180,maxHeight:260).padding(10).background(SpectrumStyle.base)
                             Text(TimedLyrics.hasWords(lyrics) ? "LRC timestamps found. Blank timed lines hide the lyrics during instrumental sections." : "No timestamps. Plain text is kept, but will not play in the background. Find timed lyrics or recognize audio locally.").font(.caption).foregroundStyle(.secondary).padding(.bottom,8)
                             if let candidate=alternateLyrics{
@@ -619,20 +666,20 @@ struct TrackResultsScreen:View {
                                 Button("Use alternate LRC · check timing"){
                                     lyrics=candidate.text;alternateLyrics=nil
                                     lookupStatus="Alternate timestamps loaded. Review before saving."
-                                }.buttonStyle(MenuMotionButtonStyle()).foregroundStyle(ThemeStyle.current.accent).padding(.vertical,10).disabled(editorBusy)
+                                }.buttonStyle(MenuMotionButtonStyle()).foregroundStyle(statsAccent).padding(.vertical,10).disabled(editorBusy)
                             }
                             SpectrumEditorPicker(title:"Lyrics source",selection:$lyricSource,options:TrackLookup.lyricSources.map{($0,$0)},accent:statsAccent).disabled(editorBusy)
-                            Button{findLyrics()}label:{Label("Find lyrics online",systemImage:"magnifyingglass").frame(maxWidth:.infinity,alignment:.leading).padding(.vertical,10)}
-                                .buttonStyle(MenuMotionButtonStyle()).foregroundStyle(ThemeStyle.current.accent).disabled(editorBusy)
+                            Button{findLyrics()}label:{songEditorAction("Find lyrics online",icon:"magnifyingglass")}
+                                .buttonStyle(MenuMotionButtonStyle()).foregroundStyle(statsAccent).disabled(editorBusy)
                             Divider()
                             if let search=webSearch("lyrics / текст песни"){
-                                Link(destination:search){Label("Search lyrics in browser",systemImage:"safari").frame(maxWidth:.infinity,alignment:.leading).padding(.vertical,10)}
-                                    .foregroundStyle(ThemeStyle.current.accent)
+                                Link(destination:search){songEditorAction("Search lyrics in browser",icon:"song.browser")}
+                                    .foregroundStyle(statsAccent)
                             }
                             Divider()
                             SpectrumEditorPicker(title:"Recognition language",selection:$speechLanguage,options:[("Device language","Device"),("English","en-US"),("Russian","ru-RU"),("Spanish","es-ES"),("French","fr-FR"),("German","de-DE"),("Japanese","ja-JP"),("Korean","ko-KR")],accent:statsAccent).disabled(editorBusy)
-                            Button{transcribe()}label:{Label(lyrics.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty ? "Recognize lyrics with Phonon · Beta":"Synchronize lyrics with Phonon · Beta",systemImage:"waveform.path").frame(maxWidth:.infinity,alignment:.leading).padding(.vertical,10)}
-                                .buttonStyle(MenuMotionButtonStyle()).foregroundStyle(ThemeStyle.current.accent)
+                            Button{transcribe()}label:{songEditorAction(lyrics.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty ? "Recognize lyrics with Phonon · Beta":"Synchronize lyrics with Phonon · Beta",icon:"waveform.path")}
+                                .buttonStyle(MenuMotionButtonStyle()).foregroundStyle(statsAccent)
                                 .disabled(editorBusy || game.audioURL(for:trackID)==nil)
                             Text("Phonon isolates vocals before on-device speech recognition when supported. Existing lyrics are preserved and aligned; an empty editor can generate a timestamped draft for review. Weak matches are rejected. No audio is uploaded.").font(.caption).foregroundStyle(.secondary).padding(.bottom,12)
         }.padding(12).background(SpectrumStyle.surface)
@@ -647,20 +694,20 @@ struct TrackResultsScreen:View {
                                 Divider()
                             }
                             SpectrumEditorPicker(title:"Cover source",selection:$coverSource,options:TrackLookup.coverSources.map{($0,$0)},accent:statsAccent).disabled(editorBusy)
-                            Button{findCover()}label:{Label("Find cover online",systemImage:"magnifyingglass").frame(maxWidth:.infinity,alignment:.leading).padding(.vertical,12)}
-                                .buttonStyle(MenuMotionButtonStyle()).foregroundStyle(ThemeStyle.current.accent).disabled(editorBusy)
+                            Button{findCover()}label:{songEditorAction("Find cover online",icon:"magnifyingglass")}
+                                .buttonStyle(MenuMotionButtonStyle()).foregroundStyle(statsAccent).disabled(editorBusy)
                             Divider()
                             if let search=webSearch("album cover"){
-                                Link(destination:search){Label("Search cover in browser",systemImage:"safari").frame(maxWidth:.infinity,alignment:.leading).padding(.vertical,10)}
-                                    .foregroundStyle(ThemeStyle.current.accent)
+                                Link(destination:search){songEditorAction("Search cover in browser",icon:"song.browser")}
+                                    .foregroundStyle(statsAccent)
                             }
                             Divider()
                             PhotosPicker(selection:$artwork,matching:.images){
-                                Label("Choose cover from Photos",systemImage:"photo").frame(maxWidth:.infinity,alignment:.leading).padding(.vertical,16)
-                            }.buttonStyle(MenuMotionButtonStyle()).foregroundStyle(ThemeStyle.accent(GamePreferences.theme)).disabled(editorBusy)
+                                songEditorAction("Choose cover from Photos",icon:"song.cover")
+                            }.buttonStyle(MenuMotionButtonStyle()).foregroundStyle(statsAccent).disabled(editorBusy)
                             Divider()
-                            Button("Restore embedded cover"){pendingCover=nil;removeCover=true;artwork=nil}
-                                .buttonStyle(MenuMotionButtonStyle()).foregroundStyle(ThemeStyle.accent(GamePreferences.theme)).padding(.vertical,16).disabled(editorBusy)
+                            Button{pendingCover=nil;removeCover=true;artwork=nil}label:{songEditorAction("Restore embedded cover",icon:"song.restore")}
+                                .buttonStyle(MenuMotionButtonStyle()).disabled(editorBusy)
         }.padding(12).background(SpectrumStyle.surface)
     }
     @ViewBuilder private var songEditStatus:some View{
@@ -673,16 +720,19 @@ struct TrackResultsScreen:View {
     private var spectrumSongEditor:some View{
         VStack(spacing:0){
             songEditHeader
-            SpectrumSegments(labels:["About","Lyrics","Cover"],icons:["music.note","text.quote","photo"],selected:editorTab,accent:statsAccent,height:56){editorTab=$0}
-                .padding(.horizontal,16).padding(.vertical,8)
             ScrollView{
-                VStack(alignment:.leading,spacing:12){
-                    if editorTab==0{songEditMetadata}
-                    else if editorTab==1{songEditLyrics}
-                    else{songEditCover}
+                VStack(alignment:.leading,spacing:10){
+                    if let track=game.library.first(where:{$0.id==trackID}){songEditBanner(track)}
+                    songEditMetadata
+                    songEditSave
+                    if !error.isEmpty{Text(error).font(.caption).foregroundStyle(.orange)}
+                    songEditorSection("LYRICS")
+                    songEditLyrics
+                    songEditorSection("COVER")
+                    songEditCover
                     songEditStatus
                 }.padding(16).frame(maxWidth:620).frame(maxWidth:.infinity)
-            }
+            }.scrollDismissesKeyboard(.interactively)
         }.background(SpectrumStyle.base.ignoresSafeArea()).preferredColorScheme(.dark)
     }
     private var splitFields:(String,String)? {
@@ -889,7 +939,7 @@ struct TrackResultsScreen:View {
                                 Spacer(minLength:0)
                             }
                         }
-                        Button{ name=track.displayTitle;artist=track.userArtist ?? track.metadata?.artist ?? "";lyrics=track.displayLyrics;pendingCover=nil;removeCover=false;artwork=nil;error="";lookupStatus="";alternateLyrics=nil;editorTab=0;editing=true }label:{Label("Edit song information",systemImage:"pencil").font(.subheadline.weight(.semibold)).frame(maxWidth:.infinity).padding(.vertical,13).foregroundStyle(ThemeStyle.accent(GamePreferences.theme)).referenceCard()}.buttonStyle(RippleButtonStyle())
+                        Button{ name=track.displayTitle;artist=track.userArtist ?? track.metadata?.artist ?? "";lyrics=track.displayLyrics;pendingCover=nil;removeCover=false;artwork=nil;error="";lookupStatus="";alternateLyrics=nil;editing=true }label:{Label("Edit song information",systemImage:"pencil").font(.subheadline.weight(.semibold)).frame(maxWidth:.infinity).padding(.vertical,13).foregroundStyle(ThemeStyle.accent(GamePreferences.theme)).referenceCard()}.buttonStyle(RippleButtonStyle())
                         Text(spectrum ? "RECORDS / "+game.chartEngine.title.uppercased():"Records · "+game.chartEngine.title).font(.headline.weight(.heavy)).modifier(SpectrumConditionalItalic(enabled:spectrum))
                         if track.legacyBest>0 {Text("Legacy best: "+track.legacyBest.formatted()+" pts · before separate engine records").font(.caption).foregroundStyle(.secondary)}
                         VStack(spacing:0){
