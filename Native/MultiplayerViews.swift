@@ -102,10 +102,8 @@ struct MultiplayerLobby: View {
         guard let room=client.room else{return false}
         return !locked && client.currentSongVerified && room.members.count>=2 && room.members.allSatisfy{$0.ready && $0.loaded && $0.online}
     }
-    var body: some View {
-        ScrollView {
-            VStack(alignment:.leading,spacing:16) {
-                HStack {
+    private var lobbyHeader:some View{
+        HStack {
                     Button {if client.active{leaving=true}else if !client.busy && !entryPending{close()}} label:{Image(systemName:"chevron.left").frame(width:36,height:44)}
                         .buttonStyle(RippleButtonStyle(color:accent))
                     Text(spectrum ? (client.room == nil ? "MULTIPLAYER":"LOBBY"):"Multiplayer").font(.custom("AvenirNext-Heavy",size:28)).italic().accessibilityAddTraits(.isHeader)
@@ -116,6 +114,11 @@ struct MultiplayerLobby: View {
                     }.foregroundStyle(connectionInk).opacity(client.active || client.busy ? 1:0)
                         .accessibilityHidden(!client.active && !client.busy)
                 }
+    }
+    private var lobbyScroll:some View{
+        ScrollView{
+            VStack(alignment:.leading,spacing:16){
+                if !spectrum{lobbyHeader}
                 ZStack(alignment:.top){
                     if let room=client.room { lobby(room).transition(reduced ? .identity:.roomArrival) }
                     else if lobbyStage==1 { connectingCard.transition(reduced ? .identity:.roomArrival) }
@@ -133,6 +136,19 @@ struct MultiplayerLobby: View {
             }.padding(18).frame(maxWidth:580)
             .frame(maxWidth:.infinity)
         }
+    }
+    @ViewBuilder private var lobbySurface:some View{
+        if spectrum{
+            VStack(spacing:0){
+                lobbyHeader.padding(.horizontal,18).padding(.vertical,8)
+                    .frame(maxWidth:580).frame(maxWidth:.infinity)
+                    .background(SpectrumStyle.base)
+                lobbyScroll.clipped()
+            }
+        }else{lobbyScroll}
+    }
+    var body:some View{
+        lobbySurface
         .background{
             ZStack{
                 if spectrum{SpectrumStyle.base}

@@ -874,7 +874,7 @@ struct TrackResultsScreen:View {
             catch{lookupStatus="Original lyrics kept. "+error.localizedDescription}
         }
     }
-    var body:some View {
+    private var trackResultsContent:some View {
         NavigationStack {
             ScrollView {
                 if let track=game.library.first(where:{$0.id==trackID}){
@@ -935,6 +935,9 @@ struct TrackResultsScreen:View {
                     .transition(reduced ? .identity:.spectrumPageSweep(accent:statsAccent))
             }
         }
+    }
+    private var legacyEditorPresentation:some View{
+        trackResultsContent
         .sheet(isPresented:Binding(get:{editing && !spectrum},set:{editing=$0})){
             NavigationStack{
                 ScrollView {
@@ -1038,6 +1041,9 @@ struct TrackResultsScreen:View {
                 }
             }
         }
+    }
+    var body:some View{
+        legacyEditorPresentation
         .fullScreenCover(isPresented:Binding(get:{editing && spectrum},set:{editing=$0})){
             spectrumSongEditor.interactiveDismissDisabled(editorBusy).onDisappear{cancelLookup()}.onChange(of:artwork){item in
                 guard let item=item else{return}

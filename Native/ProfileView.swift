@@ -464,13 +464,27 @@ struct ProfileView: View {
             else{profileOverview(profile)}
         }else{entry.modifier(ProfileArrival(delay:0.04))}
     }
-    private var profileScroll:some View {
-        ScrollView{
-            VStack(alignment:.leading,spacing:16){
-                profileHeader
-                profileContent
-                profileStatus
-            }.padding(20).frame(maxWidth:580).frame(maxWidth:.infinity)
+    @ViewBuilder private var profileScroll:some View {
+        if SpectrumStyle.enabled{
+            VStack(spacing:0){
+                profileHeader.padding(.horizontal,20).padding(.vertical,8)
+                    .frame(maxWidth:580).frame(maxWidth:.infinity)
+                    .background(SpectrumStyle.base)
+                ScrollView{
+                    VStack(alignment:.leading,spacing:16){
+                        profileContent
+                        profileStatus
+                    }.padding(20).frame(maxWidth:580).frame(maxWidth:.infinity)
+                }.clipped()
+            }
+        }else{
+            ScrollView{
+                VStack(alignment:.leading,spacing:16){
+                    profileHeader
+                    profileContent
+                    profileStatus
+                }.padding(20).frame(maxWidth:580).frame(maxWidth:.infinity)
+            }
         }
     }
     @ViewBuilder private var profileBackground:some View {

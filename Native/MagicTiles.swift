@@ -1803,6 +1803,9 @@ struct ContentView: View {
         multiplayerOpen=true
         multiplayer.enter(server:MultiplayerClient.defaultServer,code:code,invitation:notice.id)
     }
+    private func socialHub(_ page:SocialPage)->some View{
+        SocialHub(store:social,accounts:accounts,client:multiplayer,page:page,onInvite:inviteFriend,onJoin:joinInvitation,presentationPalette:multiplayerOpen || profileSheet ? ThemeStyle.followingProfile(profilePalette,appearance:ProfileAppearance.decode(accounts.profile?.appearance)):nil)
+    }
     private func respondToBanner(_ notice:SocialNotice,accept:Bool){
         if notice.kind=="invite" && accept{joinInvitation(notice);return}
         social.banner=nil
@@ -1916,11 +1919,11 @@ struct ContentView: View {
         .fullScreenCover(isPresented:$editorSheet){MapEditor(game:game)}
         .onOpenURL { url in if url.pathExtension.lowercased()=="vion" && !soloGame.loading && !onlineGame.playing {soloGame.loadMany([url])} }
         .sheet(item:Binding<SocialPage?>(get:{spectrumEnabled ? nil:socialPage},set:{socialPage=$0})){page in
-            SocialHub(store:social,accounts:accounts,client:multiplayer,page:page,onInvite:inviteFriend,onJoin:joinInvitation,presentationPalette:multiplayerOpen || profileSheet ? ThemeStyle.followingProfile(profilePalette,appearance:ProfileAppearance.decode(accounts.profile?.appearance)):nil)
+            socialHub(page)
                 .presentationDragIndicator(.visible)
         }
         .fullScreenCover(item:Binding<SocialPage?>(get:{spectrumEnabled ? socialPage:nil},set:{socialPage=$0})){page in
-            SocialHub(store:social,accounts:accounts,client:multiplayer,page:page,onInvite:inviteFriend,onJoin:joinInvitation,presentationPalette:multiplayerOpen || profileSheet ? ThemeStyle.followingProfile(profilePalette,appearance:ProfileAppearance.decode(accounts.profile?.appearance)):nil)
+            socialHub(page)
         }
         .task(id:profilePaletteIdentity){prepareProfilePalette()}
         .onChange(of:customThemeRevision){_ in }
