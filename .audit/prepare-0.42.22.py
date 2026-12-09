@@ -872,6 +872,20 @@ def main():
     with tempfile.TemporaryDirectory(prefix='mt-release-') as td:
         td=Path(td);bundle=td/'bundle';bundle.mkdir()
         zipfile.ZipFile(io.BytesIO(data)).extractall(bundle)
+        # Correct the audited stage-1 manifest hunk to match the pinned original
+        # compiler source ordering. The old and new lines both carried the same
+        # transcription error; the added MatchStartGate source is unchanged.
+        nested=bundle/'MagicTiles-stage-3.zip'
+        with zipfile.ZipFile(nested) as z:
+            entries=[(entry,z.read(entry)) for entry in z.infolist()]
+        with zipfile.ZipFile(nested,'w') as z:
+            for entry,payload in entries:
+                if entry.filename=='MagicTiles-stage-1.patch':
+                    old=b'Native/TileRules.swift Native/ChartDiagnostics.swift Native/RhythmPolish.swift Native/MusicAnalysis.swift'
+                    new=b'Native/TileRules.swift Native/RhythmPolish.swift Native/MusicAnalysis.swift Native/ChartDiagnostics.swift'
+                    if payload.count(old)!=2:raise ValueError('Stage-1 manifest context changed')
+                    payload=payload.replace(old,new)
+                z.writestr(entry,payload)
         # Do full integration and config validation in a disposable worktree first.
         work=td/'source';git(repo,'worktree','add','--detach',str(work),BASE)
         checkbranch='audit/release-check-'+td.name
