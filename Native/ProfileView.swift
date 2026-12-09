@@ -814,7 +814,7 @@ struct ProfileView: View {
             }.buttonStyle(MenuMotionButtonStyle()).disabled(accounts.busy || loadingImage || editUsername.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || editNickname.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
         }.disabled(accounts.busy)
     }
-    @ViewBuilder private func profileDisclosure<Content:View>(_ title:String,symbol:String,@ViewBuilder content:()->Content)->some View{
+    @ViewBuilder private func profileDisclosure<Content:View>(_ title:String,symbol:String,@ViewBuilder content:@escaping ()->Content)->some View{
         if SpectrumStyle.enabled{
             DisclosureGroup(title,content:content).disclosureGroupStyle(SpectrumDisclosureStyle(symbol:symbol,accent:SpectrumStyle.accent(accent)))
         }else{DisclosureGroup(title,content:content).modifier(ProfileCard(theme:theme))}
