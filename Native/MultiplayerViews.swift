@@ -92,7 +92,7 @@ struct MultiplayerLobby: View {
     }
     private var appearance:ProfileAppearance{ProfileAppearance.decode(accounts.profile?.appearance).simplified}
     private var accent: Color {appearance.accent(palette)}
-    private var connectionInk:Color{client.connected ? Color.white.opacity(0.86):Color.white.opacity(0.58)}
+    private var connectionInk:Color{client.connected ? (spectrum ? Color.mint:Color.white.opacity(0.86)):Color.white.opacity(0.58)}
     private var spectrum:Bool{SpectrumStyle.enabled}
     private var spectrumInk:Color{SpectrumStyle.accent(accent)}
     private var panel:Color{spectrum ? SpectrumStyle.surface:Color.black.opacity(0.27)}
@@ -102,20 +102,25 @@ struct MultiplayerLobby: View {
         guard let room=client.room else{return false}
         return !locked && client.currentSongVerified && room.members.count>=2 && room.members.allSatisfy{$0.ready && $0.loaded && $0.online}
     }
-    var body: some View {
-        ScrollView {
-            VStack(alignment:.leading,spacing:16) {
-                HStack {
+    private var lobbyHeader:some View{
+        HStack {
                     Button {if client.active{leaving=true}else if !client.busy && !entryPending{close()}} label:{Image(systemName:"chevron.left").frame(width:36,height:44)}
                         .buttonStyle(RippleButtonStyle(color:accent))
                     Text(spectrum ? (client.room == nil ? "MULTIPLAYER":"LOBBY"):"Multiplayer").font(.custom("AvenirNext-Heavy",size:28)).italic().accessibilityAddTraits(.isHeader)
                     Spacer(minLength:2)
                     HStack(spacing:4){
-                        Circle().fill(client.connected ? accent:Color.white.opacity(0.45)).frame(width:6,height:6)
+                        if spectrum{
+                            Rectangle().fill(client.connected ? Color.mint:Color.white.opacity(0.45)).frame(width:7,height:7)
+                        }else{Circle().fill(client.connected ? accent:Color.white.opacity(0.45)).frame(width:6,height:6)}
                         Text(client.connected ? "Online":client.room == nil ? "Connecting":"Reconnecting").font(.caption2.bold()).lineLimit(1)
                     }.foregroundStyle(connectionInk).opacity(client.active || client.busy ? 1:0)
                         .accessibilityHidden(!client.active && !client.busy)
                 }
+    }
+    private var lobbyScroll:some View{
+        ScrollView{
+            VStack(alignment:.leading,spacing:16){
+                if !spectrum{lobbyHeader}
                 ZStack(alignment:.top){
                     if let room=client.room { lobby(room).transition(reduced ? .identity:.roomArrival) }
                     else if lobbyStage==1 { connectingCard.transition(reduced ? .identity:.roomArrival) }
@@ -133,6 +138,19 @@ struct MultiplayerLobby: View {
             }.padding(18).frame(maxWidth:580)
             .frame(maxWidth:.infinity)
         }
+    }
+    @ViewBuilder private var lobbySurface:some View{
+        if spectrum{
+            VStack(spacing:0){
+                lobbyHeader.padding(.horizontal,18).padding(.vertical,8)
+                    .frame(maxWidth:580).frame(maxWidth:.infinity)
+                    .background(SpectrumStyle.base)
+                lobbyScroll.clipped()
+            }
+        }else{lobbyScroll}
+    }
+    var body:some View{
+        lobbySurface
         .background{
             ZStack{
                 if spectrum{SpectrumStyle.base}
@@ -209,7 +227,39 @@ struct MultiplayerLobby: View {
         }
     }
 
-    private var connectingCard:some View{
+    @ViewBuilder private var connectingCard:some View{
+        if spectrum{spectrumConnectingCard}else{legacyConnectingCard}
+    }
+    private var spectrumConnectingCard:some View{
+        VStack(alignment:.leading,spacing:14){
+            VStack(alignment:.leading,spacing:7){
+                Text("PRIVATE MATCH / 02—04").font(.caption2.weight(.heavy)).tracking(1.5).foregroundStyle(spectrumInk)
+                Text(requestedCode==nil ? "CREATING ROOM":"JOINING ROOM")
+                    .font(.custom("AvenirNext-Heavy",size:30)).italic().lineLimit(2).minimumScaleFactor(0.7)
+                if let requestedCode{Text(requestedCode).font(.system(.title2,design:.monospaced).weight(.bold)).tracking(3).foregroundStyle(spectrumInk)}
+            }.frame(maxWidth:.infinity,alignment:.leading).padding(16)
+                .background{SpectrumBannerPaint(palette:palette,number:"")}
+            HStack(spacing:8){
+                Rectangle().fill(client.connected ? Color.mint:spectrumInk).frame(width:7,height:7)
+                Text(client.connected ? "PREPARING YOUR LOBBY":client.active ? "CONNECTING TO ROOM":"CONTACTING SERVER")
+                    .font(.caption2.weight(.heavy)).tracking(0.8).foregroundStyle(.white)
+                Spacer(minLength:0)
+            }
+            SpectrumConnectionSweep(accent:spectrumInk)
+            if client.active{
+                Button{client.leave()}label:{
+                    HStack{
+                        SpectrumIcon(symbol:"xmark",size:20)
+                        Text("CANCEL").font(.subheadline.weight(.heavy)).italic()
+                        Spacer(minLength:4)
+                        SpectrumIcon(symbol:"arrow.right",size:20)
+                    }.foregroundStyle(spectrumInk).padding(.horizontal,14).frame(minHeight:48)
+                        .overlay{Rectangle().strokeBorder(spectrumInk.opacity(0.5))}
+                }.buttonStyle(MenuMotionButtonStyle())
+            }
+        }.padding(14).background(SpectrumStyle.surface)
+    }
+    private var legacyConnectingCard:some View{
         VStack(spacing:18){
             if spectrum{
                 HStack{
@@ -251,7 +301,47 @@ struct MultiplayerLobby: View {
          .padding(.top,30)
     }
 
-    private var entry: some View {
+    @ViewBuilder private var entry:some View{
+        if spectrum{spectrumEntry}else{legacyEntry}
+    }
+    private var spectrumEntry:some View{
+        VStack(alignment:.leading,spacing:12){
+            if let profile=accounts.profile{
+                Button(action:openProfile){
+                    HStack(spacing:10){
+                        ProfileAvatar(symbol:profile.avatar,jpeg:profile.avatarJpeg,size:46,nickname:profile.nickname,accountID:profile.id).avatarAnchor().opacity(profileFlying ? 0:1)
+                        VStack(alignment:.leading,spacing:4){
+                            Text(profile.nickname).font(.headline.weight(.heavy)).foregroundStyle(.white)
+                            Text("@"+profile.username).font(.caption).foregroundStyle(.secondary)
+                        };Spacer();SpectrumIcon(symbol:"chevron.right",size:18).foregroundStyle(spectrumInk)
+                    }.padding(12).background(SpectrumStyle.surface)
+                }.buttonStyle(MenuMotionButtonStyle())
+                VStack(alignment:.leading,spacing:8){
+                    caption("PRIVATE MATCH / 02—04")
+                    Text("PLAY TOGETHER.").font(.custom("AvenirNext-Heavy",size:32)).italic().lineLimit(2).minimumScaleFactor(0.7)
+                    Text("Your music. Your friends.").font(.caption).foregroundStyle(.white.opacity(0.75))
+                }.frame(maxWidth:.infinity,alignment:.leading).padding(16).background{SpectrumBannerPaint(palette:palette,number:"04")}
+                Button{beginEntry(code:nil)}label:{SpectrumReadyLabel(title:"CREATE ROOM",accent:spectrumInk,animateOnAppear:false)}.buttonStyle(MenuMotionButtonStyle())
+                Text("JOIN ROOM").font(.headline.weight(.heavy)).italic().padding(.top,8)
+                VStack(alignment:.leading,spacing:8){
+                    Text("Enter a friend's invitation code").font(.caption).foregroundStyle(.secondary)
+                    TextField("000000",text:$code).keyboardType(.numberPad).font(.system(.title2,design:.monospaced).weight(.bold))
+                        .padding(12).background(SpectrumStyle.base)
+                        .onChange(of:code){code=String($0.filter{$0.isASCII && $0.isNumber}.prefix(6))}
+                    Button{beginEntry(code:code)}label:{SpectrumReadyLabel(title:"JOIN MATCH",accent:spectrumInk,animateOnAppear:false)}
+                        .buttonStyle(MenuMotionButtonStyle()).disabled(code.count != 6).opacity(code.count==6 ? 1:0.4)
+                }.padding(12).background(SpectrumStyle.surface)
+                Button(action:openFriends){
+                    HStack{SpectrumIcon(symbol:"person.2",size:22);Text("Friends").font(.subheadline.bold());Spacer();Text("\(social.snapshot.online) online").font(.caption);SpectrumIcon(symbol:"chevron.right",size:16)}
+                        .foregroundStyle(spectrumInk).padding(12).frame(minHeight:52).background(SpectrumStyle.surface)
+                }.buttonStyle(MenuMotionButtonStyle())
+            }else{
+                Text("Sign in to play multiplayer.").font(.headline)
+                Button(action:openProfile){SpectrumReadyLabel(title:"OPEN PROFILE",accent:spectrumInk,animateOnAppear:false)}.buttonStyle(MenuMotionButtonStyle())
+            }
+        }.disabled(client.busy || entryPending)
+    }
+    private var legacyEntry: some View {
         VStack(alignment:.leading,spacing:16) {
             VStack(alignment:.leading,spacing:12) {
                 if let profile=accounts.profile{
@@ -326,12 +416,12 @@ struct MultiplayerLobby: View {
                         Image(systemName:copied ? "checkmark":"doc.on.doc").font(.subheadline.bold()).frame(width:17)
                         Text(copied ? "Copied":"Copy").font(.subheadline.bold()).lineLimit(1)
                     }.frame(minWidth:76).padding(11).foregroundStyle(accent)
-                     .background(accent.opacity(copied ? 0.21:0.13),in:RoundedRectangle(cornerRadius:9))
+                     .background(accent.opacity(copied ? 0.21:0.13),in:RoundedRectangle(cornerRadius:spectrum ? 0:9))
                      .scaleEffect(copyPulse && !reduced ? 1.06:1)
                 }.buttonStyle(RippleButtonStyle(color:accent)).accessibilityLabel("Copy room code")
             }.padding(14).background{
                 if spectrum{SpectrumBannerPaint(palette:palette,number:"")}
-                else{RoundedRectangle(cornerRadius:13).fill(panel)}
+                else{RoundedRectangle(cornerRadius:spectrum ? 0:13).fill(panel)}
             }
             if room.phase=="results", let song=room.song {
                 Text(song.mode == .ensemble ? (room.members.allSatisfy{$0.stats.state=="finished" && $0.stats.miss==0} ? "Ensemble cleared":"Ensemble failed"):"Results").font(.title2.bold())
@@ -354,14 +444,14 @@ struct MultiplayerLobby: View {
                         Text(member.stats.score.formatted()).bold().monospacedDigit()
                         Text(member.stats.accuracy(song.noteCount(member.id)).formatted(.percent.precision(.fractionLength(1))))
                             .foregroundStyle(.secondary).monospacedDigit()
-                    }.padding(12).background(panel,in:RoundedRectangle(cornerRadius:10))
+                    }.padding(12).background(panel,in:RoundedRectangle(cornerRadius:spectrum ? 0:10))
                 }
                 if client.host {
                     if SpectrumStyle.enabled{Button(action:client.rematch){SpectrumReadyLabel(title:"REMATCH",accent:SpectrumStyle.accent(accent))}.buttonStyle(.plain)}
                     else{Button("Rematch",action:client.rematch).buttonStyle(.borderedProminent)}
                 }
             } else {
-                HStack{Text("Players").font(.headline);Spacer();Text("\(room.members.count) / 4").font(.caption).foregroundStyle(.secondary)}
+                HStack{Text(spectrum ? "PLAYERS":"Players").font(.headline.weight(.heavy)).modifier(SpectrumConditionalItalic(enabled:spectrum));Spacer();Text("\(room.members.count) / 4").font(.caption).foregroundStyle(.secondary)}
                 LazyVGrid(columns:[GridItem(.flexible()),GridItem(.flexible())],spacing:9){
                     ForEach(0..<4,id:\.self){index in
                         let member=room.members.indices.contains(index) ? room.members[index]:nil
@@ -375,8 +465,8 @@ struct MultiplayerLobby: View {
                                         Image(systemName:"person.badge.plus").font(.title2)
                                         Text(client.host && room.phase=="lobby" ? "Invite friend":"Empty slot").font(.caption)
                                     }.foregroundStyle(client.host && room.phase=="lobby" ? accent:Color.secondary).frame(maxWidth:.infinity).frame(height:132)
-                                     .background(panel,in:RoundedRectangle(cornerRadius:12))
-                                     .overlay{RoundedRectangle(cornerRadius:12).strokeBorder(accent.opacity(0.18),lineWidth:1)}
+                                     .background(panel,in:RoundedRectangle(cornerRadius:spectrum ? 0:12))
+                                     .overlay{RoundedRectangle(cornerRadius:spectrum ? 0:12).strokeBorder(accent.opacity(0.18),lineWidth:1)}
                                 }.buttonStyle(RippleButtonStyle(radius:12,color:accent))
                                  .disabled(!client.host || room.phase != "lobby").transition(reduced ? .identity:.roomArrival)
                             }
@@ -418,7 +508,8 @@ struct MultiplayerLobby: View {
             }.buttonStyle(.plain)
             Text(room.song?.role(member.id)?.title ?? (member.online ? "\(member.ping) ms":"Offline")).font(.caption2.monospacedDigit()).foregroundStyle(.white.opacity(0.8)).lineLimit(1).minimumScaleFactor(0.7)
             HStack(spacing:4){
-                Circle().fill(member.online && member.ready ? Color.black:Color.white.opacity(0.4)).frame(width:5,height:5)
+                if spectrum{Rectangle().fill(member.online && member.ready ? Color.black:Color.white.opacity(0.4)).frame(width:6,height:6)}
+                else{Circle().fill(member.online && member.ready ? Color.black:Color.white.opacity(0.4)).frame(width:5,height:5)}
                 Text(!member.online ? "Reconnecting":member.ready ? "Ready":member.download>0 && !member.loaded ? "Downloading":"Not ready")
             }.font(.caption2.bold()).foregroundStyle(spectrum && member.online && member.ready ? Color.black:Color.white)
                 .frame(maxWidth:.infinity).padding(.vertical,5)
@@ -427,9 +518,9 @@ struct MultiplayerLobby: View {
          .background{
              ProfileBackdrop(palette:memberPalette,appearance:memberAppearance,seed:BackdropVariation.seed(member.id),
                              motionPaused:profilePresented || visiting != nil,compact:true)
-                 .clipShape(RoundedRectangle(cornerRadius:spectrum ? 2:12))
+                 .clipShape(RoundedRectangle(cornerRadius:spectrum ? 0:12))
          }
-         .overlay{RoundedRectangle(cornerRadius:spectrum ? 2:12).strokeBorder(member.ready ? Color.mint.opacity(0.5):memberAccent.opacity(0.28),lineWidth:1)}
+         .overlay{RoundedRectangle(cornerRadius:spectrum ? 0:12).strokeBorder(member.ready ? Color.mint.opacity(0.5):memberAccent.opacity(0.28),lineWidth:1)}
          .overlay(alignment:.topTrailing){
              if client.host && member.id != client.id && room.phase=="lobby" {
                  Button(role:.destructive){client.kick(member.id)}label:{Image(systemName:"xmark").font(.caption.bold()).frame(width:32,height:32)}
@@ -459,7 +550,7 @@ struct MultiplayerLobby: View {
     private func trackSection(_ room:MPRoom)->some View {
         VStack(alignment:.leading,spacing:14){
             HStack{
-                Text("Selected track").font(.headline)
+                Text(spectrum ? "SELECTED TRACK":"Selected track").font(.headline.weight(.heavy)).modifier(SpectrumConditionalItalic(enabled:spectrum))
                 Spacer()
                 if client.host{
                     Button{pendingTrack=nil;songPicker=true}label:{
@@ -484,20 +575,38 @@ struct MultiplayerLobby: View {
                         }
                     }
                     caption("CHART ENGINE")
-                    HStack(spacing:6){
-                        ForEach(ChartEngine.selectable){value in
-                            choice(value.rawValue,selected:engine==value){withAnimation(motion){engine=value};republish()}
-                                .disabled(mode == .ensemble && value != .phonon)
-                                .opacity(mode == .ensemble && value != .phonon ? 0.35:1)
+                    if spectrum{spectrumEngineChoices}else{
+                        HStack(spacing:6){
+                            ForEach(ChartEngine.selectable){value in
+                                choice(value.rawValue,selected:engine==value){withAnimation(motion){engine=value};republish()}
+                                    .disabled(mode == .ensemble && value != .phonon)
+                                    .opacity(mode == .ensemble && value != .phonon ? 0.35:1)
+                            }
                         }
                     }
                 }else if let song=room.song{
                     songDetails(song)
                 }
-            }.padding(14).background(panel,in:RoundedRectangle(cornerRadius:13))
+            }.padding(14).background(panel,in:RoundedRectangle(cornerRadius:spectrum ? 0:13))
         }
     }
 
+    private var spectrumEngineChoices:some View{
+        HStack(spacing:8){
+            ForEach(ChartEngine.selectable){value in
+                Button{
+                    withAnimation(reduced ? nil:SpectrumStyle.selection){engine=value};republish()
+                }label:{
+                    VStack(spacing:6){
+                        EngineArtwork(engine:value).frame(width:54,height:54)
+                        SpectrumSettingCaption(title:value.rawValue,selected:engine==value,accent:spectrumInk,large:true)
+                    }.frame(maxWidth:.infinity).padding(5).modifier(SpectrumSettingsChoice(selected:engine==value,accent:spectrumInk))
+                }.buttonStyle(MenuMotionButtonStyle()).disabled(locked || (mode == .ensemble && value != .phonon))
+                    .opacity(mode == .ensemble && value != .phonon ? 0.35:1)
+                    .accessibilityAddTraits(engine==value ? .isSelected:[])
+            }
+        }
+    }
     private func songDetails(_ song:MPSong)->some View {
         let engineTitle=ChartEngine(rawValue:song.engine)?.rawValue ?? song.engine
         let details=[song.mode.rawValue,song.difficulty,engineTitle].joined(separator:" · ")
@@ -544,8 +653,8 @@ struct MultiplayerLobby: View {
                 Text(label).font(.caption.bold()).lineLimit(1)
             }.foregroundStyle(selected ? accent:Color.white)
                 .frame(maxWidth:.infinity).padding(.vertical,15)
-                .background(selected ? accent.opacity(0.13):panel,in:RoundedRectangle(cornerRadius:12))
-                .overlay{RoundedRectangle(cornerRadius:12).strokeBorder(selected ? accent:Color.white.opacity(0.08))}
+                .background(selected ? accent.opacity(0.13):panel,in:RoundedRectangle(cornerRadius:spectrum ? 0:12))
+                .overlay{RoundedRectangle(cornerRadius:spectrum ? 0:12).strokeBorder(selected ? accent:Color.white.opacity(0.08))}
         }.buttonStyle(RippleButtonStyle(color:accent)).disabled(locked)
     }
 
@@ -572,7 +681,7 @@ struct MultiplayerLobby: View {
                         if let url=client.exportURL { ShareLink(item:url) { Label("Share match files",systemImage:"square.and.arrow.up") } }
                         else { Button("Prepare manual match files",action:client.exportMetadata).font(.footnote) }
                     }
-        }.padding(12).frame(maxWidth:.infinity,alignment:.leading).background(panel,in:RoundedRectangle(cornerRadius:12))
+        }.padding(12).frame(maxWidth:.infinity,alignment:.leading).background(panel,in:RoundedRectangle(cornerRadius:spectrum ? 0:12))
     }
 
     private func readyButton(_ me:MPMember)->some View {
@@ -581,7 +690,7 @@ struct MultiplayerLobby: View {
             Label(me.ready ? "Ready · tap to cancel":"Ready",systemImage:me.ready ? "checkmark.circle.fill":"checkmark.circle")
                 .font(.headline).frame(maxWidth:.infinity).padding(13)
                 .foregroundStyle(color)
-                .background(color.opacity(0.12),in:RoundedRectangle(cornerRadius:12))
+                .background(color.opacity(0.12),in:RoundedRectangle(cornerRadius:spectrum ? 0:12))
         }.buttonStyle(RippleButtonStyle(color:accent)).disabled(locked)
     }
 
@@ -607,7 +716,7 @@ struct MultiplayerLobby: View {
                 Button(action:client.start){
                     Label("START MATCH",systemImage:"play.fill").font(.headline.bold()).frame(maxWidth:.infinity).padding(15)
                         .foregroundStyle(canStart ? Color.black:Color.white.opacity(0.4))
-                        .background(canStart ? accent:Color.white.opacity(0.09),in:RoundedRectangle(cornerRadius:12))
+                        .background(canStart ? accent:Color.white.opacity(0.09),in:RoundedRectangle(cornerRadius:spectrum ? 0:12))
                 }.buttonStyle(RippleButtonStyle(color:accent)).disabled(!canStart)
             }
             Text(hint).font(.caption).foregroundStyle(.secondary).frame(maxWidth:.infinity)
@@ -617,7 +726,7 @@ struct MultiplayerLobby: View {
     @ViewBuilder private func trackHeader(_ room:MPRoom)->some View{
         if let track=selectedTrack,client.host || room.song?.audio.sha==track.fingerprint{
             HStack(spacing:12){
-                SongArtwork(track:track,size:60)
+                SongArtwork(track:track,size:60,cornerRadius:spectrum ? 0:10)
                 VStack(alignment:.leading,spacing:4){
                     Text(track.displayTitle).font(.headline).lineLimit(2)
                     Text(track.artist).font(.caption).foregroundStyle(.secondary).lineLimit(1)
@@ -639,7 +748,7 @@ struct MultiplayerLobby: View {
             Button{pendingTrack=nil;songPicker=true}label:{
                 HStack(spacing:12){
                     Image(systemName:"music.note.list").font(.title2).foregroundStyle(accent).frame(width:58,height:58)
-                        .background(accent.opacity(0.12),in:RoundedRectangle(cornerRadius:10))
+                        .background(accent.opacity(0.12),in:RoundedRectangle(cornerRadius:spectrum ? 0:10))
                     VStack(alignment:.leading,spacing:4){
                         Text(client.host ? "Choose from library":"Waiting for host").font(.headline).foregroundStyle(.white)
                         Text(client.host ? "Your music, your match":"The host will select a song").font(.caption).foregroundStyle(.secondary)
@@ -797,5 +906,28 @@ struct MultiplayerHUD: View {
         }.confirmationDialog("Leave this match?",isPresented:$leaveMatch,titleVisibility:.visible) {
             Button("Leave Room",role:.destructive,action:client.leave)
         } message: { if client.host { Text("Leaving as host closes the room.") } }
+    }
+}
+
+
+// Indeterminate connection motion: no artificial completion percentage.
+private struct SpectrumConnectionSweep:View{
+    let accent:Color
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @Environment(\.scenePhase) private var phase
+    var body:some View{
+        TimelineView(.animation(minimumInterval:1.0/30,paused:reduced || phase != .active)){timeline in
+            GeometryReader{geo in
+                let width=geo.size.width
+                let t=reduced ? 0.5:timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy:1.2)/1.2
+                ZStack(alignment:.leading){
+                    Rectangle().fill(SpectrumStyle.base)
+                    SpectrumSlant(left:0.14,right:0.14).fill(accent.opacity(0.35))
+                        .frame(width:width*0.42).offset(x:width*CGFloat(t*1.42-0.42))
+                    SpectrumSlant(left:0.14,right:0.14).fill(accent)
+                        .frame(width:width*0.24).offset(x:width*CGFloat(t*1.42-0.30))
+                }.clipped()
+            }
+        }.frame(height:12).accessibilityLabel("Connecting")
     }
 }
