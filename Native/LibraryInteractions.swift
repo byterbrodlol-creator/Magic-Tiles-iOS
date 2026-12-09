@@ -1147,8 +1147,8 @@ struct SpectrumLibraryScrollMotion:ViewModifier{
     @ViewBuilder func body(content:Content)->some View{
         if #available(iOS 17.0,*),!reduced{
             content.scrollTransition(.interactive,axis:.vertical){view,phase in
-                view.offset(x:phase.isIdentity ? 0:(phase == .topLeading ? 12:-18))
-                    .opacity(phase.isIdentity ? 1:0.78)
+                view.offset(x:phase == .bottomTrailing ? -18:0)
+                    .opacity(phase == .bottomTrailing ? 0.78:1)
             }
         }else{content}
     }
