@@ -3188,14 +3188,18 @@ struct SpectrumPageHeader:View{
 }
 struct SpectrumSettingsDestination<Content:View>:View{
     let title:String
-    let accent:Color
+    @ObservedObject var game:Game
     let content:Content
+    @AppStorage("MT.theme") private var theme="Classic"
+    @AppStorage("MT.customThemeRevision") private var customThemeRevision=0
     @Environment(\.dismiss) private var dismiss
+    private var accent:Color{SpectrumStyle.accent(game.menuPalette(for:theme).accent)}
     var body:some View{
         VStack(spacing:0){
             SpectrumPageHeader(title:title,accent:accent,back:{dismiss()})
             content
         }.background(SpectrumStyle.base.ignoresSafeArea()).toolbar(.hidden,for:.navigationBar)
+            .onChange(of:customThemeRevision){_ in}
     }
 }
 struct SpectrumEditorPicker:View{

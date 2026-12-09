@@ -464,6 +464,11 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
     @Published private(set) var pendingArtist:String?
     @Published private(set) var pendingCover:UIImage?
     @Published private(set) var pendingPalette:ThemeStyle.Palette?
+    // Every menu surface must use the same preview/committed palette during analysis.
+    func menuPalette(for theme:String)->ThemeStyle.Palette {
+        if theme == "Adaptive", let preview = pendingPalette { return preview }
+        return ThemeStyle.palette(theme)
+    }
     @Published private(set) var analysisEngine:ChartEngine?
     private var analysisRequest=UUID()
     @Published private(set) var analysisProgress: Double = 0
@@ -1826,10 +1831,7 @@ struct ContentView: View {
     @Namespace private var difficultyMotion
     @Namespace private var librarySelectionMotion
     @Namespace private var libraryFilterMotion
-    private var menuAccent:Color {
-        if theme=="Adaptive",let palette=game.pendingPalette{return palette.accent}
-        return ThemeStyle.accent(theme)
-    }
+    private var menuAccent:Color { menuPalette.accent }
     private var displayedTrack:SavedTrack? {
         if game.loading,let pending=game.pendingTrack{
             return game.library.first(where:{$0.id==pending.id}) ?? pending
@@ -1839,7 +1841,7 @@ struct ContentView: View {
     }
     private var displayedTitle:String {game.pendingTitle ?? game.title}
     private var menuPalette:ThemeStyle.Palette {
-        theme=="Adaptive" ? (game.pendingPalette ?? ThemeStyle.palette(theme)):ThemeStyle.palette(theme)
+        game.menuPalette(for:theme)
     }
     private var displayedArtist:String {game.pendingTitle != nil ? (game.pendingArtist ?? "") : (displayedTrack?.artist ?? "Import or select a song")}
     private func toggleArtwork(_ expanded:Bool){
@@ -1989,7 +1991,7 @@ struct ContentView: View {
             if multiplayer.active { MPBridge(client:multiplayer).frame(width:1,height:1).allowsHitTesting(false).accessibilityHidden(true) }
         }
         .preferredColorScheme(.dark)
-        .tint(ThemeStyle.accent(theme))
+        .tint(menuAccent)
         .background(FrameClock(running: game.playing && !game.failed && ((!game.paused && !game.waitingForStart) || game.resumeRemaining>0), tick: { game.tick() }).frame(width: 0, height: 0).allowsHitTesting(false))
         .onChange(of: phase) { value in if value != .active {game.pauseForInterruption()}else{accounts.retry()} }
         .onReceive(NotificationCenter.default.publisher(for:AVAudioSession.interruptionNotification).receive(on:RunLoop.main)){notification in

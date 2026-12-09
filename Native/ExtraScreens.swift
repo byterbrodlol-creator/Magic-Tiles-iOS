@@ -64,7 +64,8 @@ struct GameSettings:View {
     @State private var playlists=false
 
     private var spectrumSettings:Bool{interfaceStyle != "Legacy"}
-    private var spectrumInk:Color{SpectrumStyle.accent(ThemeStyle.accent(theme))}
+    private var menuAccent:Color{game.menuPalette(for:theme).accent}
+    private var spectrumInk:Color{SpectrumStyle.accent(menuAccent)}
     private var themeKeys:[String]{ThemeStyle.builtInThemes+ThemeStyle.savedThemes.map(\.key)}
     private var engineSummary:String{game.chartEngine.title}
     private var cloudSummary:String{cloud ? "Sync enabled":"Sync disabled"}
@@ -78,30 +79,30 @@ struct GameSettings:View {
             List {
                 Section("Personalize") {
                     NavigationLink { appearanceSettings } label: {
-                        SettingsCategoryLabel(symbol:"paintpalette",title:"Appearance",detail:"Themes, backgrounds and particles",tint:ThemeStyle.accent(theme))
+                        SettingsCategoryLabel(symbol:"paintpalette",title:"Appearance",detail:"Themes, backgrounds and particles",tint:menuAccent)
                     }
                     NavigationLink { lyricsSettings } label: {
-                        SettingsCategoryLabel(symbol:"text.quote",title:"Lyrics",detail:"Animation, typography and highlights",tint:ThemeStyle.accent(theme))
+                        SettingsCategoryLabel(symbol:"text.quote",title:"Lyrics",detail:"Animation, typography and highlights",tint:menuAccent)
                     }
                 }
                 Section("Gameplay") {
                     NavigationLink { gameplaySettings } label: {
-                        SettingsCategoryLabel(symbol:"square.grid.3x3.fill",title:"Gameplay",detail:engineSummary+" engine and hit feedback",tint:ThemeStyle.accent(theme))
+                        SettingsCategoryLabel(symbol:"square.grid.3x3.fill",title:"Gameplay",detail:engineSummary+" engine and hit feedback",tint:menuAccent)
                     }
                     NavigationLink { audioSettings } label: {
-                        SettingsCategoryLabel(symbol:"speaker.wave.2",title:"Audio & haptics",detail:"Volume, vibration and calibration",tint:ThemeStyle.accent(theme))
+                        SettingsCategoryLabel(symbol:"speaker.wave.2",title:"Audio & haptics",detail:"Volume, vibration and calibration",tint:menuAccent)
                     }
                     Button { playlists=true } label: {
-                        SettingsCategoryLabel(symbol:"music.note.list",title:"Library",detail:"Manage playlists and saved music",tint:ThemeStyle.accent(theme))
+                        SettingsCategoryLabel(symbol:"music.note.list",title:"Library",detail:"Manage playlists and saved music",tint:menuAccent)
                     }
                     .foregroundStyle(.primary)
                 }
                 Section("System") {
                     NavigationLink { performanceSettings } label: {
-                        SettingsCategoryLabel(symbol:"speedometer",title:"Performance",detail:fps==0 ? "Automatic frame rate":"\(fps) FPS",tint:ThemeStyle.accent(theme))
+                        SettingsCategoryLabel(symbol:"speedometer",title:"Performance",detail:fps==0 ? "Automatic frame rate":"\(fps) FPS",tint:menuAccent)
                     }
                     NavigationLink { cloudSettings } label: {
-                        SettingsCategoryLabel(symbol:"icloud",title:"iCloud",detail:cloudSummary,tint:ThemeStyle.accent(theme))
+                        SettingsCategoryLabel(symbol:"icloud",title:"iCloud",detail:cloudSummary,tint:menuAccent)
                     }
                 }
             }
@@ -118,7 +119,7 @@ struct GameSettings:View {
             }
         }
         .onChange(of:customThemeRevision){_ in}
-        .tint(ThemeStyle.accent(theme))
+        .tint(menuAccent)
         .sheet(isPresented:$timing){TimingCalibrationView()}
         .sheet(isPresented:$playlists){PlaylistScreen(game:game)}
     }
@@ -135,7 +136,7 @@ struct GameSettings:View {
         }.padding(.horizontal,12).frame(minHeight:58).background(SpectrumStyle.surface).contentShape(Rectangle())
     }
     private func spectrumDestination<V:View>(_ symbol:String,_ title:String,_ detail:String,@ViewBuilder destination:()->V)->some View{
-        NavigationLink{SpectrumSettingsDestination(title:title,accent:spectrumInk,content:destination())}label:{
+        NavigationLink{SpectrumSettingsDestination(title:title,game:game,content:destination())}label:{
             spectrumCategory(symbol,title,detail)
         }.buttonStyle(MenuMotionButtonStyle())
     }
@@ -192,7 +193,8 @@ struct GameSettings:View {
                 LazyVGrid(columns:[GridItem(.adaptive(minimum:91),spacing:10)],spacing:12) {
                     ForEach(themeKeys,id:\.self){name in
                         Button {
-                            withAnimation(reduceMotion ? nil:.easeOut(duration:0.20)){theme=name}
+                            // Choice components animate their own geometry; do not animate the entire palette in separate navigation trees.
+                            theme=name
                         } label: {
                             VStack(spacing:7) {
                                 Canvas { ctx,size in
@@ -255,7 +257,7 @@ struct GameSettings:View {
                                 .clipShape(RoundedRectangle(cornerRadius:spectrumSettings ? 0:8))
                                 .overlay {
                                     RoundedRectangle(cornerRadius:9)
-                                        .strokeBorder(!spectrumSettings && particlePreset==preset ? ThemeStyle.accent(theme):Color.clear,lineWidth:2)
+                                        .strokeBorder(!spectrumSettings && particlePreset==preset ? menuAccent:Color.clear,lineWidth:2)
                                 }
                                 if spectrumSettings{
                                     SpectrumSettingCaption(title:preset,selected:particlePreset==preset,accent:spectrumInk)
@@ -263,7 +265,7 @@ struct GameSettings:View {
                                 HStack(spacing:4) {
                                     Text(preset).font(.caption.weight(.medium))
                                     if particlePreset==preset {
-                                        Image(systemName:"checkmark.circle.fill").font(.caption2).foregroundStyle(ThemeStyle.accent(theme))
+                                        Image(systemName:"checkmark.circle.fill").font(.caption2).foregroundStyle(menuAccent)
                                     }
                                 }.foregroundStyle(.primary)
                                 }
@@ -348,7 +350,7 @@ struct GameSettings:View {
                                             .clipShape(RoundedRectangle(cornerRadius:spectrumSettings ? 0:8))
                                             .overlay {
                                                 RoundedRectangle(cornerRadius:9)
-                                                    .strokeBorder(!spectrumSettings && lyricStyle==style ? ThemeStyle.accent(theme):Color.clear,lineWidth:2)
+                                                    .strokeBorder(!spectrumSettings && lyricStyle==style ? menuAccent:Color.clear,lineWidth:2)
                                             }
                                 if spectrumSettings{
                                     SpectrumSettingCaption(title:style,selected:lyricStyle==style,accent:spectrumInk)
@@ -356,7 +358,7 @@ struct GameSettings:View {
                                         HStack(spacing:4) {
                                             Text(style).font(.caption.weight(.medium))
                                             if lyricStyle==style {
-                                                Image(systemName:"checkmark.circle.fill").font(.caption2).foregroundStyle(ThemeStyle.accent(theme))
+                                                Image(systemName:"checkmark.circle.fill").font(.caption2).foregroundStyle(menuAccent)
                                             }
                                         }.foregroundStyle(.primary)
                                 }
@@ -445,7 +447,7 @@ struct GameSettings:View {
                                         .clipShape(RoundedRectangle(cornerRadius:spectrumSettings ? 0:12))
                                         .padding(5)
                                         .overlay{
-                                            if !spectrumSettings{RoundedRectangle(cornerRadius:16).strokeBorder(game.chartEngine==engine ? ThemeStyle.accent(theme):Color.clear,lineWidth:2)}
+                                            if !spectrumSettings{RoundedRectangle(cornerRadius:16).strokeBorder(game.chartEngine==engine ? menuAccent:Color.clear,lineWidth:2)}
                                         }
                                         .frame(maxWidth:.infinity)
                                     if spectrumSettings{SpectrumSettingCaption(title:engine.rawValue,selected:game.chartEngine==engine,accent:spectrumInk,large:true)}
