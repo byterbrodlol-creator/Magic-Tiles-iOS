@@ -1730,6 +1730,7 @@ struct ContentView: View {
     @State private var spectrumFlying=false
     @State private var spectrumMotionTask:Task<Void,Never>?
     @State private var spectrumSweepRevision=0
+    @ScaledMetric(relativeTo:.body) private var spectrumBannerHeight:CGFloat=150
     @State private var profilePortalSource:CGRect = .zero
     @State private var spectrumPublicProfile=false
     private var spectrumEnabled:Bool{interfaceStyle != "Legacy"}
@@ -1742,7 +1743,10 @@ struct ContentView: View {
         return ThemeStyle.accent(theme)
     }
     private var displayedTrack:SavedTrack? {
-        if game.loading && game.pendingTitle != nil{return game.pendingTrack}
+        if game.loading,let pending=game.pendingTrack{
+            return game.library.first(where:{$0.id==pending.id}) ?? pending
+        }
+        if game.loading && game.pendingTitle != nil{return nil}
         return game.library.first(where:{$0.id==game.selectedTrackID})
     }
     private var displayedTitle:String {game.pendingTitle ?? game.title}
@@ -2060,7 +2064,8 @@ struct ContentView: View {
             VStack(alignment:.leading,spacing:8){
                 Text("TRACK / "+spectrumTrackNumber).font(.caption2.bold()).tracking(1.3).foregroundStyle(spectrumAccent)
                 Text(displayedTitle.uppercased()).font(.system(size:26,weight:.heavy)).italic().lineLimit(3).minimumScaleFactor(0.65)
-                Text(displayedArtist+(displayedTrack.map{" · "+$0.timeLabel} ?? "")).font(.caption).foregroundStyle(.white.opacity(0.75)).lineLimit(2)
+                    .layoutPriority(1)
+                Text(displayedArtist+(displayedTrack.map{" · "+$0.timeLabel} ?? "")).font(.caption).foregroundStyle(.white.opacity(0.75)).lineLimit(1).minimumScaleFactor(0.8)
             }.frame(maxWidth:.infinity,alignment:.leading)
             Button{openSpectrumPreview()}label:{
                 spectrumFramedArt(108)
@@ -2068,7 +2073,9 @@ struct ContentView: View {
                     .background(GeometryReader{geo in Color.clear.preference(key:SpectrumArtworkAnchor.self,value:geo.frame(in:.global))}.allowsHitTesting(false))
                     .opacity(spectrumFlying ? 0:1)
             }.buttonStyle(MenuMotionButtonStyle()).disabled(displayedTrack==nil && game.pendingTitle==nil).accessibilityLabel("Expand artwork")
-        }.padding(14).frame(minHeight:150)
+        // A selected track may have a long title or receive metadata while loading.
+        // Keep the hero's layout invariant so the library below never shifts with it.
+        }.padding(14).frame(height:max(150,spectrumBannerHeight))
          .background{
              SpectrumBannerPaint(palette:menuPalette,number:spectrumTrackNumber,
                                  stripeTrigger:displayedTrack?.id.uuidString ?? game.pendingTitle)
@@ -2096,8 +2103,8 @@ struct ContentView: View {
                 spectrumMetric("BEST",game.loading ? "—":String(game.best))
                 spectrumMetric("TILES",game.loading ? "—":String(game.notes.count))
             }.padding(9).foregroundStyle(.black).background(SpectrumSlant(left:0.04,right:0.04).fill(Color(white:0.94)))
-            if let track=displayedTrack {
-                let medals=spectrumMedalCount(track)
+            if displayedTrack != nil || game.selectedTrackID != nil {
+                let medals=displayedTrack.map{spectrumMedalCount($0)} ?? (0,0)
                 SpectrumMedals(stars:medals.0,crowns:medals.1,heading:"BEST MEDALS",size:20)
             }
             HStack{
