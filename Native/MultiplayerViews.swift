@@ -679,8 +679,8 @@ struct MultiplayerLobby: View {
                 HStack{ProgressView();Text("Preparing song…").font(.caption).foregroundStyle(.secondary)}
             }
             if room.song != nil {
-                if client.transfer != nil || (!client.host && !client.currentSongVerified) || client.canSave || client.host {
-                    transferSection
+                if !spectrum && (client.transfer != nil || (!client.host && !client.currentSongVerified) || client.canSave || client.host) {
+                    legacyTransferSection
                 }
                 if let me=room.members.first(where:{$0.id==client.id}),client.currentSongVerified {
                     readyButton(me)
@@ -729,6 +729,10 @@ struct MultiplayerLobby: View {
                     }
                 }else if let song=room.song{
                     songDetails(song)
+                }
+                if spectrum && room.song != nil{
+                    Rectangle().fill(Color.white.opacity(0.10)).frame(height:1)
+                    spectrumTransferSection
                 }
             }.padding(14).background(panel,in:RoundedRectangle(cornerRadius:spectrum ? 0:13))
         }
@@ -801,129 +805,122 @@ struct MultiplayerLobby: View {
         }.buttonStyle(RippleButtonStyle(color:accent)).disabled(locked)
     }
 
-    @ViewBuilder private var transferSection:some View {
-        if spectrum{spectrumTransferSection}else{legacyTransferSection}
-    }
+    // Compact transfer controls live inside the selected track card.
     private var spectrumTransferSection:some View{
-        VStack(alignment:.leading,spacing:10){
-            HStack(spacing:8){
-                Text("MATCH FILES").font(.headline.weight(.heavy)).italic()
-                Spacer(minLength:4)
-                if client.currentSongVerified{
-                    Rectangle().fill(Color.mint).frame(width:6,height:6)
-                    Text("VERIFIED").font(.caption2.weight(.heavy)).tracking(0.7).foregroundStyle(Color.mint)
-                }else if client.reusedAudio{
-                    Text("AUDIO REUSED").font(.caption2.weight(.heavy)).foregroundStyle(spectrumInk)
-                }
-            }
+        VStack(alignment:.leading,spacing:4){
             if let progress=client.transfer{
                 spectrumTransferProgress(progress)
-                Button(action:client.stopTransfer){
-                    HStack(spacing:9){
-                        SpectrumIcon(symbol:"xmark",size:18)
-                        Text("CANCEL TRANSFER").font(.subheadline.weight(.heavy)).italic()
-                        Spacer(minLength:4)
-                    }.foregroundStyle(Color(red:1,green:0.72,blue:0.72))
-                        .padding(.horizontal,12).frame(minHeight:48).background(SpectrumStyle.base)
-                        .overlay{Rectangle().strokeBorder(Color(red:1,green:0.66,blue:0.66).opacity(0.5)).allowsHitTesting(false)}
-                }.buttonStyle(MenuMotionButtonStyle())
             }else if !client.currentSongVerified && !client.host{
-                if let song=client.room?.song{
-                    HStack(spacing:8){
-                        SpectrumIcon(symbol:"square.and.arrow.down",size:23).foregroundStyle(spectrumInk)
-                        VStack(alignment:.leading,spacing:4){
-                            Text(client.reusedAudio ? "MATCH DATA":"SHARED SONG").font(.caption2.weight(.heavy)).tracking(0.7).foregroundStyle(.secondary)
-                            Text(song.title).font(.subheadline.weight(.semibold)).lineLimit(2)
-                        };Spacer(minLength:4)
-                        Text(bytes(song.audio.size+song.map.size+(song.cover?.size ?? 0)))
-                            .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                    }.padding(12).background(SpectrumStyle.base)
+                if client.reusedAudio{
+                    Text("Original audio verified").font(.caption).foregroundStyle(Color.mint)
                 }
                 Button(action:client.download){
-                    SpectrumReadyLabel(title:client.reusedAudio ? "RECEIVE MATCH FILES":"RECEIVE SONG",accent:spectrumInk,animateOnAppear:false)
+                    HStack(spacing:8){
+                        Text(client.reusedAudio ? "RECEIVE MATCH FILES":"RECEIVE SONG")
+                            .font(.subheadline.weight(.heavy)).italic().lineLimit(1).minimumScaleFactor(0.75)
+                        Spacer(minLength:4)
+                        SpectrumIcon(symbol:"arrow.right",size:18)
+                    }.foregroundStyle(SpectrumStyle.ink(spectrumInk))
+                        .padding(.horizontal,12).frame(minHeight:44)
+                        .background{SpectrumSlant(left:0,right:0.10).fill(spectrumInk)}
+                        .contentShape(Rectangle())
                 }.buttonStyle(MenuMotionButtonStyle())
                 Button{
                     withAnimation(reduced ? nil:.spring(response:0.28,dampingFraction:0.78)){manualTransferOpen.toggle()}
                 }label:{
-                    HStack(spacing:10){
-                        SpectrumIcon(symbol:"square.and.arrow.down",size:20).foregroundStyle(spectrumInk)
-                        Text("IMPORT MANUALLY").font(.subheadline.weight(.heavy))
+                    HStack(spacing:8){
+                        Text("Import manually").font(.caption.weight(.medium))
                         Spacer(minLength:4)
-                        SpectrumIcon(symbol:"chevron.down",size:16).foregroundStyle(spectrumInk)
+                        SpectrumIcon(symbol:"chevron.down",size:14)
                             .rotationEffect(.degrees(manualTransferOpen ? 180:0))
-                    }.padding(12).frame(minHeight:48).background(SpectrumStyle.base).contentShape(Rectangle())
+                    }.foregroundStyle(.white.opacity(0.75)).frame(minHeight:44).contentShape(Rectangle())
                 }.buttonStyle(MenuMotionButtonStyle()).accessibilityValue(manualTransferOpen ? "Expanded":"Collapsed")
                 if manualTransferOpen{
-                    VStack(spacing:6){
-                        Text("Use the original audio and the match files from the host.").font(.caption)
-                            .foregroundStyle(.secondary).frame(maxWidth:.infinity,alignment:.leading).padding(8)
+                    VStack(spacing:0){
                         Button{manualAudio=true}label:{
-                            SpectrumActionLabel(title:"Import original audio",icon:"music.note.list",accent:spectrumInk)
+                            compactTransferAction("Import original audio",symbol:"music.note.list")
                         }.buttonStyle(MenuMotionButtonStyle())
+                        Rectangle().fill(Color.white.opacity(0.10)).frame(height:1)
                         Button{manualMap=true}label:{
-                            SpectrumActionLabel(title:"Import match files",icon:"square.and.arrow.down",accent:spectrumInk)
+                            compactTransferAction("Import match files",symbol:"square.and.arrow.down")
                         }.buttonStyle(MenuMotionButtonStyle())
-                    }.padding(4).background(SpectrumStyle.base).transition(reduced ? .identity:.opacity.combined(with:.offset(y:-4)))
+                    }.transition(reduced ? .identity:.opacity.combined(with:.offset(y:-4)))
                 }
-            }
-            if client.canSave{
+            }else if client.currentSongVerified{
+                HStack(spacing:6){
+                    SpectrumIcon(symbol:"checkmark",size:14).foregroundStyle(Color.mint)
+                    Text("Files verified").font(.caption.weight(.semibold)).foregroundStyle(Color.mint)
+                    Spacer(minLength:4)
+                    if client.canSave{
+                        Button{confirmSave=true}label:{
+                            HStack(spacing:5){
+                                SpectrumIcon(symbol:"square.and.arrow.down",size:16)
+                                Text("Save song").font(.caption.weight(.semibold))
+                            }.foregroundStyle(spectrumInk).frame(minHeight:44).contentShape(Rectangle())
+                        }.buttonStyle(MenuMotionButtonStyle()).accessibilityLabel("Save to library")
+                    }
+                }.frame(minHeight:client.canSave ? 44:24)
+            }else if client.canSave{
                 Button{confirmSave=true}label:{
-                    SpectrumReadyLabel(title:"SAVE TO LIBRARY",accent:spectrumInk,animateOnAppear:false)
-                }.buttonStyle(MenuMotionButtonStyle())
+                    compactTransferAction("Save song",symbol:"square.and.arrow.down")
+                }.buttonStyle(MenuMotionButtonStyle()).accessibilityLabel("Save to library")
             }
             if client.host{
-                Text("MANUAL SHARING").font(.caption2.weight(.heavy)).tracking(1).foregroundStyle(.secondary)
                 if let url=client.exportURL{
                     ShareLink(item:url){
-                        SpectrumActionLabel(title:"Share match files",icon:"square.and.arrow.up",accent:spectrumInk,primary:true)
+                        compactTransferAction("Share match files",symbol:"square.and.arrow.up")
                     }.buttonStyle(MenuMotionButtonStyle())
                 }else{
                     Button(action:client.exportMetadata){
-                        SpectrumActionLabel(title:"Prepare manual match files",icon:"square.and.arrow.up",accent:spectrumInk)
+                        compactTransferAction("Prepare manual match files",symbol:"square.and.arrow.up")
                     }.buttonStyle(MenuMotionButtonStyle())
                 }
             }
-        }.padding(12).frame(maxWidth:.infinity,alignment:.leading).background(SpectrumStyle.surface)
+        }.frame(maxWidth:.infinity,alignment:.leading)
             .onChange(of:client.room?.song?.id){_ in manualTransferOpen=false}
+    }
+    private func compactTransferAction(_ title:String,symbol:String)->some View{
+        HStack(spacing:8){
+            SpectrumIcon(symbol:symbol,size:17).foregroundStyle(spectrumInk)
+            Text(title).font(.caption.weight(.semibold)).foregroundStyle(.white).lineLimit(2)
+            Spacer(minLength:4)
+            SpectrumIcon(symbol:"chevron.right",size:13).foregroundStyle(spectrumInk)
+        }.frame(minHeight:44).contentShape(Rectangle())
     }
     private func spectrumTransferProgress(_ progress:MultiplayerClient.Transfer)->some View{
         let fraction=progress.fraction.isFinite ? min(1,max(0,progress.fraction)):0
         let amount=Int(Double(max(0,progress.size))*fraction)
         let speed=progress.bytesPerSecond.isFinite ? max(0,progress.bytesPerSecond):0
         let remaining=progress.remaining.flatMap{$0.isFinite && $0>=0 ? $0:nil}
-        return VStack(alignment:.leading,spacing:12){
-            HStack(alignment:.top,spacing:8){
-                VStack(alignment:.leading,spacing:5){
-                    Text("RECEIVING / MATCH FILES").font(.caption2.weight(.heavy)).tracking(0.7).foregroundStyle(spectrumInk)
-                    Text(client.status.isEmpty ? "Receiving shared song":client.status)
-                        .font(.caption).foregroundStyle(.white.opacity(0.8)).lineLimit(3)
-                }.frame(maxWidth:.infinity,alignment:.leading)
+        let speedLabel=speed>0 ? bytes(Int(min(speed,Double(Int32.max))))+"/s":"—"
+        let timeLabel=remaining.map{String(Int(min($0.rounded(.up),Double(Int32.max))))+" s"} ?? "—"
+        return VStack(alignment:.leading,spacing:4){
+            HStack(spacing:6){
+                Text(client.status.isEmpty ? "Receiving song":client.status)
+                    .font(.caption.weight(.medium)).foregroundStyle(.white.opacity(0.85)).lineLimit(2)
+                Spacer(minLength:4)
                 Text(fraction.formatted(.percent.precision(.fractionLength(0))))
-                    .font(.system(size:34,weight:.heavy)).italic().monospacedDigit().foregroundStyle(spectrumInk)
-                    .lineLimit(1).minimumScaleFactor(0.7)
+                    .font(.subheadline.weight(.heavy)).monospacedDigit().foregroundStyle(spectrumInk)
+                Button(action:client.stopTransfer){
+                    SpectrumIcon(symbol:"xmark",size:16).foregroundStyle(.secondary)
+                        .frame(width:44,height:44).contentShape(Rectangle())
+                }.buttonStyle(MenuMotionButtonStyle()).accessibilityLabel("Cancel transfer")
             }
             GeometryReader{geo in
                 ZStack(alignment:.leading){
-                    Rectangle().fill(SpectrumStyle.surface)
-                    Rectangle().fill(spectrumInk)
-                        .frame(width:geo.size.width*CGFloat(fraction))
+                    Rectangle().fill(SpectrumStyle.base)
+                    Rectangle().fill(spectrumInk).frame(width:geo.size.width*CGFloat(fraction))
                 }.clipped()
-            }.frame(height:10)
+            }.frame(height:4)
                 .animation(reduced ? nil:.linear(duration:0.22),value:fraction)
                 .accessibilityLabel("Transfer progress").accessibilityValue(fraction.formatted(.percent.precision(.fractionLength(0))))
-            Text(bytes(amount)+" / "+bytes(progress.size)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-            HStack(spacing:12){
-                transferMetric("SPEED",value:speed>0 ? bytes(Int(min(speed,Double(Int32.max))))+"/s":"—")
-                transferMetric("REMAINING",value:remaining.map{String(Int(min($0.rounded(.up),Double(Int32.max))))+" s"} ?? "—")
-            }
-        }.padding(12).background(SpectrumStyle.base)
-    }
-    private func transferMetric(_ title:String,value:String)->some View{
-        VStack(alignment:.leading,spacing:4){
-            Text(title).font(.caption2.weight(.heavy)).tracking(0.7).foregroundStyle(.secondary)
-            Text(value).font(.system(size:20,weight:.heavy)).italic().monospacedDigit().lineLimit(1).minimumScaleFactor(0.65)
-        }.frame(maxWidth:.infinity,alignment:.leading)
-            .padding(.leading,8).overlay(alignment:.leading){Rectangle().fill(spectrumInk).frame(width:2)}
+            HStack(spacing:6){
+                Text(bytes(amount)+" / "+bytes(progress.size))
+                Spacer(minLength:4)
+                Text(speedLabel+" · "+timeLabel)
+            }.font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
+                .lineLimit(1).minimumScaleFactor(0.75)
+        }
     }
     private var legacyTransferSection:some View {
         VStack(alignment:.leading,spacing:10){
