@@ -290,6 +290,135 @@ private struct ProfileFriendsButtonStyle:ButtonStyle{
             .contentShape(Rectangle())
     }
 }
+// Separate from the outer profile hero anchor: the photo morph uses the actual
+// circular image bounds, not its padded ring or the profile opening animation.
+private struct AvatarPhotoSourceKey:PreferenceKey{
+    static var defaultValue:CGRect = .zero
+    static func reduce(value:inout CGRect,nextValue:()->CGRect){
+        let next=nextValue()
+        if !next.isEmpty{value=next}
+    }
+}
+private extension View{
+    func avatarPhotoSource()->some View{
+        background(GeometryReader{geo in
+            Color.clear.preference(key:AvatarPhotoSourceKey.self,value:geo.frame(in:.global))
+        })
+    }
+}
+private struct SpectrumAvatarPhotoViewer:View{
+    let symbol:String
+    let jpeg:String?
+    let nickname:String
+    let username:String?
+    let accountID:String
+    let accent:Color
+    let source:CGRect
+    let close:()->Void
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @State private var progress=0.0
+    @State private var closing=false
+
+    private func requestClose(){
+        guard !closing else{return}
+        if reduced{close();return}
+        closing=true
+        withAnimation(.timingCurve(0.25,0.75,0.25,1,duration:0.24)){progress=0}
+    }
+    var body:some View{
+        GeometryReader{geo in
+            let origin=geo.frame(in:.global).origin
+            let local=source.offsetBy(dx:-origin.x,dy:-origin.y)
+            let side=max(1,min(geo.size.width-40,geo.size.height-176,540))
+            let imageSize=jpeg.flatMap{ProfileAvatarCache.image($0)?.size}
+            let aspect=imageSize.map{max(0.01,$0.width/max(1,$0.height))} ?? 1
+            let width=side*min(1,aspect)
+            let height=side*min(1,1/aspect)
+            let target=CGRect(x:(geo.size.width-width)/2,y:(geo.size.height-height)/2,width:width,height:height)
+            let valid=source.width>0 && source.height>0 && local.intersects(CGRect(origin:.zero,size:geo.size))
+            let start=valid ? local:target
+            ZStack{
+                SpectrumStyle.base.opacity(progress).ignoresSafeArea()
+                    .contentShape(Rectangle()).onTapGesture(perform:requestClose)
+                VStack(spacing:0){
+                    HStack(spacing:12){
+                        Button(action:requestClose){
+                            SpectrumToolbarIcon(symbol:"xmark",accent:accent)
+                        }.buttonStyle(MenuMotionButtonStyle()).accessibilityLabel("Close avatar")
+                        VStack(alignment:.leading,spacing:4){
+                            Text("PLAYER PROFILE").font(.caption2.weight(.heavy)).tracking(1).foregroundStyle(.secondary)
+                            Text("AVATAR").font(.custom("AvenirNext-Heavy",size:26)).italic()
+                        };Spacer(minLength:0)
+                    }.padding(.horizontal,16).padding(.vertical,8)
+                    Spacer(minLength:0)
+                }.opacity(reduced ? 1: max(0,min(1,(progress-0.45)/0.55)))
+                    .allowsHitTesting(!closing)
+                SpectrumAvatarMorph(symbol:symbol,jpeg:jpeg,nickname:nickname,accountID:accountID,
+                    accent:accent,source:start,target:target,progress:progress)
+                    .opacity(valid || reduced ? 1:progress)
+                    .onTapGesture(perform:requestClose)
+                VStack(spacing:4){
+                    Text(nickname).font(.title2.weight(.heavy)).lineLimit(1)
+                    if let username,!username.isEmpty{
+                        Text("@"+username).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                }.frame(maxWidth:max(1,geo.size.width-32))
+                    .position(x:geo.size.width/2,y:min(geo.size.height-30,target.maxY+35))
+                    .opacity(reduced ? 1:max(0,min(1,(progress-0.55)/0.45)))
+                    .allowsHitTesting(false)
+            }.frame(maxWidth:.infinity,maxHeight:.infinity)
+        }.accessibilityAddTraits(.isModal)
+            .task{
+                if reduced{progress=1;return}
+                // Allow the initial image geometry to be committed before flight.
+                try? await Task.sleep(nanoseconds:16_000_000)
+                guard !Task.isCancelled,!closing else{return}
+                withAnimation(.timingCurve(0.15,0.8,0.2,1,duration:0.38)){progress=1}
+            }
+            .task(id:closing){
+                guard closing else{return}
+                try? await Task.sleep(nanoseconds:240_000_000)
+                guard !Task.isCancelled,closing else{return}
+                close()
+            }
+    }
+}
+private struct SpectrumAvatarMorph:View,Animatable{
+    let symbol:String
+    let jpeg:String?
+    let nickname:String
+    let accountID:String
+    let accent:Color
+    let source:CGRect
+    let target:CGRect
+    var progress:Double
+    var animatableData:Double{get{progress}set{progress=newValue}}
+    var body:some View{
+        let t=CGFloat(max(0,min(1,progress)))
+        let width=source.width+(target.width-source.width)*t
+        let height=source.height+(target.height-source.height)*t
+        let x=source.midX+(target.midX-source.midX)*t
+        let y=source.midY+(target.midY-source.midY)*t
+        let radius=min(width,height)*0.5*(1-t)
+        let hue=Double(BackdropVariation.seed(accountID)%360)/360
+        let tint=Color(hue:hue,saturation:0.62,brightness:0.82)
+        ZStack{
+            LinearGradient(colors:[tint,tint.opacity(0.35)],startPoint:.topLeading,endPoint:.bottomTrailing)
+            if let jpeg,let image=ProfileAvatarCache.image(jpeg){
+                Image(uiImage:image).resizable().scaledToFill()
+            }else if let initial=nickname.trimmingCharacters(in:.whitespacesAndNewlines).first{
+                Text(String(initial).uppercased()).font(.system(size:min(width,height)*0.49,weight:.heavy,design:.rounded))
+                    .foregroundStyle(.white).lineLimit(1)
+            }else{
+                Image(systemName:"person.crop.circle").font(.system(size:min(width,height)*0.42,weight:.semibold)).foregroundStyle(.white)
+            }
+        }.frame(width:max(1,width),height:max(1,height))
+            .clipShape(RoundedRectangle(cornerRadius:radius,style:.circular))
+            .overlay{RoundedRectangle(cornerRadius:radius,style:.circular).strokeBorder(Color.white,lineWidth:1).opacity(Double(t))}
+            .overlay{RoundedRectangle(cornerRadius:radius+3,style:.circular).stroke(accent,lineWidth:1.5).padding(-3).opacity(Double(t))}
+            .position(x:x,y:y).accessibilityLabel("Avatar of "+nickname)
+    }
+}
 private struct AvatarPhotoViewer:View {
     let symbol:String
     let jpeg:String?
@@ -336,11 +465,20 @@ struct ProfileView: View {
     @State private var privateControls=false
     @Environment(\.accessibilityReduceMotion) private var reduced
     @State private var viewingAvatar=false
+    @State private var avatarPhotoFrame:CGRect = .zero
+    @State private var avatarPhotoStart:CGRect = .zero
     private func setEditing(_ value:Bool){
         withAnimation(reduced ? nil:.easeInOut(duration:0.27)){editing=value}
     }
     private func showAvatar(_ value:Bool){
-        withAnimation(reduced ? nil:.easeInOut(duration:0.24)){viewingAvatar=value}
+        if SpectrumStyle.enabled{
+            if value{avatarPhotoStart=avatarPhotoFrame}
+            var transaction=Transaction(animation:nil)
+            transaction.disablesAnimations=true
+            withTransaction(transaction){viewingAvatar=value}
+        }else{
+            withAnimation(reduced ? nil:.easeInOut(duration:0.24)){viewingAvatar=value}
+        }
     }
     @Environment(\.dismiss) private var dismiss
     @AppStorage("MT.theme") private var theme="Classic"
@@ -513,8 +651,14 @@ struct ProfileView: View {
         .transition(reduced ? .identity:.spectrumPageSweep(accent:SpectrumStyle.accent(accent))).zIndex(9)
         }
         if viewingAvatar,let profile=accounts.profile{
-        AvatarPhotoViewer(symbol:profile.avatar,jpeg:profile.avatarJpeg,nickname:profile.nickname,accountID:profile.id,close:{showAvatar(false)})
-        .transition(reduced ? .identity:.opacity).zIndex(10)
+        if SpectrumStyle.enabled{
+            SpectrumAvatarPhotoViewer(symbol:profile.avatar,jpeg:profile.avatarJpeg,nickname:profile.nickname,username:profile.username,
+                accountID:profile.id,accent:SpectrumStyle.accent(accent),source:avatarPhotoStart,close:{showAvatar(false)})
+                .transition(.identity).zIndex(10)
+        }else{
+            AvatarPhotoViewer(symbol:profile.avatar,jpeg:profile.avatarJpeg,nickname:profile.nickname,accountID:profile.id,close:{showAvatar(false)})
+                .transition(reduced ? .identity:.opacity).zIndex(10)
+        }
         }
     }
     private var profileSurface:some View {
@@ -522,6 +666,7 @@ struct ProfileView: View {
             .background{profileBackground}
             .accessibilityHidden(viewingAvatar || securityPage)
             .allowsHitTesting(!viewingAvatar && !securityPage)
+            .onPreferenceChange(AvatarPhotoSourceKey.self){if !viewingAvatar{avatarPhotoFrame=$0}}
             .overlay{profileOverlays}
         .environment(\.profileSharedProgress,entranceProgress)
         .environment(\.profileAccent,accounts.profile == nil ? nil:activeAppearance.accent(palette))
@@ -710,9 +855,10 @@ struct ProfileView: View {
                 }.frame(maxWidth:.infinity,alignment:.leading).layoutPriority(1)
                 Button{showAvatar(true)}label:{
                     ProfileAvatar(symbol:activeAvatar,jpeg:activePhoto,size:112,nickname:p.nickname,accountID:p.id)
+                        .avatarPhotoSource()
                         .background(GeometryReader{geo in Color.clear.preference(key:ProfileDestinationKey.self,value:geo.frame(in:.global))})
                         .padding(5).background{ProfileAvatarRing(accent:activeAppearance.accent(palette),progress:phase)}
-                        .opacity(heroInFlight ? 0:1)
+                        .opacity(heroInFlight || viewingAvatar ? 0:1)
                 }.buttonStyle(RippleButtonStyle(radius:61,color:accent)).accessibilityLabel("View avatar")
             }
             if p.usernameRenameRequired == true || p.displayNameRenameRequired == true {
@@ -1422,15 +1568,25 @@ struct VisitorProfileView:View {
     @State private var error=""
     @Environment(\.accessibilityReduceMotion) private var reduced
     @State private var viewingAvatar=false
+    @State private var avatarPhotoFrame:CGRect = .zero
+    @State private var avatarPhotoStart:CGRect = .zero
     private func showAvatar(_ value:Bool){
-        withAnimation(reduced ? nil:.easeInOut(duration:0.24)){viewingAvatar=value}
+        if SpectrumStyle.enabled{
+            if value{avatarPhotoStart=avatarPhotoFrame}
+            var transaction=Transaction(animation:nil)
+            transaction.disablesAnimations=true
+            withTransaction(transaction){viewingAvatar=value}
+        }else{
+            withAnimation(reduced ? nil:.easeInOut(duration:0.24)){viewingAvatar=value}
+        }
     }
     private func visitorAvatar(_ appearance:ProfileAppearance)->some View{
                 Button{showAvatar(true)}label:{
                     ProfileAvatar(symbol:profile?.avatar ?? member.avatar,jpeg:profile == nil ? member.avatarJpeg:profile?.avatarJpeg,size:112,nickname:profile?.nickname ?? member.name,accountID:member.id)
+                        .avatarPhotoSource()
                         .padding(5).overlay{Circle().strokeBorder(appearance.accent(palette),lineWidth:1.5)}
                         .background{GeometryReader{geo in Color.clear.preference(key:ProfileDestinationKey.self,value:geo.frame(in:.global))}}
-                        .opacity(heroInFlight ? 0:1)
+                        .opacity(heroInFlight || (SpectrumStyle.enabled && viewingAvatar) ? 0:1)
                 }.buttonStyle(RippleButtonStyle(radius:61,color:appearance.accent(palette),springRelease:true)).accessibilityLabel("View avatar").modifier(ProfileArrival())
     }
     var body:some View {
@@ -1484,10 +1640,18 @@ struct VisitorProfileView:View {
         }.background{ProfileBackdrop(palette:palette,appearance:appearance,seed:BackdropVariation.seed(member.id),motionPaused:viewingAvatar)}
                 .accessibilityHidden(viewingAvatar)
             .allowsHitTesting(!viewingAvatar)
+            .onPreferenceChange(AvatarPhotoSourceKey.self){if !viewingAvatar{avatarPhotoFrame=$0}}
             .overlay {
                 if viewingAvatar {
-                    AvatarPhotoViewer(symbol:profile?.avatar ?? member.avatar,jpeg:profile == nil ? member.avatarJpeg:profile?.avatarJpeg,nickname:profile?.nickname ?? member.name,accountID:member.id,close:{showAvatar(false)})
-                        .transition(reduced ? .identity:.opacity).zIndex(10)
+                    if SpectrumStyle.enabled{
+                        SpectrumAvatarPhotoViewer(symbol:profile?.avatar ?? member.avatar,jpeg:profile == nil ? member.avatarJpeg:profile?.avatarJpeg,
+                            nickname:profile?.nickname ?? member.name,username:profile?.username,accountID:member.id,
+                            accent:SpectrumStyle.accent(appearance.accent(palette)),source:avatarPhotoStart,close:{showAvatar(false)})
+                            .transition(.identity).zIndex(10)
+                    }else{
+                        AvatarPhotoViewer(symbol:profile?.avatar ?? member.avatar,jpeg:profile == nil ? member.avatarJpeg:profile?.avatarJpeg,nickname:profile?.nickname ?? member.name,accountID:member.id,close:{showAvatar(false)})
+                            .transition(reduced ? .identity:.opacity).zIndex(10)
+                    }
                 }
             }
             .preferredColorScheme(.dark)
