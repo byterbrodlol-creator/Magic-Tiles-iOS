@@ -1919,7 +1919,8 @@ struct ContentView: View {
         }
         .sheet(isPresented:$reportSheet) { ChartReportView(reports:game.chartReports,bpm:game.detectedBPM,attacks:game.detectedAttacks) }
         .sheet(isPresented:$settingsSheet){GameSettings(game:game)}
-        .sheet(isPresented:$statsSheet){StatsScreen(game:game)}
+        .sheet(isPresented:Binding(get:{statsSheet && !spectrumEnabled},set:{statsSheet=$0})){StatsScreen(game:game)}
+        .fullScreenCover(isPresented:Binding(get:{statsSheet && spectrumEnabled},set:{statsSheet=$0})){StatsScreen(game:game)}
         .sheet(item:Binding<SavedTrack?>(get:{spectrumEnabled ? nil:statsTrack},set:{statsTrack=$0})){track in TrackResultsScreen(game:game,trackID:track.id)}
         .sheet(item:$playlistTrack){track in AddSongPlaylist(game:game,track:track)}
         .alert("Delete song?",isPresented:Binding(get:{deleteTrack != nil},set:{if !$0{deleteTrack=nil}}),presenting:deleteTrack){track in

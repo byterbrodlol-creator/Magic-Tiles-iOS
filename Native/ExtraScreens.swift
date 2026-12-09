@@ -961,16 +961,123 @@ struct StatsScreen:View {
     @ObservedObject var game:Game
     @Environment(\.dismiss) var dismiss
     private var ink:Color{SpectrumStyle.accent(ThemeStyle.current.accent)}
-    var body:some View {
-        NavigationStack {
-            VStack(spacing:0){
-                if SpectrumStyle.enabled{SpectrumPageHeader(title:"STATISTICS",accent:ink,back:{dismiss()})}
-                statisticsContent
-            }.background((SpectrumStyle.enabled ? SpectrumStyle.base:ThemeStyle.current.screen).ignoresSafeArea())
-                .navigationTitle("Statistics").navigationBarTitleDisplayMode(.large)
-                .toolbar{ToolbarItem(placement:.confirmationAction){Button("Done"){dismiss()}.font(.subheadline.bold())}}
-                .toolbar(SpectrumStyle.enabled ? .hidden:.visible,for:.navigationBar)
-        }.tint(ThemeStyle.accent(GamePreferences.theme))
+    @ViewBuilder var body:some View {
+        if SpectrumStyle.enabled{
+            NavigationStack{
+                VStack(spacing:0){
+                    SpectrumPageHeader(title:"STATISTICS",accent:ink,back:{dismiss()})
+                    spectrumContent
+                }.background(SpectrumStyle.base.ignoresSafeArea())
+                    .toolbar(.hidden,for:.navigationBar)
+            }.tint(ink)
+        }else{
+            NavigationStack{
+                statisticsContent.background(ThemeStyle.current.screen.ignoresSafeArea())
+                    .navigationTitle("Statistics").navigationBarTitleDisplayMode(.large)
+                    .toolbar{ToolbarItem(placement:.confirmationAction){Button("Done"){dismiss()}.font(.subheadline.bold())}}
+            }.tint(ThemeStyle.accent(GamePreferences.theme))
+        }
+    }
+    private var spectrumContent:some View{
+        ScrollView{
+            LazyVStack(alignment:.leading,spacing:14){
+                let records=game.history
+                SpectrumStatsStrip(values:[("SESSIONS",String(records.count)),("SONGS CLEARED",String(game.library.filter{$0.completions>0}.count)),("HOURS",String(format:"%.1f",records.reduce(0){$0+$1.seconds}/3600))])
+                if records.isEmpty{
+                    VStack(alignment:.leading,spacing:6){
+                        Text("NO SESSIONS YET").font(.headline.weight(.heavy)).italic()
+                        Text("Play a song to collect statistics.").font(.caption).foregroundStyle(.secondary)
+                    }.padding(12).frame(maxWidth:.infinity,alignment:.leading).background(SpectrumStyle.surface)
+                }else{
+                    spectrumAccuracy(Array(records.prefix(30)).reversed().map{$0})
+                    spectrumJudgments(records)
+                    HStack{
+                        Text("SESSION HISTORY").font(.headline.weight(.heavy)).italic()
+                        Spacer(minLength:4)
+                        Text("LAST "+String(min(records.count,50))).font(.caption2.weight(.heavy)).foregroundStyle(.secondary)
+                    }.padding(.top,3)
+                    ForEach(records.prefix(50)){rec in
+                        spectrumHistoryRow(rec)
+                        Rectangle().fill(Color.white.opacity(0.10)).frame(height:1)
+                    }
+                }
+            }.padding(.horizontal,16).padding(.bottom,16).padding(.top,8)
+                .frame(maxWidth:580).frame(maxWidth:.infinity)
+        }.clipped()
+    }
+    private func spectrumAccuracy(_ records:[PlayRecord])->some View{
+        VStack(alignment:.leading,spacing:10){
+            HStack{
+                Text("RECENT ACCURACY").font(.headline.weight(.heavy)).italic()
+                Spacer(minLength:4)
+                Text("LAST "+String(records.count)).font(.caption2.weight(.heavy)).foregroundStyle(.secondary)
+            }
+            Chart(records){rec in
+                LineMark(x:.value("Date",rec.date),y:.value("Accuracy",rec.accuracy))
+                    .foregroundStyle(ink).lineStyle(StrokeStyle(lineWidth:2,lineCap:.square))
+                PointMark(x:.value("Date",rec.date),y:.value("Accuracy",rec.accuracy))
+                    .foregroundStyle(ink).symbolSize(16)
+            }.chartYScale(domain:0...100)
+                .chartYAxis{
+                    AxisMarks(position:.trailing,values:[0,25,50,75,100]){
+                        AxisGridLine(stroke:StrokeStyle(lineWidth:0.5)).foregroundStyle(Color.white.opacity(0.13))
+                        AxisValueLabel().font(.caption2)
+                    }
+                }
+                .chartXAxis{
+                    AxisMarks(values:.automatic(desiredCount:4)){
+                        AxisGridLine(stroke:StrokeStyle(lineWidth:0.5,dash:[2,3])).foregroundStyle(Color.white.opacity(0.10))
+                        AxisValueLabel().font(.caption2)
+                    }
+                }
+                .frame(height:150).padding(10).background(SpectrumStyle.surface)
+        }
+    }
+    private func spectrumJudgments(_ records:[PlayRecord])->some View{
+        let totals=[("PERFECT",records.reduce(0){$0+$1.perfect},ThemeStyle.perfect),
+                    ("GREAT",records.reduce(0){$0+$1.great},ThemeStyle.great),
+                    ("COOL",records.reduce(0){$0+$1.cool},ThemeStyle.cool),
+                    ("MISS",records.reduce(0){$0+$1.totalMisses},ThemeStyle.miss)]
+        let peak=max(1,totals.map{$0.1}.max() ?? 1)
+        return VStack(alignment:.leading,spacing:10){
+            Text("JUDGMENTS").font(.headline.weight(.heavy)).italic()
+            VStack(spacing:9){
+                ForEach(totals.indices,id:\.self){i in
+                    HStack(spacing:8){
+                        Text(totals[i].0).font(.caption2.weight(.heavy)).foregroundStyle(totals[i].2).frame(width:58,alignment:.leading)
+                        GeometryReader{geo in
+                            ZStack(alignment:.leading){
+                                Rectangle().fill(SpectrumStyle.base)
+                                Rectangle().fill(totals[i].2)
+                                    .frame(width:geo.size.width*CGFloat(Double(totals[i].1)/Double(peak)))
+                            }
+                        }.frame(height:7)
+                        Text(totals[i].1.formatted()).font(.caption.weight(.bold)).monospacedDigit()
+                            .frame(minWidth:62,alignment:.trailing)
+                    }.accessibilityElement(children:.combine)
+                }
+            }.padding(12).background(SpectrumStyle.surface)
+        }
+    }
+    private func spectrumHistoryRow(_ rec:PlayRecord)->some View{
+        let track=game.library.first(where:{$0.fingerprint==rec.fingerprint})
+        return NavigationLink{
+            SpectrumHistoryResult(game:game,record:rec,track:track,accent:ink)
+        }label:{
+            HStack(spacing:10){
+                if let track{SongArtwork(track:track,size:46,cornerRadius:0)}
+                else{Rectangle().fill(SpectrumStyle.surface).frame(width:46,height:46).overlay{SpectrumIcon(symbol:"music.note.list",size:20).foregroundStyle(ink)}}
+                VStack(alignment:.leading,spacing:4){
+                    Text(track?.displayTitle ?? rec.title).font(.subheadline.weight(.heavy)).foregroundStyle(.white).lineLimit(1)
+                    Text(rec.date.formatted(date:.abbreviated,time:.shortened)).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                }.frame(maxWidth:.infinity,alignment:.leading)
+                VStack(alignment:.trailing,spacing:4){
+                    Text(rec.score.formatted()).font(.system(size:20,weight:.heavy)).italic().monospacedDigit().foregroundStyle(.white)
+                    Text(String(format:"%.1f%%",rec.accuracy)).font(.caption.weight(.bold)).monospacedDigit().foregroundStyle(ink)
+                }
+                SpectrumIcon(symbol:"chevron.right",size:13).foregroundStyle(ink)
+            }.padding(.vertical,4).frame(minHeight:56).contentShape(Rectangle())
+        }.buttonStyle(MenuMotionButtonStyle())
     }
     private var statisticsContent:some View{
         ScrollView{
