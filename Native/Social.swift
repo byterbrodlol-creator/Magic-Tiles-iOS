@@ -144,7 +144,21 @@ struct SocialToolbarButton:View {
     let accent:Color
     var count:Int=0
     let action:()->Void
-    var body:some View{
+    @ViewBuilder var body:some View{
+        if SpectrumStyle.enabled{
+            Button(action:action){
+                SpectrumToolbarIcon(symbol:symbol,accent:SpectrumStyle.accent(accent))
+                    .overlay(alignment:.topTrailing){
+                        if count>0{
+                            Text(count>99 ? "99+":String(count)).font(.system(size:10,weight:.heavy)).monospacedDigit()
+                                .foregroundStyle(SpectrumStyle.ink(SpectrumStyle.accent(accent)))
+                                .padding(.horizontal,4).frame(minHeight:17).background(SpectrumStyle.accent(accent)).offset(x:3,y:-3)
+                        }
+                    }
+            }.buttonStyle(MenuMotionButtonStyle()).accessibilityLabel(label).accessibilityValue(count>0 ? "\(count) new":"")
+        }else{legacyButton}
+    }
+    private var legacyButton:some View{
         Button(action:action){
             Image(systemName:symbol).font(.system(size:20,weight:.semibold))
                 .foregroundStyle(accent).frame(width:44,height:52)

@@ -2398,17 +2398,14 @@ private struct SpectrumIconShape:Shape {
             p.addLine(to:point(12,15))
             p.addLine(to:point(17,10))
         case "bell", "bell.fill":
-            p.move(to:point(7,8))
-            p.addLine(to:point(9,4))
-            p.addLine(to:point(15,4))
-            p.addLine(to:point(17,8))
-            p.addLine(to:point(17,13))
-            p.addLine(to:point(20,18))
-            p.addLine(to:point(4,18))
-            p.addLine(to:point(7,13))
-            p.closeSubpath()
-            p.move(to:point(9,21))
-            p.addLine(to:point(15,21))
+            p.move(to:point(12,2));p.addLine(to:point(12,4))
+            p.move(to:point(9,4));p.addLine(to:point(15,4))
+            p.addLine(to:point(18,7));p.addLine(to:point(18,12.5))
+            p.addLine(to:point(21,16.5));p.addLine(to:point(21,18))
+            p.addLine(to:point(3,18));p.addLine(to:point(3,16.5))
+            p.addLine(to:point(6,12.5));p.addLine(to:point(6,7));p.closeSubpath()
+            p.move(to:point(9,20.5));p.addLine(to:point(10.5,22))
+            p.addLine(to:point(13.5,22));p.addLine(to:point(15,20.5))
         case "arrow.up.left.and.arrow.down.right":
             p.move(to:point(3,10))
             p.addLine(to:point(3,3))
@@ -3230,6 +3227,49 @@ struct SpectrumEditorPicker:View{
                         }.buttonStyle(MenuMotionButtonStyle()).accessibilityAddTraits(chosen ? .isSelected:[])
                     }
                 }.padding(4).background(SpectrumStyle.base).transition(.opacity.combined(with:.offset(y:-4)))
+            }
+        }
+    }
+}
+
+
+struct SpectrumToolbarIcon:View {
+    let symbol:String
+    let accent:Color
+    var size:CGFloat=23
+    var body:some View {
+        SpectrumIcon(symbol:symbol,size:size)
+            .foregroundStyle(accent).frame(width:44,height:44)
+            .background(SpectrumStyle.base)
+            .overlay{Rectangle().strokeBorder(accent.opacity(0.35),lineWidth:1).allowsHitTesting(false)}
+            .contentShape(Rectangle())
+    }
+}
+struct SpectrumDisclosureStyle:DisclosureGroupStyle {
+    let symbol:String
+    let accent:Color
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    func makeBody(configuration:Configuration)->some View {
+        VStack(spacing:0){
+            Button{
+                withAnimation(reduced ? nil:.spring(response:0.28,dampingFraction:0.78)){
+                    configuration.isExpanded.toggle()
+                }
+            }label:{
+                HStack(spacing:10){
+                    SpectrumIcon(symbol:symbol,size:20).foregroundStyle(accent)
+                        .frame(width:36,height:36).background(SpectrumStyle.base)
+                    configuration.label.font(.subheadline.weight(.semibold)).foregroundStyle(.white)
+                    Spacer(minLength:4)
+                    SpectrumIcon(symbol:"chevron.down",size:16).foregroundStyle(accent)
+                        .rotationEffect(.degrees(configuration.isExpanded ? 180:0))
+                }.padding(10).frame(minHeight:60).background(SpectrumStyle.surface).contentShape(Rectangle())
+            }.buttonStyle(MenuMotionButtonStyle())
+                .accessibilityValue(configuration.isExpanded ? "Expanded":"Collapsed")
+            if configuration.isExpanded{
+                configuration.content.padding(10).frame(maxWidth:.infinity,alignment:.leading)
+                    .background(SpectrumStyle.surface)
+                    .transition(.opacity.combined(with:.offset(y:-4)))
             }
         }
     }

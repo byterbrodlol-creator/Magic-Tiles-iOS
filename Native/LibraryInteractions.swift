@@ -926,11 +926,16 @@ struct TrackResultsScreen:View {
     }
     private var trackResultsContent:some View {
         NavigationStack {
-            ScrollView {
+            VStack(spacing:0){
+                if spectrum{
+                    statsHeader("SONG STATISTICS",back:close)
+                        .padding(.horizontal,20).padding(.vertical,10)
+                        .frame(maxWidth:.infinity).background(SpectrumStyle.base)
+                }
+                ScrollView {
                 if let track=game.library.first(where:{$0.id==trackID}){
                     VStack(alignment:.leading,spacing:18){
                         if spectrum{
-                            statsHeader("SONG STATISTICS",back:close)
                             statsBanner(track)
                         }else{
                             HStack(spacing:16){
@@ -939,7 +944,18 @@ struct TrackResultsScreen:View {
                                 Spacer(minLength:0)
                             }
                         }
-                        Button{ name=track.displayTitle;artist=track.userArtist ?? track.metadata?.artist ?? "";lyrics=track.displayLyrics;pendingCover=nil;removeCover=false;artwork=nil;error="";lookupStatus="";alternateLyrics=nil;editing=true }label:{Label("Edit song information",systemImage:"pencil").font(.subheadline.weight(.semibold)).frame(maxWidth:.infinity).padding(.vertical,13).foregroundStyle(ThemeStyle.accent(GamePreferences.theme)).referenceCard()}.buttonStyle(RippleButtonStyle())
+                        Button{ name=track.displayTitle;artist=track.userArtist ?? track.metadata?.artist ?? "";lyrics=track.displayLyrics;pendingCover=nil;removeCover=false;artwork=nil;error="";lookupStatus="";alternateLyrics=nil;editing=true }label:{
+                            if spectrum{
+                                HStack(spacing:10){
+                                    SpectrumIcon(symbol:"pencil",size:21)
+                                    Text("EDIT SONG INFORMATION").font(.subheadline.weight(.heavy)).italic().lineLimit(2)
+                                    Spacer(minLength:4);SpectrumIcon(symbol:"arrow.right",size:20)
+                                }.foregroundStyle(statsAccent).padding(.horizontal,14).frame(minHeight:48)
+                                    .background(SpectrumStyle.surface).overlay{Rectangle().strokeBorder(statsAccent.opacity(0.45))}
+                            }else{
+                                Label("Edit song information",systemImage:"pencil").font(.subheadline.weight(.semibold)).frame(maxWidth:.infinity).padding(.vertical,13).foregroundStyle(ThemeStyle.accent(GamePreferences.theme)).referenceCard()
+                            }
+                        }.buttonStyle(MenuMotionButtonStyle())
                         Text(spectrum ? "RECORDS / "+game.chartEngine.title.uppercased():"Records · "+game.chartEngine.title).font(.headline.weight(.heavy)).modifier(SpectrumConditionalItalic(enabled:spectrum))
                         if track.legacyBest>0 {Text("Legacy best: "+track.legacyBest.formatted()+" pts · before separate engine records").font(.caption).foregroundStyle(.secondary)}
                         VStack(spacing:0){
@@ -971,6 +987,7 @@ struct TrackResultsScreen:View {
                         if records.isEmpty{Text("Detailed results will appear after playing this song. Existing best scores are preserved.").font(.caption).foregroundStyle(.secondary)}
                     }.padding(20)
                 }else{Text("Song removed").padding()}
+                }.clipped()
             }.background((spectrum ? SpectrumStyle.base:ThemeStyle.current.screen).ignoresSafeArea()).navigationTitle("Song statistics").navigationBarTitleDisplayMode(.inline)
                 .navigationBarHidden(spectrum).toolbar{ToolbarItem(placement:.confirmationAction){Button("Done"){close()}}}
         }

@@ -92,7 +92,7 @@ struct MultiplayerLobby: View {
     }
     private var appearance:ProfileAppearance{ProfileAppearance.decode(accounts.profile?.appearance).simplified}
     private var accent: Color {appearance.accent(palette)}
-    private var connectionInk:Color{client.connected ? Color.white.opacity(0.86):Color.white.opacity(0.58)}
+    private var connectionInk:Color{client.connected ? (spectrum ? Color.mint:Color.white.opacity(0.86)):Color.white.opacity(0.58)}
     private var spectrum:Bool{SpectrumStyle.enabled}
     private var spectrumInk:Color{SpectrumStyle.accent(accent)}
     private var panel:Color{spectrum ? SpectrumStyle.surface:Color.black.opacity(0.27)}
@@ -109,7 +109,9 @@ struct MultiplayerLobby: View {
                     Text(spectrum ? (client.room == nil ? "MULTIPLAYER":"LOBBY"):"Multiplayer").font(.custom("AvenirNext-Heavy",size:28)).italic().accessibilityAddTraits(.isHeader)
                     Spacer(minLength:2)
                     HStack(spacing:4){
-                        Circle().fill(client.connected ? accent:Color.white.opacity(0.45)).frame(width:6,height:6)
+                        if spectrum{
+                            Rectangle().fill(client.connected ? Color.mint:Color.white.opacity(0.45)).frame(width:7,height:7)
+                        }else{Circle().fill(client.connected ? accent:Color.white.opacity(0.45)).frame(width:6,height:6)}
                         Text(client.connected ? "Online":client.room == nil ? "Connecting":"Reconnecting").font(.caption2.bold()).lineLimit(1)
                     }.foregroundStyle(connectionInk).opacity(client.active || client.busy ? 1:0)
                         .accessibilityHidden(!client.active && !client.busy)
@@ -225,7 +227,39 @@ struct MultiplayerLobby: View {
         }
     }
 
-    private var connectingCard:some View{
+    @ViewBuilder private var connectingCard:some View{
+        if spectrum{spectrumConnectingCard}else{legacyConnectingCard}
+    }
+    private var spectrumConnectingCard:some View{
+        VStack(alignment:.leading,spacing:14){
+            VStack(alignment:.leading,spacing:7){
+                Text("PRIVATE MATCH / 02—04").font(.caption2.weight(.heavy)).tracking(1.5).foregroundStyle(spectrumInk)
+                Text(requestedCode==nil ? "CREATING ROOM":"JOINING ROOM")
+                    .font(.custom("AvenirNext-Heavy",size:30)).italic().lineLimit(2).minimumScaleFactor(0.7)
+                if let requestedCode{Text(requestedCode).font(.system(.title2,design:.monospaced).weight(.bold)).tracking(3).foregroundStyle(spectrumInk)}
+            }.frame(maxWidth:.infinity,alignment:.leading).padding(16)
+                .background{SpectrumBannerPaint(palette:palette,number:"")}
+            HStack(spacing:8){
+                Rectangle().fill(client.connected ? Color.mint:spectrumInk).frame(width:7,height:7)
+                Text(client.connected ? "PREPARING YOUR LOBBY":client.active ? "CONNECTING TO ROOM":"CONTACTING SERVER")
+                    .font(.caption2.weight(.heavy)).tracking(0.8).foregroundStyle(.white)
+                Spacer(minLength:0)
+            }
+            SpectrumConnectionSweep(accent:spectrumInk)
+            if client.active{
+                Button{client.leave()}label:{
+                    HStack{
+                        SpectrumIcon(symbol:"xmark",size:20)
+                        Text("CANCEL").font(.subheadline.weight(.heavy)).italic()
+                        Spacer(minLength:4)
+                        SpectrumIcon(symbol:"arrow.right",size:20)
+                    }.foregroundStyle(spectrumInk).padding(.horizontal,14).frame(minHeight:48)
+                        .overlay{Rectangle().strokeBorder(spectrumInk.opacity(0.5))}
+                }.buttonStyle(MenuMotionButtonStyle())
+            }
+        }.padding(14).background(SpectrumStyle.surface)
+    }
+    private var legacyConnectingCard:some View{
         VStack(spacing:18){
             if spectrum{
                 HStack{
@@ -474,7 +508,8 @@ struct MultiplayerLobby: View {
             }.buttonStyle(.plain)
             Text(room.song?.role(member.id)?.title ?? (member.online ? "\(member.ping) ms":"Offline")).font(.caption2.monospacedDigit()).foregroundStyle(.white.opacity(0.8)).lineLimit(1).minimumScaleFactor(0.7)
             HStack(spacing:4){
-                Circle().fill(member.online && member.ready ? Color.black:Color.white.opacity(0.4)).frame(width:5,height:5)
+                if spectrum{Rectangle().fill(member.online && member.ready ? Color.black:Color.white.opacity(0.4)).frame(width:6,height:6)}
+                else{Circle().fill(member.online && member.ready ? Color.black:Color.white.opacity(0.4)).frame(width:5,height:5)}
                 Text(!member.online ? "Reconnecting":member.ready ? "Ready":member.download>0 && !member.loaded ? "Downloading":"Not ready")
             }.font(.caption2.bold()).foregroundStyle(spectrum && member.online && member.ready ? Color.black:Color.white)
                 .frame(maxWidth:.infinity).padding(.vertical,5)
@@ -871,5 +906,28 @@ struct MultiplayerHUD: View {
         }.confirmationDialog("Leave this match?",isPresented:$leaveMatch,titleVisibility:.visible) {
             Button("Leave Room",role:.destructive,action:client.leave)
         } message: { if client.host { Text("Leaving as host closes the room.") } }
+    }
+}
+
+
+// Indeterminate connection motion: no artificial completion percentage.
+private struct SpectrumConnectionSweep:View{
+    let accent:Color
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @Environment(\.scenePhase) private var phase
+    var body:some View{
+        TimelineView(.animation(minimumInterval:1.0/30,paused:reduced || phase != .active)){timeline in
+            GeometryReader{geo in
+                let width=geo.size.width
+                let t=reduced ? 0.5:timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy:1.2)/1.2
+                ZStack(alignment:.leading){
+                    Rectangle().fill(SpectrumStyle.base)
+                    SpectrumSlant(left:0.14,right:0.14).fill(accent.opacity(0.35))
+                        .frame(width:width*0.42).offset(x:width*CGFloat(t*1.42-0.42))
+                    SpectrumSlant(left:0.14,right:0.14).fill(accent)
+                        .frame(width:width*0.24).offset(x:width*CGFloat(t*1.42-0.30))
+                }.clipped()
+            }
+        }.frame(height:12).accessibilityLabel("Connecting")
     }
 }

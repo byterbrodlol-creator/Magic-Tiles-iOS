@@ -921,8 +921,17 @@ struct ResultsDetail:View {
     let record:PlayRecord
     var body:some View {
         VStack(spacing:8) {
-            Text(record.title).font(.headline).lineLimit(2).multilineTextAlignment(.center)
-            Text(record.mode.uppercased()+" · "+(record.engine.flatMap{ChartEngine(rawValue:$0)}?.title ?? "LEGACY")+(record.custom ? " · CUSTOM":"")).font(.caption.bold()).foregroundStyle(ThemeStyle.accent(GamePreferences.theme)).padding(.horizontal,12).padding(.vertical,5).background(ThemeStyle.accent(GamePreferences.theme).opacity(0.15),in:RoundedRectangle(cornerRadius:6))
+            if SpectrumStyle.enabled{
+                VStack(alignment:.leading,spacing:6){
+                    Text("SESSION / "+record.mode.uppercased()).font(.caption2.weight(.heavy)).tracking(1).foregroundStyle(.secondary)
+                    Text(record.title.uppercased()).font(.custom("AvenirNext-Heavy",size:22)).italic().lineLimit(2)
+                    Text((record.engine.flatMap{ChartEngine(rawValue:$0)}?.title ?? "LEGACY").uppercased()+(record.custom ? " / CUSTOM":""))
+                        .font(.caption2.weight(.heavy)).tracking(0.7).foregroundStyle(SpectrumStyle.accent(ThemeStyle.accent(GamePreferences.theme)))
+                }.frame(maxWidth:.infinity,alignment:.leading)
+            }else{
+                Text(record.title).font(.headline).lineLimit(2).multilineTextAlignment(.center)
+                Text(record.mode.uppercased()+" · "+(record.engine.flatMap{ChartEngine(rawValue:$0)}?.title ?? "LEGACY")+(record.custom ? " · CUSTOM":"")).font(.caption.bold()).foregroundStyle(ThemeStyle.accent(GamePreferences.theme)).padding(.horizontal,12).padding(.vertical,5).background(ThemeStyle.accent(GamePreferences.theme).opacity(0.15),in:RoundedRectangle(cornerRadius:6))
+            }
             if SpectrumStyle.enabled{
                 VStack(alignment:.leading,spacing:5){
                     Text("FINAL SCORE").font(.caption2.bold()).tracking(1).foregroundStyle(Color(white:0.27))

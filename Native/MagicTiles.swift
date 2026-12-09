@@ -1763,6 +1763,22 @@ struct ContentView: View {
     @State private var editorSheet=false
     @State private var playlistFilter:UUID?
     @State private var statsTrack:SavedTrack?
+    private var spectrumStatisticsOverlay:some View{
+        GeometryReader{safe in
+            let insets=safe.safeAreaInsets
+            ZStack{
+                if spectrumEnabled,let track=statsTrack{
+                    TrackResultsScreen(game:game,trackID:track.id,onClose:{openTrackStatistics(nil)})
+                        .frame(maxWidth:.infinity,maxHeight:.infinity)
+                        .padding(insets)
+                        .background(SpectrumStyle.base)
+                        .transition(reduced ? .identity:.spectrumPageSweep(accent:SpectrumStyle.accent(menuAccent)))
+                        .zIndex(30)
+                }
+            }.frame(maxWidth:.infinity,maxHeight:.infinity)
+                .ignoresSafeArea()
+        }.allowsHitTesting(spectrumEnabled && statsTrack != nil)
+    }
     private func openTrackStatistics(_ track:SavedTrack?){
         withAnimation(spectrumEnabled && !reduced ? .linear(duration:0.58):nil){statsTrack=track}
     }
@@ -1876,15 +1892,7 @@ struct ContentView: View {
                     .animation(reduced ? nil:.easeOut(duration:0.22),value:social.banner?.id)
             }
         }
-        .overlay {
-            if spectrumEnabled,let track=statsTrack {
-                TrackResultsScreen(game:game,trackID:track.id,onClose:{openTrackStatistics(nil)})
-                    .frame(maxWidth:.infinity,maxHeight:.infinity)
-                    .background(SpectrumStyle.base.ignoresSafeArea())
-                    .transition(reduced ? .identity:.spectrumPageSweep(accent:SpectrumStyle.accent(menuAccent)))
-                    .zIndex(30)
-            }
-        }
+        .overlay { spectrumStatisticsOverlay }
         .background {
             if multiplayer.active { MPBridge(client:multiplayer).frame(width:1,height:1).allowsHitTesting(false).accessibilityHidden(true) }
         }
@@ -1995,7 +2003,7 @@ struct ContentView: View {
                     ScrollView(showsIndicators:false){
                         VStack(alignment:.leading,spacing:12){
                             spectrumHeader("RHYTHM",subtitle:"MAGIC TILES / SPECTRUM"){
-                                Button{importing=true}label:{SpectrumIcon(symbol:"plus",size:24).frame(width:44,height:44).overlay{Rectangle().strokeBorder(.white.opacity(0.25)).allowsHitTesting(false)}}
+                                Button{importing=true}label:{SpectrumToolbarIcon(symbol:"plus",accent:.white,size:24)}
                                     .buttonStyle(MenuMotionButtonStyle()).disabled(game.loading).accessibilityLabel("Import music")
                             }
                             if game.finished{

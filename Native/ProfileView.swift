@@ -422,14 +422,18 @@ struct ProfileView: View {
     @ViewBuilder private var profilePrivateControls:some View {
         if !publicPreview || privateControls{
         if let openFriends{
-        Button(action:openFriends){HStack{Label("Friends",systemImage:"person.2.fill").font(.headline);Spacer();Image(systemName:"chevron.right").font(.caption)}}
-        .foregroundStyle(accent).modifier(ProfileCard(theme:theme))
-        .buttonStyle(ProfileFriendsButtonStyle())
-        .modifier(ProfileArrival(delay:0.42,x:0,y:8))
+        if SpectrumStyle.enabled{
+            Button(action:openFriends){accountRow("Friends",symbol:"person.2.fill")}
+                .buttonStyle(MenuMotionButtonStyle()).modifier(ProfileArrival(delay:0.42,x:0,y:8))
+        }else{
+            Button(action:openFriends){HStack{Label("Friends",systemImage:"person.2.fill").font(.headline);Spacer();Image(systemName:"chevron.right").font(.caption)}}
+                .foregroundStyle(accent).modifier(ProfileCard(theme:theme))
+                .buttonStyle(ProfileFriendsButtonStyle()).modifier(ProfileArrival(delay:0.42,x:0,y:8))
+        }
         }
         if !accounts.recoveryCodes.isEmpty && !SpectrumStyle.enabled{codes.modifier(ProfileArrival(delay:0.10))}
-        if !accounts.records.isEmpty{DisclosureGroup("Records"){records}.modifier(ProfileCard(theme:theme)).modifier(ProfileArrival(delay:0.47,x:0,y:0,pop:true))}
-        if !accounts.matches.isEmpty{DisclosureGroup("Match history"){matches}.modifier(ProfileCard(theme:theme)).modifier(ProfileArrival(delay:0.51,x:0,y:0,pop:true))}
+        if !accounts.records.isEmpty{profileDisclosure("Records",symbol:"chart.bar"){records}.modifier(ProfileArrival(delay:0.47,x:0,y:0,pop:true))}
+        if !accounts.matches.isEmpty{profileDisclosure("Match history",symbol:"trophy.fill"){matches}.modifier(ProfileArrival(delay:0.51,x:0,y:0,pop:true))}
         if SpectrumStyle.enabled{
         Button{
         openSecurityPage()
@@ -439,7 +443,12 @@ struct ProfileView: View {
         }else{
         DisclosureGroup("Account settings",isExpanded:$securityExpanded){securityCard}.modifier(ProfileCard(theme:theme)).modifier(ProfileArrival(delay:0.55,x:0,y:0,pop:true))
         }
-        if publicPreview{Button("Back to public preview"){privateControls=false}.buttonStyle(ProfileButton(theme:theme,primary:false))}
+        if publicPreview{
+            if SpectrumStyle.enabled{
+                Button{withAnimation(reduced ? nil:.easeOut(duration:0.22)){privateControls=false}}label:{accountRow("Back to public preview",symbol:"chevron.left")}
+                    .buttonStyle(MenuMotionButtonStyle())
+            }else{Button("Back to public preview"){privateControls=false}.buttonStyle(ProfileButton(theme:theme,primary:false))}
+        }
         }
     }
     @ViewBuilder private var profileStatus:some View {
@@ -805,16 +814,21 @@ struct ProfileView: View {
             }.buttonStyle(MenuMotionButtonStyle()).disabled(accounts.busy || loadingImage || editUsername.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || editNickname.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
         }.disabled(accounts.busy)
     }
+    @ViewBuilder private func profileDisclosure<Content:View>(_ title:String,symbol:String,@ViewBuilder content:()->Content)->some View{
+        if SpectrumStyle.enabled{
+            DisclosureGroup(title,content:content).disclosureGroupStyle(SpectrumDisclosureStyle(symbol:symbol,accent:SpectrumStyle.accent(accent)))
+        }else{DisclosureGroup(title,content:content).modifier(ProfileCard(theme:theme))}
+    }
     private func stats(_ s:AccountStats)->some View{
         VStack(spacing:10){
             ProfileSummary(stats:s,accent:accent)
-            DisclosureGroup("Detailed statistics"){
+            profileDisclosure("Detailed statistics",symbol:"chart.bar"){
                 LazyVGrid(columns:[GridItem(.flexible()),GridItem(.flexible())],spacing:8){
                     metric("Completed",s.completed.formatted())
                     metric("Average accuracy",s.accuracy.formatted(.percent.precision(.fractionLength(1))))
                     metric("Best combo",s.bestCombo.formatted())
                 }.padding(.top,8)
-            }.modifier(ProfileCard(theme:theme)).modifier(ProfileArrival(delay:0.39,x:0,y:0,pop:true))
+            }.modifier(ProfileArrival(delay:0.39,x:0,y:0,pop:true))
         }
     }
     private func elapsed(_ seconds:Int)->String{
@@ -825,7 +839,7 @@ struct ProfileView: View {
         VStack(alignment:.leading,spacing:3){
             Text(value).font(.title3.bold().monospacedDigit()).foregroundStyle(accent)
             Text(label).font(.caption).foregroundStyle(.secondary)
-        }.frame(maxWidth:.infinity,alignment:.leading).modifier(ProfileCard(theme:theme))
+        }.frame(maxWidth:.infinity,alignment:.leading).modifier(SpectrumProfileInnerCard(theme:theme))
     }
 
     private var codes:some View{
@@ -840,7 +854,7 @@ struct ProfileView: View {
         let best=Dictionary(grouping:accounts.records,by:{"\($0.fingerprint)|\($0.engine)|\($0.difficulty)|\($0.chartKey)"})
             .values.compactMap{$0.max(by:{$0.score<$1.score})}.sorted{$0.score>$1.score}
         return VStack(alignment:.leading,spacing:10){
-            Text("Records").font(.headline)
+            if !SpectrumStyle.enabled{Text("Records").font(.headline)}
             ForEach(best.prefix(15)){r in
                 HStack{
                     VStack(alignment:.leading,spacing:2){
@@ -852,11 +866,11 @@ struct ProfileView: View {
                     Text(r.score.formatted()).font(.subheadline.bold().monospacedDigit()).foregroundStyle(accent)
                 }
             }
-        }.modifier(ProfileCard(theme:theme))
+        }.modifier(SpectrumProfileInnerCard(theme:theme))
     }
     private var matches:some View{
         VStack(alignment:.leading,spacing:10){
-            Text("Match history").font(.headline)
+            if !SpectrumStyle.enabled{Text("Match history").font(.headline)}
             ForEach(accounts.matches.prefix(20)){m in
                 HStack{
                     Text("#\(m.place)").font(.headline.monospacedDigit()).foregroundStyle(accent)
@@ -869,7 +883,7 @@ struct ProfileView: View {
                     Text(m.score.formatted()).font(.subheadline.bold().monospacedDigit())
                 }
             }
-        }.modifier(ProfileCard(theme:theme))
+        }.modifier(SpectrumProfileInnerCard(theme:theme))
     }
     private func openSecurityPage(){
         currentPassword="";newPassword="";security=nil
@@ -1937,5 +1951,13 @@ private struct SpectrumRecoveryCodesScreen:View{
         }
         .onChange(of:exporting){active in if !active{document=nil}}
         .onChange(of:codes){_ in acknowledged=false;document=nil;message=""}
+    }
+}
+
+private struct SpectrumProfileInnerCard:ViewModifier{
+    let theme:String
+    @ViewBuilder func body(content:Content)->some View{
+        if SpectrumStyle.enabled{content.padding(10).background(SpectrumStyle.base)}
+        else{content.modifier(ProfileCard(theme:theme))}
     }
 }
