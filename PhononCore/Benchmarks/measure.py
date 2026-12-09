@@ -31,16 +31,29 @@ class Options(C.Structure):
                 ("height", C.c_double), ("seed", C.c_uint64)]
 
 
-class Note(C.Structure):
+class NoteV1(C.Structure):
     _fields_ = [("time", C.c_int64), ("hold", C.c_int64),
                 ("lane", C.c_int32), ("chord", C.c_int32), ("count", C.c_int32),
-                ("bend1", C.c_int32), ("bend2", C.c_int32), ("bend3", C.c_int32),
-                ("bend4", C.c_int32), ("bend5", C.c_int32), ("bend6", C.c_int32), ("bend7", C.c_int32)]
+                ("bend1", C.c_int32), ("bend2", C.c_int32), ("bend3", C.c_int32)]
+
+
+class NoteV2(C.Structure):
+    _fields_ = NoteV1._fields_ + [("bend4", C.c_int32), ("bend5", C.c_int32),
+                                  ("bend6", C.c_int32), ("bend7", C.c_int32)]
 
 
 def library(path):
     dll = C.CDLL(str(path.resolve()))
     ptr = C.POINTER(C.c_float)
+    # The archived baseline uses ABI 1; each library must use its own stride.
+    dll.ph_abi_version.argtypes = []
+    dll.ph_abi_version.restype = C.c_int32
+    abi = dll.ph_abi_version()
+    note_types = {1: NoteV1, 2: NoteV2}
+    if abi not in note_types:
+        raise RuntimeError(f"Unsupported Phonon ABI {abi}: {path}")
+    Note = note_types[abi]
+    dll.note_type = Note
     dll.ph_create.restype = C.c_void_p
     dll.ph_destroy.argtypes = [C.c_void_p]
     dll.ph_push.argtypes = [C.c_void_p, ptr, C.c_int32]
@@ -82,6 +95,7 @@ def analyze(dll, ptr, audio, model):
         dll.ph_destroy(handle)
     elapsed = time.perf_counter()-start
     duration = int(len(audio)*1_000_000/RATE)
+    Note = dll.note_type
     charts = []
     for level, speed in enumerate([.43, .55, .83, 1.25]):
         options = Options(level, speed, .225, 42)
