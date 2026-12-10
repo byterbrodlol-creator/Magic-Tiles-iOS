@@ -240,8 +240,8 @@ workflows:
             </dict>
           </dict></array>
           <key>LSSupportsOpeningDocumentsInPlace</key><true/>
-          <key>CFBundleVersion</key><string>118</string>
-          <key>CFBundleShortVersionString</key><string>0.42.27</string>
+          <key>CFBundleVersion</key><string>119</string>
+          <key>CFBundleShortVersionString</key><string>0.42.28</string>
           <key>NSSpeechRecognitionUsageDescription</key><string>Recognize lyrics from your imported audio locally when you request it.</string>
           <key>MinimumOSVersion</key><string>16.0</string>
           <key>LSRequiresIPhoneOS</key><true/>
@@ -257,12 +257,12 @@ workflows:
             /usr/libexec/PlistBuddy -c "Add :MultiplayerServer string $MULTIPLAYER_SERVER" Payload/MagicTiles.app/Info.plist
           fi
           plutil -lint Payload/MagicTiles.app/Info.plist
-          zip -qry Magic-Tiles-0.42.27.ipa Payload
-          unzip -t Magic-Tiles-0.42.27.ipa
-          du -h Magic-Tiles-0.42.27.ipa
+          zip -qry Magic-Tiles-0.42.28.ipa Payload
+          unzip -t Magic-Tiles-0.42.28.ipa
+          du -h Magic-Tiles-0.42.28.ipa
           du -sh Payload/MagicTiles.app
     artifacts:
-      - Magic-Tiles-0.42.27.ipa
+      - Magic-Tiles-0.42.28.ipa
       - .codemagic-work/phonon3-artifact/validation.json
       - .codemagic-work/phonon3-artifact/compiled-sha256.txt
       - .codemagic-work/phonon3-artifact/compiled-size-kib.txt
