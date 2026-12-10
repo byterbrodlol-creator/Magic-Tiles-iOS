@@ -243,8 +243,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
     private var sessionHost:Double?
     private var lastXPInputHost:Double = -.infinity
     private var customMaps:[String:EditableMap] = Game.decode("MT.customMaps",fallback:[:])
-    private var cloudBackup:ProgressBackup = Game.decode("MT.cloudBackup",fallback:ProgressBackup())
-    private var syncing=false
+    private let cloudSync=ProgressCloudSync()
     static func decode<T:Decodable>(_ key:String,fallback:T)->T {
         LocalProgressStore.read(key,fallback:fallback)
     }
@@ -311,22 +310,16 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
     func removePlaylist(_ id:UUID){objectWillChange.send();songLibrary.removePlaylist(id)}
     func togglePlaylistTrack(_ id:UUID,_ fingerprint:String){objectWillChange.send();songLibrary.togglePlaylistTrack(id,fingerprint)}
     private func beginSession(){
-        var record=PlayRecord(title:title,fingerprint:currentFingerprint,mode:difficulty.rawValue,custom:customActive)
-        record.skippedIncludedInMisses=true
-        record.xpSeconds=0
+        let record=SessionProgress.begin(title:title,fingerprint:currentFingerprint,mode:difficulty.rawValue,custom:customActive,accountID:accountOwner,engine:chartEngine.rawValue,chartKey:activeRecordKey)
         lastXPInputHost = -.infinity
-        record.accountID=accountOwner
-        record.engine=chartEngine.rawValue;record.chartKey=activeRecordKey;runRecordKey=activeRecordKey
+        runRecordKey=activeRecordKey
         session=record
         recordThreshold=best;newRecordOnFailure=false
         sessionHost=nil;lastResult=nil
     }
     private func saveSession(finalize:Bool=true){
-        guard var record=session else{return}
-        record.score=max(record.score,score)
-        record.updatedAt=Date()
-        record.stars=max(record.stars,lap>=1 ? 3:min(3,Int(max(0,medalProgress)*6)))
-        record.crowns=max(record.crowns,lap>=2 ? 3:max(0,min(3,Int(max(0,medalProgress)*6)-3)))
+        guard let current=session else{return}
+        let record=SessionProgress.snapshot(current,score:score,lap:lap,medalProgress:medalProgress,now:Date())
         lastResult=record;session=finalize ? nil:record;sessionHost=nil
         if record.meaningful {
             history.removeAll{$0.id==record.id}
@@ -336,33 +329,18 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         }
     }
     func syncProgress(){
-        guard !syncing,UserDefaults.standard.bool(forKey:"MT.cloud") else{return}
-        syncing=true;defer{syncing=false}
-        guard FileManager.default.ubiquityIdentityToken != nil else{cloudStatus="iCloud unavailable. Progress saved locally.";return}
-        let store=NSUbiquitousKeyValueStore.default
-        _=store.synchronize()
-        var local=cloudBackup
-        for track in library {
-            let item=ProgressEntry(best:track.best,completions:track.completions,records:track.modeBests ?? ["Normal":track.best],clears:track.modeCompletions ?? ["Normal":track.completions],lastPlayed:track.lastPlayed,deviceClears:track.deviceClears)
-            if var old=local.tracks[track.fingerprint]{old.merge(item);local.tracks[track.fingerprint]=old}else{local.tracks[track.fingerprint]=item}
-        }
-        local.merge(ProgressBackup(history:history))
-        if let data=store.data(forKey:"MT.progress.v1"),let remote=try? JSONDecoder().decode(ProgressBackup.self,from:data){local.merge(remote)}
-        for i in library.indices{
-            if let value=local.tracks[library[i].fingerprint]{
-                library[i].best=value.best;library[i].completions=value.completions
-                library[i].modeBests=value.records;library[i].modeCompletions=value.clears;library[i].deviceClears=value.deviceClears
-                library[i].lastPlayed=value.lastPlayed
+        cloudSync.sync(tracks:library,history:history,apply:{local in
+            for i in library.indices{
+                if let value=local.tracks[library[i].fingerprint]{
+                    library[i].best=value.best;library[i].completions=value.completions
+                    library[i].modeBests=value.records;library[i].modeCompletions=value.clears;library[i].deviceClears=value.deviceClears
+                    library[i].lastPlayed=value.lastPlayed
+                }
             }
-        }
-        history=local.history;cloudBackup=local
-        persist(history,"MT.history");persist(cloudBackup,"MT.cloudBackup");persistLibrary()
-        refreshBest()
-        // KVS is quota limited. Preserve the full local history even when upload is too large.
-        var upload=local;upload.history=Array(upload.history.prefix(500))
-        guard let data=try? JSONEncoder().encode(upload),data.count<850000 else{cloudStatus="Cloud quota reached. Full progress remains local.";return}
-        if store.data(forKey:"MT.progress.v1") != data {store.set(data,forKey:"MT.progress.v1")}
-        cloudStatus=store.synchronize() ? "Sync requested. Requires a valid iCloud entitlement." : "Cloud not available or pending. Local copy retained."
+            history=local.history
+            persist(history,"MT.history");persist(local,"MT.cloudBackup");persistLibrary()
+            refreshBest()
+        },status:{cloudStatus=$0})
     }
     var chartPlayable: Bool { !notes.isEmpty && chartReports.first(where:{$0.mode==difficulty.rawValue})?.valid != false }
     var lyricTime:Double{clock+clockCorrection}
@@ -483,9 +461,8 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         guard let id = selectedTrackID, let i = library.firstIndex(where: { $0.id == id }) else { return }
         guard !runRecordKey.isEmpty else{return}
         let track=library[i]
-        var entry=ProgressEntry(best:track.best,completions:track.completions,records:track.modeBests ?? ["Normal":track.best],clears:track.modeCompletions ?? ["Normal":track.completions],lastPlayed:track.lastPlayed,deviceClears:track.deviceClears)
-        entry.records[runRecordKey]=max(entry.records[runRecordKey] ?? 0,score)
-        if completed{entry.incrementClear(key:runRecordKey,device:Self.deviceID)}
+        let baseline=SessionProgress.entry(best:track.best,completions:track.completions,modeBests:track.modeBests,modeCompletions:track.modeCompletions,lastPlayed:track.lastPlayed,deviceClears:track.deviceClears)
+        let entry=SessionProgress.recording(baseline,key:runRecordKey,score:score,completed:completed,device:Self.deviceID)
         library[i].modeBests=entry.records;library[i].modeCompletions=entry.clears
         library[i].deviceClears=entry.deviceClears
         library[i].best=max(track.best,score);library[i].completions=entry.completions

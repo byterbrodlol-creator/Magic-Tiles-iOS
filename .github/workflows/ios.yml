@@ -147,7 +147,7 @@ jobs:
           /tmp/mp-transfer-tests
           swiftc Native/MultiplayerModels.swift Native/MusicAnalysis.swift Native/PhononData.swift Native/TileRules.swift Native/EnsembleRolePlanner.swift Tests/MPModelTests.swift -o /tmp/mp-model-tests
           /tmp/mp-model-tests
-          swiftc -O Native/AudioClock.swift Native/GameplayCore.swift Native/ChartService.swift Native/MotionLifetime.swift Native/MusicAnalysis.swift Native/PhononData.swift Native/TileRules.swift Native/ChartDiagnostics.swift Native/ProgressModels.swift Native/SemanticHighlighting.swift Native/EnsembleRolePlanner.swift Tests/ArchitectureTests.swift -o /tmp/architecture-tests
+          swiftc -O Native/AudioClock.swift Native/GameplayCore.swift Native/ChartService.swift Native/MotionLifetime.swift Native/MusicAnalysis.swift Native/PhononData.swift Native/TileRules.swift Native/ChartDiagnostics.swift Native/ProgressModels.swift Native/SemanticHighlighting.swift Native/EnsembleRolePlanner.swift Native/SessionProgress.swift Tests/ArchitectureTests.swift -o /tmp/architecture-tests
           /tmp/architecture-tests
           swiftc -O Native/SongLibrary.swift Tests/SongLibraryFixtureTests.swift -o /tmp/song-library-fixture-tests
           /tmp/song-library-fixture-tests
@@ -202,7 +202,7 @@ jobs:
           for source in PhononCore/src/*.cpp; do
             xcrun --sdk iphoneos clang++ -O3 -std=c++17 -target arm64-apple-ios16.0 -isysroot "$SDK" -I PhononCore/include -c "$source" -o "$RUNNER_TEMP/phonon-ios/$(basename "$source" .cpp).o"
           done
-          xcrun --sdk iphoneos swiftc -swift-version 5 -D PHONON_PREVIEW -parse-as-library -O -module-name MagicTiles -target arm64-apple-ios16.0 -sdk "$SDK" -I PhononCore/include -Xlinker -lc++ Native/MagicTiles.swift Native/GameplayEffectsModels.swift Native/SavedTrack.swift Native/GameFrameUpdates.swift Native/GameSession.swift Native/ContentView.swift Native/GoldenHUD.swift Native/TileBoard.swift Native/FrameClock.swift Native/GameplayHUD.swift Native/TileBackdrop.swift Native/TouchBoard.swift Native/SongDocumentPicker.swift Native/MusicMotionRenderer.swift Native/AudioClock.swift Native/GameplayCore.swift Native/SongLibrary.swift Native/SongLibraryFiles.swift Native/ChartService.swift Native/ChartServiceAnalysis.swift Native/MotionLifetime.swift Native/PhononV3.swift Native/PhononVocal.swift Experiments/Phonon3/StemWindow.swift Experiments/Phonon3/DemucsInference.swift Experiments/Phonon3/StemAnalysis.swift Native/PhononAudio.swift Native/PhononData.swift Native/TileRules.swift Native/RhythmPolish.swift Native/MusicAnalysis.swift Native/ChartDiagnostics.swift Native/LibraryTools.swift Native/ProgressModels.swift Native/ExtraScreens.swift Native/VionStudio.swift Native/VionSigning.swift Native/LibraryInteractions.swift Native/InterfacePolish.swift Native/GamePanels.swift Native/LyricsPresentation.swift Native/SpectrumVisuals.swift Native/SpectrumIcons.swift Native/SpectrumPanels.swift Native/SpectrumSettings.swift Native/SpectrumLibrary.swift Native/TrackLookup.swift Native/SemanticHighlighting.swift Native/EnsembleRolePlanner.swift Native/MatchStartGate.swift Native/MultiplayerClient.swift Native/MPTransferState.swift Native/MultiplayerModels.swift Native/MultiplayerFiles.swift Native/MultiplayerViews.swift Native/Accounts.swift Native/ProfileView.swift Native/Social.swift "$RUNNER_TEMP"/phonon-ios/*.o -o Payload/MagicTiles.app/MagicTiles
+          xcrun --sdk iphoneos swiftc -swift-version 5 -D PHONON_PREVIEW -parse-as-library -O -module-name MagicTiles -target arm64-apple-ios16.0 -sdk "$SDK" -I PhononCore/include -Xlinker -lc++ Native/MagicTiles.swift Native/GameplayEffectsModels.swift Native/SavedTrack.swift Native/GameFrameUpdates.swift Native/GameSession.swift Native/SessionProgress.swift Native/ProgressCloudSync.swift Native/ContentView.swift Native/GoldenHUD.swift Native/TileBoard.swift Native/FrameClock.swift Native/GameplayHUD.swift Native/TileBackdrop.swift Native/TouchBoard.swift Native/SongDocumentPicker.swift Native/MusicMotionRenderer.swift Native/AudioClock.swift Native/GameplayCore.swift Native/SongLibrary.swift Native/SongLibraryFiles.swift Native/ChartService.swift Native/ChartServiceAnalysis.swift Native/MotionLifetime.swift Native/PhononV3.swift Native/PhononVocal.swift Experiments/Phonon3/StemWindow.swift Experiments/Phonon3/DemucsInference.swift Experiments/Phonon3/StemAnalysis.swift Native/PhononAudio.swift Native/PhononData.swift Native/TileRules.swift Native/RhythmPolish.swift Native/MusicAnalysis.swift Native/ChartDiagnostics.swift Native/LibraryTools.swift Native/ProgressModels.swift Native/ExtraScreens.swift Native/VionStudio.swift Native/VionSigning.swift Native/LibraryInteractions.swift Native/InterfacePolish.swift Native/GamePanels.swift Native/LyricsPresentation.swift Native/SpectrumVisuals.swift Native/SpectrumIcons.swift Native/SpectrumPanels.swift Native/SpectrumSettings.swift Native/SpectrumLibrary.swift Native/TrackLookup.swift Native/SemanticHighlighting.swift Native/EnsembleRolePlanner.swift Native/MatchStartGate.swift Native/MultiplayerClient.swift Native/MPTransferState.swift Native/MultiplayerModels.swift Native/MultiplayerFiles.swift Native/MultiplayerViews.swift Native/Accounts.swift Native/ProfileView.swift Native/Social.swift "$RUNNER_TEMP"/phonon-ios/*.o -o Payload/MagicTiles.app/MagicTiles
           cp "$RUNNER_TEMP/SemanticLexicon.json" Payload/MagicTiles.app/SemanticLexicon.json
           cp "$RUNNER_TEMP/SemanticColors.json" Payload/MagicTiles.app/SemanticColors.json
           cp -R "$RUNNER_TEMP/phonon-bundle/nmp.mlmodelc" Payload/MagicTiles.app/PhononBasicPitch.mlmodelc
@@ -239,8 +239,8 @@ jobs:
             </dict>
           </dict></array>
           <key>LSSupportsOpeningDocumentsInPlace</key><true/>
-          <key>CFBundleVersion</key><string>114</string>
-          <key>CFBundleShortVersionString</key><string>0.42.23</string>
+          <key>CFBundleVersion</key><string>115</string>
+          <key>CFBundleShortVersionString</key><string>0.42.24</string>
           <key>NSSpeechRecognitionUsageDescription</key><string>Recognize lyrics from your imported audio locally when you request it.</string>
           <key>MinimumOSVersion</key><string>16.0</string>
           <key>LSRequiresIPhoneOS</key><true/>
@@ -256,14 +256,14 @@ jobs:
             /usr/libexec/PlistBuddy -c "Add :MultiplayerServer string $MULTIPLAYER_SERVER" Payload/MagicTiles.app/Info.plist
           fi
           plutil -lint Payload/MagicTiles.app/Info.plist
-          zip -qry Magic-Tiles-0.42.23.ipa Payload
-          unzip -t Magic-Tiles-0.42.23.ipa
-          du -h Magic-Tiles-0.42.23.ipa
+          zip -qry Magic-Tiles-0.42.24.ipa Payload
+          unzip -t Magic-Tiles-0.42.24.ipa
+          du -h Magic-Tiles-0.42.24.ipa
           du -sh Payload/MagicTiles.app
       - uses: actions/upload-artifact@v4
         with:
           name: Magic-Tiles-IPA
-          path: Magic-Tiles-0.42.23.ipa
+          path: Magic-Tiles-0.42.24.ipa
   quality_gate:
     name: Audit quality gate
     needs: [multiplayer, phonon, model_source, separation, ipa]
@@ -289,14 +289,14 @@ jobs:
           test "$IPA" = success
   deploy:
     needs: [quality_gate]
-    if: ${{ (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish == true) || (github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[publish-0.42.23]')) }}
+    if: ${{ (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish == true) || (github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[publish-0.42.24]')) }}
     uses: ./.github/workflows/multiplayer.yml
     with:
       publish: true
     secrets: inherit
   release:
     needs: [ipa, deploy]
-    if: ${{ (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish == true) || (github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[publish-0.42.23]')) }}
+    if: ${{ (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish == true) || (github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[publish-0.42.24]')) }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -310,11 +310,11 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          TAG=native-v0.42.23
-          IPA=Magic-Tiles-0.42.23.ipa
+          TAG=native-v0.42.24
+          IPA=Magic-Tiles-0.42.24.ipa
           test -s "$IPA"
           unzip -t "$IPA"
-          python3 -c 'import plistlib,zipfile,sys; p=plistlib.loads(zipfile.ZipFile(sys.argv[1]).read("Payload/MagicTiles.app/Info.plist")); assert p["CFBundleShortVersionString"]=="0.42.23" and p["CFBundleVersion"]=="114"' "$IPA"
+          python3 -c 'import plistlib,zipfile,sys; p=plistlib.loads(zipfile.ZipFile(sys.argv[1]).read("Payload/MagicTiles.app/Info.plist")); assert p["CFBundleShortVersionString"]=="0.42.24" and p["CFBundleVersion"]=="115"' "$IPA"
           if gh release view "$TAG" >/dev/null 2>&1; then echo "Release already exists; refusing overwrite"; exit 1; fi
           if gh api "repos/$GH_REPO/git/ref/tags/$TAG" >/dev/null 2>&1; then echo "Tag already exists; refusing reuse"; exit 1; fi
-          gh release create "$TAG" "$IPA" --target "$GITHUB_SHA" --title "Magic Tiles iOS 0.42.23" --notes "Architecture refactor phase 1: extract standalone gameplay, UI, rendering and input components from MagicTiles.swift; retain all 0.42.22 changes. Unsigned IPA."
+          gh release create "$TAG" "$IPA" --target "$GITHUB_SHA" --title "Magic Tiles iOS 0.42.24" --notes "Architecture refactor phase 2: extract run progress policy and iCloud synchronization from GameSession.swift, with regression tests. Retain all 0.42.23 behavior. Unsigned IPA."
