@@ -512,25 +512,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         // File coordination can wait for a remote provider. Do not block touch
         // delivery or the indeterminate progress indicator on the main queue.
         DispatchQueue.global(qos:.userInitiated).async {
-            var errors:[String]=[]
-            var copied:[(URL,String)]=[]
-            for url in urls {
-                let access=url.startAccessingSecurityScopedResource()
-                defer {if access{url.stopAccessingSecurityScopedResource()}}
-                let dst=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).appendingPathExtension(url.pathExtension)
-                do{
-                    var coordinationError:NSError?
-                    var copyError:Error?
-                    NSFileCoordinator().coordinate(readingItemAt:url,options:[],error:&coordinationError){readable in
-                        do{try FileManager.default.copyItem(at:readable,to:dst)}catch{copyError=error}
-                    }
-                    if let error=coordinationError{throw error}
-                    if let error=copyError{throw error}
-                    copied.append((dst,url.deletingPathExtension().lastPathComponent))
-                }catch{try? FileManager.default.removeItem(at:dst);errors.append(url.lastPathComponent)}
-            }
-            let imported=copied
-            let failures=errors
+            let (imported,failures)=AudioImportFiles.copySelected(urls)
             DispatchQueue.main.async{
                 self.pendingImports.append(contentsOf:imported)
                 if self.pendingImports.isEmpty{
