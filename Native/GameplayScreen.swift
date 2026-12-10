@@ -12,8 +12,8 @@ struct GameplayScreen: View {
     @Environment(\.accessibilityReduceMotion) private var reduced
 
     init(game: Game, multiplayer: MultiplayerClient, spectrumEnabled: Bool, theme: String) {
-        self.game = game
-        updates = game.frameUpdates
+        _game = ObservedObject(wrappedValue: game)
+        _updates = ObservedObject(wrappedValue: game.frameUpdates)
         self.multiplayer = multiplayer
         self.spectrumEnabled = spectrumEnabled
         self.theme = theme

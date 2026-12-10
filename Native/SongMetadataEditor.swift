@@ -13,7 +13,7 @@ struct SongMetadataEditor: View {
 
     init(game: Game, track: SavedTrack, spectrum: Bool, speechLanguage: Binding<String>,
          coverSource: Binding<String>, lyricSource: Binding<String>, close: @escaping () -> Void) {
-        self.game = game
+        _game = ObservedObject(wrappedValue: game)
         self.track = track
         self.spectrum = spectrum
         self.close = close
