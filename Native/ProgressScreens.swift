@@ -10,14 +10,14 @@ struct ResultsDetail:View {
         VStack(spacing:8) {
             if SpectrumStyle.enabled{
                 VStack(alignment:.leading,spacing:6){
-                    Text("SESSION / "+record.mode.uppercased()).font(.caption2.weight(.heavy)).tracking(1).foregroundStyle(.secondary)
-                    Text(record.title.uppercased()).font(.custom("AvenirNext-Heavy",size:22)).italic().lineLimit(2)
-                    Text((record.engine.flatMap{ChartEngine(rawValue:$0)}?.title ?? "LEGACY").uppercased()+(record.custom ? " / CUSTOM":""))
+                    Text(L10n.text("SESSION / ")+L10n.text(record.mode).uppercased()).font(.caption2.weight(.heavy)).tracking(1).foregroundStyle(.secondary)
+                    Text(record.title.uppercased()).font(L10n.font("AvenirNext-Heavy", size: 22)).italic().lineLimit(2)
+                    Text((record.engine.flatMap{ChartEngine(rawValue:$0)}?.title ?? L10n.text("LEGACY")).uppercased()+(record.custom ? L10n.text(" / CUSTOM"):""))
                         .font(.caption2.weight(.heavy)).tracking(0.7).foregroundStyle(SpectrumStyle.accent(ThemeStyle.accent(GamePreferences.theme)))
                 }.frame(maxWidth:.infinity,alignment:.leading)
             }else{
                 Text(record.title).font(.headline).lineLimit(2).multilineTextAlignment(.center)
-                Text(record.mode.uppercased()+" · "+(record.engine.flatMap{ChartEngine(rawValue:$0)}?.title ?? "LEGACY")+(record.custom ? " · CUSTOM":"")).font(.caption.bold()).foregroundStyle(ThemeStyle.accent(GamePreferences.theme)).padding(.horizontal,12).padding(.vertical,5).background(ThemeStyle.accent(GamePreferences.theme).opacity(0.15),in:RoundedRectangle(cornerRadius:6))
+                Text(L10n.text(record.mode).uppercased()+" · "+(record.engine.flatMap{ChartEngine(rawValue:$0)}?.title ?? L10n.text("LEGACY"))+(record.custom ? L10n.text(" · CUSTOM"):"")).font(.caption.bold()).foregroundStyle(ThemeStyle.accent(GamePreferences.theme)).padding(.horizontal,12).padding(.vertical,5).background(ThemeStyle.accent(GamePreferences.theme).opacity(0.15),in:RoundedRectangle(cornerRadius:6))
             }
             if SpectrumStyle.enabled{
                 VStack(alignment:.leading,spacing:5){
@@ -35,13 +35,13 @@ struct ResultsDetail:View {
             Divider()
             HStack { metric("MISS",record.totalMisses,ThemeStyle.miss);metricDivider;metric("SKIPPED",record.skipped,ThemeStyle.warning);metricDivider;metric("MAX COMBO",record.maxCombo,.white) }
             Divider()
-            Text(String(format:"%.2f× max speed · %.0f s",record.maxRate,record.seconds)).font(.caption)
-            if record.timingCount>0 { Text(String(format:"Mean timing %+.0f ms",record.timingSum/Double(record.timingCount))).font(.caption).foregroundStyle(.secondary) }
+            Text(L10n.format("%.2f× max speed · %.0f s", record.maxRate,record.seconds)).font(.caption)
+            if record.timingCount>0 { Text(L10n.format("Mean timing %+.0f ms", record.timingSum/Double(record.timingCount))).font(.caption).foregroundStyle(.secondary) }
         }.padding(16)
     }
     var metricDivider:some View{Rectangle().fill(.white.opacity(0.13)).frame(width:1,height:35)}
     func metric(_ label:String,_ value:Int,_ color:Color)->some View {
-        VStack{Text("\(value)").font(.headline.monospacedDigit());Text(label).font(.system(size:9,weight:.bold)).foregroundStyle(color)}.frame(maxWidth:.infinity)
+        VStack{Text("\(value)").font(.headline.monospacedDigit());Text(L10n.text(label)).font(.system(size:9,weight:.bold)).foregroundStyle(color)}.frame(maxWidth:.infinity)
     }
 }
 struct StatsScreen:View {
@@ -81,7 +81,7 @@ struct StatsScreen:View {
                     HStack{
                         Text("SESSION HISTORY").font(.headline.weight(.heavy)).italic()
                         Spacer(minLength:4)
-                        Text("LAST "+String(min(records.count,50))).font(.caption2.weight(.heavy)).foregroundStyle(.secondary)
+                        Text(L10n.text("LAST ")+String(min(records.count,50))).font(.caption2.weight(.heavy)).foregroundStyle(.secondary)
                     }.padding(.top,3)
                     ForEach(records.prefix(50)){rec in
                         spectrumHistoryRow(rec)
@@ -97,7 +97,7 @@ struct StatsScreen:View {
             HStack{
                 Text("RECENT ACCURACY").font(.headline.weight(.heavy)).italic()
                 Spacer(minLength:4)
-                Text("LAST "+String(records.count)).font(.caption2.weight(.heavy)).foregroundStyle(.secondary)
+                Text(L10n.text("LAST ")+String(records.count)).font(.caption2.weight(.heavy)).foregroundStyle(.secondary)
             }
             Chart(records){rec in
                 LineMark(x:.value("Date",rec.date),y:.value("Accuracy",rec.accuracy))
@@ -131,7 +131,7 @@ struct StatsScreen:View {
             VStack(spacing:9){
                 ForEach(totals.indices,id:\.self){i in
                     HStack(spacing:8){
-                        Text(totals[i].0).font(.caption2.weight(.heavy)).foregroundStyle(totals[i].2).frame(width:58,alignment:.leading)
+                        Text(L10n.text(totals[i].0)).font(.caption2.weight(.heavy)).foregroundStyle(totals[i].2).frame(width:58,alignment:.leading)
                         GeometryReader{geo in
                             ZStack(alignment:.leading){
                                 Rectangle().fill(SpectrumStyle.base)
@@ -139,7 +139,7 @@ struct StatsScreen:View {
                                     .frame(width:geo.size.width*CGFloat(Double(totals[i].1)/Double(peak)))
                             }
                         }.frame(height:7)
-                        Text(totals[i].1.formatted()).font(.caption.weight(.bold)).monospacedDigit()
+                        Text(totals[i].1.formatted(.number.locale(L10n.locale))).font(.caption.weight(.bold)).monospacedDigit()
                             .frame(minWidth:62,alignment:.trailing)
                     }.accessibilityElement(children:.combine)
                 }
@@ -156,10 +156,10 @@ struct StatsScreen:View {
                 else{Rectangle().fill(SpectrumStyle.surface).frame(width:46,height:46).overlay{SpectrumIcon(symbol:"music.note.list",size:20).foregroundStyle(ink)}}
                 VStack(alignment:.leading,spacing:4){
                     Text(track?.displayTitle ?? rec.title).font(.subheadline.weight(.heavy)).foregroundStyle(.white).lineLimit(1)
-                    Text(rec.date.formatted(date:.abbreviated,time:.shortened)).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                    Text(rec.date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, locale: L10n.locale))).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
                 }.frame(maxWidth:.infinity,alignment:.leading)
                 VStack(alignment:.trailing,spacing:4){
-                    Text(rec.score.formatted()).font(.system(size:20,weight:.heavy)).italic().monospacedDigit().foregroundStyle(.white)
+                    Text(rec.score.formatted(.number.locale(L10n.locale))).font(.system(size:20,weight:.heavy)).italic().monospacedDigit().foregroundStyle(.white)
                     Text(String(format:"%.1f%%",rec.accuracy)).font(.caption.weight(.bold)).monospacedDigit().foregroundStyle(ink)
                 }
                 SpectrumIcon(symbol:"chevron.right",size:13).foregroundStyle(ink)
@@ -183,12 +183,12 @@ struct StatsScreen:View {
                     }
                     if records.isEmpty { Text("Play a song to collect statistics.").foregroundStyle(.secondary) }
                     else {
-                        Text(SpectrumStyle.enabled ? "RECENT ACCURACY":"Recent accuracy").font(.title3.weight(.heavy)).modifier(SpectrumConditionalItalic(enabled:SpectrumStyle.enabled))
+                        Text(SpectrumStyle.enabled ? L10n.text("RECENT ACCURACY"):L10n.text("Recent accuracy")).font(.title3.weight(.heavy)).modifier(SpectrumConditionalItalic(enabled:SpectrumStyle.enabled))
                         Chart(Array(records.prefix(30)).reversed()) { rec in
                             LineMark(x:.value("Date",rec.date),y:.value("Accuracy",rec.accuracy)).foregroundStyle(SpectrumStyle.enabled ? ink:Color.white)
                             PointMark(x:.value("Date",rec.date),y:.value("Accuracy",rec.accuracy)).foregroundStyle(SpectrumStyle.enabled ? ink:Color.white)
                         }.chartYScale(domain:0...100).frame(height:150).padding(14).modifier(SpectrumPanelStyle())
-                        Text(SpectrumStyle.enabled ? "JUDGMENTS":"Judgments").font(.title3.weight(.heavy)).modifier(SpectrumConditionalItalic(enabled:SpectrumStyle.enabled))
+                        Text(SpectrumStyle.enabled ? L10n.text("JUDGMENTS"):L10n.text("Judgments")).font(.title3.weight(.heavy)).modifier(SpectrumConditionalItalic(enabled:SpectrumStyle.enabled))
                         let totals=[("Perfect",records.reduce(0){$0+$1.perfect}),("Great",records.reduce(0){$0+$1.great}),("Cool",records.reduce(0){$0+$1.cool}),("Miss",records.reduce(0){$0+$1.totalMisses})]
                         Chart {
                             ForEach(totals.indices,id:\.self){i in
@@ -212,12 +212,12 @@ struct StatsScreen:View {
                                         else{RoundedRectangle(cornerRadius:SpectrumStyle.enabled ? 0:9).fill(.white.opacity(0.08)).frame(width:50,height:50).overlay{Image(systemName:"music.note").foregroundStyle(.secondary)}}
                                         VStack(alignment:.leading,spacing:4){
                                             Text(track?.displayTitle ?? rec.title).font(.subheadline.bold()).lineLimit(2).foregroundStyle(.white)
-                                            Text(rec.date.formatted(date:.abbreviated,time:.shortened)).font(.caption2).foregroundStyle(.secondary)
+                                            Text(rec.date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, locale: L10n.locale))).font(.caption2).foregroundStyle(.secondary)
                                         }
                                         Spacer(minLength:3)
                                         Text(String(format:"%.1f%%",rec.accuracy)).font(.subheadline.bold()).monospacedDigit().foregroundStyle(ThemeStyle.accent(GamePreferences.theme))
                                         Rectangle().fill(.white.opacity(0.15)).frame(width:1,height:25)
-                                        Text(rec.score.formatted()).font(.subheadline.bold()).monospacedDigit().foregroundStyle(ThemeStyle.medal)
+                                        Text(rec.score.formatted(.number.locale(L10n.locale))).font(.subheadline.bold()).monospacedDigit().foregroundStyle(ThemeStyle.medal)
                                     }.padding(10).modifier(SpectrumPanelStyle())
                                 }.buttonStyle(MenuMotionButtonStyle())
                             }
@@ -228,7 +228,7 @@ struct StatsScreen:View {
     }
     var divider:some View{Rectangle().fill(.white.opacity(0.16)).frame(width:1,height:35)}
     func summary(_ value:String,_ label:String)->some View{
-        VStack(spacing:5){Text(value).font(.title2.bold()).monospacedDigit().lineLimit(1).minimumScaleFactor(0.75);Text(label).font(.caption).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.75)}.frame(maxWidth:.infinity)
+        VStack(spacing:5){Text(value).font(.title2.bold()).monospacedDigit().lineLimit(1).minimumScaleFactor(0.75);Text(L10n.text(label)).font(.caption).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.75)}.frame(maxWidth:.infinity)
     }
 }
 private struct SpectrumHistoryResult:View{

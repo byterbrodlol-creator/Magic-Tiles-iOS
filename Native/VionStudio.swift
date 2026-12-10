@@ -218,7 +218,7 @@ struct MapEditor:View {
             if tab==0 {chartPage}
             else if tab==1 {lyricsPage}
             else {exportPage}
-            if !message.isEmpty{Text(message).font(.caption).foregroundStyle(.secondary).lineLimit(3).padding(.horizontal,12)}
+            if !message.isEmpty{Text(L10n.notice(message)).font(.caption).foregroundStyle(.secondary).lineLimit(3).padding(.horizontal,12)}
         }
         .padding(.vertical,8).frame(maxWidth:.infinity,maxHeight:.infinity)
         .background(SpectrumStyle.enabled ? SpectrumStyle.base:ThemeStyle.current.screen).tint(accent)
@@ -263,9 +263,9 @@ struct MapEditor:View {
         .sheet(isPresented:$tempoSheet){
             if SpectrumStyle.enabled{spectrumTempoPage}else{
             NavigationStack{Form{
-                Section("Tempo at "+labelTime){TextField("BPM",text:$tempoInput).keyboardType(.decimalPad)
+                Section(L10n.format("Tempo at %@", labelTime)){TextField("BPM",text:$tempoInput).keyboardType(.decimalPad)
                     Button("Add or replace tempo marker"){setTempo();tempoSheet=false}}
-                Section("Tempo markers"){ForEach(tempo.indices,id:\.self){i in HStack{Text(Self.timestamp(tempo[i].time));Spacer();Text(String(format:"%.2f BPM",tempo[i].bpm))
+                Section("Tempo markers"){ForEach(tempo.indices,id:\.self){i in HStack{Text(Self.timestamp(tempo[i].time));Spacer();Text(L10n.format("%.2f BPM", tempo[i].bpm))
                     Button(role:.destructive){var updated=tempo;updated.remove(at:i);changeTempo(updated)}label:{Image(systemName:"trash")}}}}
             }.navigationTitle("Tempo").toolbar{ToolbarItem(placement:.cancellationAction){Button("Done"){tempoSheet=false}}}}
             }
@@ -281,7 +281,7 @@ struct MapEditor:View {
             }
             Button("Cancel",role:.cancel){confirmedFingerprint=""}
         }message:{Text("Get the full fingerprint from the author through a separate trusted channel. Do not copy it from the received file to confirm itself.")}
-        .alert("Create a blank chart?",isPresented:$blankAlert){
+        .alert(L10n.text("Create a blank chart?"),isPresented:$blankAlert){
             Button("Create",role:.destructive){
                 let previous=origin
                 let manual=VionProvenance(origin:"manual",engine:nil,wasEdited:false,editCount:0)
@@ -290,7 +290,7 @@ struct MapEditor:View {
             }
             Button("Cancel",role:.cancel){}
         }message:{Text("The current draft is replaced; Undo restores it. Your library is unchanged until Save.")}
-        .alert("Restore original chart?",isPresented:$resetAlert){
+        .alert(L10n.text("Restore original chart?"),isPresented:$resetAlert){
             Button("Restore",role:.destructive){
                 game.resetCustomMap();draft=game.originalMap;origin = .generated(game.chartEngine);tempo=[];nextID=draft.count
                 undo=[];redo=[];selected=[];revision+=1;scheduleDraft()
@@ -302,8 +302,8 @@ struct MapEditor:View {
         HStack(spacing:8){
             Button{stopPreview();flushDraft();dismiss()}label:{Image(systemName:"chevron.left").font(.system(size:20,weight:.semibold)).frame(width:44,height:44)}.accessibilityLabel("Close Studio")
             VStack(alignment:.leading,spacing:4){
-                Text(SpectrumStyle.enabled ? "VION STUDIO":"Studio").font(.custom("AvenirNext-Heavy",size:24)).modifier(SpectrumConditionalItalic(enabled:SpectrumStyle.enabled))
-                Text(game.title+" · "+game.difficulty.rawValue).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                Text(SpectrumStyle.enabled ? L10n.text("VION STUDIO"):L10n.text("Studio")).font(L10n.font("AvenirNext-Heavy", size: 24)).modifier(SpectrumConditionalItalic(enabled:SpectrumStyle.enabled))
+                Text(game.title+" · "+L10n.text(game.difficulty.rawValue)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer(minLength:4)
             if SpectrumStyle.enabled{
@@ -317,7 +317,7 @@ struct MapEditor:View {
             SpectrumPageHeader(title:"TEMPO",accent:accent,back:{tempoSheet=false})
             ScrollView{
                 VStack(alignment:.leading,spacing:12){
-                    Text("TEMPO AT "+labelTime).font(.headline.weight(.heavy)).italic()
+                    Text(L10n.format("TEMPO AT %@", labelTime)).font(.headline.weight(.heavy)).italic()
                     VStack(alignment:.leading,spacing:6){
                         Text("BPM").font(.caption2.weight(.heavy)).tracking(1).foregroundStyle(.secondary)
                         TextField("BPM",text:$tempoInput).keyboardType(.decimalPad).frame(minHeight:44)
@@ -330,7 +330,7 @@ struct MapEditor:View {
                         HStack{
                             Text(Self.timestamp(tempo[i].time)).font(.caption.monospacedDigit())
                             Spacer()
-                            Text(String(format:"%.2f BPM",tempo[i].bpm)).font(.subheadline.bold())
+                            Text(L10n.format("%.2f BPM", tempo[i].bpm)).font(.subheadline.bold())
                             Button(role:.destructive){var updated=tempo;updated.remove(at:i);changeTempo(updated)}label:{SpectrumIcon(symbol:"trash",size:18).frame(width:44,height:44)}
                                 .buttonStyle(MenuMotionButtonStyle()).accessibilityLabel("Delete tempo marker")
                         }.padding(.leading,12).background(SpectrumStyle.surface)
@@ -348,13 +348,13 @@ struct MapEditor:View {
             HStack(spacing:4){
                 if SpectrumStyle.enabled{
                     Button{withAnimation(motion){snapOpen.toggle();rateOpen=false}}label:{
-                        HStack(spacing:4){SpectrumIcon(symbol:"grid",size:16);Text(snap==0 ? "Free":"1/\(snap)").font(.caption.bold());SpectrumIcon(symbol:"chevron.down",size:12)}
+                        HStack(spacing:4){SpectrumIcon(symbol:"grid",size:16);Text(snap==0 ? L10n.text("Free"):"1/\(snap)").font(.caption.bold());SpectrumIcon(symbol:"chevron.down",size:12)}
                             .padding(.horizontal,8).frame(minHeight:44).background(SpectrumStyle.surface)
                     }.buttonStyle(MenuMotionButtonStyle())
                 }else{Menu{
-                    ForEach([4,8,16,32,0],id:\.self){v in Button(v==0 ? "Free":"1/\(v)"){snap=v}}
-                }label:{Label(snap==0 ? "Free":"1/\(snap)",systemImage:"grid").font(.subheadline).frame(minHeight:44)}}
-                Button{tempoInput=String(format:"%.1f",bpm);tempoSheet=true}label:{Text(String(format:"%.0f BPM",bpm)).font(.caption.bold()).frame(minHeight:44)}
+                    ForEach([4,8,16,32,0],id:\.self){v in Button(v==0 ? L10n.text("Free"):"1/\(v)"){snap=v}}
+                }label:{Label(snap==0 ? L10n.text("Free"):"1/\(snap)",systemImage:"grid").font(.subheadline).frame(minHeight:44)}}
+                Button{tempoInput=String(format:"%.1f",bpm);tempoSheet=true}label:{Text(L10n.format("%.0f BPM", bpm)).font(.caption.bold()).frame(minHeight:44)}
                 Spacer()
                 icon("arrow.uturn.backward","Undo"){undoChange()}.disabled(undo.isEmpty).keyboardShortcut("z",modifiers:.command)
                 icon("arrow.uturn.forward","Redo"){redoChange()}.disabled(redo.isEmpty).keyboardShortcut("z",modifiers:[.command,.shift])
@@ -384,10 +384,10 @@ struct MapEditor:View {
             HStack(spacing:8){
                 Image(systemName:valid ? "checkmark.circle.fill":"exclamationmark.triangle")
                     .foregroundStyle(valid ? Color.green:Color.orange)
-                Text(report == nil ? "Checking chart":valid ? "Playable":report?.issues.first ?? "Check chart").font(.caption).lineLimit(1)
+                Text(report == nil ? L10n.text("Checking chart"):valid ? L10n.text("Playable"):report?.issues.first.map(L10n.notice) ?? L10n.text("Check chart")).font(.caption).lineLimit(1)
                 Spacer()
-                Text("\(draft.count) tiles").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                Text(draftStatus).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                Text(L10n.count("%lld tiles", draft.count)).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                Text(L10n.text(draftStatus)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }.padding(.horizontal,12)
             toolBar
         }.frame(maxHeight:.infinity)
@@ -412,7 +412,7 @@ struct MapEditor:View {
                         if SpectrumStyle.enabled{SpectrumSlant(left:0,right:0.18).fill(accent)}
                         else{RoundedRectangle(cornerRadius:8).fill(accent.opacity(0.20))}
                     }
-            }.buttonStyle(MenuMotionButtonStyle()).accessibilityLabel(playing ? "Pause audio":"Play audio")
+            }.buttonStyle(MenuMotionButtonStyle()).accessibilityLabel(playing ? L10n.text("Pause audio"):L10n.text("Play audio"))
             VStack(alignment:.leading,spacing:2){Text(labelTime).font(.headline.monospacedDigit());Text(Self.timestamp(game.duration)).font(.caption2).foregroundStyle(.secondary)}
             Spacer()
             if SpectrumStyle.enabled{
@@ -448,7 +448,7 @@ struct MapEditor:View {
         GeometryReader{geo in
             let size=geo.size
             zoomableBoard(size)
-                .accessibilityLabel("Four lane chart").accessibilityValue("\(labelTime), \(selected.count) selected")
+                .accessibilityLabel("Four lane chart").accessibilityValue(L10n.format("%@, %lld selected", labelTime, Int64(selected.count)))
                 .accessibilityAdjustableAction{direction in switch direction{case .increment:seek(time+0.25);case .decrement:seek(time-0.25);@unknown default:break}}
                 .accessibilityAction(named:Text("Select next tile")){selectNext()}
                 .accessibilityAction(named:Text("Add tile at playhead")){if tool == .select || tool == .erase{choose(.tap)};add(at:time,lane:0)}
@@ -677,21 +677,21 @@ struct MapEditor:View {
                 HStack(spacing:4){ForEach([VionTool.select,.tap,.hold,.pair,.slide,.zig,.erase]){item in toolButton(item)}}
             }
             Menu {
-                ForEach([VionTool.pairHold,.pairSlide,.pairZig,.stream,.burst]){item in Button{choose(item)}label:{Label(item.rawValue,systemImage:item.icon)}}
+                ForEach([VionTool.pairHold,.pairSlide,.pairZig,.stream,.burst]){item in Button{choose(item)}label:{Label(L10n.text(item.rawValue),systemImage:item.icon)}}
                 Divider()
-                Button{multi.toggle();choose(.select)}label:{Label(multi ? "Single selection":"Multiple selection",systemImage:"selection.pin.in.out")}
+                Button{multi.toggle();choose(.select)}label:{Label(multi ? L10n.text("Single selection"):L10n.text("Multiple selection"),systemImage:"selection.pin.in.out")}
                 Button{copySelection()}label:{Label("Copy",systemImage:"doc.on.doc")}.disabled(selected.isEmpty)
                 Button{paste()}label:{Label("Paste at playhead",systemImage:"doc.on.clipboard")}.disabled(clipboard.isEmpty)
                 Button{mirror()}label:{Label("Mirror",systemImage:"arrow.left.and.right")}.disabled(selected.isEmpty)
                 Button(role:.destructive){deleteSelection()}label:{Label("Delete",systemImage:"trash")}.disabled(selected.isEmpty)
-            }label:{VStack(spacing:4){Image(systemName:[VionTool.pairHold,.pairSlide,.pairZig,.stream,.burst].contains(tool) ? tool.icon:"ellipsis").font(.system(size:20));Text([VionTool.pairHold,.pairSlide,.pairZig,.stream,.burst].contains(tool) ? tool.rawValue:"More").font(.caption2).lineLimit(1)}.frame(minWidth:48,minHeight:52)}
+            }label:{VStack(spacing:4){Image(systemName:[VionTool.pairHold,.pairSlide,.pairZig,.stream,.burst].contains(tool) ? tool.icon:"ellipsis").font(.system(size:20));Text([VionTool.pairHold,.pairSlide,.pairZig,.stream,.burst].contains(tool) ? L10n.text(tool.rawValue):L10n.text("More")).font(.caption2).lineLimit(2).multilineTextAlignment(.center)}.frame(minWidth:48,minHeight:52)}
             .accessibilityLabel("All tools and selection actions")
         }.padding(.horizontal,12).padding(.top,4)
     }
     private func choose(_ item:VionTool){withAnimation(motion){tool=item};haptic()}
     private func toolButton(_ item:VionTool)->some View {
         Button{choose(item)}label:{
-            VStack(spacing:4){Image(systemName:item.icon).font(.system(size:20));Text(item.rawValue).font(.caption2).lineLimit(1)}
+            VStack(spacing:4){Image(systemName:item.icon).font(.system(size:20));Text(L10n.text(item.rawValue)).font(.caption2).lineLimit(1)}
                 .frame(minWidth:56,minHeight:52)
                 .background(tool==item ? accent.opacity(0.23):Color.clear,in:RoundedRectangle(cornerRadius:SpectrumStyle.enabled ? 0:8))
                 .overlay(alignment:.bottom){if tool==item{Capsule().fill(accent).frame(width:24,height:2)}}
@@ -700,7 +700,7 @@ struct MapEditor:View {
     private var inspector:some View {
         VStack(alignment:.leading,spacing:4){
             HStack{
-                Text(selected.count==1 ? selectedNotes.first.map{VionTool.kind($0).rawValue} ?? "Selection":"\(selected.count) tiles").font(.subheadline.bold())
+                Text(selected.count==1 ? selectedNotes.first.map{L10n.text(VionTool.kind($0).rawValue)} ?? L10n.text("Selection"):L10n.count("%lld tiles", selected.count)).font(.subheadline.bold())
                 Spacer()
                 Button{multi.toggle()}label:{Image(systemName:multi ? "checkmark.square.fill":"checkmark.square").frame(width:44,height:44)}.accessibilityLabel("Multiple selection")
                 icon("chevron.down","Close inspector"){withAnimation(motion){selected=[]}}
@@ -708,8 +708,8 @@ struct MapEditor:View {
             if let n=selectedNotes.first{
                 HStack{
                     Text(Self.timestamp(n.time)).font(.caption.monospacedDigit())
-                    Spacer();Text("Lane \(n.lane+1)").font(.caption)
-                    if n.hold>0{Spacer();Text(String(format:"%.2f s",n.hold)).font(.caption.monospacedDigit())}
+                    Spacer();Text(L10n.format("Lane %lld", Int64(n.lane+1))).font(.caption)
+                    if n.hold>0{Spacer();Text(L10n.format("%.2f s", n.hold)).font(.caption.monospacedDigit())}
                 }.foregroundStyle(.secondary)
                 if selectedNotes.allSatisfy({$0.hold>0}) {
                     HStack{
@@ -744,12 +744,12 @@ struct MapEditor:View {
     }
     private func icon(_ symbol:String,_ title:String,action:@escaping ()->Void)->some View {
         Button(action:action){Image(systemName:symbol).font(.system(size:18,weight:.medium)).frame(width:44,height:44)}
-            .buttonStyle(MenuMotionButtonStyle()).accessibilityLabel(title)
+            .buttonStyle(MenuMotionButtonStyle()).accessibilityLabel(L10n.text(title))
     }
     private func selectNext(){
         if let note=draft.first(where:{$0.time>time+0.0001}){seek(note.time);selected=group(note)}
     }
-    private func copySelection(){clipboard=selectedNotes;if !clipboard.isEmpty{message="Copied \(clipboard.count) tiles";haptic()}}
+    private func copySelection(){clipboard=selectedNotes;if !clipboard.isEmpty{message=L10n.count("Copied %lld tiles", clipboard.count);haptic()}}
     private func paste(){
         guard !clipboard.isEmpty,draft.count+clipboard.count<=30000 else{return}
         let start=clipboard.map(\.time).min() ?? 0,at=snapped(time)
@@ -880,12 +880,12 @@ struct MapEditor:View {
                     VStack(alignment:.leading,spacing:4){Text(game.title+".vion").font(.headline);Text("Portable track · Vion 2").font(.caption).foregroundStyle(.secondary)}
                     Spacer()
                 }.padding(SpectrumStyle.enabled ? 12:0).background(SpectrumStyle.enabled ? SpectrumStyle.surface:Color.clear)
-                Text(SpectrumStyle.enabled ? "PACKAGE CONTENTS":"Includes").font(.headline.weight(.heavy)).modifier(SpectrumConditionalItalic(enabled:SpectrumStyle.enabled))
+                Text(SpectrumStyle.enabled ? L10n.text("PACKAGE CONTENTS"):L10n.text("Includes")).font(.headline.weight(.heavy)).modifier(SpectrumConditionalItalic(enabled:SpectrumStyle.enabled))
                 Label("Original audio",systemImage:"music.note")
                 Label("Available difficulty charts",systemImage:"square.grid.2x2")
                 Label("Lyrics and exact timestamps",systemImage:"text.alignleft")
                 Label("Artwork, when available",systemImage:"photo")
-                Toggle(game.studioTrack?.vionTheme != nil ? "Include imported theme":"Include current theme",isOn:$includeTheme).onChange(of:includeTheme){_ in shareURL=nil}
+                Toggle(game.studioTrack?.vionTheme != nil ? L10n.text("Include imported theme"):L10n.text("Include current theme"),isOn:$includeTheme).onChange(of:includeTheme){_ in shareURL=nil}
                 if let imported=game.studioTrack?.vionTheme {
                     Button("Save theme: "+imported.name){
                         let current=ThemeStyle.savedThemes
@@ -895,21 +895,21 @@ struct MapEditor:View {
                     }.frame(minHeight:44)
                 }
                 Divider()
-                Text(SpectrumStyle.enabled ? "CHART ORIGIN":"Chart origin").font(.headline.weight(.heavy)).modifier(SpectrumConditionalItalic(enabled:SpectrumStyle.enabled))
+                Text(SpectrumStyle.enabled ? L10n.text("CHART ORIGIN"):L10n.text("Chart origin")).font(.headline.weight(.heavy)).modifier(SpectrumConditionalItalic(enabled:SpectrumStyle.enabled))
                 LabeledContent("Source",value:origin.origin.capitalized)
-                LabeledContent("Engine",value:origin.engine ?? "Unknown")
-                LabeledContent("Edited",value:origin.wasEdited.map{$0 ? "Yes":"No"} ?? "Unknown")
-                LabeledContent("Edits",value:origin.editCount.map{String($0)} ?? "Unknown")
+                LabeledContent(L10n.text("Engine"),value:origin.engine ?? L10n.text("Unknown"))
+                LabeledContent(L10n.text("Edited"),value:origin.wasEdited.map{$0 ? L10n.text("Yes"):L10n.text("No")} ?? L10n.text("Unknown"))
+                LabeledContent("Edits",value:origin.editCount.map{String($0)} ?? L10n.text("Unknown"))
                 if origin.imported{Label("Imported · origin is unverified",systemImage:"arrow.down.doc")}
                 Button{
                     compareOriginal()
                 }label:{
-                    Label(comparing ? "Comparing…":"Compare with local \(game.chartEngine.title) chart",systemImage:"waveform.path")
+                    Label(comparing ? L10n.text("Comparing…"):L10n.format("Compare with local %@ chart", game.chartEngine.title),systemImage:"waveform.path")
                 }.frame(minHeight:44).disabled(comparing || !valid)
                 if let comparisonResult=comparisonResult{Text(comparisonResult).font(.caption).foregroundStyle(.secondary)}
                 Text("Origin fields are claims, not proof of generation. Imported charts remain custom/unranked.").font(.caption).foregroundStyle(.secondary)
                 Divider()
-                Text(SpectrumStyle.enabled ? "OFFLINE SIGNATURE":"Offline signature").font(.headline.weight(.heavy)).modifier(SpectrumConditionalItalic(enabled:SpectrumStyle.enabled))
+                Text(SpectrumStyle.enabled ? L10n.text("OFFLINE SIGNATURE"):L10n.text("Offline signature")).font(.headline.weight(.heavy)).modifier(SpectrumConditionalItalic(enabled:SpectrumStyle.enabled))
                 signatureReceipt
                 if let signer=exportSigner,shareURL != nil {
                     Label("New export signed",systemImage:"checkmark.seal")
@@ -927,7 +927,7 @@ struct MapEditor:View {
                             if buildingFile{HStack{ProgressView();Text("Preparing Vion…").font(.subheadline.bold());Spacer()}.padding(12).frame(height:52).background(SpectrumStyle.surface)}
                             else{SpectrumReadyLabel(title:"PREPARE VION FILE",accent:accent,animateOnAppear:false)}
                         }else{
-                            HStack{if buildingFile{ProgressView()}else{Image(systemName:"square.and.arrow.up")};Text(buildingFile ? "Preparing Vion…":"Prepare Vion file")}
+                            HStack{if buildingFile{ProgressView()}else{Image(systemName:"square.and.arrow.up")};Text(buildingFile ? L10n.text("Preparing Vion…"):L10n.text("Prepare Vion file"))}
                                 .frame(maxWidth:.infinity,minHeight:44)
                         }
                     }.buttonStyle(MenuMotionButtonStyle()).disabled(buildingFile || !valid)
@@ -972,8 +972,8 @@ struct MapEditor:View {
                 VionChartComparison.matches(snapshot,reference:reference,mode:mode)
             }.value
             guard rev==revision else{return}
-            comparisonResult=equal ? "Tile content matches the current local \(engine) reference. This does not prove its history." :
-                "Tile content differs from the current local \(engine) reference. Engine versions may differ."
+            comparisonResult=equal ? L10n.format("Tile content matches the current local %@ reference. This does not prove its history.", engine) :
+                L10n.format("Tile content differs from the current local %@ reference. Engine versions may differ.", engine)
         }
     }
     private func buildExport(){

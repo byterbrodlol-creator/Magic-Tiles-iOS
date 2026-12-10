@@ -93,7 +93,7 @@ struct SpectrumSegments:View {
                         Button{withAnimation(reduced ? nil:SpectrumStyle.selection){action(i)}}label:{
                             VStack(spacing:4){
                                 if icons.indices.contains(i){SpectrumIcon(symbol:icons[i],size:21)}
-                                Text(labels[i]).font(.system(size:12,weight:.bold)).lineLimit(1).minimumScaleFactor(0.75)
+                                Text(L10n.text(labels[i])).font(.system(size:12,weight:.bold)).lineLimit(2).multilineTextAlignment(.center).minimumScaleFactor(0.75)
                             }.frame(width:width,height:height)
                                 .foregroundStyle(selected==i ? SpectrumStyle.ink(accent):Color.white.opacity(0.75))
                                 .background(Color.clear)
@@ -194,7 +194,7 @@ struct SpectrumSweepSurface:View {
                         .overlay{
                             if i==3{
                                 HStack{
-                                    Text(title).font(.system(size:21,weight:.heavy)).italic().lineLimit(1).minimumScaleFactor(0.7)
+                                    Text(L10n.text(title)).font(.system(size:21,weight:.heavy)).italic().lineLimit(1).minimumScaleFactor(0.7)
                                     Spacer(minLength:8)
                                     SpectrumIcon(symbol:"arrow.right",size:21)
                                 }.padding(.leading,15).padding(.trailing,21).foregroundStyle(SpectrumStyle.ink(accent))
@@ -222,7 +222,7 @@ struct SpectrumReadyLabel:View {
                     .allowsHitTesting(false)
             }
             .contentShape(Rectangle())
-            .accessibilityLabel(title)
+            .accessibilityLabel(L10n.text(title))
             .task(id:trigger){
                 guard animateOnAppear,!reduced else{visible=true;return}
                 var t=Transaction(animation:nil);t.disablesAnimations=true
@@ -291,10 +291,10 @@ struct SpectrumPlayControl:View {
                         HStack(spacing:7){
                             if let engine{EngineArtwork(engine:engine).frame(width:25,height:25)}
                             VStack(alignment:.leading,spacing:3){
-                                Text(engine?.title.uppercased() ?? "IMPORT").font(.caption.bold()).tracking(1).foregroundStyle(accent)
-                                Text(status).font(.caption2).foregroundStyle(.white).lineLimit(1)
+                                Text(engine?.title.uppercased() ?? L10n.text("IMPORT")).font(.caption.bold()).tracking(1).foregroundStyle(accent)
+                                Text(L10n.notice(status)).font(.caption2).foregroundStyle(.white).lineLimit(2)
                             }.frame(maxWidth:.infinity,alignment:.leading)
-                            if engine != nil{Text("\(Int(value*100))%").font(.headline.monospacedDigit()).foregroundStyle(.white)}
+                            if engine != nil{Text(L10n.format("%lld%%", Int64(Int(value*100)))).font(.headline.monospacedDigit()).foregroundStyle(.white)}
                             else{ProgressView().tint(accent)}
                         }.padding(.horizontal,12)
                     }

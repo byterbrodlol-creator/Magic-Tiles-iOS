@@ -190,7 +190,7 @@ struct SpectrumAvatarPhotoViewer:View{
                         }.buttonStyle(MenuMotionButtonStyle()).accessibilityLabel("Close avatar")
                         VStack(alignment:.leading,spacing:4){
                             Text("PLAYER PROFILE").font(.caption2.weight(.heavy)).tracking(1).foregroundStyle(.secondary)
-                            Text("AVATAR").font(.custom("AvenirNext-Heavy",size:26)).italic()
+                            Text("AVATAR").font(L10n.font("AvenirNext-Heavy", size: 26)).italic()
                         };Spacer(minLength:0)
                     }.padding(.horizontal,16).padding(.vertical,8)
                     Spacer(minLength:0)
@@ -402,7 +402,7 @@ struct AvatarCropEditor:View {
                     }
                     if !error.isEmpty{Text(error).font(.caption).foregroundStyle(.red)}
                 }.padding(20)
-            }.background((SpectrumStyle.enabled ? SpectrumStyle.base:Color.clear).ignoresSafeArea()).navigationTitle(SpectrumStyle.enabled ? "CROP AVATAR":"Crop avatar").navigationBarTitleDisplayMode(.inline)
+            }.background((SpectrumStyle.enabled ? SpectrumStyle.base:Color.clear).ignoresSafeArea()).navigationTitle(SpectrumStyle.enabled ? L10n.text("CROP AVATAR"):L10n.text("Crop avatar")).navigationBarTitleDisplayMode(.inline)
             .toolbar{
                 ToolbarItem(placement:.cancellationAction){Button("Cancel"){dismiss()}}
                 ToolbarItem(placement:.confirmationAction){if !SpectrumStyle.enabled{Button("Done",action:save).bold()}}
@@ -415,7 +415,7 @@ struct AvatarCropEditor:View {
         Button(action:action){
             VStack(spacing:6){
                 Image(systemName:symbol).font(.title2)
-                Text(title).font(.caption2).lineLimit(2).multilineTextAlignment(.center)
+                Text(L10n.text(title)).font(.caption2).lineLimit(2).multilineTextAlignment(.center)
             }.frame(maxWidth:.infinity).frame(height:66)
                 .foregroundStyle(selected ? Color.black:Color.white)
                 .background(selected ? accent:(SpectrumStyle.enabled ? SpectrumStyle.surface:Color.white.opacity(0.09)),in:RoundedRectangle(cornerRadius:SpectrumStyle.enabled ? 0:10))

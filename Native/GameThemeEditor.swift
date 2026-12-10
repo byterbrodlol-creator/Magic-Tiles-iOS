@@ -16,7 +16,7 @@ struct GameThemeEditor:View {
     private func studioRow(_ title:String,_ symbol:String)->some View{
         HStack(spacing:12){
             SpectrumIcon(symbol:symbol,size:22).foregroundStyle(studioAccent).frame(width:44,height:44).background(SpectrumStyle.base)
-            Text(title).font(.subheadline.bold()).foregroundStyle(.white)
+            Text(L10n.text(title)).font(.subheadline.bold()).foregroundStyle(.white)
             Spacer(minLength:4);SpectrumIcon(symbol:"arrow.right",size:18).foregroundStyle(studioAccent)
         }.padding(8).frame(minHeight:60).background(SpectrumStyle.surface)
     }
@@ -46,7 +46,7 @@ struct GameThemeEditor:View {
         ScrollView{
             VStack(alignment:.leading,spacing:8){
                 Text("MAGIC TILES / CUSTOMIZATION").font(.caption2.bold()).tracking(1).foregroundStyle(.secondary)
-                Text("THEME STUDIO").font(.custom("AvenirNext-Heavy",size:28)).italic()
+                Text("THEME STUDIO").font(L10n.font("AvenirNext-Heavy", size: 28)).italic()
                 VStack(spacing:8){
                     Button{draft=SavedGameTheme(name:"New theme",palette:ThemeStyle.current)}label:{studioRow("New theme","plus")}.buttonStyle(MenuMotionButtonStyle())
                     Button{draft=SavedGameTheme(name:"Profile colors",palette:ThemeStyle.palette("Profile Adaptive"))}label:{studioRow("Copy profile palette","person.crop.circle")}.buttonStyle(MenuMotionButtonStyle())
@@ -127,11 +127,11 @@ struct GameThemeEditor:View {
                         Button{deleting=item}label:{Image(systemName:"trash")}.buttonStyle(.borderless).foregroundStyle(.red).accessibilityLabel("Delete "+item.name)
                     }
                 }
-                Text("\(saved.count)/40 · Saved on this device").font(.caption).foregroundStyle(.secondary)
+                Text(L10n.format("%lld/40 · Saved on this device", Int64(saved.count))).font(.caption).foregroundStyle(.secondary)
             }
         }
         }
-        }.navigationTitle(SpectrumStyle.enabled ? "THEME STUDIO":"Theme editor").navigationBarTitleDisplayMode(.inline)
+        }.navigationTitle(SpectrumStyle.enabled ? L10n.text("THEME STUDIO"):L10n.text("Theme editor")).navigationBarTitleDisplayMode(.inline)
         .sheet(item:$draft){item in
             GameThemeDraftScreen(initial:item){updated,apply in
                 var next=saved
@@ -143,7 +143,7 @@ struct GameThemeEditor:View {
                 return true
             }
         }
-        .alert("Delete theme?",isPresented:Binding(get:{deleting != nil},set:{if !$0{deleting=nil}}),presenting:deleting){item in
+        .alert(L10n.text("Delete theme?"),isPresented:Binding(get:{deleting != nil},set:{if !$0{deleting=nil}}),presenting:deleting){item in
             Button("Delete",role:.destructive){
                 let next=saved.filter{$0.id != item.id}
                 if ThemeStyle.updateSavedThemes(next){saved=next;if theme==item.key{theme="Classic"}}
@@ -151,7 +151,7 @@ struct GameThemeEditor:View {
                 deleting=nil
             }
             Button("Cancel",role:.cancel){deleting=nil}
-        }message:{item in Text(item.name+" will be removed from this device.")}
+        }message:{item in Text(L10n.format("%@ will be removed from this device.", item.name))}
         .alert("Theme editor",isPresented:Binding(get:{!error.isEmpty},set:{if !$0{error=""}})){
             Button("OK",role:.cancel){error=""}
         }message:{Text(error)}
@@ -195,7 +195,7 @@ private struct GameThemeDraftScreen:View {
     private var spectrumEditor:some View{
         ScrollView{
             VStack(alignment:.leading,spacing:12){
-                Text("EDIT THEME").font(.custom("AvenirNext-Heavy",size:28)).italic()
+                Text("EDIT THEME").font(L10n.font("AvenirNext-Heavy", size: 28)).italic()
                 GameThemePreview(palette:draft.palette).frame(height:200)
                 HStack{Text("Accent").font(.headline).foregroundStyle(draft.palette.accent);Spacer();Text("Menu").font(.headline).foregroundStyle(.white)}
                     .padding(12).background(LinearGradient(colors:draft.palette.menu,startPoint:.leading,endPoint:.trailing))
@@ -253,7 +253,7 @@ private struct GameThemeDraftScreen:View {
                 }
             }
             }
-            }.navigationTitle(SpectrumStyle.enabled ? "EDIT THEME":"Edit theme").navigationBarTitleDisplayMode(.inline)
+            }.navigationTitle(SpectrumStyle.enabled ? L10n.text("EDIT THEME"):L10n.text("Edit theme")).navigationBarTitleDisplayMode(.inline)
             .toolbar{ToolbarItem(placement:.cancellationAction){Button("Cancel"){dismiss()}}}
             .alert("Could not save theme",isPresented:$error){Button("OK",role:.cancel){}}
         }

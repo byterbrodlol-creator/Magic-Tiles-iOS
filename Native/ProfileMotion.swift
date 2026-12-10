@@ -221,7 +221,7 @@ struct ProfileJoinedDate:View,Animatable{
     var progress:Double
     var animatableData:Double{get{progress}set{progress=newValue}}
     var body:some View{
-        let value=date.formatted(date:.abbreviated,time:.omitted)
+        let value=date.formatted(Date.FormatStyle(date: .abbreviated, time: .omitted, locale: L10n.locale))
         let letters=Array(value)
         // Group contiguous numeric/non-numeric characters so the localized
         // month moves as one word, not as a sequence of individual letters.

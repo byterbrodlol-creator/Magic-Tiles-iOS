@@ -59,8 +59,8 @@ struct MedalCelebration: View {
                             .rotationEffect(.degrees(Double(i-(count-1)/2)*12))
                     }
                 }
-                Text(index == 3 ? "UNBELIEVABLE" : index == 6 ? "ENDLESS MODE" : index<=3 ? "STAR EARNED" : "CROWN EARNED")
-                    .font(.custom("AvenirNext-HeavyItalic",size:major ? 29:21))
+                Text(index == 3 ? L10n.text("UNBELIEVABLE") : index == 6 ? L10n.text("ENDLESS MODE") : index<=3 ? L10n.text("STAR EARNED") : L10n.text("CROWN EARNED"))
+                    .font(L10n.font("AvenirNext-HeavyItalic", size: major ? 29:21))
                     .foregroundStyle(LinearGradient(colors:[.white,.yellow,.orange],startPoint:.top,endPoint:.bottom))
                     .shadow(color:.purple,radius:3,x:1,y:3)
             }
@@ -155,7 +155,7 @@ struct ScoreHUD: View {
                     if live, let effect = effect {
                         JudgmentBanner(label:effect.label,perfect:effect.perfect,age:age)
                         if effect.points > 0 && GamePreferences.floatingPoints {
-                            Text("+\(effect.points)").font(.custom("AvenirNext-HeavyItalic",size:19))
+                            Text("+\(effect.points)").font(L10n.font("AvenirNext-HeavyItalic", size: 19))
                                 .foregroundStyle(.white)
                                 .shadow(color:tint,radius:5)
                                 .offset(x:115,y:CGFloat(-15-age*38))
@@ -165,7 +165,7 @@ struct ScoreHUD: View {
                 }.frame(height:44)
                 if showTiming,live,let ms=effect?.timingMS {
                     let label=TimingRules.label(ms)
-                    Text("\(label) · \(String(format:"%+.0f ms",ms))")
+                    Text(L10n.format("%@ · %@", L10n.text(label), L10n.format("%+.0f ms", ms)))
                         .font(.system(size:11,weight:.heavy,design:.monospaced))
                         .foregroundStyle(label=="ON BEAT" ? ThemeStyle.complete : label=="EARLY" ? ThemeStyle.current.accent : ThemeStyle.warning)
                         .padding(.horizontal,8).padding(.vertical,3)
@@ -177,7 +177,7 @@ struct ScoreHUD: View {
                         Image(systemName:"bolt.fill").foregroundStyle(ThemeStyle.medal)
                         Text("×\(chain)").monospacedDigit()
                         Text("COMBO").font(.system(size:9,weight:.heavy)).tracking(1)
-                    }.font(.custom("AvenirNext-HeavyItalic",size:17))
+                    }.font(L10n.font("AvenirNext-HeavyItalic", size: 17))
                         .foregroundStyle(.white).padding(.horizontal,10).padding(.vertical,4)
                         .background(.black.opacity(0.15),in:Capsule())
                         .shadow(color:tint.opacity(pulse),radius:7)
@@ -196,9 +196,9 @@ struct JudgmentBanner: View {
         let punch = 1+0.32*exp(-age*11)*cos(age*24)
         let colors=ThemeStyle.judgmentGradient(label)
         ZStack {
-            Text(label).font(.custom("AvenirNext-HeavyItalic",size:35)).tracking(0.6)
+            Text(L10n.text(label)).font(L10n.font("AvenirNext-HeavyItalic", size: 35)).tracking(0.6)
                 .foregroundStyle(ThemeStyle.current.accentDeep.opacity(0.6)).offset(x:2,y:4)
-            Text(label).font(.custom("AvenirNext-HeavyItalic",size:35)).tracking(0.6)
+            Text(L10n.text(label)).font(L10n.font("AvenirNext-HeavyItalic", size: 35)).tracking(0.6)
                 .foregroundStyle(LinearGradient(colors:colors,startPoint:.topLeading,endPoint:.bottomTrailing))
                 .shadow(color:.white,radius:0,x:1,y:0)
                 .shadow(color:.white,radius:0,x:-1,y:0)

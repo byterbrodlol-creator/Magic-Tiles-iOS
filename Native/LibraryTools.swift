@@ -106,9 +106,9 @@ struct TimingCalibrationView: View {
                     Label(route,systemImage:"headphones").font(.title2.bold())
                     Text("Each audio output has its own saved offset. Positive values delay the tiles to match delayed audio.").font(.subheadline).foregroundStyle(.secondary)
                     if SpectrumStyle.enabled{
-                        SpectrumStatsStrip(values:[("AUDIO OFFSET",String(format:"%+.0f ms",offset))])
+                        SpectrumStatsStrip(values:[("AUDIO OFFSET",L10n.format("%+.0f ms", offset))])
                     }else{
-                        Text(String(format:"%+.0f ms",offset)).font(.system(size:50,weight:.heavy,design:.rounded)).foregroundStyle(ThemeStyle.accent(GamePreferences.theme)).monospacedDigit()
+                        Text(L10n.format("%+.0f ms", offset)).font(.system(size:50,weight:.heavy,design:.rounded)).foregroundStyle(ThemeStyle.accent(GamePreferences.theme)).monospacedDigit()
                     }
                     SpectrumValueSlider(value:$offset,bounds:-250...350,step:5,accent:ThemeStyle.accent(GamePreferences.theme),label:"Audio offset").tint(ThemeStyle.accent(GamePreferences.theme)).disabled(running)
                     HStack { Text("Earlier"); Spacer(); Text("Later") }.font(.caption).foregroundStyle(.secondary)
@@ -116,18 +116,18 @@ struct TimingCalibrationView: View {
                     else{Toggle("Show EARLY / LATE",isOn:$showTiming).tint(ThemeStyle.accent(GamePreferences.theme))}
                     Divider()
                     Text("RHYTHM CALIBRATION").font(.caption.bold()).tracking(2).foregroundStyle(ThemeStyle.accent(GamePreferences.theme))
-                    Text(message).font(.subheadline)
+                    Text(L10n.notice(message)).font(.subheadline)
                     if SpectrumStyle.enabled{
                         HStack(spacing:3){ForEach(0..<16){i in Rectangle().fill(i<samples.count ? SpectrumStyle.accent(ThemeStyle.current.accent):SpectrumStyle.surface).frame(height:12)}}
                     }else{ProgressView(value:Double(samples.count),total:16).tint(ThemeStyle.accent(GamePreferences.theme))}
                     Button { running ? tap() : begin() } label: {
                         if SpectrumStyle.enabled{
                             let accent=SpectrumStyle.accent(ThemeStyle.current.accent)
-                            Text(running ? "TAP · \(samples.count)/16":"START METRONOME").font(.title2.weight(.heavy)).italic()
+                            Text(running ? L10n.format("TAP · %lld/16", Int64(samples.count)):L10n.text("START METRONOME")).font(.title2.weight(.heavy)).italic()
                                 .frame(maxWidth:.infinity).frame(height:105).foregroundStyle(SpectrumStyle.ink(accent))
                                 .background(SpectrumSlant(left:0,right:0.18).fill(accent))
                         }else{
-                            Text(running ? "TAP · \(samples.count)/16" : "START METRONOME").font(.title3.bold())
+                            Text(running ? L10n.format("TAP · %lld/16", Int64(samples.count)) : L10n.text("START METRONOME")).font(.title3.bold())
                                 .frame(maxWidth:.infinity).frame(height:105).foregroundStyle(.black)
                                 .background(LinearGradient(colors:[.white,ThemeStyle.accent(GamePreferences.theme)],startPoint:.topLeading,endPoint:.bottomTrailing),in:RoundedRectangle(cornerRadius:22))
                         }
@@ -148,7 +148,7 @@ struct TimingCalibrationView: View {
                 }.padding(24)
             }.clipped()
             }.background((SpectrumStyle.enabled ? SpectrumStyle.base:ThemeStyle.current.screen).ignoresSafeArea())
-                .navigationTitle(SpectrumStyle.enabled ? "AUDIO TIMING":"Audio timing").navigationBarTitleDisplayMode(.inline)
+                .navigationTitle(SpectrumStyle.enabled ? L10n.text("AUDIO TIMING"):L10n.text("Audio timing")).navigationBarTitleDisplayMode(.inline)
                 .toolbar(SpectrumStyle.enabled ? .hidden:.visible,for:.navigationBar)
                 .toolbar { ToolbarItem(placement:.cancellationAction) { Button("Close") { dismiss() } } }
         }.preferredColorScheme(.dark)
@@ -189,7 +189,7 @@ struct TimingCalibrationView: View {
         stop()
         if samples.count>=8, let estimate=TimingRules.median(samples) {
             offset=min(350,max(-250,(estimate/5).rounded()*5))
-            message="Estimated offset from \(samples.count) taps. Save or adjust manually."
+            message=L10n.count("Estimated offset from %lld taps. Save or adjust manually.", samples.count)
         } else { message="Not enough taps. Try again." }
     }
     private func stop() { player?.stop(); player=nil; running=false }
@@ -205,7 +205,7 @@ struct ChartReportView: View {
     @State private var details=false
     private var accent:Color{SpectrumStyle.accent(ThemeStyle.current.accent)}
     private var index:Int{max(0,min(selected,reports.count-1))}
-    private func heading(_ title:String)->some View{Text(title).font(.headline.weight(.heavy)).italic().padding(.top,6)}
+    private func heading(_ title:String)->some View{Text(L10n.text(title)).font(.headline.weight(.heavy)).italic().padding(.top,6)}
     private func pattern(_ title:String,_ value:Int,_ kind:Int)->some View{
         HStack(spacing:8){
             Canvas{context,size in
@@ -224,22 +224,22 @@ struct ChartReportView: View {
                 }
             }.frame(width:36,height:42).background(SpectrumStyle.base).accessibilityHidden(true)
             VStack(alignment:.leading,spacing:4){
-                Text(title).font(.system(size:9,weight:.heavy)).foregroundStyle(.secondary).lineLimit(2)
-                Text(value.formatted()).font(.system(size:25,weight:.heavy)).italic().monospacedDigit()
+                Text(L10n.text(title)).font(.system(size:9,weight:.heavy)).foregroundStyle(.secondary).lineLimit(2)
+                Text(value.formatted(.number.locale(L10n.locale))).font(.system(size:25,weight:.heavy)).italic().monospacedDigit()
             };Spacer(minLength:0)
         }.padding(10).frame(maxWidth:.infinity,minHeight:65,alignment:.leading).background(SpectrumStyle.surface)
     }
     private func detailRow(_ title:String,_ value:Int)->some View{
-        HStack{Text(title).font(.caption);Spacer();Text(value.formatted()).font(.subheadline.bold()).monospacedDigit()}.frame(minHeight:34)
+        HStack{Text(L10n.text(title)).font(.caption);Spacer();Text(value.formatted(.number.locale(L10n.locale))).font(.subheadline.bold()).monospacedDigit()}.frame(minHeight:34)
     }
     private func reportPanel(_ report:ChartReport)->some View{
         VStack(alignment:.leading,spacing:10){
             HStack{
-                Label(report.valid ? "VALID CHART":"STRUCTURAL ISSUES",systemImage:report.valid ? "checkmark.shield.fill":"exclamationmark.triangle.fill")
+                Label(report.valid ? L10n.text("VALID CHART"):L10n.text("STRUCTURAL ISSUES"),systemImage:report.valid ? "checkmark.shield.fill":"exclamationmark.triangle.fill")
                     .font(.caption.bold()).foregroundStyle(report.valid ? ThemeStyle.complete:ThemeStyle.miss)
                 Spacer();Text(report.mode.uppercased()).font(.caption2.bold()).foregroundStyle(.secondary)
             }.padding(12).background(SpectrumStyle.surface)
-            SpectrumStatsStrip(values:[("TILES",report.notes.formatted()),("AVG NPS",String(format:"%.2f",report.averageNPS)),("PEAK NPS",String(report.peakNPS))])
+            SpectrumStatsStrip(values:[("TILES",report.notes.formatted(.number.locale(L10n.locale))),("AVG NPS",String(format:"%.2f",locale:L10n.locale,report.averageNPS)),("PEAK NPS",String(report.peakNPS))])
             heading("DIFFICULTY DENSITY")
             VStack(spacing:10){
                 ForEach(reports){item in
@@ -250,7 +250,7 @@ struct ChartReportView: View {
                             Rectangle().fill(item.id==report.id ? accent:.white.opacity(0.32))
                                 .frame(width:geo.size.width*CGFloat(Double(item.notes)/Double(max(1,reports.map{$0.notes}.max() ?? 1))))
                         }.frame(height:6)
-                        Text(item.notes.formatted()).font(.caption.bold()).monospacedDigit().frame(width:48,alignment:.trailing)
+                        Text(item.notes.formatted(.number.locale(L10n.locale))).font(.caption.bold()).monospacedDigit().frame(width:48,alignment:.trailing)
                     }
                 }
             }.padding(12).background(SpectrumStyle.surface)
@@ -266,14 +266,14 @@ struct ChartReportView: View {
                 HStack(alignment:.bottom,spacing:8){
                     ForEach(report.laneCounts.indices,id:\.self){i in
                         VStack(spacing:5){
-                            Text(report.laneCounts[i].formatted()).font(.system(size:20,weight:.heavy)).italic().monospacedDigit().lineLimit(1).minimumScaleFactor(0.5)
+                            Text(report.laneCounts[i].formatted(.number.locale(L10n.locale))).font(.system(size:20,weight:.heavy)).italic().monospacedDigit().lineLimit(1).minimumScaleFactor(0.5)
                             Rectangle().fill(accent).frame(height:CGFloat(Double(report.laneCounts[i])/Double(max(1,report.laneCounts.max() ?? 1)))*65)
-                            Text("LANE \(i+1)").font(.caption2.bold()).foregroundStyle(.secondary)
+                            Text(L10n.format("LANE %lld", Int64(i+1))).font(.caption2.bold()).foregroundStyle(.secondary)
                         }.frame(maxWidth:.infinity).frame(height:112,alignment:.bottom).padding(5).background(SpectrumStyle.base)
                     }
                 }
                 let left=report.laneCounts.prefix(2).reduce(0,+),right=report.laneCounts.suffix(2).reduce(0,+)
-                HStack{Text("LEFT · \(left)");Spacer();Text("RIGHT · \(right)")}.font(.caption.bold())
+                HStack{Text(L10n.format("LEFT · %lld", Int64(left)));Spacer();Text(L10n.format("RIGHT · %lld", Int64(right)))}.font(.caption.bold())
                 GeometryReader{geo in
                     Rectangle().fill(ThemeStyle.current.accentDeep)
                     Rectangle().fill(accent).frame(width:geo.size.width*CGFloat(Double(left)/Double(max(1,left+right))))
@@ -296,7 +296,7 @@ struct ChartReportView: View {
                     .padding(12).frame(maxWidth:.infinity,alignment:.leading).background(SpectrumStyle.surface)
             }
             ForEach(report.issues,id:\.self){issue in
-                Label(issue,systemImage:"exclamationmark.triangle").font(.caption).foregroundStyle(ThemeStyle.miss).padding(12).frame(maxWidth:.infinity,alignment:.leading).background(SpectrumStyle.surface)
+                Label(L10n.text(issue),systemImage:"exclamationmark.triangle").font(.caption).foregroundStyle(ThemeStyle.miss).padding(12).frame(maxWidth:.infinity,alignment:.leading).background(SpectrumStyle.surface)
             }
             ForEach(report.warnings,id:\.self){warning in
                 Label(warning,systemImage:"exclamationmark.triangle").font(.caption).foregroundStyle(ThemeStyle.warning).padding(12).frame(maxWidth:.infinity,alignment:.leading).background(SpectrumStyle.surface)
@@ -311,14 +311,14 @@ struct ChartReportView: View {
                         .buttonStyle(MenuMotionButtonStyle()).accessibilityLabel("Back")
                     VStack(alignment:.leading,spacing:5){
                         Text("MAGIC TILES / SPECTRUM").font(.caption2.bold()).tracking(1).foregroundStyle(.secondary)
-                        Text("CHART ANALYSIS").font(.custom("AvenirNext-Heavy",size:27)).italic()
+                        Text("CHART ANALYSIS").font(L10n.font("AvenirNext-Heavy", size: 27)).italic()
                     };Spacer(minLength:0)
                 }
                 HStack(spacing:12){
                     VStack(alignment:.leading,spacing:5){
                         Text("DETECTED TEMPO").font(.caption2.bold()).tracking(1).foregroundStyle(accent)
-                        Text(bpm.map{String(format:"%.0f BPM",$0)} ?? "BPM unknown").font(.system(size:38,weight:.heavy)).italic().lineLimit(1).minimumScaleFactor(0.55)
-                        Text("\(attacks) detected attacks").font(.caption).foregroundStyle(.secondary)
+                        Text(bpm.map{L10n.format("%.0f BPM", $0)} ?? L10n.text("BPM unknown")).font(.system(size:38,weight:.heavy)).italic().lineLimit(1).minimumScaleFactor(0.55)
+                        Text(L10n.count("%lld detected attacks", attacks)).font(.caption).foregroundStyle(.secondary)
                     };Spacer(minLength:4)
                     SpectrumIcon(symbol:"waveform.path",size:54).foregroundStyle(accent)
                 }.padding(16).frame(minHeight:120).background{SpectrumBannerPaint(palette:ThemeStyle.current,number:"")}
@@ -342,34 +342,34 @@ struct ChartReportView: View {
             ScrollView {
                 VStack(alignment:.leading,spacing:14) {
                     HStack {
-                        VStack(alignment:.leading) { Text(bpm.map{String(format:"%.0f BPM",$0)} ?? "BPM unknown").font(.largeTitle.bold()); Text("\(attacks) detected attacks").foregroundStyle(.secondary) }
+                        VStack(alignment:.leading) { Text(bpm.map{L10n.format("%.0f BPM", $0)} ?? L10n.text("BPM unknown")).font(.largeTitle.bold()); Text(L10n.count("%lld detected attacks", attacks)).foregroundStyle(.secondary) }
                         Spacer()
                         Image(systemName:"waveform.path").font(.largeTitle).foregroundStyle(ThemeStyle.accent(GamePreferences.theme))
                     }.padding(16).background(ThemeStyle.current.panel,in:RoundedRectangle(cornerRadius:18))
                     ForEach(reports) { report in
                         VStack(alignment:.leading,spacing:10) {
                             HStack {
-                                Text(report.mode).font(.title2.bold())
+                                Text(L10n.text(report.mode)).font(.title2.bold())
                                 Spacer()
-                                Label(report.valid ? "Valid" : "Issues",systemImage:report.valid ? "checkmark.shield.fill" : "exclamationmark.triangle.fill").foregroundStyle(report.valid ? ThemeStyle.complete : ThemeStyle.warning).font(.caption.bold())
+                                Label(report.valid ? L10n.text("Valid") : L10n.text("Issues"),systemImage:report.valid ? "checkmark.shield.fill" : "exclamationmark.triangle.fill").foregroundStyle(report.valid ? ThemeStyle.complete : ThemeStyle.warning).font(.caption.bold())
                             }
-                            Text("\(report.notes) tiles · \(String(format:"%.2f",report.averageNPS)) NPS · peak \(report.peakNPS)/s").font(.subheadline).foregroundStyle(ThemeStyle.accent(GamePreferences.theme))
+                            Text("\(report.notes) tiles · \(String(format:"%.2f",locale:L10n.locale,report.averageNPS)) NPS · peak \(report.peakNPS)/s").font(.subheadline).foregroundStyle(ThemeStyle.accent(GamePreferences.theme))
                             ProgressView(value:Double(report.notes),total:Double(max(1,reports.map{$0.notes}.max() ?? 1))).tint(ThemeStyle.accent(GamePreferences.theme))
-                            HStack { Text("Taps \(report.taps)"); Spacer(); Text("Holds \(report.holds)") }
-                            HStack { Text("Diagonals \(report.diagonals)"); Spacer(); Text("Zigzags \(report.zigzags)") }
-                            HStack { Text("Pairs \(report.pairs)"); Spacer(); Text("Double holds \(report.doubleHolds)") }
-                            Text("Hold rows \(report.holdRows) · Straight \(report.straightHoldRows) · Diagonal \(report.diagonalRows) · Zigzag \(report.zigzagRows)")
-                            Text("Double zigzag rows \(report.doubleZigzags) · Straight hold tiles \(report.straightHolds)")
+                            HStack { Text(L10n.format("Taps %lld", Int64(report.taps))); Spacer(); Text(L10n.format("Holds %lld", Int64(report.holds))) }
+                            HStack { Text(L10n.format("Diagonals %lld", Int64(report.diagonals))); Spacer(); Text(L10n.format("Zigzags %lld", Int64(report.zigzags))) }
+                            HStack { Text(L10n.format("Pairs %lld", Int64(report.pairs))); Spacer(); Text(L10n.format("Double holds %lld", Int64(report.doubleHolds))) }
+                            Text(L10n.format("Hold rows %lld · Straight %lld · Diagonal %lld · Zigzag %lld", Int64(report.holdRows), Int64(report.straightHoldRows), Int64(report.diagonalRows), Int64(report.zigzagRows)))
+                            Text(L10n.format("Double zigzag rows %lld · Straight hold tiles %lld", Int64(report.doubleZigzags), Int64(report.straightHolds)))
                             HStack(spacing:8){
                                 ForEach(report.laneCounts.indices,id:\.self){i in
                                     VStack(alignment:.leading,spacing:3){
-                                        Text("Lane \(i+1)").font(.caption2)
+                                        Text(L10n.format("Lane %lld", Int64(i+1))).font(.caption2)
                                         ProgressView(value:Double(report.laneCounts[i]),total:Double(max(1,report.laneCounts.max() ?? 1))).tint(ThemeStyle.accent(GamePreferences.theme))
                                         Text("\(report.laneCounts[i])").monospacedDigit()
                                     }.frame(maxWidth:.infinity)
                                 }
                             }
-                            Text("Left \(report.laneCounts.prefix(2).reduce(0,+)) · Right \(report.laneCounts.suffix(2).reduce(0,+))").foregroundStyle(.secondary)
+                            Text(L10n.format("Left %lld · Right %lld", Int64(report.laneCounts.prefix(2).reduce(0,+)), Int64(report.laneCounts.suffix(2).reduce(0,+)))).foregroundStyle(.secondary)
                             ForEach(report.issues,id:\.self) { Text($0).foregroundStyle(ThemeStyle.miss) }
                             ForEach(report.warnings,id:\.self) { Text($0).foregroundStyle(ThemeStyle.warning) }
                         }.font(.caption).padding(16).background(ThemeStyle.current.panel,in:RoundedRectangle(cornerRadius:18))

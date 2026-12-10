@@ -24,7 +24,7 @@ struct TrackResultsScreen:View {
                 .buttonStyle(MenuMotionButtonStyle()).accessibilityLabel("Back")
             VStack(alignment:.leading,spacing:4){
                 Text("MAGIC TILES / SPECTRUM").font(.caption2.bold()).tracking(1).foregroundStyle(.secondary)
-                Text(title).font(.custom("AvenirNext-Heavy",size:26)).italic().lineLimit(2)
+                Text(L10n.text(title)).font(L10n.font("AvenirNext-Heavy", size: 26)).italic().lineLimit(2)
             }
             Spacer(minLength:0)
         }.foregroundStyle(.white)
@@ -33,8 +33,8 @@ struct TrackResultsScreen:View {
         HStack(spacing:12){
             VStack(alignment:.leading,spacing:6){
                 Text("TRACK").font(.caption2.bold()).tracking(1).foregroundStyle(statsAccent)
-                Text(track.displayTitle.uppercased()).font(.custom("AvenirNext-Heavy",size:23)).italic().lineLimit(3).minimumScaleFactor(0.7)
-                Text(track.artist+" · "+track.timeLabel).font(.caption).foregroundStyle(.white.opacity(0.8))
+                Text(track.displayTitle.uppercased()).font(L10n.font("AvenirNext-Heavy", size: 23)).italic().lineLimit(3).minimumScaleFactor(0.7)
+                Text(L10n.artist(track)+" · "+track.timeLabel).font(.caption).foregroundStyle(.white.opacity(0.8))
             }.frame(maxWidth:.infinity,alignment:.leading)
             SongArtwork(track:track,size:88,cornerRadius:0).padding(3).overlay{SpectrumCoverBorder(accent:statsAccent,radius:0)}
         }.padding(16).background{SpectrumBannerPaint(palette:ThemeStyle.current,number:"")}
@@ -62,12 +62,12 @@ struct TrackResultsScreen:View {
                     Button{pageMotion{selectedSession=rec}}label:{
                         HStack{
                             VStack(alignment:.leading,spacing:4){
-                                Text(rec.date.formatted(date:.abbreviated,time:.shortened)).font(.subheadline.bold()).foregroundStyle(.white)
-                                Text(rec.mode+" · "+(rec.engine.flatMap{ChartEngine(rawValue:$0)}?.title ?? "Legacy")).font(.caption).foregroundStyle(.secondary)
+                                Text(rec.date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, locale: L10n.locale))).font(.subheadline.bold()).foregroundStyle(.white)
+                                Text(L10n.text(rec.mode)+" · "+(rec.engine.flatMap{ChartEngine(rawValue:$0)}?.title ?? "Legacy")).font(.caption).foregroundStyle(.secondary)
                             }
                             Spacer(minLength:4)
                             VStack(alignment:.trailing,spacing:3){
-                                Text(rec.score.formatted()).font(.headline.weight(.heavy)).italic().foregroundStyle(ThemeStyle.medal)
+                                Text(rec.score.formatted(.number.locale(L10n.locale))).font(.headline.weight(.heavy)).italic().foregroundStyle(ThemeStyle.medal)
                                 Text(String(format:"%.1f%%",rec.accuracy)).font(.caption).foregroundStyle(statsAccent)
                             }
                             SpectrumIcon(symbol:"chevron.right",size:16).foregroundStyle(.secondary)
@@ -83,7 +83,7 @@ struct TrackResultsScreen:View {
             VStack(alignment:.leading,spacing:12){
                 statsHeader("SESSION RESULTS"){pageMotion{selectedSession=nil}}
                 if let track=game.library.first(where:{$0.id==trackID}){statsBanner(track)}
-                Text(rec.date.formatted(date:.abbreviated,time:.shortened)).font(.caption).foregroundStyle(.secondary)
+                Text(rec.date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, locale: L10n.locale))).font(.caption).foregroundStyle(.secondary)
                 ResultsDetail(record:rec).background(SpectrumStyle.surface)
             }.padding(16)
         }.frame(maxWidth:.infinity,maxHeight:.infinity).background(SpectrumStyle.base.ignoresSafeArea())
@@ -120,15 +120,15 @@ struct TrackResultsScreen:View {
                                 Label("Edit song information",systemImage:"pencil").font(.subheadline.weight(.semibold)).frame(maxWidth:.infinity).padding(.vertical,13).foregroundStyle(ThemeStyle.accent(GamePreferences.theme)).referenceCard()
                             }
                         }.buttonStyle(MenuMotionButtonStyle())
-                        Text(spectrum ? "RECORDS / "+game.chartEngine.title.uppercased():"Records · "+game.chartEngine.title).font(.headline.weight(.heavy)).modifier(SpectrumConditionalItalic(enabled:spectrum))
-                        if track.legacyBest>0 {Text("Legacy best: "+track.legacyBest.formatted()+" pts · before separate engine records").font(.caption).foregroundStyle(.secondary)}
+                        Text(spectrum ? L10n.text("RECORDS / ")+game.chartEngine.title.uppercased():L10n.text("Records · ")+game.chartEngine.title).font(.headline.weight(.heavy)).modifier(SpectrumConditionalItalic(enabled:spectrum))
+                        if track.legacyBest>0 {Text(L10n.format("Legacy best: %@ pts · before separate engine records", track.legacyBest.formatted(.number.locale(L10n.locale)))).font(.caption).foregroundStyle(.secondary)}
                         VStack(spacing:0){
                             ForEach(Difficulty.allCases){mode in
                                 HStack{
-                                    Text(mode.rawValue)
+                                    Text(L10n.text(mode.rawValue))
                                     Spacer()
-                                    Text("\(track.record(for:mode,engine:game.chartEngine).formatted()) pts").foregroundStyle(ThemeStyle.medal).monospacedDigit()
-                                    Text("\(track.clears(for:mode,engine:game.chartEngine)) clears").foregroundStyle(.secondary).frame(width:76,alignment:.trailing)
+                                    Text(L10n.format("%@ pts", track.record(for:mode,engine:game.chartEngine).formatted(.number.locale(L10n.locale)))).foregroundStyle(ThemeStyle.medal).monospacedDigit()
+                                    Text(L10n.count("%lld clears", track.clears(for:mode,engine:game.chartEngine))).foregroundStyle(.secondary) .multilineTextAlignment(.trailing).frame(minWidth:76,alignment:.trailing)
                                 }.font(.subheadline).padding(.vertical,10)
                                 Divider()
                             }
@@ -141,12 +141,12 @@ struct TrackResultsScreen:View {
                             Button{pageMotion{historyOpen=true}}label:{SpectrumReadyLabel(title:"SESSION HISTORY",accent:statsAccent,animateOnAppear:false)}
                                 .buttonStyle(MenuMotionButtonStyle())
                         }else{
-                        Text("\(records.count) sessions · \(records.reduce(0){$0+$1.totalMisses}) misses").font(.headline)
+                        Text(L10n.format("%@ · %@", L10n.count("%lld sessions", records.count), L10n.count("%lld misses", records.reduce(0){$0+$1.totalMisses}))).font(.headline)
                         if let latest=records.first{ResultsDetail(record:latest).referenceCard(16)}
                         if records.count>1{
                             Chart(Array(records.prefix(30)).reversed()){rec in LineMark(x:.value("Date",rec.date),y:.value("Accuracy",rec.accuracy)).foregroundStyle(ThemeStyle.current.accent);PointMark(x:.value("Date",rec.date),y:.value("Accuracy",rec.accuracy)).foregroundStyle(ThemeStyle.current.accent)}.chartYScale(domain:0...100).frame(height:170).padding(12).referenceCard()
                         }
-                        ForEach(records.prefix(50)){rec in NavigationLink{ScrollView{ResultsDetail(record:rec)}.navigationTitle("Session results")}label:{HStack{Text(rec.date.formatted(date:.abbreviated,time:.shortened));Spacer();Text(rec.mode);Text(String(format:"%.1f%%",rec.accuracy)).foregroundStyle(ThemeStyle.complete)}}.font(.caption)}
+                        ForEach(records.prefix(50)){rec in NavigationLink{ScrollView{ResultsDetail(record:rec)}.navigationTitle("Session results")}label:{HStack{Text(rec.date.formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, locale: L10n.locale)));Spacer();Text(L10n.text(rec.mode));Text(String(format:"%.1f%%",rec.accuracy)).foregroundStyle(ThemeStyle.complete)}}.font(.caption)}
                         }
                         if records.isEmpty{Text("Detailed results will appear after playing this song. Existing best scores are preserved.").font(.caption).foregroundStyle(.secondary)}
                     }.padding(20)

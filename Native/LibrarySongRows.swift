@@ -143,10 +143,10 @@ struct LibrarySongRow:View {
                     }
                     VStack(alignment:.leading,spacing:4){
                         Text(track.displayTitle).font(.system(size:14,weight:.semibold)).lineLimit(1).foregroundStyle(.white).frame(height:20,alignment:.leading)
-                        Text(track.artist).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                        HStack(spacing:5){Text(track.timeLabel);if let bpm=track.bpm{Text("· \(Int(bpm.rounded())) BPM")};if track.completions>0{Image(systemName:"checkmark.seal.fill").foregroundStyle(ThemeStyle.complete)}}
+                        Text(L10n.artist(track)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        HStack(spacing:5){Text(track.timeLabel);if let bpm=track.bpm{Text(L10n.format("· %lld BPM", Int64(Int(bpm.rounded()))))};if track.completions>0{Image(systemName:"checkmark.seal.fill").foregroundStyle(ThemeStyle.complete)}}
                             .font(.caption2).foregroundStyle(.secondary)
-                        Text("Best \(track.best)").font(.caption2.bold()).foregroundStyle(ThemeStyle.medal)
+                        Text(L10n.format("Best %lld", Int64(track.best))).font(.caption2.bold()).foregroundStyle(ThemeStyle.medal)
                     }.frame(maxWidth:.infinity,alignment:.leading).layoutPriority(1)
                 }.frame(maxWidth:.infinity,alignment:.leading).contentShape(Rectangle())
                 .overlay {
@@ -198,7 +198,7 @@ struct LibrarySongRow:View {
                     .animation(reduced ? nil:SongMenuMotion.favorite,value:track.favorite)
                 }
                 .buttonStyle(RippleButtonStyle(radius:12))
-                .accessibilityLabel(track.favorite==true ? "Remove from favorites":"Add to favorites")
+                .accessibilityLabel(track.favorite==true ? L10n.text("Remove from favorites"):L10n.text("Add to favorites"))
             }.padding(spectrum ? 8:12).frame(height:spectrum ? 86:104)
             .background {
                 GeometryReader{geo in
@@ -231,7 +231,7 @@ struct LibrarySongRow:View {
         .accessibilityAction{if !busy{select()}}
         .accessibilityAction(named:Text("Song statistics")){stats()}
         .accessibilityAction(named:Text("Delete song")){if !busy{remove()}}
-        .accessibilityAction(named:Text(track.favorite==true ? "Remove from favorites":"Add to favorites")){
+        .accessibilityAction(named:Text(track.favorite==true ? L10n.text("Remove from favorites"):L10n.text("Add to favorites"))){
             withAnimation(reduced ? nil:SongMenuMotion.favorite){favorite()}
         }
         .accessibilityAction(named:Text("Add to playlist")){if !busy{addPlaylist()}}
@@ -291,10 +291,10 @@ struct SpectrumSongRow:View {
                     VStack(alignment:.leading,spacing:4){
                         Text(track.displayTitle).font(.system(size:14,weight:.semibold)).lineLimit(1)
                             .foregroundStyle(selected ? accent:.white)
-                        Text(track.artist+" · "+track.timeLabel).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        Text(L10n.artist(track)+" · "+track.timeLabel).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                         HStack(spacing:5){
-                            if let bpm=track.bpm{Text("\(Int(bpm.rounded())) BPM")}
-                            Text("Best \(track.best)")
+                            if let bpm=track.bpm{Text(L10n.format("%lld BPM", Int64(Int(bpm.rounded()))))}
+                            Text(L10n.format("Best %lld", Int64(track.best)))
                             if stars>0 || crowns>0 {
                                 HStack(spacing:2){
                                     ForEach(0..<6){i in MedalMark(crown:i>=3,earned:i<3 ? i<stars:i-3<crowns,size:10)}
@@ -334,7 +334,7 @@ struct SpectrumSongRow:View {
                         .id(track.favorite==true)
                         .transition(.scale(scale:0.75).combined(with:.opacity))
                 }.buttonStyle(.plain)
-                 .accessibilityLabel(track.favorite==true ? "Remove from favorites":"Add to favorites")
+                 .accessibilityLabel(track.favorite==true ? L10n.text("Remove from favorites"):L10n.text("Add to favorites"))
             }.padding(.horizontal,4).frame(minHeight:68)
              .background(SpectrumStyle.base)
              .overlay{
@@ -353,7 +353,7 @@ struct SpectrumSongRow:View {
          .accessibilityAction(named:Text("Song statistics")){stats()}
          .accessibilityAction(named:Text("Delete song")){if !busy{remove()}}
          .accessibilityAction(named:Text("Add to playlist")){if !busy{addPlaylist()}}
-         .accessibilityAction(named:Text(track.favorite==true ? "Remove from favorites":"Add to favorites")){favorite()}
+         .accessibilityAction(named:Text(track.favorite==true ? L10n.text("Remove from favorites"):L10n.text("Add to favorites"))){favorite()}
          .onChange(of:busy){if $0{offset=0;hold=0;touching=false;waves=[]}}
          .onDisappear{offset=0;hold=0;touching=false;waves=[]}
     }

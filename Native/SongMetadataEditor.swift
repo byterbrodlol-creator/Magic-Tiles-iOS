@@ -33,7 +33,7 @@ struct SongMetadataEditor: View {
             }.buttonStyle(MenuMotionButtonStyle()).accessibilityLabel("Cancel")
             VStack(alignment:.leading,spacing:4){
                 Text("MAGIC TILES / SPECTRUM").font(.caption2.weight(.heavy)).tracking(1.6).foregroundStyle(.secondary)
-                Text("EDIT SONG").font(.custom("AvenirNext-Heavy",size:30)).italic().lineLimit(1).minimumScaleFactor(0.7)
+                Text("EDIT SONG").font(L10n.font("AvenirNext-Heavy", size: 30)).italic().lineLimit(1).minimumScaleFactor(0.7)
             }
             Spacer(minLength:0)
         }.padding(.horizontal,16).padding(.vertical,10).background(SpectrumStyle.base)
@@ -42,11 +42,11 @@ struct SongMetadataEditor: View {
         let number=String(format:"%02d",(game.library.firstIndex(where:{$0.id==trackID}) ?? 0)+1)
         return HStack(spacing:12){
             VStack(alignment:.leading,spacing:9){
-                Text("TRACK / "+number).font(.caption2.weight(.heavy)).tracking(1.6).foregroundStyle(statsAccent)
+                Text(L10n.text("TRACK / ")+number).font(.caption2.weight(.heavy)).tracking(1.6).foregroundStyle(statsAccent)
                 Text((name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty ? track.displayTitle:name).uppercased())
-                    .font(.custom("AvenirNext-Heavy",size:26)).italic().lineLimit(3).minimumScaleFactor(0.68)
+                    .font(L10n.font("AvenirNext-Heavy", size: 26)).italic().lineLimit(3).minimumScaleFactor(0.68)
                     .foregroundStyle(.white)
-                Text((artist.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty ? "Unknown artist":artist)+" · "+track.timeLabel)
+                Text((artist.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty ? L10n.text("Unknown artist"):artist)+" · "+track.timeLabel)
                     .font(.caption).foregroundStyle(.white.opacity(0.72)).lineLimit(2)
             }.frame(maxWidth:.infinity,alignment:.leading)
             Group{
@@ -59,7 +59,7 @@ struct SongMetadataEditor: View {
     }
     private func songEditField(_ title:String,placeholder:String,text:Binding<String>)->some View{
         VStack(alignment:.leading,spacing:10){
-            Text(title).font(.caption2.weight(.heavy)).tracking(1).foregroundStyle(.secondary)
+            Text(L10n.text(title)).font(.caption2.weight(.heavy)).tracking(1).foregroundStyle(.secondary)
             TextField(placeholder,text:text).font(.body).foregroundStyle(.white).tint(statsAccent)
                 .textInputAutocapitalization(.words).submitLabel(.done).frame(minHeight:32)
         }.padding(13).frame(maxWidth:.infinity,alignment:.leading).background(SpectrumStyle.surface)
@@ -97,23 +97,23 @@ struct SongMetadataEditor: View {
     private func songEditorAction(_ title:String,icon:String)->some View{
         HStack(spacing:10){
             SpectrumIcon(symbol:icon,size:21).foregroundStyle(statsAccent)
-            Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(.white).fixedSize(horizontal:false,vertical:true)
+            Text(L10n.text(title)).font(.subheadline.weight(.semibold)).foregroundStyle(.white).fixedSize(horizontal:false,vertical:true)
             Spacer(minLength:4)
             SpectrumIcon(symbol:"chevron.right",size:15).foregroundStyle(statsAccent)
         }.padding(.horizontal,12).padding(.vertical,9).frame(minHeight:44)
             .background(SpectrumStyle.base).contentShape(Rectangle())
     }
     private func songEditorSection(_ title:String)->some View{
-        Text(title).font(.custom("AvenirNext-Heavy",size:21)).italic().foregroundStyle(.white)
+        Text(L10n.text(title)).font(L10n.font("AvenirNext-Heavy", size: 21)).italic().foregroundStyle(.white)
             .frame(maxWidth:.infinity,alignment:.leading).padding(.top,8)
     }
     private var songEditLyrics:some View{
         VStack(alignment:.leading,spacing:10){
                             Text("BACKGROUND LYRICS").font(.caption2.weight(.heavy)).tracking(1).foregroundStyle(.secondary)
                             TextEditor(text:$lyrics).font(.subheadline).scrollContentBackground(.hidden).frame(minHeight:180,maxHeight:260).padding(10).background(SpectrumStyle.base)
-                            Text(TimedLyrics.hasWords(lyrics) ? "LRC timestamps found. Blank timed lines hide the lyrics during instrumental sections." : "No timestamps. Plain text is kept, but will not play in the background. Find timed lyrics or recognize audio locally.").font(.caption).foregroundStyle(.secondary).padding(.bottom,8)
+                            Text(TimedLyrics.hasWords(lyrics) ? L10n.text("LRC timestamps found. Blank timed lines hide the lyrics during instrumental sections.") : L10n.text("No timestamps. Plain text is kept, but will not play in the background. Find timed lyrics or recognize audio locally.")).font(.caption).foregroundStyle(.secondary).padding(.bottom,8)
                             if let candidate=alternateLyrics{
-                                Text(candidate.description).font(.caption).foregroundStyle(.orange)
+                                Text(L10n.notice(candidate.description)).font(.caption).foregroundStyle(.orange)
                                 Button("Use alternate LRC · check timing"){
                                     lyrics=candidate.text;alternateLyrics=nil
                                     lookupStatus="Alternate timestamps loaded. Review before saving."
@@ -328,9 +328,9 @@ struct SongMetadataEditor: View {
                             Divider()
                             Text("Background lyrics").font(.subheadline.bold()).padding(.top,12)
                             TextEditor(text:$lyrics).font(.subheadline).scrollContentBackground(.hidden).frame(minHeight:100,maxHeight:180)
-                            Text(TimedLyrics.hasWords(lyrics) ? "LRC timestamps found. Blank timed lines hide the lyrics during instrumental sections." : "No timestamps. Plain text is kept, but will not play in the background. Find timed lyrics or recognize audio locally.").font(.caption).foregroundStyle(.secondary).padding(.bottom,8)
+                            Text(TimedLyrics.hasWords(lyrics) ? L10n.text("LRC timestamps found. Blank timed lines hide the lyrics during instrumental sections.") : L10n.text("No timestamps. Plain text is kept, but will not play in the background. Find timed lyrics or recognize audio locally.")).font(.caption).foregroundStyle(.secondary).padding(.bottom,8)
                             if let candidate=alternateLyrics{
-                                Text(candidate.description).font(.caption).foregroundStyle(.orange)
+                                Text(L10n.notice(candidate.description)).font(.caption).foregroundStyle(.orange)
                                 Button("Use alternate LRC · check timing"){
                                     lyrics=candidate.text;alternateLyrics=nil
                                     lookupStatus="Alternate timestamps loaded. Review before saving."

@@ -45,7 +45,7 @@ struct VisitorProfileView:View {
                     if SpectrumStyle.enabled{
                         VStack(alignment:.leading,spacing:5){
                             Text("MAGIC TILES / SPECTRUM").font(.caption2.bold()).tracking(1).foregroundStyle(.secondary)
-                            Text("PLAYER PROFILE").font(.custom("AvenirNext-Heavy",size:25)).italic()
+                            Text("PLAYER PROFILE").font(L10n.font("AvenirNext-Heavy", size: 25)).italic()
                         };Spacer(minLength:0)
                     }else{
                         Spacer()
@@ -57,12 +57,12 @@ struct VisitorProfileView:View {
                 if SpectrumStyle.enabled{
                     HStack(alignment:.center,spacing:12){
                         VStack(alignment:.leading,spacing:7){
-                            Text(profile?.nickname ?? member.name).font(.custom("AvenirNext-Heavy",size:40)).italic()
+                            Text(profile?.nickname ?? member.name).font(L10n.font("AvenirNext-Heavy", size: 40)).italic()
                                 .lineLimit(2).minimumScaleFactor(0.55).modifier(ProfileArrival(delay:0.03,x:-18,y:0))
                             if let profile{
                                 Text("@"+profile.username).font(.subheadline).foregroundStyle(SpectrumStyle.accent(appearance.accent(palette)))
                                     .lineLimit(1).minimumScaleFactor(0.65).modifier(ProfileArrival(delay:0.04))
-                                Text("Joined "+Date(timeIntervalSince1970:profile.createdMs/1000).formatted(date:.abbreviated,time:.omitted))
+                                Text(L10n.format("Joined %@", Date(timeIntervalSince1970:profile.createdMs/1000).formatted(Date.FormatStyle(date: .abbreviated, time: .omitted, locale: L10n.locale))))
                                     .font(.caption).foregroundStyle(.secondary).modifier(ProfileArrival(delay:0.06))
                             }
                         }.frame(maxWidth:.infinity,alignment:.leading).layoutPriority(1)
@@ -72,16 +72,16 @@ struct VisitorProfileView:View {
                     if let profile{
                         if let stats{ProfileSummary(stats:stats,accent:appearance.accent(palette))}
                         if let social{SocialProfileActions(store:social,accounts:accounts,profile:profile,accent:appearance.accent(palette),invite:onSocialInvite)}
-                    }else if error.isEmpty{ProgressView()}else{Text(error).font(.caption).foregroundStyle(.secondary)}
+                    }else if error.isEmpty{ProgressView()}else{Text(L10n.notice(error)).font(.caption).foregroundStyle(.secondary)}
                 }else{
                 visitorAvatar(appearance)
-                Text(profile?.nickname ?? member.name).font(.custom("AvenirNext-Heavy",size:32)).modifier(ProfileArrival(delay:0.03))
+                Text(profile?.nickname ?? member.name).font(L10n.font("AvenirNext-Heavy", size: 32)).modifier(ProfileArrival(delay:0.03))
                 if let profile {
                     Text("@"+profile.username).foregroundStyle(appearance.accent(palette)).modifier(ProfileArrival(delay:0.04))
-                    Text("Joined "+Date(timeIntervalSince1970:profile.createdMs/1000).formatted(date:.abbreviated,time:.omitted)).font(.caption).foregroundStyle(.secondary).modifier(ProfileArrival(delay:0.06))
+                    Text(L10n.format("Joined %@", Date(timeIntervalSince1970:profile.createdMs/1000).formatted(Date.FormatStyle(date: .abbreviated, time: .omitted, locale: L10n.locale)))).font(.caption).foregroundStyle(.secondary).modifier(ProfileArrival(delay:0.06))
                     if let social{SocialProfileActions(store:social,accounts:accounts,profile:profile,accent:appearance.accent(palette),invite:onSocialInvite)}
                     if let stats{ProfileSummary(stats:stats,accent:appearance.accent(palette)).padding(.top,15)}
-                }else if error.isEmpty{ProgressView()}else{Text(error).font(.caption).foregroundStyle(.secondary)}
+                }else if error.isEmpty{ProgressView()}else{Text(L10n.notice(error)).font(.caption).foregroundStyle(.secondary)}
                 }
             }.padding(20).frame(maxWidth:580).frame(maxWidth:.infinity)
         }.background{ProfileBackdrop(palette:palette,appearance:appearance,seed:BackdropVariation.seed(member.id),motionPaused:viewingAvatar)}

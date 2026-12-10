@@ -86,13 +86,13 @@ struct ProfileAppearanceEditor:View {
     private let swatches=["#8BCBE7","#A98CF2","#ECA1C6","#9AD9AF","#EBC58B","#B6C5DA"]
     var body:some View{
         VStack(alignment:.leading,spacing:10){
-            Text(SpectrumStyle.enabled ? "APPEARANCE":"Appearance").font(.title3.bold()).modifier(SpectrumConditionalItalic(enabled:SpectrumStyle.enabled))
+            Text(SpectrumStyle.enabled ? L10n.text("APPEARANCE"):L10n.text("Appearance")).font(.title3.bold()).modifier(SpectrumConditionalItalic(enabled:SpectrumStyle.enabled))
             if SpectrumStyle.enabled{
                 SpectrumSegments(labels:["Adaptive","Custom colors"],icons:[],selected:automatic ? 0:1,accent:SpectrumStyle.accent(accent),height:52){i in
                     if i==0{appearance.primary=nil;appearance.secondary=nil}
                     else{appearance.primary=appearance.primary ?? ProfileAppearance.hex(palette.accent);appearance.secondary=appearance.secondary ?? ProfileAppearance.hex(palette.accentDeep)}
                 }
-                Text(automatic ? "Colors from your avatar":"Choose your own palette").font(.caption).foregroundStyle(.secondary)
+                Text(automatic ? L10n.text("Colors from your avatar"):L10n.text("Choose your own palette")).font(.caption).foregroundStyle(.secondary)
             }else{
             option("Adaptive","Colors from your avatar","wand.and.stars",automatic){
                 appearance.primary=nil;appearance.secondary=nil
@@ -158,10 +158,10 @@ struct ProfileAppearanceEditor:View {
                     ColorPicker("Particle color",selection:Binding(get:{ProfileAppearance.color(appearance.particleColor) ?? accent},set:{appearance.particleColor=ProfileAppearance.hex($0)}),supportsOpacity:false)
                     Button("Use automatic particle color"){appearance.particleColor=nil}.font(.caption)
                     VStack(alignment:.leading,spacing:8){
-                        LabeledContent("Density",value:"\(Int(appearance.density*100))%");SpectrumValueSlider(value:$appearance.density,bounds:0...1,accent:accent,label:"density")
-                        LabeledContent("Speed",value:"\(Int(appearance.speed*100))%");SpectrumValueSlider(value:$appearance.speed,bounds:0...1,accent:accent,label:"speed")
-                        LabeledContent("Size",value:"\(Int(appearance.size*100))%");SpectrumValueSlider(value:$appearance.size,bounds:0...1,accent:accent,label:"size")
-                        LabeledContent("Opacity",value:"\(Int(appearance.opacity*100))%");SpectrumValueSlider(value:$appearance.opacity,bounds:0...1,accent:accent,label:"opacity")
+                        LabeledContent("Density",value:L10n.format("%lld%%", Int64(Int(appearance.density*100))));SpectrumValueSlider(value:$appearance.density,bounds:0...1,accent:accent,label:"density")
+                        LabeledContent("Speed",value:L10n.format("%lld%%", Int64(Int(appearance.speed*100))));SpectrumValueSlider(value:$appearance.speed,bounds:0...1,accent:accent,label:"speed")
+                        LabeledContent("Size",value:L10n.format("%lld%%", Int64(Int(appearance.size*100))));SpectrumValueSlider(value:$appearance.size,bounds:0...1,accent:accent,label:"size")
+                        LabeledContent("Opacity",value:L10n.format("%lld%%", Int64(Int(appearance.opacity*100))));SpectrumValueSlider(value:$appearance.opacity,bounds:0...1,accent:accent,label:"opacity")
                     }.tint(accent)
                 }
             }.padding(13).background(SpectrumStyle.enabled ? SpectrumStyle.surface:Color.black.opacity(0.24),in:RoundedRectangle(cornerRadius:SpectrumStyle.enabled ? 0:12))
@@ -173,8 +173,8 @@ struct ProfileAppearanceEditor:View {
             HStack(spacing:12){
                 Image(systemName:icon).font(.title2).foregroundStyle(accent).frame(width:30)
                 VStack(alignment:.leading,spacing:4){
-                    Text(title).font(.headline).foregroundStyle(.white)
-                    Text(subtitle).font(.caption).foregroundStyle(.secondary)
+                    Text(L10n.text(title)).font(.headline).foregroundStyle(.white)
+                    Text(L10n.text(subtitle)).font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
                 Image(systemName:selected ? "checkmark.circle.fill":"circle").foregroundStyle(selected ? accent:Color.white.opacity(0.25))

@@ -34,12 +34,12 @@ private struct MenuAnalysisProgress:View {
                     EngineArtwork(engine:engine).frame(width:29,height:29).clipShape(RoundedRectangle(cornerRadius:6))
                 }else{Image(systemName:"music.note").frame(width:29,height:29)}
                 VStack(alignment:.leading,spacing:2){
-                    Text(status).font(.caption.bold()).lineLimit(2)
+                    Text(L10n.notice(status)).font(.caption.bold()).lineLimit(2)
                         .contentTransition(.opacity)
                         .animation(reduced ? nil:.easeOut(duration:0.16),value:status)
-                    if let engine{Text(engine.title).font(.caption2).foregroundStyle(.secondary)}
+                    if let engine{Text(L10n.text(engine.title)).font(.caption2).foregroundStyle(.secondary)}
                 }.frame(maxWidth:.infinity,alignment:.leading)
-                if engine != nil{Text("\(Int(fraction*100))%").font(.caption.monospacedDigit()).foregroundStyle(accent)}
+                if engine != nil{Text(L10n.format("%lld%%", Int64(Int(fraction*100)))).font(.caption.monospacedDigit()).foregroundStyle(accent)}
                 if canCancel{
                     Button(action:cancel){Image(systemName:"xmark").font(.caption.bold()).frame(width:44,height:44)}
                         .buttonStyle(MenuMotionButtonStyle(scale:0.92)).accessibilityLabel("Cancel analysis")
@@ -55,7 +55,7 @@ private struct MenuAnalysisProgress:View {
                             .animation(reduced ? nil:.easeOut(duration:0.15),value:fraction)
                     }
                 }.frame(height:4)
-                    .accessibilityLabel("Analysis progress").accessibilityValue("\(Int(fraction*100)) percent")
+                    .accessibilityLabel("Analysis progress").accessibilityValue(L10n.format("%lld percent", Int64(Int(fraction*100))))
             }
         }
     }
@@ -254,11 +254,11 @@ struct ContentView: View {
         if game.loading && game.pendingTitle != nil{return nil}
         return game.library.first(where:{$0.id==game.selectedTrackID})
     }
-    private var displayedTitle:String {game.pendingTitle ?? game.title}
+    private var displayedTitle:String { game.pendingTitle ?? (displayedTrack == nil ? L10n.text(game.title) : game.title) }
     private var menuPalette:ThemeStyle.Palette {
         game.menuPalette(for:theme)
     }
-    private var displayedArtist:String {game.pendingTitle != nil ? (game.pendingArtist ?? "") : (displayedTrack?.artist ?? "Import or select a song")}
+    private var displayedArtist:String {game.pendingTitle != nil ? (game.pendingArtist ?? "") : (displayedTrack.map(L10n.artist) ?? L10n.text("Import or select a song"))}
     private func toggleArtwork(_ expanded:Bool){
         guard !expanded || displayedTrack != nil || game.pendingTitle != nil else{return}
         withAnimation(reduced ? nil : .spring(response:expanded ? 0.42:0.32,dampingFraction:expanded ? 0.88:1,blendDuration:0)){artworkExpanded=expanded}
@@ -413,10 +413,10 @@ struct ContentView: View {
         .fullScreenCover(isPresented:Binding(get:{navigation.statsSheet && spectrumEnabled},set:{navigation.statsSheet=$0})){StatsScreen(game:game)}
         .sheet(item:Binding<SavedTrack?>(get:{spectrumEnabled ? nil:navigation.statsTrack},set:{navigation.statsTrack=$0})){track in TrackResultsScreen(game:game,trackID:track.id)}
         .sheet(item:$navigation.playlistTrack){track in AddSongPlaylist(game:game,track:track)}
-        .alert("Delete song?",isPresented:Binding(get:{navigation.deleteTrack != nil},set:{if !$0{navigation.deleteTrack=nil}}),presenting:navigation.deleteTrack){track in
+        .alert(L10n.text("Delete song?"),isPresented:Binding(get:{navigation.deleteTrack != nil},set:{if !$0{navigation.deleteTrack=nil}}),presenting:navigation.deleteTrack){track in
             Button("Delete",role:.destructive){navigation.deleteError=game.deleteSong(track);navigation.deleteTrack=nil}
             Button("Cancel",role:.cancel){navigation.deleteTrack=nil}
-        }message:{track in Text("Remove \(track.displayTitle) from this device? Its imported audio, local cover and custom maps will be deleted. Original source file and past results are kept.")}
+        }message:{track in Text(L10n.format("Remove %@ from this device? Its imported audio, local cover and custom maps will be deleted. Original source file and past results are kept.", track.displayTitle))}
         .alert("Could not delete",isPresented:Binding(get:{!navigation.deleteError.isEmpty},set:{if !$0{navigation.deleteError=""}})){Button("OK",role:.cancel){navigation.deleteError=""}}message:{Text(navigation.deleteError)}
         .onChange(of:game.playlists.map{$0.id}){ids in if let id=playlistFilter,!ids.contains(id){playlistFilter=nil;filter="All"}}
         .fullScreenCover(isPresented:$navigation.editorSheet){MapEditor(game:game)}
@@ -504,7 +504,7 @@ struct ContentView: View {
         HStack{
             VStack(alignment:.leading,spacing:5){
                 Text(subtitle).font(.caption2.bold()).tracking(1.5).foregroundStyle(.secondary)
-                Text(title).font(.system(size:32,weight:.heavy)).italic().lineLimit(1)
+                Text(title).font(.system(size:32,weight:.heavy)).italic().lineLimit(2)
             }
             Spacer(minLength:8);trailing()
         }
@@ -521,7 +521,7 @@ struct ContentView: View {
     private var spectrumSongBanner:some View{
         HStack(spacing:12){
             VStack(alignment:.leading,spacing:8){
-                Text("TRACK / "+spectrumTrackNumber).font(.caption2.bold()).tracking(1.3).foregroundStyle(spectrumAccent)
+                Text(L10n.text("TRACK / ")+spectrumTrackNumber).font(.caption2.bold()).tracking(1.3).foregroundStyle(spectrumAccent)
                 Text(displayedTitle.uppercased()).font(.system(size:26,weight:.heavy)).italic().lineLimit(3).minimumScaleFactor(0.65)
                     .layoutPriority(1)
                 Text(displayedArtist+(displayedTrack.map{" · "+$0.timeLabel} ?? "")).font(.caption).foregroundStyle(.white.opacity(0.75)).lineLimit(1).minimumScaleFactor(0.8)
@@ -569,7 +569,7 @@ struct ContentView: View {
             HStack{
                 Text("DIFFICULTY").font(.caption2.bold()).tracking(1.2).foregroundStyle(.secondary)
                 Spacer()
-                Text("\(Int((game.difficulty.scrollSpeed/TileRules.speed*100).rounded()))% speed").font(.caption2).foregroundStyle(.secondary)
+                Text(L10n.format("%lld%% speed", Int64(Int((game.difficulty.scrollSpeed/TileRules.speed*100).rounded())))).font(.caption2).foregroundStyle(.secondary)
             }
             let modes=Array(Difficulty.allCases)
             SpectrumSegments(labels:modes.map(\.rawValue),icons:[],selected:modes.firstIndex(of:game.difficulty) ?? 0,accent:spectrumAccent){index in
@@ -595,7 +595,7 @@ struct ContentView: View {
             }.font(.caption.bold()).foregroundStyle(.white.opacity(0.7)).buttonStyle(MenuMotionButtonStyle())
                 .disabled(game.loading || game.selectedTrackID==nil).opacity(game.loading || game.selectedTrackID==nil ? 0.4:1)
             if !game.loading && (game.selectedTrackID==nil || !game.status.contains(" tiles")){
-                Text(game.status).font(.caption).foregroundStyle(.secondary)
+                Text(L10n.notice(game.status)).font(.caption).foregroundStyle(.secondary)
             }
             if !game.loading && !game.chartPlayable && !game.notes.isEmpty{
                 Text("Chart has structural issues. See analysis.").font(.caption2).foregroundStyle(ThemeStyle.warning)
@@ -651,7 +651,7 @@ struct ContentView: View {
                 }.padding(.horizontal,2)
                  .animation(reduced ? nil:SpectrumStyle.selection,value:spectrumFilterKey)
             }
-            Text("\(tracks.count) tracks").font(.caption2).foregroundStyle(.secondary)
+            Text(L10n.count("%lld tracks", tracks.count)).font(.caption2).foregroundStyle(.secondary)
             if tracks.isEmpty{Text("No matching tracks. Import music to get started.").font(.subheadline).foregroundStyle(.secondary)}
         }.padding(.bottom,8)
         // Direct children of the outer LazyVStack; keep original row geometry.
@@ -681,7 +681,7 @@ struct ContentView: View {
                         HStack(spacing:12){
                             VStack(alignment:.leading,spacing:8){
                                 Text("PLAYER PROFILE").font(.caption2.bold()).tracking(1.2)
-                                Text(p.nickname).font(.custom("AvenirNext-Heavy",size:28)).lineLimit(2).minimumScaleFactor(0.65)
+                                Text(p.nickname).font(L10n.font("AvenirNext-Heavy", size: 28)).lineLimit(2).minimumScaleFactor(0.65)
                                 Text("@"+p.username).font(.caption).foregroundStyle(.white.opacity(0.8))
                                 Text("View as others  ↗").font(.caption.bold())
                             }.frame(maxWidth:.infinity,alignment:.leading)
@@ -813,7 +813,7 @@ struct ContentView: View {
                         Button { showProfile(from:profileAnchor) } label: {
                             HStack(spacing:12){
                             VStack(alignment:.leading,spacing:4){
-                                Text(accounts.profile?.nickname ?? "Your profile").font(.custom("AvenirNext-Heavy",size:25)).lineLimit(1).minimumScaleFactor(0.65)
+                                Text(accounts.profile?.nickname ?? L10n.text("Your profile")).font(L10n.font("AvenirNext-Heavy", size: 25)).lineLimit(1).minimumScaleFactor(0.65)
                                     .foregroundStyle(.white)
                                 if accounts.profile==nil{
                                     Text("Sign in or create account").font(.caption.bold()).foregroundStyle(menuAccent).lineLimit(1)
@@ -858,7 +858,7 @@ struct ContentView: View {
                             HStack(spacing:4){RollingNumber(value:game.score,size:25,animateEntry:true);Text("points").font(.caption)}
                         }
                         Spacer()
-                        Text("BEST \(game.best)").font(.caption.bold()).foregroundStyle(ThemeStyle.medal)
+                        Text(L10n.format("BEST %lld", Int64(game.best))).font(.caption.bold()).foregroundStyle(ThemeStyle.medal)
                     }.padding(16).background(.white.opacity(0.09),in:RoundedRectangle(cornerRadius:20))
                 }
                 VStack(alignment:.leading,spacing:12) {
@@ -869,7 +869,7 @@ struct ContentView: View {
                                 .frame(maxWidth:artworkExpanded ? .infinity:nil)
                                 .contentShape(Rectangle())
                         }.buttonStyle(MenuMotionButtonStyle(scale:0.975))
-                            .accessibilityLabel(artworkExpanded ? "Collapse artwork":"Expand artwork")
+                            .accessibilityLabel(artworkExpanded ? L10n.text("Collapse artwork"):L10n.text("Expand artwork"))
                             .disabled(displayedTrack==nil && game.pendingTitle==nil)
                         VStack(alignment:.leading,spacing:5){
                             Text(displayedTitle).font(.system(size:artworkExpanded ? 29:19,weight:.bold)).lineLimit(2)
@@ -881,7 +881,7 @@ struct ContentView: View {
                                     .animation(reduced ? nil:SongMenuMotion.content,value:displayedArtist)
                             }
                             if let track=displayedTrack{
-                                Text(track.timeLabel + (!game.loading ? (game.detectedBPM.map{" · \(Int($0.rounded())) BPM"} ?? ""):""))
+                                Text(track.timeLabel + (!game.loading ? (game.detectedBPM.map{L10n.format(" · %lld BPM", Int64(Int($0.rounded())))} ?? ""):""))
                                     .font(.caption2).foregroundStyle(.secondary)
                             }
                         }.frame(maxWidth:.infinity,alignment:.leading)
@@ -905,9 +905,9 @@ struct ContentView: View {
                     }.frame(height:60,alignment:.leading)
                         .animation(reduced ? nil:.easeInOut(duration:0.22),value:game.loading)
                     if !game.loading && game.selectedTrackID==nil {
-                        Text(game.status).font(.caption).foregroundStyle(.secondary)
+                        Text(L10n.notice(game.status)).font(.caption).foregroundStyle(.secondary)
                     }else if !game.loading && !game.status.contains(" tiles"){
-                        Text(game.status).font(.caption).foregroundStyle(.secondary)
+                        Text(L10n.notice(game.status)).font(.caption).foregroundStyle(.secondary)
                     }
                     if !game.loading && !game.chartPlayable && !game.notes.isEmpty{
                         Text("Chart has structural issues. See analysis.").font(.caption2).foregroundStyle(ThemeStyle.warning)
@@ -915,13 +915,13 @@ struct ContentView: View {
                     HStack {
                         Text("Difficulty").font(.subheadline.bold())
                         Spacer()
-                        Text("\(game.notes.count) tiles").font(.caption).foregroundStyle(.secondary)
+                        Text(L10n.count("%lld tiles", game.notes.count)).font(.caption).foregroundStyle(.secondary)
                             .opacity(game.loading ? 0:1).accessibilityHidden(game.loading)
                     }
                     HStack(spacing:3) {
                         ForEach(Difficulty.allCases) { mode in
                             Button { game.changeDifficulty(mode) } label: {
-                                Text(mode.rawValue).font(.system(size:12,weight:.bold))
+                                Text(L10n.text(mode.rawValue)).font(.system(size:12,weight:.bold))
                                     .frame(maxWidth:.infinity,minHeight:44)
                                     .foregroundStyle(game.difficulty == mode ? Color.black : Color.white)
                                     .background{
@@ -937,7 +937,7 @@ struct ContentView: View {
                         }
                     }.padding(3).background(.black.opacity(0.15),in:RoundedRectangle(cornerRadius:10))
                         .animation(reduced ? nil:SongMenuMotion.difficulty,value:game.difficulty)
-                    Text("\(Int((game.difficulty.scrollSpeed/TileRules.speed*100).rounded()))% scroll speed · Best \(game.best)")
+                    Text(L10n.format("%lld%% scroll speed · Best %lld", Int64(Int((game.difficulty.scrollSpeed/TileRules.speed*100).rounded())), Int64(game.best)))
                         .font(.caption).foregroundStyle(.secondary).opacity(game.loading ? 0:1)
                         .accessibilityHidden(game.loading)
                     Button {game.start()}label:{
@@ -1013,7 +1013,7 @@ struct ContentView: View {
                             }
                         }
                     }
-                    Text("\(tracks.count) tracks").font(.caption).foregroundStyle(.secondary)
+                    Text(L10n.count("%lld tracks", tracks.count)).font(.caption).foregroundStyle(.secondary)
                     if tracks.isEmpty { Text("No matching tracks. Import music to get started.").font(.subheadline).foregroundStyle(.secondary) }
                     LazyVStack(spacing:10) { ForEach(tracks) { track in trackRow(track) } }
                         .animation(reduced ? nil:SongMenuMotion.filter,value:filter)
@@ -1050,7 +1050,7 @@ struct ContentView: View {
             Image(systemName:symbol).font(.system(size:22,weight:.medium)).foregroundStyle(tint)
             VStack(alignment:.leading,spacing:3) {
                 Text(value).font(.title2.bold()).monospacedDigit()
-                Text(label).font(.system(size:9,weight:.bold)).tracking(0.8).foregroundStyle(.secondary)
+                Text(L10n.text(label)).font(.system(size:9,weight:.bold)).tracking(0.8).foregroundStyle(.secondary)
             }
             Spacer(minLength:0)
         }.padding(13).frame(maxWidth:.infinity).background(ThemeStyle.panel(theme),in:RoundedRectangle(cornerRadius:18))

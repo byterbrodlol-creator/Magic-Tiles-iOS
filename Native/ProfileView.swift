@@ -86,17 +86,17 @@ struct ProfileView: View {
         Button {
         if editing{photo=nil;setEditing(false)}else if let closeProfile{closeProfile()}else{dismiss()}
         } label:{Image(systemName:"chevron.left").font(.headline).frame(width:44,height:44)}
-        .buttonStyle(RippleButtonStyle(radius:12,color:accent)).accessibilityLabel(editing ? "Cancel editing":"Close profile")
+        .buttonStyle(RippleButtonStyle(radius:12,color:accent)).accessibilityLabel(editing ? L10n.text("Cancel editing"):L10n.text("Close profile"))
         .disabled(editing && accounts.busy)
         if SpectrumStyle.enabled && accounts.profile != nil && !editing{
         VStack(alignment:.leading,spacing:5){
         Text("MAGIC TILES / SPECTRUM").font(.caption2.bold()).tracking(1).foregroundStyle(.secondary)
-        Text(publicPreview && !privateControls ? "PUBLIC PROFILE":"PROFILE").font(.custom("AvenirNext-Heavy",size:25)).italic().accessibilityAddTraits(.isHeader)
+        Text(publicPreview && !privateControls ? L10n.text("PUBLIC PROFILE"):L10n.text("PROFILE")).font(L10n.font("AvenirNext-Heavy", size: 25)).italic().accessibilityAddTraits(.isHeader)
         }
         Spacer(minLength:0)
         }else{
         Spacer()
-        Text(editing ? "Edit profile":accounts.profile == nil && SpectrumStyle.enabled ? "ACCOUNT":publicPreview && !privateControls ? "Public profile":"Profile").font(.title2.bold())
+        Text(editing ? L10n.text("Edit profile"):accounts.profile == nil && SpectrumStyle.enabled ? L10n.text("ACCOUNT"):publicPreview && !privateControls ? L10n.text("Public profile"):L10n.text("Profile")).font(.title2.bold())
         .accessibilityAddTraits(.isHeader)
         Spacer()
         Color.clear.frame(width:44,height:44).accessibilityHidden(true)
@@ -157,7 +157,7 @@ struct ProfileView: View {
         if accounts.offline{
         Label("Offline",systemImage:"wifi.slash").font(.subheadline.bold()).foregroundStyle(accent)
         }
-        if !accounts.status.isEmpty{Text(accounts.status).font(.subheadline).foregroundStyle(.secondary)}
+        if !accounts.status.isEmpty{Text(L10n.notice(accounts.status)).font(.subheadline).foregroundStyle(.secondary)}
         // Background synchronization must not insert/remove a spinner in the layout.
         ProgressView().accessibilityLabel("Account request in progress")
         .opacity(accounts.busy ? 1:0).accessibilityHidden(!accounts.busy)
@@ -326,7 +326,7 @@ struct ProfileView: View {
                 }.transition(.opacity.combined(with:.offset(y:6)))
             }
             accountField(flow == .recover ? "New password":"Password",symbol:"lock"){
-                SecureField(flow == .recover ? "New password":"Password",text:$password)
+                SecureField(flow == .recover ? L10n.text("New password"):L10n.text("Password"),text:$password)
                     .textContentType(flow == .login ? .password:.newPassword)
             }
             if flow != .login{Text("Use at least 12 characters.").font(.caption).foregroundStyle(.secondary)}
@@ -337,7 +337,7 @@ struct ProfileView: View {
                 password="";recoveryCode=""
             }label:{
                 HStack{
-                    Text(flow.rawValue.uppercased()).font(.headline.weight(.heavy)).italic()
+                    Text(L10n.text(flow.rawValue).uppercased()).font(.headline.weight(.heavy)).italic()
                     Spacer()
                     if accounts.busy{ProgressView().tint(SpectrumStyle.ink(ink))}
                     else{SpectrumIcon(symbol:"arrow.right",size:20)}
@@ -359,7 +359,7 @@ struct ProfileView: View {
         VStack(alignment:.leading,spacing:13){
             HStack(spacing:6){
                 ForEach(Flow.allCases,id:\.self){option in
-                    Button(option.rawValue){
+                    Button(L10n.text(option.rawValue)){
                         flow=option;password="";recoveryCode=""
                     }.buttonStyle(ProfileButton(theme:theme,primary:flow==option))
                 }
@@ -374,10 +374,10 @@ struct ProfileView: View {
                 TextField("One-time recovery code",text:$recoveryCode).textInputAutocapitalization(.never)
                     .autocorrectionDisabled().modifier(ProfileField(theme:theme))
             }
-            SecureField(flow == .recover ? "New password":"Password",text:$password)
+            SecureField(flow == .recover ? L10n.text("New password"):L10n.text("Password"),text:$password)
                 .textContentType(flow == .login ? .password:.newPassword).modifier(ProfileField(theme:theme))
             if flow != .login {Text("Use at least 12 characters.").font(.caption).foregroundStyle(.secondary)}
-            Button(flow.rawValue){
+            Button(L10n.text(flow.rawValue)){
                 accounts.signIn(flow == .login ? "login":flow == .register ? "register":"recover",
                                 username:username,password:password,nickname:nickname,code:recoveryCode,
                                 transfer:transferLocal)
@@ -402,7 +402,7 @@ struct ProfileView: View {
                                        progress:phase,delay:0.19,leading:true)
                     ViewThatFits(in:.horizontal){
                         ProfileJoinedDate(date:Date(timeIntervalSince1970:p.createdMs/1000),progress:phase)
-                        Text("Joined "+Date(timeIntervalSince1970:p.createdMs/1000).formatted(date:.abbreviated,time:.omitted))
+                        Text(L10n.format("Joined %@", Date(timeIntervalSince1970:p.createdMs/1000).formatted(Date.FormatStyle(date: .abbreviated, time: .omitted, locale: L10n.locale))))
                             .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
                     }
                     if !editing{
@@ -470,7 +470,7 @@ struct ProfileView: View {
                     if SpectrumStyle.enabled{
                         VStack(alignment:.leading,spacing:6){
                             Text("PLAYER PROFILE").font(.caption2.bold()).tracking(1).foregroundStyle(.secondary)
-                            Text(editNickname.isEmpty ? "Your nickname":editNickname).font(.custom("AvenirNext-Heavy",size:25)).lineLimit(2)
+                            Text(editNickname.isEmpty ? L10n.text("Your nickname"):editNickname).font(L10n.font("AvenirNext-Heavy", size: 25)).lineLimit(2)
                             Text("@"+editUsername).font(.caption).foregroundStyle(.secondary)
                         }.frame(maxWidth:.infinity,alignment:.leading)
                     }
@@ -486,9 +486,9 @@ struct ProfileView: View {
                     .background{
                         if SpectrumStyle.enabled{ProfileBackdrop(palette:palette,appearance:appearance,seed:0,compact:true)}
                     }
-                if !SpectrumStyle.enabled{Text(editNickname.isEmpty ? "Your nickname":editNickname).font(.custom("AvenirNext-Heavy",size:28)).lineLimit(1)}
+                if !SpectrumStyle.enabled{Text(editNickname.isEmpty ? L10n.text("Your nickname"):editNickname).font(L10n.font("AvenirNext-Heavy", size: 28)).lineLimit(1)}
                 if loadingImage{ProgressView()}
-                if !avatarError.isEmpty{Text(avatarError).font(.caption).foregroundStyle(.secondary)}
+                if !avatarError.isEmpty{Text(L10n.notice(avatarError)).font(.caption).foregroundStyle(.secondary)}
             }.frame(maxWidth:.infinity).padding(.vertical,8)
             if chosenPhoto != nil {
                 HStack{
@@ -526,17 +526,17 @@ struct ProfileView: View {
     }
     @ViewBuilder private func profileDisclosure<Content:View>(_ title:String,symbol:String,@ViewBuilder content:@escaping ()->Content)->some View{
         if SpectrumStyle.enabled{
-            DisclosureGroup(title,content:content).disclosureGroupStyle(SpectrumDisclosureStyle(symbol:symbol,accent:SpectrumStyle.accent(accent)))
-        }else{DisclosureGroup(title,content:content).modifier(ProfileCard(theme:theme))}
+            DisclosureGroup(L10n.text(title),content:content).disclosureGroupStyle(SpectrumDisclosureStyle(symbol:symbol,accent:SpectrumStyle.accent(accent)))
+        }else{DisclosureGroup(L10n.text(title),content:content).modifier(ProfileCard(theme:theme))}
     }
     private func stats(_ s:AccountStats)->some View{
         VStack(spacing:10){
             ProfileSummary(stats:s,accent:accent)
             profileDisclosure("Detailed statistics",symbol:"chart.bar"){
                 LazyVGrid(columns:[GridItem(.flexible()),GridItem(.flexible())],spacing:8){
-                    metric("Completed",s.completed.formatted())
-                    metric("Average accuracy",s.accuracy.formatted(.percent.precision(.fractionLength(1))))
-                    metric("Best combo",s.bestCombo.formatted())
+                    metric("Completed",s.completed.formatted(.number.locale(L10n.locale)))
+                    metric("Average accuracy",s.accuracy.formatted(.percent.precision(.fractionLength(1)).locale(L10n.locale)))
+                    metric("Best combo",s.bestCombo.formatted(.number.locale(L10n.locale)))
                 }.padding(.top,8)
             }.modifier(ProfileArrival(delay:0.39,x:0,y:0,pop:true))
         }
@@ -544,7 +544,7 @@ struct ProfileView: View {
     private func metric(_ label:String,_ value:String)->some View{
         VStack(alignment:.leading,spacing:3){
             Text(value).font(.title3.bold().monospacedDigit()).foregroundStyle(accent)
-            Text(label).font(.caption).foregroundStyle(.secondary)
+            Text(L10n.text(label)).font(.caption).foregroundStyle(.secondary)
         }.frame(maxWidth:.infinity,alignment:.leading).modifier(SpectrumProfileInnerCard(theme:theme))
     }
 
@@ -573,8 +573,8 @@ struct ProfileView: View {
         return HStack(spacing:10){
             SpectrumIcon(symbol:symbol,size:20).foregroundStyle(ink).frame(width:36,height:36).background(SpectrumStyle.base)
             VStack(alignment:.leading,spacing:4){
-                Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(danger ? ink:.white)
-                if !detail.isEmpty{Text(detail).font(.caption2).foregroundStyle(.secondary)}
+                Text(L10n.text(title)).font(.subheadline.weight(.semibold)).foregroundStyle(danger ? ink:.white)
+                if !detail.isEmpty{Text(L10n.text(detail)).font(.caption2).foregroundStyle(.secondary)}
             }.frame(maxWidth:.infinity,alignment:.leading)
             SpectrumIcon(symbol:"chevron.right",size:15).foregroundStyle(ink)
         }.padding(10).frame(minHeight:60).background(SpectrumStyle.surface).contentShape(Rectangle())
@@ -585,7 +585,7 @@ struct ProfileView: View {
                 .buttonStyle(MenuMotionButtonStyle()).accessibilityLabel("Back")
             VStack(alignment:.leading,spacing:5){
                 Text("MAGIC TILES / SPECTRUM").font(.caption2.bold()).tracking(1).foregroundStyle(.secondary)
-                Text(title).font(.custom("AvenirNext-Heavy",size:26)).italic().lineLimit(2)
+                Text(L10n.text(title)).font(L10n.font("AvenirNext-Heavy", size: 26)).italic().lineLimit(2)
             };Spacer(minLength:0)
         }
     }
@@ -605,7 +605,7 @@ struct ProfileView: View {
                         Text("@"+profile.username).font(.caption).foregroundStyle(.secondary)
                     };Spacer(minLength:0)
                 }.padding(12).background(SpectrumStyle.surface)
-                if !accounts.status.isEmpty{Text(accounts.status).font(.caption).foregroundStyle(.secondary)}
+                if !accounts.status.isEmpty{Text(L10n.notice(accounts.status)).font(.caption).foregroundStyle(.secondary)}
                 if accounts.busy{ProgressView().tint(ink).frame(maxWidth:.infinity)}
                 Text("SECURITY").font(.headline.weight(.heavy)).italic().padding(.top,12)
                 Button{changeSecurity(.password)}label:{accountRow("Change password",detail:"Update your password",symbol:"lock")}
@@ -631,7 +631,7 @@ struct ProfileView: View {
         let ink=action == .delete ? ThemeStyle.miss:SpectrumStyle.accent(accent)
         return ScrollView{
             VStack(alignment:.leading,spacing:12){
-                securityHeader(action.rawValue.uppercased(),back:{changeSecurity(nil)})
+                securityHeader(L10n.text(action.rawValue).uppercased(),back:{changeSecurity(nil)})
                 if action == .delete{
                     Text("Your account and cloud progress will be deleted. Music and locally stored progress remain on this iPhone.")
                         .font(.subheadline).padding(12).frame(maxWidth:.infinity,alignment:.leading).background(SpectrumStyle.surface)
@@ -651,7 +651,7 @@ struct ProfileView: View {
                 Button{
                     if action == .delete{confirmDelete=true}else{submitSecurity(action)}
                 }label:{
-                    Text(action.rawValue.uppercased()).font(.headline.weight(.heavy)).italic()
+                    Text(L10n.text(action.rawValue).uppercased()).font(.headline.weight(.heavy)).italic()
                         .foregroundStyle(SpectrumStyle.ink(ink)).frame(maxWidth:.infinity,minHeight:52)
                         .background{SpectrumSlant(left:0,right:0.15).fill(ink)}
                 }.buttonStyle(MenuMotionButtonStyle()).disabled(currentPassword.isEmpty || accounts.busy)
@@ -665,7 +665,7 @@ struct ProfileView: View {
         VStack(alignment:.leading,spacing:10){
             Text("Account security").font(.headline)
             if let security{
-                Text(security.rawValue).font(.subheadline.bold())
+                Text(L10n.text(security.rawValue)).font(.subheadline.bold())
                 SecureField("Current password",text:$currentPassword).textContentType(.password).modifier(ProfileField(theme:theme))
                 if security == .password {
                     SecureField("New password",text:$newPassword).textContentType(.newPassword).modifier(ProfileField(theme:theme))
@@ -679,7 +679,7 @@ struct ProfileView: View {
                 }
             }else{
                 ForEach([SecurityAction.password,.codes,.delete],id:\.self){action in
-                    Button(action.rawValue){security=action}.buttonStyle(ProfileButton(theme:theme,primary:false))
+                    Button(L10n.text(action.rawValue)){security=action}.buttonStyle(ProfileButton(theme:theme,primary:false))
                 }
                 Button("Sign out",action:accounts.signOut).buttonStyle(ProfileButton(theme:theme,primary:false))
                     .disabled(accounts.busy)

@@ -18,8 +18,8 @@ struct MultiplayerHUD: View {
                 if song.mode == .ensemble {
                     let teamScore=room.members.reduce(0){$0+$1.stats.score}
                     let teamCombo=room.members.reduce(0){$0+$1.stats.perfect+$1.stats.great+$1.stats.cool}
-                    Text("TEAM \(teamScore) · \(teamCombo) COMBO").font(.caption.bold()).monospacedDigit().padding(6).background(ThemeStyle.panel(theme),in:Capsule())
-                    Text(song.role(client.id)?.title ?? "Ensemble").font(.caption.bold()).foregroundStyle(ThemeStyle.accent(theme))
+                    Text(L10n.format("TEAM %lld · %lld COMBO", Int64(teamScore), Int64(teamCombo))).font(.caption.bold()).monospacedDigit().padding(6).background(ThemeStyle.panel(theme),in:Capsule())
+                    Text(song.role(client.id).map(L10n.part) ?? L10n.text("Ensemble")).font(.caption.bold()).foregroundStyle(ThemeStyle.accent(theme))
                 }
                 HStack(spacing:6) {
                     ForEach(ordered.filter{$0.id != client.id}) { member in
@@ -27,9 +27,9 @@ struct MultiplayerHUD: View {
                             if song.mode != .ensemble && member.id==ordered.first?.id{Image(systemName:"crown.fill").foregroundStyle(ThemeStyle.accent(theme))}
                             else{ProfileAvatar(symbol:member.avatar,jpeg:member.avatarJpeg,size:16,nickname:member.name,accountID:member.id)}
                             Text(member.name).lineLimit(1)
-                            Text(member.stats.state=="eliminated" ? "OUT":
-                                 scoreMode ? member.stats.score.formatted():
-                                 member.stats.accuracy(song.noteCount(member.id)).formatted(.percent.precision(.fractionLength(0))))
+                            Text(member.stats.state=="eliminated" ? L10n.text("OUT"):
+                                 scoreMode ? member.stats.score.formatted(.number.locale(L10n.locale)):
+                                 member.stats.accuracy(song.noteCount(member.id)).formatted(.percent.precision(.fractionLength(0)).locale(L10n.locale)))
                                 .bold().monospacedDigit()
                         }.font(.caption2).padding(6).background(ThemeStyle.panel(theme),in:Capsule())
                     }
@@ -46,7 +46,7 @@ struct MultiplayerHUD: View {
                 if game.clock < -0.05 {
                     Text("\(max(1,Int(ceil(-game.clock))))").font(.system(size:44,weight:.heavy,design:.rounded))
                         .monospacedDigit().padding(10).background(ThemeStyle.panel(theme),in:Circle())
-                        .allowsHitTesting(false).accessibilityLabel("Starting in \(max(1,Int(ceil(-game.clock)))) seconds")
+                        .allowsHitTesting(false).accessibilityLabel(L10n.count("Starting in %lld seconds", max(1,Int(ceil(-game.clock)))))
                 }
             }
             if game.multiplayerContinuePending {
@@ -93,7 +93,7 @@ enum SpectrumMatchMetric{
         }
     }
     static func format(_ value:Double,percent:Bool)->String{
-        percent ? value.formatted(.percent.precision(.fractionLength(1))):Int(value.rounded()).formatted()
+        percent ? value.formatted(.percent.precision(.fractionLength(1)).locale(L10n.locale)):Int(value.rounded()).formatted(.number.locale(L10n.locale))
     }
 }
 private struct SpectrumMatchAnimatedText:View,Animatable{
@@ -140,7 +140,7 @@ struct SpectrumMatchMemberCard:View{
     private var ink:Color{SpectrumStyle.accent(appearance.accent(palette))}
     private var percent:Bool{song.mode == .accuracy || song.mode == .survival}
     private var detail:String{
-        if team{return song.role(member.id)?.title ?? "Part"}
+        if team{return song.role(member.id).map(L10n.part) ?? "Part"}
         if song.mode == .survival{
             switch member.stats.state{
             case "finished":return "Finished"
@@ -150,7 +150,7 @@ struct SpectrumMatchMemberCard:View{
             }
         }
         if winner{return "WINNER"}
-        return member.stats.accuracy(song.noteCount(member.id)).formatted(.percent.precision(.fractionLength(1)))+" accuracy"
+        return L10n.format("%@ accuracy", member.stats.accuracy(song.noteCount(member.id)).formatted(.percent.precision(.fractionLength(1)).locale(L10n.locale)))
     }
     private var portrait:some View{
         ProfileAvatar(symbol:member.avatar,jpeg:member.avatarJpeg,size:42,nickname:member.name,accountID:member.id)
@@ -167,7 +167,7 @@ struct SpectrumMatchMemberCard:View{
                         .padding(.horizontal,4).padding(.vertical,2).background(ink)
                 }
             }
-            Text(detail).font(.caption2.weight(.medium)).foregroundStyle(.white.opacity(0.86))
+            Text(L10n.text(detail)).font(.caption2.weight(.medium)).foregroundStyle(.white.opacity(0.86))
                 .lineLimit(2).minimumScaleFactor(0.75)
         }.frame(maxWidth:.infinity,alignment:.leading)
     }
@@ -175,7 +175,7 @@ struct SpectrumMatchMemberCard:View{
         VStack(alignment:.trailing,spacing:4){
             SpectrumMatchCount(value:SpectrumMatchMetric.value(member,song:song),percent:percent,size:25)
                 .foregroundStyle(winner ? matchAccent:Color.white)
-            Text(percent ? member.stats.score.formatted()+" pts":team ? "PART SCORE":"POINTS")
+            Text(percent ? L10n.format("%@ pts", member.stats.score.formatted(.number.locale(L10n.locale))):team ? L10n.text("PART SCORE"):L10n.text("POINTS"))
                 .font(.caption2.weight(.medium)).foregroundStyle(.white.opacity(0.82)).lineLimit(1)
         }.frame(minWidth:62,maxWidth:112,alignment:.trailing)
     }

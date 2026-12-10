@@ -119,9 +119,9 @@ struct TileBoard: View {
                     let value=miss ? "MISS":"+\(fx.points)"
                     if miss{
                         var glow=layer;glow.addFilter(.blur(radius:4))
-                        glow.draw(Text(value).font(.system(size:22,weight:.heavy)).foregroundColor(ThemeStyle.miss),at:CGPoint(x:x,y:y))
+                        glow.draw(Text(L10n.text(value)).font(.system(size:22,weight:.heavy)).foregroundColor(ThemeStyle.miss),at:CGPoint(x:x,y:y))
                     }
-                    layer.draw(Text(value).font(.custom("AvenirNext-Heavy",size:miss ? 22:26)).foregroundColor(miss ? ThemeStyle.miss:.white),at:CGPoint(x:x,y:y))
+                    layer.draw(Text(L10n.text(value)).font(L10n.font("AvenirNext-Heavy", size: miss ? 22:26)).foregroundColor(miss ? ThemeStyle.miss:.white),at:CGPoint(x:x,y:y))
                 }
             }
             for lane in 1..<4 {

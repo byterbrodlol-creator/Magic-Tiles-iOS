@@ -1,0 +1,306 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>%lld TRACKS</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>lld</string>
+			<key>few</key>
+			<string>%lld ТРЕКА</string>
+			<key>many</key>
+			<string>%lld ТРЕКОВ</string>
+			<key>one</key>
+			<string>%lld ТРЕК</string>
+			<key>other</key>
+			<string>%lld ТРЕКОВ</string>
+		</dict>
+	</dict>
+	<key>%lld clears</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>lld</string>
+			<key>few</key>
+			<string>%lld прохождения</string>
+			<key>many</key>
+			<string>%lld прохождений</string>
+			<key>one</key>
+			<string>%lld прохождение</string>
+			<key>other</key>
+			<string>%lld прохождений</string>
+		</dict>
+	</dict>
+	<key>%lld crowns</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>lld</string>
+			<key>few</key>
+			<string>%lld короны</string>
+			<key>many</key>
+			<string>%lld корон</string>
+			<key>one</key>
+			<string>%lld корона</string>
+			<key>other</key>
+			<string>%lld корон</string>
+		</dict>
+	</dict>
+	<key>%lld detected attacks</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>lld</string>
+			<key>few</key>
+			<string>%lld атаки</string>
+			<key>many</key>
+			<string>%lld атак</string>
+			<key>one</key>
+			<string>%lld атака</string>
+			<key>other</key>
+			<string>%lld атак</string>
+		</dict>
+	</dict>
+	<key>%lld highlighted words in this song.</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>lld</string>
+			<key>few</key>
+			<string>В песне выделено %lld слова.</string>
+			<key>many</key>
+			<string>В песне выделено %lld слов.</string>
+			<key>one</key>
+			<string>В песне выделено %lld слово.</string>
+			<key>other</key>
+			<string>В песне выделено %lld слов.</string>
+		</dict>
+	</dict>
+	<key>%lld misses</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>lld</string>
+			<key>few</key>
+			<string>%lld промаха</string>
+			<key>many</key>
+			<string>%lld промахов</string>
+			<key>one</key>
+			<string>%lld промах</string>
+			<key>other</key>
+			<string>%lld промахов</string>
+		</dict>
+	</dict>
+	<key>%lld playlists</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>lld</string>
+			<key>few</key>
+			<string>%lld плейлиста</string>
+			<key>many</key>
+			<string>%lld плейлистов</string>
+			<key>one</key>
+			<string>%lld плейлист</string>
+			<key>other</key>
+			<string>%lld плейлистов</string>
+		</dict>
+	</dict>
+	<key>%lld sessions</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>lld</string>
+			<key>few</key>
+			<string>%lld игры</string>
+			<key>many</key>
+			<string>%lld игр</string>
+			<key>one</key>
+			<string>%lld игра</string>
+			<key>other</key>
+			<string>%lld игр</string>
+		</dict>
+	</dict>
+	<key>%lld stars</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>lld</string>
+			<key>few</key>
+			<string>%lld звезды</string>
+			<key>many</key>
+			<string>%lld звёзд</string>
+			<key>one</key>
+			<string>%lld звезда</string>
+			<key>other</key>
+			<string>%lld звёзд</string>
+		</dict>
+	</dict>
+	<key>%lld tiles</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>lld</string>
+			<key>few</key>
+			<string>%lld плитки</string>
+			<key>many</key>
+			<string>%lld плиток</string>
+			<key>one</key>
+			<string>%lld плитка</string>
+			<key>other</key>
+			<string>%lld плиток</string>
+		</dict>
+	</dict>
+	<key>%lld tracks</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>lld</string>
+			<key>few</key>
+			<string>%lld трека</string>
+			<key>many</key>
+			<string>%lld треков</string>
+			<key>one</key>
+			<string>%lld трек</string>
+			<key>other</key>
+			<string>%lld треков</string>
+		</dict>
+	</dict>
+	<key>Copied %lld tiles</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>lld</string>
+			<key>few</key>
+			<string>Скопированы %lld плитки</string>
+			<key>many</key>
+			<string>Скопировано %lld плиток</string>
+			<key>one</key>
+			<string>Скопирована %lld плитка</string>
+			<key>other</key>
+			<string>Скопировано %lld плиток</string>
+		</dict>
+	</dict>
+	<key>Estimated offset from %lld taps. Save or adjust manually.</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>lld</string>
+			<key>few</key>
+			<string>Поправка по %lld нажатиям. Сохраните или измените её вручную.</string>
+			<key>many</key>
+			<string>Поправка по %lld нажатиям. Сохраните или измените её вручную.</string>
+			<key>one</key>
+			<string>Поправка по %lld нажатию. Сохраните или измените её вручную.</string>
+			<key>other</key>
+			<string>Поправка по %lld нажатиям. Сохраните или измените её вручную.</string>
+		</dict>
+	</dict>
+	<key>Resuming in %lld seconds</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>lld</string>
+			<key>few</key>
+			<string>Продолжение через %lld секунды</string>
+			<key>many</key>
+			<string>Продолжение через %lld секунд</string>
+			<key>one</key>
+			<string>Продолжение через %lld секунду</string>
+			<key>other</key>
+			<string>Продолжение через %lld секунд</string>
+		</dict>
+	</dict>
+	<key>Starting in %lld seconds</key>
+	<dict>
+		<key>NSStringLocalizedFormatKey</key>
+		<string>%#@count@</string>
+		<key>count</key>
+		<dict>
+			<key>NSStringFormatSpecTypeKey</key>
+			<string>NSStringPluralRuleType</string>
+			<key>NSStringFormatValueTypeKey</key>
+			<string>lld</string>
+			<key>few</key>
+			<string>Начало через %lld секунды</string>
+			<key>many</key>
+			<string>Начало через %lld секунд</string>
+			<key>one</key>
+			<string>Начало через %lld секунду</string>
+			<key>other</key>
+			<string>Начало через %lld секунд</string>
+		</dict>
+	</dict>
+</dict>
+</plist>

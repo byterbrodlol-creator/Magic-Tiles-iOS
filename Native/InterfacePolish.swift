@@ -23,7 +23,7 @@ struct MedalMark:View {
         Group {
             if crown {CrownMark().stroke(earned ? ThemeStyle.medal:Color.white.opacity(0.85),style:StrokeStyle(lineWidth:max(1.3,size*0.075),lineCap:.square,lineJoin:.miter,miterLimit:8))}
             else{Image(systemName:"star.fill").resizable().scaledToFit().foregroundStyle(earned ? ThemeStyle.medal:Color.white.opacity(0.85))}
-        }.frame(width:size,height:size).accessibilityLabel(crown ? "Crown":"Star")
+        }.frame(width:size,height:size).accessibilityLabel(crown ? L10n.text("Crown"):L10n.text("Star"))
     }
 }
 struct RollingDigit:View,Animatable {

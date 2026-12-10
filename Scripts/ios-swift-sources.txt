@@ -85,3 +85,4 @@ Native/ThemeStyle.swift
 Native/VisitorProfileView.swift
 Native/RoundCountdowns.swift
 Native/VionPackage.swift
+Native/Localization.swift

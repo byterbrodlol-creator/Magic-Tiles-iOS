@@ -57,7 +57,7 @@ struct SpectrumSettingCaption:View {
     @Environment(\.accessibilityReduceMotion) private var reduced
     var body:some View {
         HStack(spacing:4){
-            Text(title).font(.system(size:large ? 14:10,weight:.bold)).lineLimit(1).minimumScaleFactor(0.7)
+            Text(L10n.text(title)).font(.system(size:large ? 14:10,weight:.bold)).lineLimit(2).minimumScaleFactor(0.7)
             Spacer(minLength:0)
             Image(systemName:"checkmark").font(.caption2.weight(.heavy))
                 .opacity(selected ? 1:0).scaleEffect(selected ? 1:0.6)
@@ -101,7 +101,7 @@ struct SpectrumToggleStyle:ToggleStyle {
             }.frame(maxWidth:.infinity,minHeight:44,alignment:.leading).contentShape(Rectangle())
         }.buttonStyle(MenuMotionButtonStyle())
         .disabled(!enabled).opacity(enabled ? 1:0.5)
-        .accessibilityValue(configuration.isOn ? "On":"Off")
+        .accessibilityValue(configuration.isOn ? L10n.text("On"):L10n.text("Off"))
         .accessibilityAddTraits(configuration.isOn ? .isSelected:[])
     }
 }
@@ -137,11 +137,11 @@ struct SpectrumHitColorPicker:View {
                 HStack(spacing:8){
                     Text("Tile hit color").font(.subheadline.weight(.medium))
                     Spacer(minLength:4);swatch(selection)
-                    Text(selection).font(.caption.bold()).lineLimit(1)
+                    Text(L10n.text(selection)).font(.caption.bold()).lineLimit(1)
                     SpectrumIcon(symbol:"chevron.down",size:16).rotationEffect(.degrees(expanded ? 180:0))
                 }.foregroundStyle(.white).frame(minHeight:48).contentShape(Rectangle())
             }.buttonStyle(MenuMotionButtonStyle())
-            .accessibilityValue(selection).accessibilityHint(expanded ? "Collapse colors":"Show colors")
+            .accessibilityValue(L10n.text(selection)).accessibilityHint(expanded ? L10n.text("Collapse colors"):L10n.text("Show colors"))
             if expanded{
                 ZStack(alignment:.topLeading){
                     SpectrumStyle.base
@@ -155,7 +155,7 @@ struct SpectrumHitColorPicker:View {
                             Button{selection=value}label:{
                                 HStack(spacing:10){
                                     swatch(value)
-                                    Text(value).font(.subheadline.weight(.semibold))
+                                    Text(L10n.text(value)).font(.subheadline.weight(.semibold))
                                     Spacer(minLength:4)
                                     Image(systemName:"checkmark").font(.caption.bold()).opacity(selection==value ? 1:0)
                                 }.foregroundStyle(selection==value ? SpectrumStyle.ink(accent):Color.white)
@@ -231,7 +231,7 @@ struct SpectrumPageHeader:View{
                 .buttonStyle(MenuMotionButtonStyle()).accessibilityLabel("Back")
             VStack(alignment:.leading,spacing:4){
                 Text("MAGIC TILES / SPECTRUM").font(.caption2.bold()).tracking(1).foregroundStyle(.secondary)
-                Text(title.uppercased()).font(.custom("AvenirNext-Heavy",size:26)).italic().lineLimit(2).foregroundStyle(.white)
+                Text(L10n.text(title).uppercased()).font(L10n.font("AvenirNext-Heavy", size: 26)).italic().lineLimit(2).foregroundStyle(.white)
             };Spacer(minLength:0)
         }.padding(.horizontal,16).padding(.vertical,8).background(SpectrumStyle.base)
     }
@@ -263,7 +263,7 @@ struct SpectrumEditorPicker:View{
         VStack(spacing:0){
             Button{withAnimation(reduced ? nil:.easeOut(duration:0.24)){expanded.toggle()}}label:{
                 HStack(spacing:8){
-                    Text(title).font(.subheadline.bold()).foregroundStyle(.white)
+                    Text(L10n.text(title)).font(.subheadline.bold()).foregroundStyle(.white)
                     Spacer(minLength:4)
                     Text(options.first(where:{$0.1==selection})?.0 ?? selection).font(.caption.bold()).lineLimit(1).foregroundStyle(accent)
                     SpectrumIcon(symbol:"chevron.down",size:16).rotationEffect(.degrees(expanded ? 180:0)).foregroundStyle(accent)
@@ -321,7 +321,7 @@ struct SpectrumDisclosureStyle:DisclosureGroupStyle {
                         .rotationEffect(.degrees(configuration.isExpanded ? 180:0))
                 }.padding(10).frame(minHeight:60).background(SpectrumStyle.surface).contentShape(Rectangle())
             }.buttonStyle(MenuMotionButtonStyle())
-                .accessibilityValue(configuration.isExpanded ? "Expanded":"Collapsed")
+                .accessibilityValue(configuration.isExpanded ? L10n.text("Expanded"):L10n.text("Collapsed"))
             if configuration.isExpanded{
                 configuration.content.padding(10).frame(maxWidth:.infinity,alignment:.leading)
                     .background(SpectrumStyle.surface)
@@ -340,7 +340,7 @@ struct SpectrumActionLabel:View{
     var body:some View{
         HStack(spacing:8){
             if !icon.isEmpty{SpectrumIcon(symbol:icon,size:18)}
-            Text(title).font(.subheadline.weight(.semibold)).lineLimit(2)
+            Text(L10n.text(title)).font(.subheadline.weight(.semibold)).lineLimit(2)
             Spacer(minLength:2)
             SpectrumIcon(symbol:"chevron.right",size:15)
         }.foregroundStyle(primary ? SpectrumStyle.ink(accent):Color.white)

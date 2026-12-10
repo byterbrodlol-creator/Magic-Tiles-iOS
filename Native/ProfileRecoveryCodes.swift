@@ -74,11 +74,11 @@ struct SpectrumRecoveryCodesScreen:View{
         ScrollView{
             VStack(alignment:.leading,spacing:12){
                 Text("MAGIC TILES / SPECTRUM").font(.caption2.bold()).tracking(1).foregroundStyle(.secondary)
-                Text("RECOVERY CODES").font(.custom("AvenirNext-Heavy",size:29)).italic()
+                Text("RECOVERY CODES").font(L10n.font("AvenirNext-Heavy", size: 29)).italic()
                 HStack(alignment:.top,spacing:10){
                     SpectrumIcon(symbol:"checkmark.shield",size:22).foregroundStyle(accent)
                     VStack(alignment:.leading,spacing:5){
-                        Text(created ? "Account created":"Recovery codes issued").font(.subheadline.bold())
+                        Text(created ? L10n.text("Account created"):L10n.text("Recovery codes issued")).font(.subheadline.bold())
                         Text("Save your recovery codes now. Each code works only once.").font(.caption).foregroundStyle(.secondary)
                     };Spacer(minLength:0)
                 }.padding(12).background(SpectrumStyle.surface).overlay(alignment:.leading){Rectangle().fill(accent).frame(width:2)}
@@ -120,9 +120,9 @@ struct SpectrumRecoveryCodesScreen:View{
                         document=SpectrumRecoveryDocument(data:try SpectrumRecoveryExport.data(format,codes:codes,username:username))
                         message="";error=false;exporting=true
                     }catch{self.error=true;message="Could not create the file."}
-                }label:{SpectrumReadyLabel(title:"SAVE AS "+format.rawValue,accent:accent,animateOnAppear:false)}
+                }label:{SpectrumReadyLabel(title:L10n.text("SAVE AS ")+format.rawValue,accent:accent,animateOnAppear:false)}
                     .buttonStyle(MenuMotionButtonStyle()).disabled(exporting || codes.isEmpty)
-                if !message.isEmpty{Text(message).font(.caption).foregroundStyle(error ? ThemeStyle.miss:.secondary)}
+                if !message.isEmpty{Text(L10n.notice(message)).font(.caption).foregroundStyle(error ? ThemeStyle.miss:.secondary)}
                 Button{
                     withAnimation(reduced ? nil:.spring(response:0.26,dampingFraction:0.73)){acknowledged.toggle()}
                 }label:{

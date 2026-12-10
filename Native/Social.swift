@@ -26,14 +26,14 @@ struct SocialNotice: Codable, Equatable, Identifiable {
     var pending:Bool {state=="pending" && (expiresMs.map{$0>Date().timeIntervalSince1970*1000} ?? true)}
     var title:String {
         switch kind {
-        case "request":return actor.nickname+" sent a friend request"
-        case "accepted":return actor.nickname+" accepted your request"
-        default:return actor.nickname+" invited you to play"
+        case "request":return L10n.format("%@ sent a friend request", actor.nickname)
+        case "accepted":return L10n.format("%@ accepted your request", actor.nickname)
+        default:return L10n.format("%@ invited you to play", actor.nickname)
         }
     }
     var subtitle:String {
         if kind=="invite"{
-            if pending{return roomCode.map{"Room "+$0} ?? "Multiplayer invitation"}
+            if pending{return roomCode.map{L10n.format("Room %@", $0)} ?? "Multiplayer invitation"}
             return state=="expired" || (state=="pending" && !pending) ? "Invitation expired":state=="accepted" ? "Joined room":"Invitation declined"
         }
         if kind=="request" && !pending{return state=="accepted" ? "Request accepted":"Request closed"}
@@ -155,7 +155,7 @@ struct SocialToolbarButton:View {
                                 .padding(.horizontal,4).frame(minHeight:17).background(SpectrumStyle.accent(accent)).offset(x:3,y:-3)
                         }
                     }
-            }.buttonStyle(MenuMotionButtonStyle()).accessibilityLabel(label).accessibilityValue(count>0 ? "\(count) new":"")
+            }.buttonStyle(MenuMotionButtonStyle()).accessibilityLabel(L10n.text(label)).accessibilityValue(count>0 ? "\(count) new":"")
         }else{legacyButton}
     }
     private var legacyButton:some View{
@@ -171,7 +171,7 @@ struct SocialToolbarButton:View {
                     }
                 }
         }.buttonStyle(RippleButtonStyle(radius:14,color:accent))
-            .accessibilityLabel(label).accessibilityValue(count>0 ? "\(count) new":"")
+            .accessibilityLabel(L10n.text(label)).accessibilityValue(count>0 ? "\(count) new":"")
     }
 }
 
@@ -327,7 +327,7 @@ struct SocialHub:View{
                     Button{dismiss()}label:{
                         Image(systemName:"chevron.left").font(.headline).frame(width:44,height:44)
                     }.buttonStyle(RippleButtonStyle(radius:12,color:accent)).accessibilityLabel("Close")
-                    Text(SpectrumStyle.enabled ? page.rawValue.uppercased():page.rawValue).font(.custom("AvenirNext-Heavy",size:27,relativeTo:.title)).modifier(SpectrumConditionalItalic(enabled:SpectrumStyle.enabled)).foregroundStyle(spectrum ? Color.white:accent)
+                    Text(SpectrumStyle.enabled ? L10n.text(page.rawValue).uppercased():L10n.text(page.rawValue)).font(L10n.font("AvenirNext-Heavy", size: 27, relativeTo: .title)).modifier(SpectrumConditionalItalic(enabled:SpectrumStyle.enabled)).foregroundStyle(spectrum ? Color.white:accent)
                         .accessibilityAddTraits(.isHeader)
                     Spacer(minLength:2)
                     if page == .friends{
@@ -361,7 +361,7 @@ struct SocialHub:View{
                     }
                     if !store.loaded && accounts.signedIn{ProgressView().frame(maxWidth:.infinity)}
                     if !store.message.isEmpty{
-                        Text(store.message).font(.caption).foregroundStyle(accent)
+                        Text(L10n.notice(store.message)).font(.caption).foregroundStyle(accent)
                             .frame(maxWidth:.infinity,alignment:.leading)
                     }
                 }.padding(.horizontal,18).padding(.top,9).padding(.bottom,24)
@@ -404,7 +404,7 @@ struct SocialHub:View{
         .sheet(item:Binding<SocialPerson?>(get:{spectrum ? nil:visiting},set:{visiting=$0})){p in VisitorProfileView(accounts:accounts,member:p.member,social:store,onSocialInvite:onInvite)}
     }
     private func smallButton(_ title:String,primary:Bool=false,action:@escaping ()->Void)->some View{
-        Button(action:action){Text(title).font(.caption.bold()).lineLimit(1).minimumScaleFactor(0.8)
+        Button(action:action){Text(L10n.text(title)).font(.caption.bold()).lineLimit(1).minimumScaleFactor(0.8)
             .foregroundStyle(primary ? Color.black:accent).padding(.horizontal,11).frame(minHeight:44)
             .background{
                 if SpectrumStyle.enabled{SpectrumSlant(left:0,right:primary ? 0.16:0).fill(primary ? accent:SpectrumStyle.surface)}
@@ -417,13 +417,13 @@ struct SocialHub:View{
     }
     @ViewBuilder private func tabs(_ options:[String],selection:Binding<String>)->some View{
         if SpectrumStyle.enabled{
-            SpectrumSegments(labels:options.map{$0=="Requests" && store.snapshot.incoming>0 ? "Requests \(store.snapshot.incoming)":$0},icons:[],selected:options.firstIndex(of:selection.wrappedValue) ?? 0,accent:accent,height:52){i in changeTab(options[i],selection:selection,options:options)}
+            SpectrumSegments(labels:options.map{$0=="Requests" && store.snapshot.incoming>0 ? L10n.format("Requests %lld", Int64(store.snapshot.incoming)):$0},icons:[],selected:options.firstIndex(of:selection.wrappedValue) ?? 0,accent:accent,height:52){i in changeTab(options[i],selection:selection,options:options)}
         }else{
         HStack(spacing:3){
             ForEach(options,id:\.self){option in
                 let selected=selection.wrappedValue==option
                 Button{changeTab(option,selection:selection,options:options)}label:{
-                    Text(option=="Requests" && store.snapshot.incoming>0 ? "Requests \(store.snapshot.incoming)":option)
+                    Text(option=="Requests" && store.snapshot.incoming>0 ? L10n.format("Requests %lld", Int64(store.snapshot.incoming)):L10n.text(option))
                         .font(.caption.bold()).lineLimit(1).minimumScaleFactor(0.75)
                         .frame(maxWidth:.infinity).frame(minHeight:44)
                         .foregroundStyle(selected ? Color.black:accent)
@@ -491,7 +491,7 @@ struct SocialHub:View{
                 ForEach(["Online","Playing","Offline"],id:\.self){status in
                     let group=store.snapshot.friends.filter{$0.presence==status}
                     if !group.isEmpty{
-                        Text(status.uppercased()+" · "+String(group.count)).font(.caption.bold()).tracking(1).foregroundStyle(accent)
+                        Text(L10n.text(status).uppercased()+" · "+String(group.count)).font(.caption.bold()).tracking(1).foregroundStyle(accent)
                         ForEach(group){p in personCard(p)}
                     }
                 }
@@ -504,12 +504,12 @@ struct SocialHub:View{
                     smallButton("Search",primary:true){runSearch()}.disabled(searching || query.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
                 }.padding(11).background((presentationPalette?.panel ?? ThemeStyle.panel(theme)),in:RoundedRectangle(cornerRadius:spectrum ? 0:13))
                 if searching{ProgressView().frame(maxWidth:.infinity)}
-                if !searchError.isEmpty{Text(searchError).font(.caption).foregroundStyle(.secondary)}
+                if !searchError.isEmpty{Text(L10n.notice(searchError)).font(.caption).foregroundStyle(.secondary)}
                 if searched && results.isEmpty && !searching && searchError.isEmpty{empty("No players found","Check the exact username.")}
                 ForEach(results){p in personCard(p)}
             }else if section=="Requests"{
                 ForEach(["incoming","outgoing"],id:\.self){state in
-                    Text(state=="incoming" ? "INCOMING":"SENT").font(.caption.bold()).tracking(1).foregroundStyle(accent)
+                    Text(state=="incoming" ? L10n.text("INCOMING"):L10n.text("SENT")).font(.caption.bold()).tracking(1).foregroundStyle(accent)
                     let group=store.snapshot.people.filter{$0.relationship==state}
                     if group.isEmpty{Text("No requests").font(.caption).foregroundStyle(.secondary).padding(.vertical,6)}
                     ForEach(group){p in personCard(p)}
@@ -551,8 +551,8 @@ struct SocialHub:View{
                 .frame(width:58,height:58)
                 .background(accent.opacity(0.08),in:RoundedRectangle(cornerRadius:spectrum ? 0:17))
                 .accessibilityHidden(true)
-            Text(title).font(.title3.bold())
-            Text(detail).font(.subheadline).foregroundStyle(.secondary)
+            Text(L10n.text(title)).font(.title3.bold())
+            Text(L10n.text(detail)).font(.subheadline).foregroundStyle(.secondary)
                 .multilineTextAlignment(.center).fixedSize(horizontal:false,vertical:true)
             if let actionTitle,let action{
                 smallButton(actionTitle,primary:true,action:action).padding(.top,6)
@@ -572,8 +572,8 @@ struct SocialHub:View{
                                 .socialAvatarFrame("notice:"+n.id).opacity(spectrum && visitorSourceKey=="notice:"+n.id ? 0:1)
                             VStack(alignment:.leading,spacing:5){
                                 Text(n.title).font(.subheadline.bold()).foregroundStyle(.white)
-                                Text(n.subtitle).font(.caption).foregroundStyle(.secondary)
-                                Text(Date(timeIntervalSince1970:n.createdMs/1000).formatted(date:.abbreviated,time:.shortened)).font(.caption2).foregroundStyle(.secondary)
+                                Text(L10n.text(n.subtitle)).font(.caption).foregroundStyle(.secondary)
+                                Text(Date(timeIntervalSince1970:n.createdMs/1000).formatted(Date.FormatStyle(date: .abbreviated, time: .shortened, locale: L10n.locale))).font(.caption2).foregroundStyle(.secondary)
                             }.frame(maxWidth:.infinity,alignment:.leading)
                             if !n.read{Circle().fill(accent).frame(width:7,height:7)}
                         }
@@ -683,7 +683,7 @@ struct SocialProfileActions:View{
                         if state != "blocked"{Button("Block player",role:.destructive){confirm="block"}}
                         Menu("Report profile"){
                             ForEach(["name","avatar","harassment","other"],id:\.self){reason in
-                                Button(reason=="name" ? "Inappropriate name":reason=="avatar" ? "Inappropriate avatar":reason=="harassment" ? "Harassment":"Other"){
+                                Button(reason=="name" ? L10n.text("Inappropriate name"):reason=="avatar" ? L10n.text("Inappropriate avatar"):reason=="harassment" ? L10n.text("Harassment"):L10n.text("Other")){
                                     Task{await store.perform(accounts,"report",SocialPayload(target:profile.id,reason:reason),success:"Report submitted.")}
                                 }
                             }
@@ -692,10 +692,10 @@ struct SocialProfileActions:View{
                         .accessibilityLabel("Player actions")
                 }.tint(accent).disabled(store.working)
                 }
-                if !store.message.isEmpty{Text(store.message).font(.caption).foregroundStyle(.secondary)}
+                if !store.message.isEmpty{Text(L10n.notice(store.message)).font(.caption).foregroundStyle(.secondary)}
             }.confirmationDialog(confirm=="block" ? "Block this player?":"Remove this friend?",
                 isPresented:Binding(get:{!confirm.isEmpty},set:{if !$0{confirm=""}}),titleVisibility:.visible){
-                    Button(confirm=="block" ? "Block player":"Remove friend",role:.destructive){let action=confirm;confirm="";if !action.isEmpty{act(action)}}
+                    Button(confirm=="block" ? L10n.text("Block player"):L10n.text("Remove friend"),role:.destructive){let action=confirm;confirm="";if !action.isEmpty{act(action)}}
                     Button("Cancel",role:.cancel){confirm=""}
                 }.task(id:profile.id){await store.refresh(accounts)}
         }
@@ -717,7 +717,7 @@ struct SocialBannerView:View{
                         ProfileAvatar(symbol:notice.actor.avatar,jpeg:notice.actor.avatarJpeg,size:38,nickname:notice.actor.nickname,accountID:notice.actor.id)
                         VStack(alignment:.leading,spacing:3){
                             Text(notice.title).font(.subheadline.bold()).foregroundStyle(.white)
-                            Text(notice.subtitle).font(.caption).foregroundStyle(.secondary)
+                            Text(L10n.text(notice.subtitle)).font(.caption).foregroundStyle(.secondary)
                         }.frame(maxWidth:.infinity,alignment:.leading)
                     }
                 }.buttonStyle(.plain)
@@ -732,7 +732,7 @@ struct SocialBannerView:View{
                         Button{respond(true)}label:{SpectrumActionLabel(title:notice.kind=="invite" ? "Join room":"Accept",icon:"checkmark",accent:SpectrumStyle.accent(accent),primary:true)}.buttonStyle(MenuMotionButtonStyle())
                     }else{
                         Button("Decline"){respond(false)}.buttonStyle(.bordered)
-                        Button(notice.kind=="invite" ? "Join room":"Accept"){respond(true)}.buttonStyle(.borderedProminent)
+                        Button(notice.kind=="invite" ? L10n.text("Join room"):L10n.text("Accept")){respond(true)}.buttonStyle(.borderedProminent)
                     }
                 }.font(.caption.bold()).tint(accent)
             }

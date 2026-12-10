@@ -17,13 +17,13 @@ struct AddSongPlaylist:View {
                         Button{dismiss()}label:{SpectrumIcon(symbol:"chevron.left",size:20).frame(width:44,height:44).background(SpectrumStyle.surface)}.buttonStyle(MenuMotionButtonStyle()).accessibilityLabel("Back")
                         VStack(alignment:.leading,spacing:5){
                             Text("MAGIC TILES / SPECTRUM").font(.caption2.bold()).tracking(1).foregroundStyle(.secondary)
-                            Text("ADD TO PLAYLIST").font(.custom("AvenirNext-Heavy",size:26)).italic()
+                            Text("ADD TO PLAYLIST").font(L10n.font("AvenirNext-Heavy", size: 26)).italic()
                         };Spacer(minLength:0)
                     }.padding(.bottom,8)
                     HStack(spacing:12){
                         VStack(alignment:.leading,spacing:5){
                             Text("SELECTED TRACK").font(.caption2.bold()).foregroundStyle(accent)
-                            Text(track.displayTitle.uppercased()).font(.custom("AvenirNext-Heavy",size:23)).italic().lineLimit(3)
+                            Text(track.displayTitle.uppercased()).font(L10n.font("AvenirNext-Heavy", size: 23)).italic().lineLimit(3)
                             Text(track.artist).font(.caption).foregroundStyle(.secondary)
                         }.frame(maxWidth:.infinity,alignment:.leading)
                         SongArtwork(track:track,size:80,cornerRadius:0)
@@ -86,7 +86,7 @@ struct FailurePanel:View {
                 else{RoundedRectangle(cornerRadius:9).fill(accent.opacity(0.16)).frame(width:60,height:60).overlay{Image(systemName:"music.note").font(.largeTitle)}}
                 VStack(alignment:.leading,spacing:5){
                     Text(title).font(.system(size:17,weight:.bold)).lineLimit(2).fixedSize(horizontal:false,vertical:true)
-                    Text(mode.uppercased()).font(.system(size:12,weight:.heavy)).tracking(1).padding(.horizontal,11).padding(.vertical,6).background(accent.opacity(0.27),in:RoundedRectangle(cornerRadius:6))
+                    Text(L10n.text(mode).uppercased()).font(.system(size:12,weight:.heavy)).tracking(1).padding(.horizontal,11).padding(.vertical,6).background(accent.opacity(0.27),in:RoundedRectangle(cornerRadius:6))
                 }.frame(maxWidth:.infinity,alignment:.leading)
             }
             VStack(spacing:1){
@@ -111,9 +111,9 @@ struct FailurePanel:View {
             Divider()
             HStack(spacing:12){
                 VStack(alignment:.leading,spacing:7){
-                    Label(String(format:"%.2f× max speed",record?.maxRate ?? 1),systemImage:"bolt.fill")
-                    Label(String(format:"%.0f s",record?.seconds ?? 0),systemImage:"clock")
-                    if let r=record,r.timingCount>0{Label(String(format:"Mean timing %+.0f ms",r.timingSum/Double(r.timingCount)),systemImage:"waveform")}
+                    Label(L10n.format("%.2f× max speed", record?.maxRate ?? 1),systemImage:"bolt.fill")
+                    Label(L10n.format("%.0f s", record?.seconds ?? 0),systemImage:"clock")
+                    if let r=record,r.timingCount>0{Label(L10n.format("Mean timing %+.0f ms", r.timingSum/Double(r.timingCount)),systemImage:"waveform")}
                 }.font(.system(size:11,weight:.semibold)).frame(maxWidth:.infinity,alignment:.leading)
                 HStack(spacing:8){
                     Image(systemName:"trophy.fill").font(.title2)
@@ -330,7 +330,7 @@ struct PausePanel:View{
                 VStack(alignment:.leading,spacing:5){
                     Text("PAUSED").font(.system(size:12,weight:.heavy)).tracking(2).foregroundStyle(palette.accent)
                     Text(title).font(.title3.bold()).lineLimit(2)
-                    Text(mode.uppercased()).font(.caption2.bold()).foregroundStyle(.secondary)
+                    Text(L10n.text(mode).uppercased()).font(.caption2.bold()).foregroundStyle(.secondary)
                 }
                 Spacer(minLength:0)
                 Image(systemName:"pause.fill").font(.title2.bold()).foregroundStyle(palette.accent)
@@ -342,7 +342,7 @@ struct PausePanel:View{
                     RollingNumber(value:score,size:34,grouped:true)
                 }
                 Spacer()
-                Text("\(Int(progress*100))%").font(.headline.monospacedDigit()).foregroundStyle(palette.accent)
+                Text(L10n.format("%lld%%", Int64(Int(progress*100)))).font(.headline.monospacedDigit()).foregroundStyle(palette.accent)
             }
             GeometryReader{geo in
                 Capsule().fill(.white.opacity(0.12)).overlay(alignment:.leading){
@@ -379,7 +379,7 @@ struct ResumeCountdown:View{
                 Text(String(max(1,Int(ceil(remaining))))).font(.system(size:64,weight:.heavy,design:.rounded)).monospacedDigit()
             }.frame(width:126,height:126)
             Text("GET READY").font(.system(size:13,weight:.heavy)).tracking(2).foregroundStyle(accent)
-        }.foregroundStyle(.white).accessibilityElement(children:.ignore).accessibilityLabel("Resuming in \(max(1,Int(ceil(remaining)))) seconds")
+        }.foregroundStyle(.white).accessibilityElement(children:.ignore).accessibilityLabel(L10n.count("Resuming in %lld seconds", max(1,Int(ceil(remaining)))))
     }
 }
 
@@ -393,10 +393,10 @@ struct StageTransitionPanel:View{
         if SpectrumStyle.enabled {
             VStack(alignment:.leading,spacing:12){
                 Text("MATCH / MILESTONE").font(.caption2.bold()).tracking(1.4)
-                Text(lap==1 ? "TRACK CLEARED.":"ALL CROWNS COLLECTED.").font(.system(size:32,weight:.heavy)).italic().fixedSize(horizontal:false,vertical:true)
+                Text(lap==1 ? L10n.text("TRACK CLEARED."):L10n.text("ALL CROWNS COLLECTED.")).font(.system(size:32,weight:.heavy)).italic().fixedSize(horizontal:false,vertical:true)
                 SpectrumMedals(stars:3,crowns:lap==1 ? 0:3,heading:"MEDALS / THIS RUN",size:30)
                 HStack{
-                    Text(lap==1 ? "CROWN STAGE":"ENDLESS MODE ∞").font(.headline.weight(.heavy)).italic()
+                    Text(lap==1 ? L10n.text("CROWN STAGE"):L10n.text("ENDLESS MODE ∞")).font(.headline.weight(.heavy)).italic()
                     Spacer()
                     Text(String(format:"×%.2f",rate)).font(.title2.bold()).monospacedDigit()
                 }.padding(13).foregroundStyle(SpectrumStyle.ink(SpectrumStyle.accent(ThemeStyle.current.accent)))
@@ -417,7 +417,7 @@ struct StageTransitionPanel:View{
         return VStack(spacing:15){
             if lap==1{MedalMark(crown:true,earned:true,size:40)}
             else{Image(systemName:"infinity").font(.system(size:39,weight:.heavy)).foregroundStyle(accent)}
-            Text(lap==1 ? "CROWN MODE":"ENDLESS MODE")
+            Text(lap==1 ? L10n.text("CROWN MODE"):L10n.text("ENDLESS MODE"))
                 .font(.system(size:20,weight:.heavy)).tracking(3).foregroundStyle(accent)
             Text(String(format:"×%.2f",rate)).font(.system(size:72,weight:.heavy,design:.rounded)).monospacedDigit()
                 .shadow(color:accent.opacity(0.65),radius:12)

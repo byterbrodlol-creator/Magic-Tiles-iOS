@@ -118,7 +118,7 @@ struct SpectrumPlaylistRow:View {
             SpectrumPlaylistArtwork(tracks:tracks,size:62,palette:ThemeStyle.current)
             VStack(alignment:.leading,spacing:4){
                 Text(playlist.name).font(.headline.weight(.heavy)).italic().lineLimit(2).foregroundStyle(.white)
-                Text("\(playlist.fingerprints.count) tracks").font(.caption).foregroundStyle(.secondary)
+                Text(L10n.count("%lld tracks", playlist.fingerprints.count)).font(.caption).foregroundStyle(.secondary)
             }
             Spacer(minLength:4)
             if let added{

@@ -62,10 +62,10 @@ struct ProfileSummary:View {
                     }
                 }
             }
-            cell("music.note",stats.played.formatted(),"Played",delay:0.29,x:0,y:24){
+            cell("music.note",stats.played.formatted(.number.locale(L10n.locale)),"Played",delay:0.29,x:0,y:24){
                 ProfileRollingValue(value:stats.played,grouped:true,delay:0.29)
             }
-            cell("trophy",stats.wins.formatted(),"Online wins",delay:0.35,x:28,y:0){
+            cell("trophy",stats.wins.formatted(.number.locale(L10n.locale)),"Online wins",delay:0.35,x:28,y:0){
                 ProfileRollingValue(value:stats.wins,grouped:true,delay:0.35)
             }
             }.padding(.horizontal,editorial ? 12:0).padding(.vertical,editorial ? 6:0)
@@ -88,7 +88,7 @@ struct ProfileSummary:View {
                 .overlay(alignment:.bottom){
                     if icon != "trophy"{Rectangle().fill(dark.opacity(0.13)).frame(height:1)}
                 }
-                .accessibilityElement(children:.ignore).accessibilityLabel(title+": "+value)
+                .accessibilityElement(children:.ignore).accessibilityLabel(L10n.text(title)+": "+value)
                 .modifier(ProfileArrival(delay:delay,x:16,y:0))
         }else{
         VStack(spacing:7){
@@ -97,11 +97,11 @@ struct ProfileSummary:View {
                 number()
                 Text(value).font(.title3.bold().monospacedDigit()).lineLimit(1).minimumScaleFactor(0.6)
             }
-            Text(title).font(.caption2).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.75)
+            Text(L10n.text(title)).font(.caption2).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.75)
         }.padding(.vertical,14).frame(maxWidth:.infinity)
          .background(Color.black.opacity(0.32),in:RoundedRectangle(cornerRadius:13))
          .overlay{RoundedRectangle(cornerRadius:13).strokeBorder(.white.opacity(0.10))}
-         .accessibilityElement(children:.ignore).accessibilityLabel(title+": "+value)
+         .accessibilityElement(children:.ignore).accessibilityLabel(L10n.text(title)+": "+value)
          .modifier(ProfileArrival(delay:delay,x:x,y:y))
         }
     }
@@ -128,11 +128,11 @@ struct ProfileLevelCard:View {
         VStack(alignment:.leading,spacing:9){
             HStack{
                 if SpectrumStyle.enabled{
-                    Text("LEVEL "+String(format:"%02d",level)).font(.custom("AvenirNext-Heavy",size:22)).italic()
+                    Text("LEVEL "+String(format:"%02d",level)).font(L10n.font("AvenirNext-Heavy", size: 22)).italic()
                         .foregroundStyle(SpectrumStyle.accent(accent))
                 }else{Label("LEVEL \(level)",systemImage:"bolt.fill").font(.headline.weight(.heavy)).foregroundStyle(accent)}
                 Spacer()
-                Text("\(xp.formatted()) XP").font(.subheadline.bold().monospacedDigit())
+                Text(L10n.format("%@ XP", xp.formatted(.number.locale(L10n.locale)))).font(.subheadline.bold().monospacedDigit())
             }
             GeometryReader{geo in
                 ZStack(alignment:.leading){
@@ -148,9 +148,9 @@ struct ProfileLevelCard:View {
                 }
             }.frame(height:SpectrumStyle.enabled ? 8:7)
             HStack{
-                Text(level>=100 ? "Maximum level":"\(max(0,end-xp).formatted()) XP to level \(level+1)")
+                Text(level>=100 ? L10n.text("Maximum level"):L10n.format("%@ XP to level %lld", max(0,end-xp).formatted(.number.locale(L10n.locale)), Int64(level+1)))
                 Spacer()
-                if let today{Text("\(today)/600 today")}
+                if let today{Text(L10n.format("%lld/600 today", Int64(today)))}
             }.font(.caption.monospacedDigit()).foregroundStyle(.secondary)
         }.padding(14)
         .background(SpectrumStyle.enabled ? SpectrumStyle.surface:Color.black.opacity(0.32),in:RoundedRectangle(cornerRadius:SpectrumStyle.enabled ? 0:13))
@@ -178,11 +178,11 @@ struct ProfileRecords: View {
                 HStack{
                     VStack(alignment:.leading,spacing:2){
                         let title=titles[r.fingerprint]
-                        Text(title ?? "Track "+String(r.fingerprint.prefix(6))).lineLimit(1)
-                        Text(r.engine+" · "+r.difficulty).font(.caption).foregroundStyle(.secondary)
+                        Text(title ?? L10n.text("Track ")+String(r.fingerprint.prefix(6))).lineLimit(1)
+                        Text(L10n.text(r.engine)+" · "+L10n.text(r.difficulty)).font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer()
-                    Text(r.score.formatted()).font(.subheadline.bold().monospacedDigit()).foregroundStyle(accent)
+                    Text(r.score.formatted(.number.locale(L10n.locale))).font(.subheadline.bold().monospacedDigit()).foregroundStyle(accent)
                 }
             }
         }.modifier(SpectrumProfileInnerCard(theme:theme))
@@ -200,11 +200,11 @@ struct ProfileMatchHistory: View {
                     Text("#\(m.place)").font(.headline.monospacedDigit()).foregroundStyle(accent)
                     VStack(alignment:.leading,spacing:2){
                         Text(m.mode)
-                        Text(m.difficulty+" · "+Date(timeIntervalSince1970:m.playedMs/1000).formatted(date:.abbreviated,time:.omitted))
+                        Text(L10n.text(m.difficulty)+" · "+Date(timeIntervalSince1970:m.playedMs/1000).formatted(Date.FormatStyle(date: .abbreviated, time: .omitted, locale: L10n.locale)))
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer()
-                    Text(m.score.formatted()).font(.subheadline.bold().monospacedDigit())
+                    Text(m.score.formatted(.number.locale(L10n.locale))).font(.subheadline.bold().monospacedDigit())
                 }
             }
         }.modifier(SpectrumProfileInnerCard(theme:theme))

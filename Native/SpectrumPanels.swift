@@ -11,7 +11,7 @@ struct SpectrumLabel:View {
     var body:some View{
         HStack(spacing:6){
             SpectrumIcon(symbol:symbol,size:size)
-            Text(title)
+            Text(L10n.text(title))
         }
     }
 }
@@ -64,42 +64,42 @@ struct SpectrumMatchPanel:View {
     private func perform(_ action:()->Void){guard !leaving else{return};leaving=true;action()}
     private func metric(_ label:String,_ value:String)->some View {
         VStack(alignment:.leading,spacing:3){
-            Text(label).font(.system(size:9,weight:.heavy)).foregroundStyle(.secondary).lineLimit(1)
+            Text(L10n.text(label)).font(.system(size:9,weight:.heavy)).foregroundStyle(.secondary).lineLimit(1)
             Text(value).font(.system(size:22,weight:.heavy)).italic().monospacedDigit().lineLimit(1).minimumScaleFactor(0.5)
         }.frame(maxWidth:.infinity,alignment:.leading).padding(.leading,7)
          .overlay(alignment:.leading){Rectangle().fill(.white.opacity(0.24)).frame(width:2,height:32)}
     }
     private func secondary(_ label:String,_ icon:String,_ action:@escaping ()->Void)->some View{
         Button{perform(action)}label:{
-            HStack{Text(label).font(.subheadline.bold());Spacer();Image(systemName:icon)}
+            HStack{Text(L10n.text(label)).font(.subheadline.bold());Spacer();Image(systemName:icon)}
                 .padding(.horizontal,13).frame(minHeight:46).overlay{Rectangle().strokeBorder(.white.opacity(0.25))}
         }.buttonStyle(MenuMotionButtonStyle())
     }
     var body:some View{
         VStack(alignment:.leading,spacing:8){
             HStack{Text(paused ? "MATCH / ON HOLD":"MATCH / INTERRUPTED");Spacer();Text(stage)}.font(.caption2.bold()).tracking(1.3).foregroundStyle(.secondary)
-            Text(paused ? "PAUSED.":"GAME OVER.").font(.system(size:38,weight:.heavy)).italic().lineLimit(1).minimumScaleFactor(0.65)
+            Text(paused ? "PAUSED.":L10n.text("GAME OVER.")).font(.system(size:38,weight:.heavy)).italic().lineLimit(1).minimumScaleFactor(0.65)
             HStack(spacing:10){
                 if let track {SongArtwork(track:track,size:57,cornerRadius:0).padding(3).overlay{SpectrumCoverBorder(accent:accent,radius:0)}}
                 VStack(alignment:.leading,spacing:5){
                     Text(title.uppercased()).font(.system(size:17,weight:.heavy)).italic().lineLimit(2)
-                    Text((track?.artist ?? "")+" · "+mode).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                    Text((track.map(L10n.artist) ?? "")+" · "+L10n.text(mode)).font(.caption).foregroundStyle(.secondary).lineLimit(2)
                 }.frame(maxWidth:.infinity,alignment:.leading)
             }.padding(10).background{SpectrumBannerPaint(palette:ThemeStyle.current,number:"")}
             VStack(alignment:.leading,spacing:4){
-                Text(paused ? "CURRENT SCORE":"YOUR SCORE").font(.caption2.bold()).tracking(1.1)
+                Text(paused ? L10n.text("CURRENT SCORE"):L10n.text("YOUR SCORE")).font(.caption2.bold()).tracking(1.1)
                 RollingNumber(value:score,size:48,grouped:true,animateEntry:!paused).italic()
                 if newRecord{Text("NEW BEST").font(.caption2.bold()).tracking(1).padding(5).background(accent).foregroundStyle(SpectrumStyle.ink(accent))}
             }.frame(maxWidth:.infinity,alignment:.leading).padding(13).foregroundStyle(.black)
              .background(SpectrumSlant(left:0,right:0.10).fill(Color(white:0.94)))
             SpectrumMedals(stars:stars,crowns:crowns)
             if paused{
-                HStack{Text("LAP PROGRESS");Spacer();Text("\(Int(progress*100))%")}.font(.caption2.bold())
+                HStack{Text("LAP PROGRESS");Spacer();Text(L10n.format("%lld%%", Int64(Int(progress*100))))}.font(.caption2.bold())
                 GeometryReader{g in Rectangle().fill(accent).frame(width:g.size.width*CGFloat(max(0,min(1,progress))))}.frame(height:3).background(.white.opacity(0.15))
             }else{
                 HStack(spacing:5){
-                    metric("BEST SCORE",best.formatted())
-                    metric("MAX COMBO",(record?.maxCombo ?? 0).formatted())
+                    metric("BEST SCORE",best.formatted(.number.locale(L10n.locale)))
+                    metric("MAX COMBO",(record?.maxCombo ?? 0).formatted(.number.locale(L10n.locale)))
                     metric("ACCURACY",String(format:"%.1f%%",record?.accuracy ?? 0))
                 }.padding(9).background(SpectrumStyle.surface)
             }
