@@ -85,6 +85,17 @@ private struct AppNavigation {
 
 struct ContentView: View {
     @State private var navigation = AppNavigation()
+    @AppStorage(FirstExperienceState.completedKey) private var firstExperienceCompleted = false
+    @AppStorage(FirstExperienceState.tipsKey) private var firstExperienceTips = false
+    @State private var firstExperiencePresented = false
+    @State private var replayAfterSettings = false
+
+    private func replayFirstExperience() {
+        if navigation.settingsSheet {
+            replayAfterSettings = true
+            navigation.settingsSheet = false
+        } else { firstExperiencePresented = true }
+    }
     @StateObject private var soloGame = Game()
     @StateObject private var onlineGame = Game()
     @StateObject private var multiplayer = MultiplayerClient()
@@ -408,7 +419,23 @@ struct ContentView: View {
                 .ignoresSafeArea()
         }
         .sheet(isPresented:$navigation.reportSheet) { ChartReportView(reports:game.chartReports,bpm:game.detectedBPM,attacks:game.detectedAttacks) }
-        .sheet(isPresented:$navigation.settingsSheet){GameSettings(game:game)}
+        .sheet(isPresented:$navigation.settingsSheet,onDismiss:{
+            if replayAfterSettings { replayAfterSettings=false; firstExperiencePresented=true }
+        }){GameSettings(game:game,openFirstExperience:replayFirstExperience)}
+        .fullScreenCover(isPresented:$firstExperiencePresented){
+            FirstExperienceView(game:soloGame,accounts:accounts){ tips in
+                firstExperienceTips=tips
+                firstExperienceCompleted=true
+                firstExperiencePresented=false
+                navigation.spectrumTab=1
+            }
+        }
+        .task {
+            guard !firstExperienceCompleted else { return }
+            if FirstExperienceState.shouldPresent(completed:firstExperienceCompleted,hasLibrary:!soloGame.library.isEmpty,signedIn:accounts.signedIn) {
+                firstExperiencePresented=true
+            } else { firstExperienceCompleted=true }
+        }
         .sheet(isPresented:Binding(get:{navigation.statsSheet && !spectrumEnabled},set:{navigation.statsSheet=$0})){StatsScreen(game:game)}
         .fullScreenCover(isPresented:Binding(get:{navigation.statsSheet && spectrumEnabled},set:{navigation.statsSheet=$0})){StatsScreen(game:game)}
         .sheet(item:Binding<SavedTrack?>(get:{spectrumEnabled ? nil:navigation.statsTrack},set:{navigation.statsTrack=$0})){track in TrackResultsScreen(game:game,trackID:track.id)}
@@ -466,7 +493,7 @@ struct ContentView: View {
                         LazyVStack(alignment:.leading,spacing:0){
                             spectrumHeader("RHYTHM",subtitle:"MAGIC TILES / SPECTRUM"){
                                 Button{navigation.importing=true}label:{SpectrumToolbarIcon(symbol:"plus",accent:.white,size:24)}
-                                    .buttonStyle(MenuMotionButtonStyle()).disabled(game.loading).accessibilityLabel("Import music")
+                                    .buttonStyle(MenuMotionButtonStyle()).disabled(game.loading).accessibilityLabel("Import music").experienceTip("import")
                             }.padding(.bottom,12)
                             if game.finished{
                                 HStack{
@@ -480,12 +507,13 @@ struct ContentView: View {
                             Text("Audio and records are saved on this device.").font(.caption2).foregroundStyle(.secondary).padding(.top,12)
                         }.padding(16).padding(.bottom,12)
                     }.clipped()
+                     .modifier(FirstExperienceSpotlight(accent:spectrumAccent))
                      .onPreferenceChange(SpectrumBannerAnchor.self){if !spectrumPreview{spectrumLibraryAnchors.banner=$0}}
                      .onPreferenceChange(SpectrumArtworkAnchor.self){if !spectrumPreview{spectrumLibraryAnchors.artwork=$0}}
                 }else if navigation.spectrumTab==0{
-                    spectrumProfileTab
+                    spectrumProfileTab.modifier(FirstExperienceSpotlight(accent:spectrumAccent))
                 }else{
-                    GameSettings(game:game,embedded:true)
+                    GameSettings(game:game,embedded:true,openFirstExperience:replayFirstExperience)
                 }
             }.frame(maxWidth:.infinity,maxHeight:.infinity)
             SpectrumSegments(labels:["Profile","Play","Settings"],icons:["person.crop.circle","gamecontroller","slider.horizontal.3"],selected:navigation.spectrumTab,accent:spectrumAccent,height:62){index in
@@ -574,9 +602,9 @@ struct ContentView: View {
             let modes=Array(Difficulty.allCases)
             SpectrumSegments(labels:modes.map(\.rawValue),icons:[],selected:modes.firstIndex(of:game.difficulty) ?? 0,accent:spectrumAccent){index in
                 game.changeDifficulty(modes[index])
-            }.disabled(game.loading)
+            }.disabled(game.loading).experienceTip("difficulty")
             HStack(spacing:8){
-                SpectrumPlayControl(loading:game.loading,playable:game.chartPlayable,engine:game.analysisEngine,status:game.status,fraction:game.analysisProgress,accent:spectrumAccent,trigger:spectrumSweepRevision,action:{game.start()})
+                SpectrumPlayControl(loading:game.loading,playable:game.chartPlayable,engine:game.analysisEngine,status:game.status,fraction:game.analysisProgress,accent:spectrumAccent,trigger:spectrumSweepRevision,action:{game.start()}).experienceTip("play")
                 if game.loading && game.canCancelAnalysis{
                     Button{game.cancelAnalysis()}label:{SpectrumIcon(symbol:"xmark",size:22).frame(width:52,height:52).overlay{Rectangle().strokeBorder(.white.opacity(0.25)).allowsHitTesting(false)}}
                         .buttonStyle(MenuMotionButtonStyle()).accessibilityLabel("Cancel analysis")
@@ -585,13 +613,13 @@ struct ContentView: View {
                         resetSpectrumPreview()
                         withAnimation(reduced ? nil:.easeInOut(duration:0.25)){navigation.multiplayerOpen=true}
                     }label:{SpectrumIcon(symbol:"person.2.fill",size:24).frame(width:52,height:52).overlay{Rectangle().strokeBorder(.white.opacity(0.25)).allowsHitTesting(false)}}
-                    .buttonStyle(MenuMotionButtonStyle()).disabled(game.loading).accessibilityLabel("Multiplayer")
+                    .buttonStyle(MenuMotionButtonStyle()).disabled(game.loading).accessibilityLabel("Multiplayer").experienceTip("multi")
                 }
             }
             HStack(spacing:8){
-                Button{navigation.reportSheet=true}label:{SpectrumLabel(title:"Analysis",symbol:"waveform.path").frame(maxWidth:.infinity,minHeight:44)}
-                Button{navigation.editorSheet=true}label:{SpectrumLabel(title:"Studio",symbol:"pencil.and.outline").frame(maxWidth:.infinity,minHeight:44)}
-                Button{openTrackStatistics(game.library.first(where:{$0.id==game.selectedTrackID}))}label:{SpectrumLabel(title:"Results",symbol:"chart.bar").frame(maxWidth:.infinity,minHeight:44)}
+                Button{navigation.reportSheet=true}label:{SpectrumLabel(title:"Analysis",symbol:"waveform.path").frame(maxWidth:.infinity,minHeight:44)} .experienceTip("analysis")
+                Button{navigation.editorSheet=true}label:{SpectrumLabel(title:"Studio",symbol:"pencil.and.outline").frame(maxWidth:.infinity,minHeight:44)} .experienceTip("studio")
+                Button{openTrackStatistics(game.library.first(where:{$0.id==game.selectedTrackID}))}label:{SpectrumLabel(title:"Results",symbol:"chart.bar").frame(maxWidth:.infinity,minHeight:44)} .experienceTip("results")
             }.font(.caption.bold()).foregroundStyle(.white.opacity(0.7)).buttonStyle(MenuMotionButtonStyle())
                 .disabled(game.loading || game.selectedTrackID==nil).opacity(game.loading || game.selectedTrackID==nil ? 0.4:1)
             if !game.loading && (game.selectedTrackID==nil || !game.status.contains(" tiles")){
@@ -705,8 +733,8 @@ struct ContentView: View {
                     spectrumMetric("COMPLETED",String(game.library.filter{$0.completions>0}.count))
                 }.padding(9).foregroundStyle(.black).background(Color(white:0.94))
                 Button{navigation.statsSheet=true}label:{SpectrumLabel(title:"Statistics",symbol:"chart.bar").frame(maxWidth:.infinity,alignment:.leading).padding(14).background(SpectrumStyle.surface)}.buttonStyle(MenuMotionButtonStyle())
-                Button{showProfile(from:profileAnchor,portal:spectrumBanner,publicPreview:true)}label:{SpectrumLabel(title:"View and edit profile",symbol:"person.crop.circle").frame(maxWidth:.infinity,alignment:.leading).padding(14).background(SpectrumStyle.surface)}.buttonStyle(MenuMotionButtonStyle())
-                Button{openSocial(.friends)}label:{SpectrumLabel(title:"Friends",symbol:"person.2.fill").frame(maxWidth:.infinity,alignment:.leading).padding(14).background(SpectrumStyle.surface)}.buttonStyle(MenuMotionButtonStyle())
+                Button{showProfile(from:profileAnchor,portal:spectrumBanner,publicPreview:true)}label:{SpectrumLabel(title:"View and edit profile",symbol:"person.crop.circle").frame(maxWidth:.infinity,alignment:.leading).padding(14).background(SpectrumStyle.surface)}.buttonStyle(MenuMotionButtonStyle()).experienceTip("profile")
+                Button{openSocial(.friends)}label:{SpectrumLabel(title:"Friends",symbol:"person.2.fill").frame(maxWidth:.infinity,alignment:.leading).padding(14).background(SpectrumStyle.surface)}.buttonStyle(MenuMotionButtonStyle()).experienceTip("friends")
                 Button{openSocial(.notifications)}label:{SpectrumLabel(title:"Notifications",symbol:"bell").frame(maxWidth:.infinity,alignment:.leading).padding(14).background(SpectrumStyle.surface)}.buttonStyle(MenuMotionButtonStyle())
             }.padding(16)
         }.onPreferenceChange(SpectrumBannerAnchor.self){if !profileSheet && !$0.isEmpty && spectrumBanner != $0{spectrumBanner=$0}}

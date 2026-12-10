@@ -169,6 +169,7 @@ struct MultiplayerLobby: View {
             }.ignoresSafeArea()
         }
         .tint(accent)
+        .modifier(FirstExperienceSpotlight(accent:accent))
         .task(id:(accounts.profile?.id ?? "")+"|"+(accounts.profile?.avatarJpeg ?? "")){
             palette=ThemeStyle.profilePalette(symbol:accounts.profile?.avatar ?? "music.note",jpeg:accounts.profile?.avatarJpeg,accountID:accounts.profile?.id)
         }
@@ -342,7 +343,7 @@ struct MultiplayerLobby: View {
                     Text("PLAY TOGETHER.").font(L10n.font("AvenirNext-Heavy", size: 32)).italic().lineLimit(2).minimumScaleFactor(0.7)
                     Text("Your music. Your friends.").font(.caption).foregroundStyle(.white.opacity(0.75))
                 }.frame(maxWidth:.infinity,alignment:.leading).padding(16).background{SpectrumBannerPaint(palette:palette,number:"04")}
-                Button{beginEntry(code:nil)}label:{SpectrumReadyLabel(title:"CREATE ROOM",accent:spectrumInk,animateOnAppear:false)}.buttonStyle(MenuMotionButtonStyle())
+                Button{beginEntry(code:nil)}label:{SpectrumReadyLabel(title:"CREATE ROOM",accent:spectrumInk,animateOnAppear:false)}.buttonStyle(MenuMotionButtonStyle()).experienceTip("room")
                 Text("JOIN ROOM").font(.headline.weight(.heavy)).italic().padding(.top,8)
                 VStack(alignment:.leading,spacing:8){
                     Text("Enter a friend's invitation code").font(.caption).foregroundStyle(.secondary)
@@ -698,7 +699,7 @@ struct MultiplayerLobby: View {
                 if client.host{
                     Button{pendingTrack=nil;songPicker=true}label:{
                         Label(selectedTrack==nil ? L10n.text("Choose"):L10n.text("Change"),systemImage:"chevron.right").font(.caption.bold())
-                    }.buttonStyle(RippleButtonStyle(color:accent)).foregroundStyle(accent).disabled(locked)
+                    }.buttonStyle(RippleButtonStyle(color:accent)).foregroundStyle(accent).disabled(locked).experienceTip("matchsong")
                 }
             }
             VStack(alignment:.leading,spacing:13){
@@ -770,7 +771,7 @@ struct MultiplayerLobby: View {
                 let modes:[MPMode]=[.score,.survival,.accuracy,.ensemble]
                 SpectrumSegments(labels:["Score","Survival","Accuracy","Ensemble"],icons:["trophy","heart","scope","music.note.list"],selected:modes.firstIndex(of:mode) ?? 0,accent:spectrumInk,height:56){i in
                     mode=modes[i];if mode == .ensemble{engine = .phonon};republish()
-                }.disabled(locked)
+                }.disabled(locked).experienceTip("modes")
             }else{
                 HStack(spacing:7){
                     ForEach([MPMode.score,.survival,.accuracy,.ensemble]){value in modeButton(value)}
@@ -977,7 +978,7 @@ struct MultiplayerLobby: View {
                         };Spacer();ProgressView().tint(spectrumInk)
                     }.padding(.horizontal,12).frame(height:52).background(SpectrumStyle.surface).clipShape(SpectrumSlant(left:0,right:0.29))
                 }else{
-                    Button(action:client.start){SpectrumReadyLabel(title:"START MATCH",accent:spectrumInk,animateOnAppear:canStart,trigger:canStart ? 1:0)}
+                    Button(action:client.start){SpectrumReadyLabel(title:"START MATCH",accent:spectrumInk,animateOnAppear:canStart,trigger:canStart ? 1:0)}.experienceTip("ready")
                         .buttonStyle(MenuMotionButtonStyle()).disabled(!canStart).opacity(canStart ? 1:0.4)
                 }
             }else{
@@ -1177,7 +1178,7 @@ private struct MPTrackPicker:View {
                 Text("PRIVATE ROOM").font(.headline.weight(.heavy)).italic()
                 Text("Participants can receive the original audio, cover, lyrics, and tile map. Use files you have permission to share.")
                     .font(.subheadline).foregroundStyle(.secondary).padding(12).frame(maxWidth:.infinity,alignment:.leading).background(SpectrumStyle.surface)
-                Button{choose(track)}label:{SpectrumReadyLabel(title:"SHARE AND PREPARE",accent:ink,animateOnAppear:false)}.buttonStyle(MenuMotionButtonStyle()).disabled(game.loading)
+                Button{choose(track)}label:{SpectrumReadyLabel(title:"SHARE AND PREPARE",accent:ink,animateOnAppear:false)}.buttonStyle(MenuMotionButtonStyle()).disabled(game.loading).experienceTip("share")
                 Button{withAnimation(reduced ? nil:.easeOut(duration:0.22)){candidate=nil}}label:{SpectrumActionLabel(title:"Cancel",icon:"xmark",accent:ink)}.buttonStyle(MenuMotionButtonStyle())
             }.padding(16)
         }

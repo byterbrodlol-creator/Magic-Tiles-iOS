@@ -86,3 +86,7 @@ Native/VisitorProfileView.swift
 Native/RoundCountdowns.swift
 Native/VionPackage.swift
 Native/Localization.swift
+Native/FirstExperienceState.swift
+Native/FirstExperienceGlobe.swift
+Native/FirstExperienceView.swift
+Native/FirstExperienceGuide.swift

@@ -148,6 +148,8 @@ jobs:
           /tmp/vion-signature-tests
           swiftc -O Native/MatchStartGate.swift Tests/MatchStartGateTests.swift -o /tmp/match-start-gate-tests
           /tmp/match-start-gate-tests
+          swiftc Native/FirstExperienceState.swift Tests/FirstExperienceTests.swift -o /tmp/first-experience-tests
+          /tmp/first-experience-tests
           swiftc Native/MPTransferState.swift Tests/MPTransferStateTests.swift -o /tmp/mp-transfer-tests
           /tmp/mp-transfer-tests
           swiftc Native/MultiplayerModels.swift Native/MusicAnalysis.swift Native/PhononData.swift Native/TileRules.swift Native/EnsembleRolePlanner.swift Tests/MPModelTests.swift -o /tmp/mp-model-tests
@@ -258,8 +260,8 @@ jobs:
             </dict>
           </dict></array>
           <key>LSSupportsOpeningDocumentsInPlace</key><true/>
-          <key>CFBundleVersion</key><string>120</string>
-          <key>CFBundleShortVersionString</key><string>0.42.29</string>
+          <key>CFBundleVersion</key><string>121</string>
+          <key>CFBundleShortVersionString</key><string>0.42.30</string>
           <key>NSSpeechRecognitionUsageDescription</key><string>Recognize lyrics from your imported audio locally when you request it.</string>
           <key>MinimumOSVersion</key><string>16.0</string>
           <key>LSRequiresIPhoneOS</key><true/>
@@ -275,15 +277,15 @@ jobs:
             /usr/libexec/PlistBuddy -c "Add :MultiplayerServer string $MULTIPLAYER_SERVER" Payload/MagicTiles.app/Info.plist
           fi
           plutil -lint Payload/MagicTiles.app/Info.plist
-          zip -qry Magic-Tiles-0.42.29.ipa Payload
-          unzip -t Magic-Tiles-0.42.29.ipa
-          python3 Scripts/check-ios-localization.py --ipa Magic-Tiles-0.42.29.ipa
-          du -h Magic-Tiles-0.42.29.ipa
+          zip -qry Magic-Tiles-0.42.30.ipa Payload
+          unzip -t Magic-Tiles-0.42.30.ipa
+          python3 Scripts/check-ios-localization.py --ipa Magic-Tiles-0.42.30.ipa
+          du -h Magic-Tiles-0.42.30.ipa
           du -sh Payload/MagicTiles.app
       - uses: actions/upload-artifact@v4
         with:
           name: Magic-Tiles-IPA
-          path: Magic-Tiles-0.42.29.ipa
+          path: Magic-Tiles-0.42.30.ipa
   quality_gate:
     name: Audit quality gate
     needs: [multiplayer, phonon, model_source, separation, ipa]
@@ -310,14 +312,14 @@ jobs:
   deploy:
     needs: [quality_gate]
     # A validated model may be reused, so an upstream skipped job is not a failure.
-    if: ${{ always() && !cancelled() && needs.quality_gate.result == 'success' && ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish == true) || (github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[publish-0.42.29]'))) }}
+    if: ${{ always() && !cancelled() && needs.quality_gate.result == 'success' && ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish == true) || (github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[publish-0.42.30]'))) }}
     uses: ./.github/workflows/multiplayer.yml
     with:
       publish: true
     secrets: inherit
   release:
     needs: [ipa, quality_gate, deploy]
-    if: ${{ always() && !cancelled() && needs.ipa.result == 'success' && needs.quality_gate.result == 'success' && needs.deploy.result == 'success' && ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish == true) || (github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[publish-0.42.29]'))) }}
+    if: ${{ always() && !cancelled() && needs.ipa.result == 'success' && needs.quality_gate.result == 'success' && needs.deploy.result == 'success' && ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish == true) || (github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[publish-0.42.30]'))) }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -336,11 +338,11 @@ jobs:
             echo "main advanced to $latest_sha before publication; refusing to publish $GITHUB_SHA." >&2
             exit 1
           fi
-          TAG=native-v0.42.29
-          IPA=Magic-Tiles-0.42.29.ipa
+          TAG=native-v0.42.30
+          IPA=Magic-Tiles-0.42.30.ipa
           test -s "$IPA"
           unzip -t "$IPA"
-          python3 -c 'import plistlib,zipfile,sys; p=plistlib.loads(zipfile.ZipFile(sys.argv[1]).read("Payload/MagicTiles.app/Info.plist")); assert p["CFBundleShortVersionString"]=="0.42.29" and p["CFBundleVersion"] == "120"' "$IPA"
+          python3 -c 'import plistlib,zipfile,sys; p=plistlib.loads(zipfile.ZipFile(sys.argv[1]).read("Payload/MagicTiles.app/Info.plist")); assert p["CFBundleShortVersionString"]=="0.42.30" and p["CFBundleVersion"] == "121"' "$IPA"
           if gh release view "$TAG" >/dev/null 2>&1; then echo "Release already exists; refusing overwrite"; exit 1; fi
           if gh api "repos/$GH_REPO/git/ref/tags/$TAG" >/dev/null 2>&1; then echo "Tag already exists; refusing reuse"; exit 1; fi
-          gh release create "$TAG" "$IPA" --target "$GITHUB_SHA" --title "Magic Tiles iOS 0.42.29" --notes "Russian interface localization and an in-app language selector. Unsigned IPA."
+          gh release create "$TAG" "$IPA" --target "$GITHUB_SHA" --title "Magic Tiles iOS 0.42.30" --notes "First Experience V5, contextual help, animated language selector. Unsigned IPA."

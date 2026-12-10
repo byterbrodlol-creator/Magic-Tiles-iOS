@@ -119,9 +119,9 @@ struct SongMetadataEditor: View {
                                     lookupStatus="Alternate timestamps loaded. Review before saving."
                                 }.buttonStyle(MenuMotionButtonStyle()).foregroundStyle(statsAccent).padding(.vertical,10).disabled(editorBusy)
                             }
-                            SpectrumEditorPicker(title:"Lyrics source",selection:$lyricSource,options:TrackLookup.lyricSources.map{($0,$0)},accent:statsAccent).disabled(editorBusy)
+                            SpectrumEditorPicker(title:"Lyrics source",selection:$lyricSource,options:TrackLookup.lyricSources.map{($0,$0)},accent:statsAccent).disabled(editorBusy).experienceTip("source")
                             Button{findLyrics()}label:{songEditorAction("Find lyrics online",icon:"magnifyingglass")}
-                                .buttonStyle(MenuMotionButtonStyle()).foregroundStyle(statsAccent).disabled(editorBusy)
+                                .buttonStyle(MenuMotionButtonStyle()).foregroundStyle(statsAccent).disabled(editorBusy).experienceTip("find")
                             Divider()
                             if let search=webSearch("lyrics / текст песни"){
                                 Link(destination:search){songEditorAction("Search lyrics in browser",icon:"song.browser")}
@@ -131,7 +131,7 @@ struct SongMetadataEditor: View {
                             SpectrumEditorPicker(title:"Recognition language",selection:$speechLanguage,options:[("Device language","Device"),("English","en-US"),("Russian","ru-RU"),("Spanish","es-ES"),("French","fr-FR"),("German","de-DE"),("Japanese","ja-JP"),("Korean","ko-KR")],accent:statsAccent).disabled(editorBusy)
                             Button{transcribe()}label:{songEditorAction(lyrics.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty ? "Recognize lyrics with Phonon · Beta":"Synchronize lyrics with Phonon · Beta",icon:"waveform.path")}
                                 .buttonStyle(MenuMotionButtonStyle()).foregroundStyle(statsAccent)
-                                .disabled(editorBusy || game.audioURL(for:trackID)==nil)
+                                .disabled(editorBusy || game.audioURL(for:trackID)==nil).experienceTip("recognize")
                             Text("Phonon isolates vocals before on-device speech recognition when supported. Existing lyrics are preserved and aligned; an empty editor can generate a timestamped draft for review. Weak matches are rejected. No audio is uploaded.").font(.caption).foregroundStyle(.secondary).padding(.bottom,12)
         }.padding(12).background(SpectrumStyle.surface)
     }
@@ -174,8 +174,8 @@ struct SongMetadataEditor: View {
             ScrollView{
                 VStack(alignment:.leading,spacing:10){
                     if let track=game.library.first(where:{$0.id==trackID}){songEditBanner(track)}
-                    songEditMetadata
-                    songEditSave
+                    songEditMetadata.experienceTip("edit")
+                    songEditSave.experienceTip("save")
                     if !error.isEmpty{Text(L10n.notice(error)).font(.caption).foregroundStyle(.orange)}
                     songEditorSection("LYRICS")
                     songEditLyrics
@@ -403,7 +403,7 @@ struct SongMetadataEditor: View {
 
     var body: some View {
         Group {
-            if spectrum { spectrumSongEditor } else { legacyEditor }
+            if spectrum { spectrumSongEditor.modifier(FirstExperienceSpotlight(accent:statsAccent)) } else { legacyEditor }
         }
         .interactiveDismissDisabled(editorBusy)
         .onDisappear { cancelLookup() }

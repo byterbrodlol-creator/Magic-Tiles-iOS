@@ -32,6 +32,7 @@ struct GameSettings:View {
     @ObservedObject var game:Game
     @Environment(\.dismiss) private var dismiss
     var embedded=false
+    var openFirstExperience:(()->Void)?=nil
     @AppStorage("MT.interfaceStyle") private var interfaceStyle="Spectrum"
     @AppStorage("MT.theme") private var theme="Classic"
     @AppStorage("MT.particles") private var particles=1.0
@@ -107,6 +108,9 @@ struct GameSettings:View {
                         SettingsCategoryLabel(symbol:"icloud",title:"iCloud",detail:cloudSummary,tint:menuAccent)
                     }
                 }
+                Section(L10n.text("onboard.help")) {
+                    NavigationLink { FirstExperienceHelp(accent:spectrumInk,replaySetup:openFirstExperience).navigationTitle(L10n.text("onboard.help")) } label: { Text(L10n.text("onboard.help")) }
+                }
             }
             .listStyle(.insetGrouped)
             .scrollContentBackground(.hidden)
@@ -167,23 +171,25 @@ struct GameSettings:View {
                     if !embedded{Button{dismiss()}label:{SpectrumIcon(symbol:"xmark",size:20).frame(width:44,height:44)}.buttonStyle(.plain)}
                 }.padding(.bottom,8)
                 spectrumSection("PERSONALIZE")
-                spectrumDestination("paintpalette","Appearance","Themes, backgrounds and particles"){appearanceSettings}
-                spectrumDestination("text.quote","Lyrics","Animation, typography and highlights"){lyricsSettings}
+                spectrumDestination("paintpalette","Appearance","Themes, backgrounds and particles"){appearanceSettings}.experienceTip("appearance")
+                spectrumDestination("text.quote","Lyrics","Animation, typography and highlights"){lyricsSettings}.experienceTip("lyricmode")
                 spectrumSection("GAMEPLAY")
                 spectrumDestination("square.grid.3x3.fill","Gameplay",L10n.format("%@ engine and hit feedback", engineSummary)){gameplaySettings}
-                spectrumDestination("speaker.wave.2","Audio & haptics","Volume, vibration and calibration"){audioSettings}
-                Button{playlists=true}label:{spectrumCategory("music.note.list","Library","Manage playlists and saved music")}.buttonStyle(MenuMotionButtonStyle())
+                spectrumDestination("speaker.wave.2","Audio & haptics","Volume, vibration and calibration"){audioSettings}.experienceTip("audio")
+                Button{playlists=true}label:{spectrumCategory("music.note.list","Library","Manage playlists and saved music")}.buttonStyle(MenuMotionButtonStyle()).experienceTip("library")
                 spectrumSection("SYSTEM")
-                languagePicker.padding(12).background(SpectrumStyle.surface)
-                spectrumDestination("speedometer","Performance",fps==0 ? "Automatic frame rate":L10n.format("%lld FPS", Int64(fps))){performanceSettings}
-                spectrumDestination("icloud","iCloud",cloudSummary){cloudSettings}
+                languagePicker.padding(12).background(SpectrumStyle.surface).experienceTip("language")
+                spectrumDestination("speedometer","Performance",fps==0 ? "Automatic frame rate":L10n.format("%lld FPS", Int64(fps))){performanceSettings}.experienceTip("performance")
+                spectrumDestination("icloud","iCloud",cloudSummary){cloudSettings}.experienceTip("cloud")
+                spectrumSection("onboard.help")
+                spectrumDestination("questionmark.circle","onboard.help","onboard.help.detail"){FirstExperienceHelp(accent:spectrumInk,replaySetup:openFirstExperience)}
             }.padding(16)
-        }.background(SpectrumStyle.base)
+        }.background(SpectrumStyle.base).modifier(FirstExperienceSpotlight(accent:spectrumInk))
     }
     @ViewBuilder private func settingsForm<Content:View>(@ViewBuilder content:()->Content)->some View {
         if spectrumSettings{
             ScrollView(showsIndicators:false){VStack(alignment:.leading,spacing:12){content()}.padding(16).frame(maxWidth:620).frame(maxWidth:.infinity)}
-                .background(SpectrumStyle.base.ignoresSafeArea()).toggleStyle(SpectrumToggleStyle(accent:spectrumInk))
+                .background(SpectrumStyle.base.ignoresSafeArea()).toggleStyle(SpectrumToggleStyle(accent:spectrumInk)).modifier(FirstExperienceSpotlight(accent:spectrumInk))
         }else{Form{content()}}
     }
     @ViewBuilder private func settingsSection<Content:View>(_ title:String,@ViewBuilder content:()->Content)->some View {
@@ -246,7 +252,7 @@ struct GameSettings:View {
                 .padding(.vertical,4)
                 NavigationLink { GameThemeEditor(game:game) } label: {
                     Label("Theme editor",systemImage:"paintpalette")
-                }
+                }.experienceTip("themeStudio")
                 Text("Adaptive follows the song cover. Profile Adaptive follows your saved profile colors. Save a song palette in Theme editor to keep it permanently.")
                     .font(.caption).foregroundStyle(.secondary)
             }
@@ -308,7 +314,7 @@ struct GameSettings:View {
                 }
                 Text("Classic restores the original particles. Auto chooses a stable style for each song.")
                     .font(.caption).foregroundStyle(.secondary)
-                Toggle("Beat-reactive background",isOn:$beatPulse)
+                Toggle("Beat-reactive background",isOn:$beatPulse).experienceTip("beat")
                 Toggle("Beat-reactive color",isOn:Binding(get:{beatReactiveColor},set:{value in
                     withAnimation(reduceMotion ? nil:.spring(response:0.32,dampingFraction:0.88)){beatReactiveColor=value}
                 }))
@@ -394,7 +400,7 @@ struct GameSettings:View {
                     if lyricStyle=="Kinetic" || lyricStyle=="Cinematic" {
                         Toggle("Sync to word timestamps",isOn:$lyricWords)
                     }
-                    Toggle("Semantic highlighting",isOn:$semanticHighlighting)
+                    Toggle("Semantic highlighting",isOn:$semanticHighlighting).experienceTip("highlights")
                     Text("Meaningful words use the current theme's accent colors. English and Russian; offline.")
                         .font(.caption).foregroundStyle(.secondary)
                     Toggle("Color words",isOn:$colorWords)

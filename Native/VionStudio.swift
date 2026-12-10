@@ -222,6 +222,7 @@ struct MapEditor:View {
         }
         .padding(.vertical,8).frame(maxWidth:.infinity,maxHeight:.infinity)
         .background(SpectrumStyle.enabled ? SpectrumStyle.base:ThemeStyle.current.screen).tint(accent)
+        .modifier(FirstExperienceSpotlight(accent:accent))
         .onReceive(Timer.publish(every:1.0/60,on:.main,in:.common).autoconnect()){_ in
             if playing,let p=preview {
                 if p.isPlaying{time=p.currentTime}else{playing=false}
@@ -308,7 +309,7 @@ struct MapEditor:View {
             Spacer(minLength:4)
             if SpectrumStyle.enabled{
                 Button{save()}label:{Text("SAVE").font(.subheadline.weight(.heavy)).italic().frame(width:66,height:44).foregroundStyle(SpectrumStyle.ink(accent)).background(SpectrumSlant(left:0,right:0.2).fill(accent))}
-                    .buttonStyle(MenuMotionButtonStyle()).disabled(!dirty || !valid).opacity(dirty && valid ? 1:0.4)
+                    .buttonStyle(MenuMotionButtonStyle()).disabled(!dirty || !valid).opacity(dirty && valid ? 1:0.4).experienceTip("chartSave")
             }else{Button("Save"){save()}.font(.subheadline.bold()).buttonStyle(.borderedProminent).controlSize(.large).disabled(!dirty || !valid)}
         }.padding(.horizontal,12)
     }
@@ -344,7 +345,7 @@ struct MapEditor:View {
     private var chartPage:some View {
         VStack(spacing:8){
             transport
-            waveformView
+            waveformView.experienceTip("map")
             HStack(spacing:4){
                 if SpectrumStyle.enabled{
                     Button{withAnimation(motion){snapOpen.toggle();rateOpen=false}}label:{
@@ -695,7 +696,7 @@ struct MapEditor:View {
                 .frame(minWidth:56,minHeight:52)
                 .background(tool==item ? accent.opacity(0.23):Color.clear,in:RoundedRectangle(cornerRadius:SpectrumStyle.enabled ? 0:8))
                 .overlay(alignment:.bottom){if tool==item{Capsule().fill(accent).frame(width:24,height:2)}}
-        }.buttonStyle(MenuMotionButtonStyle()).accessibilityAddTraits(tool==item ? .isSelected:[])
+        }.buttonStyle(MenuMotionButtonStyle()).accessibilityAddTraits(tool==item ? .isSelected:[]).experienceTip(item == tool ? "tools" : "unused")
     }
     private var inspector:some View {
         VStack(alignment:.leading,spacing:4){
@@ -859,7 +860,7 @@ struct MapEditor:View {
         VStack(alignment:.leading,spacing:8){
             transport
             waveformView
-            HStack{Text("Timed lyrics").font(.headline);Spacer();Button("Import LRC"){importLyrics=true}.frame(minHeight:44)}
+            HStack{Text("Timed lyrics").font(.headline);Spacer();Button("Import LRC"){importLyrics=true}.frame(minHeight:44).experienceTip("lrc")}
             .padding(.horizontal,12)
             Text("Edit LRC line and enhanced word timestamps. The existing lyric engine reads the original timing syntax.").font(.caption).foregroundStyle(.secondary).padding(.horizontal,12)
             TextEditor(text:$lyrics).font(.system(.body,design:.monospaced)).scrollContentBackground(.hidden)
@@ -930,7 +931,7 @@ struct MapEditor:View {
                             HStack{if buildingFile{ProgressView()}else{Image(systemName:"square.and.arrow.up")};Text(buildingFile ? L10n.text("Preparing Vion…"):L10n.text("Prepare Vion file"))}
                                 .frame(maxWidth:.infinity,minHeight:44)
                         }
-                    }.buttonStyle(MenuMotionButtonStyle()).disabled(buildingFile || !valid)
+                    }.buttonStyle(MenuMotionButtonStyle()).disabled(buildingFile || !valid).experienceTip("vion")
                 }
                 Text("Only share music and artwork you have permission to distribute.").font(.caption).foregroundStyle(.secondary)
             }.padding(16)

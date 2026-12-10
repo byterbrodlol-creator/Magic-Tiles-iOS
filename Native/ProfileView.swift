@@ -288,6 +288,7 @@ struct ProfileView: View {
     }
     var body:some View {
         profilePresentations
+        .modifier(FirstExperienceSpotlight(accent:SpectrumStyle.accent(accent)))
         .task(id:photo){
             guard let photo else{return}
             loadingImage=true;avatarError=""
@@ -554,7 +555,7 @@ struct ProfileView: View {
 
     private var codes:some View{
         VStack(alignment:.leading,spacing:10){
-            Text("Recovery codes").font(.headline)
+            Text("Recovery codes").font(.headline).experienceTip("security")
             Text("Save these securely. Each code works once.").font(.subheadline).foregroundStyle(.secondary)
             ForEach(accounts.recoveryCodes,id:\.self){Text($0).font(.system(.caption,design:.monospaced)).textSelection(.enabled)}
             Button("Done"){accounts.recoveryCodes=[]}.buttonStyle(ProfileButton(theme:theme,primary:false))
