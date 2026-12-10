@@ -12,6 +12,7 @@
 "%.0f BPM" = "%.0f уд/мин";
 "%.0f s" = "%.0f с";
 "%.1f h" = "%.1f ч";
+"%.1f%% ACCURACY" = "ТОЧНОСТЬ: %.1f %%";
 "%.2f BPM" = "%.2f уд/мин";
 "%.2f s" = "%.2f с";
 "%.2f× max speed" = "Макс. скорость: ×%.2f";
@@ -33,6 +34,7 @@
 "%@ will be removed. Songs stay in your library." = "Плейлист «%@» будет удалён. Песни останутся в библиотеке.";
 "%@ · %@" = "%@ · %@";
 "%@ · %@ remaining" = "%@ · осталось %@";
+"%@ · %lld/%lld segments recognized. Review the draft and timestamps before saving." = "%1$@ · распознано фрагментов: %2$lld из %3$lld. Проверьте черновик и метки перед сохранением.";
 "%@ · Part %@" = "%1$@ · Партия %2$@";
 "%@, %lld selected" = "%@, выбрано: %lld";
 "%@/s · about %lld s remaining" = "%@/с · осталось около %lld с";
@@ -46,6 +48,7 @@
 "%lld%%" = "%lld %%";
 "%lld%% scroll speed · Best %lld" = "Скорость: %lld%% · Рекорд: %lld";
 "%lld%% speed" = "Скорость: %lld%%";
+"%lld/%lld words linked. Original lyrics kept; no invented timestamps." = "Сопоставлено слов: %lld из %lld. Исходный текст сохранён, добавлены только подтверждённые метки.";
 "%lld/40 · Saved on this device" = "%lld/40 · На этом устройстве";
 "%lld/600 today" = "Сегодня: %lld/600";
 "1 accent word" = "1 слово";
@@ -113,6 +116,7 @@
 "Animation style" = "Стиль анимации";
 "Animation, typography and highlights" = "Анимация, шрифт и выделение";
 "Appearance" = "Оформление";
+"Appearance and controls" = "Оформление и управление";
 "Apply" = "Применить";
 "Artist" = "Исполнитель";
 "Artist - Title → separate fields" = "Исполнитель — название → отдельные поля";
@@ -138,6 +142,7 @@
 "Avatar of " = "Аватар пользователя ";
 "Avatar of %@" = "Аватар пользователя %@";
 "Average accuracy" = "Средняя точность";
+"Awaiting response" = "Ожидание ответа";
 "BACKGROUND LYRICS" = "ТЕКСТ НА ФОНЕ";
 "BEST" = "РЕКОРД";
 "BEST %lld" = "РЕКОРД: %lld";
@@ -356,6 +361,7 @@
 "Direct transfer failed. Retry or import the files." = "Прямая передача не удалась. Повторите попытку или импортируйте файлы.";
 "Direct transfer unavailable. Retry or import manually." = "Прямая передача недоступна. Повторите попытку или импортируйте файлы вручную.";
 "Dismiss banner" = "Закрыть уведомление";
+"Display" = "Экран";
 "Display nickname" = "Отображаемое имя";
 "Document" = "Документ";
 "Done" = "Готово";
@@ -380,6 +386,7 @@
 "EDIT SONG" = "РЕДАКТИРОВАНИЕ ПЕСНИ";
 "EDIT SONG INFORMATION" = "СВЕДЕНИЯ О ПЕСНЕ";
 "EDIT THEME" = "РЕДАКТИРОВАНИЕ ТЕМЫ";
+"ENDLESS" = "БЕСКОНЕЧНЫЙ РЕЖИМ";
 "ENDLESS MODE" = "БЕСКОНЕЧНЫЙ РЕЖИМ";
 "ENDLESS MODE ∞" = "БЕСКОНЕЧНЫЙ РЕЖИМ ∞";
 "EXTRACT COLORS" = "ВЗЯТЬ ЦВЕТА С ОБЛОЖКИ";
@@ -629,7 +636,9 @@
 "MAGIC TILES / " = "MAGIC TILES / ";
 "MAGIC TILES / CUSTOMIZATION" = "MAGIC TILES / ОФОРМЛЕНИЕ";
 "MAGIC TILES / SPECTRUM" = "MAGIC TILES / SPECTRUM";
+"MATCH / INTERRUPTED" = "МАТЧ / ПРЕРВАН";
 "MATCH / MILESTONE" = "МАТЧ / ЭТАП";
+"MATCH / ON HOLD" = "МАТЧ / ПАУЗА";
 "MATCH COMPLETE" = "МАТЧ ЗАВЕРШЁН";
 "MATCH OVER" = "МАТЧ ЗАВЕРШЁН";
 "MATCH RESULTS" = "РЕЗУЛЬТАТЫ МАТЧА";
@@ -766,6 +775,7 @@
 "PALETTE" = "ПАЛИТРА";
 "PART SCORE" = "СЧЁТ ПАРТИИ";
 "PAUSED" = "ПАУЗА";
+"PAUSED." = "ПАУЗА";
 "PEAK NPS" = "МАКС. ПЛИТОК/С";
 "PERFECT" = "ИДЕАЛЬНО";
 "PERSONALIZE" = "ПЕРСОНАЛИЗАЦИЯ";
@@ -890,6 +900,7 @@
 "Recognition language" = "Язык распознавания";
 "Recognize lyrics from your imported audio locally when you request it." = "Magic Tiles распознаёт текст импортированной песни на устройстве по вашему запросу.";
 "Recognize lyrics with Phonon · Beta" = "Распознать текст с Phonon · Бета";
+"Recognizing lyrics locally · %lld/%lld" = "Распознавание текста на устройстве · %lld/%lld";
 "Reconnecting" = "Переподключение";
 "Reconnecting…" = "Переподключение…";
 "Records" = "Рекорды";
@@ -978,6 +989,7 @@
 "SONG COMPLETE" = "ПЕСНЯ ПРОЙДЕНА";
 "SONG STATISTICS" = "СТАТИСТИКА ПЕСНИ";
 "SONGS CLEARED" = "ПЕСНИ ПРОЙДЕНЫ";
+"SPECTRUM / SELECTED TRACK" = "SPECTRUM / ВЫБРАННЫЙ ТРЕК";
 "STAR EARNED" = "ПОЛУЧЕНА ЗВЕЗДА";
 "STARS" = "ЗВЁЗДЫ";
 "START MATCH" = "НАЧАТЬ МАТЧ";
@@ -1035,6 +1047,8 @@
 "Shorten" = "Укоротить";
 "Show EARLY / LATE" = "Показывать «РАНО» и «ПОЗДНО»";
 "Show colors" = "Показать цвета";
+"Show less" = "Свернуть";
+"Show more" = "Развернуть";
 "Sign In" = "Войти";
 "Sign in or create account" = "Войти или создать аккаунт";
 "Sign in to enter multiplayer." = "Войдите в аккаунт для игры по сети.";
@@ -1103,6 +1117,7 @@
 "Sync to word timestamps" = "Синхронизация по словам";
 "Synced lyrics found · " = "Найден синхронизированный текст · ";
 "Synchronize lyrics with Phonon · Beta" = "Синхронизировать текст с Phonon · Бета";
+"Synchronizing lyrics locally · %lld/%lld" = "Синхронизация текста на устройстве · %lld/%lld";
 "System" = "Система";
 "System default" = "Системный";
 "TAP · %lld/16" = "НАЖИМАЙТЕ · %lld/16";
@@ -1122,6 +1137,7 @@
 "TILES" = "ПЛИТКИ";
 "TITLE" = "НАЗВАНИЕ";
 "TRACK" = "ТРЕК";
+"TRACK %@" = "ТРЕК %@";
 "TRACK / " = "ТРЕК / ";
 "TRACK CLEARED." = "ТРЕК ПРОЙДЕН";
 "TRACKLIST" = "СПИСОК ТРЕКОВ";

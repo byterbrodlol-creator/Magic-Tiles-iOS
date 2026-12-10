@@ -87,7 +87,7 @@ enum L10n {
             return text("Vion imported · ") + String(title) + " · " + text(String(value[separator.upperBound...]))
         }
         let segments = value.components(separatedBy: " · ")
-        if segments.count == 2 && segments.contains(where: { $0.hasSuffix(" tiles") }) {
+        if segments.count == 2 && (segments.first == "ENDLESS" || segments.contains(where: { $0.hasSuffix(" tiles") })) {
             return segments.map(notice).joined(separator: " · ")
         }
         let parts = value.split(separator: " ", maxSplits: 1)

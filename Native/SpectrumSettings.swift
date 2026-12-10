@@ -265,7 +265,7 @@ struct SpectrumEditorPicker:View{
                 HStack(spacing:8){
                     Text(L10n.text(title)).font(.subheadline.bold()).foregroundStyle(.white)
                     Spacer(minLength:4)
-                    Text(options.first(where:{$0.1==selection})?.0 ?? selection).font(.caption.bold()).lineLimit(1).foregroundStyle(accent)
+                    Text(L10n.text(options.first(where:{$0.1==selection})?.0 ?? selection)).font(.caption.bold()).lineLimit(1).foregroundStyle(accent)
                     SpectrumIcon(symbol:"chevron.down",size:16).rotationEffect(.degrees(expanded ? 180:0)).foregroundStyle(accent)
                 }.padding(12).frame(minHeight:48).background(SpectrumStyle.base)
             }.buttonStyle(MenuMotionButtonStyle())
@@ -275,7 +275,7 @@ struct SpectrumEditorPicker:View{
                         let option=options[i],chosen=option.1==selection
                         Button{withAnimation(reduced ? nil:.spring(response:0.25,dampingFraction:0.76)){selection=option.1;expanded=false}}label:{
                             HStack{
-                                Text(option.0).font(.subheadline.weight(.semibold))
+                                Text(L10n.text(option.0)).font(.subheadline.weight(.semibold))
                                 Spacer();if chosen{SpectrumIcon(symbol:"checkmark",size:16)}
                             }.foregroundStyle(chosen ? SpectrumStyle.ink(accent):Color.white)
                                 .padding(.horizontal,12).frame(minHeight:44)

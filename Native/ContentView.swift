@@ -417,7 +417,7 @@ struct ContentView: View {
             Button("Delete",role:.destructive){navigation.deleteError=game.deleteSong(track);navigation.deleteTrack=nil}
             Button("Cancel",role:.cancel){navigation.deleteTrack=nil}
         }message:{track in Text(L10n.format("Remove %@ from this device? Its imported audio, local cover and custom maps will be deleted. Original source file and past results are kept.", track.displayTitle))}
-        .alert("Could not delete",isPresented:Binding(get:{!navigation.deleteError.isEmpty},set:{if !$0{navigation.deleteError=""}})){Button("OK",role:.cancel){navigation.deleteError=""}}message:{Text(navigation.deleteError)}
+        .alert("Could not delete",isPresented:Binding(get:{!navigation.deleteError.isEmpty},set:{if !$0{navigation.deleteError=""}})){Button("OK",role:.cancel){navigation.deleteError=""}}message:{Text(L10n.notice(navigation.deleteError))}
         .onChange(of:game.playlists.map{$0.id}){ids in if let id=playlistFilter,!ids.contains(id){playlistFilter=nil;filter="All"}}
         .fullScreenCover(isPresented:$navigation.editorSheet){MapEditor(game:game)}
         .sheet(item:Binding<SocialPage?>(get:{spectrumEnabled ? nil:navigation.socialPage},set:{navigation.socialPage=$0})){page in
@@ -503,8 +503,8 @@ struct ContentView: View {
     private func spectrumHeader<T:View>(_ title:String,subtitle:String,@ViewBuilder trailing:()->T)->some View {
         HStack{
             VStack(alignment:.leading,spacing:5){
-                Text(subtitle).font(.caption2.bold()).tracking(1.5).foregroundStyle(.secondary)
-                Text(title).font(.system(size:32,weight:.heavy)).italic().lineLimit(2)
+                Text(L10n.text(subtitle)).font(.caption2.bold()).tracking(1.5).foregroundStyle(.secondary)
+                Text(L10n.text(title)).font(.system(size:32,weight:.heavy)).italic().lineLimit(2)
             }
             Spacer(minLength:8);trailing()
         }
@@ -546,7 +546,7 @@ struct ContentView: View {
         HStack(spacing:7){
             Rectangle().fill(.black.opacity(0.85)).frame(width:2,height:35)
             VStack(alignment:.leading,spacing:3){
-                Text(title).font(.caption2.bold()).tracking(0.5).lineLimit(1)
+                Text(L10n.text(title)).font(.caption2.bold()).tracking(0.5).lineLimit(1)
                 Text(value).font(.system(size:24,weight:.heavy)).italic().monospacedDigit().lineLimit(1).minimumScaleFactor(0.65)
             }.frame(maxWidth:.infinity,alignment:.leading)
         }
@@ -643,7 +643,7 @@ struct ContentView: View {
             ScrollView(.horizontal,showsIndicators:false){
                 HStack(spacing:4){
                     ForEach(["All","Completed","New","Favorites"],id:\.self){item in
-                        spectrumFilterChip(item,key:item){filter=item;playlistFilter=nil}
+                        spectrumFilterChip(L10n.text(item),key:item){filter=item;playlistFilter=nil}
                     }
                     ForEach(game.playlists){list in
                         spectrumFilterChip(list.name,key:list.id.uuidString,icon:"music.note.list"){playlistFilter=list.id;filter="All"}
@@ -761,7 +761,7 @@ struct ContentView: View {
             ZStack{
                 ScrollView(showsIndicators:false){
                     VStack(alignment:.leading,spacing:14){
-                        spectrumHeader("TRACK "+spectrumTrackNumber,subtitle:"SPECTRUM / SELECTED TRACK"){
+                        spectrumHeader(L10n.format("TRACK %@", spectrumTrackNumber),subtitle:"SPECTRUM / SELECTED TRACK"){
                             Button{closeSpectrumPreview()}label:{SpectrumIcon(symbol:"chevron.down",size:20).frame(width:44,height:44)}
                                 .buttonStyle(MenuMotionButtonStyle()).accessibilityLabel("Close track preview")
                         }
@@ -983,7 +983,7 @@ struct ContentView: View {
                                 Button {
                                     withAnimation(reduced ? nil:SongMenuMotion.filter) {filter=item;playlistFilter=nil}
                                 } label: {
-                                    Text(item).font(.caption.bold()).padding(.horizontal,14).padding(.vertical,9)
+                                    Text(L10n.text(item)).font(.caption.bold()).padding(.horizontal,14).padding(.vertical,9)
                                         .foregroundStyle(filter==item && playlistFilter==nil ? Color.black : Color.white)
                                         .background {
                                             ZStack {

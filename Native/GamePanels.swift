@@ -94,7 +94,7 @@ struct FailurePanel:View {
                 RollingNumber(value:score,size:44,grouped:true,animateEntry:true)
                     .overlay{if newRecord && !reduced{RecordConfetti().allowsHitTesting(false).accessibilityHidden(true)}}
                 if newRecord{Text("NEW BEST").font(.caption.bold()).tracking(1).foregroundStyle(ThemeStyle.medal)}
-                Text(String(format:"%.1f%% ACCURACY",record?.accuracy ?? 0)).font(.system(size:14,weight:.bold)).foregroundStyle(muted)
+                Text(L10n.format("%.1f%% ACCURACY", record?.accuracy ?? 0)).font(.system(size:14,weight:.bold)).foregroundStyle(muted)
             }
             HStack(spacing:9){ForEach(0..<6){i in MedalMark(crown:i>=3,earned:i<3 ? i<(record?.stars ?? 0):i-3<(record?.crowns ?? 0),size:20)}}
             Divider()
@@ -146,7 +146,7 @@ struct FailurePanel:View {
     }
     var line:some View{Rectangle().fill(.white.opacity(0.12)).frame(width:1,height:31)}
     func metric(_ name:String,_ value:Int,_ color:Color)->some View{
-        VStack(spacing:4){RollingNumber(value:value,size:18,animateEntry:true);Text(name).font(.system(size:9,weight:.heavy)).foregroundStyle(color).lineLimit(1).minimumScaleFactor(0.75)}.frame(maxWidth:.infinity)
+        VStack(spacing:4){RollingNumber(value:value,size:18,animateEntry:true);Text(L10n.text(name)).font(.system(size:9,weight:.heavy)).foregroundStyle(color).lineLimit(1).minimumScaleFactor(0.75)}.frame(maxWidth:.infinity)
     }
 }
 
@@ -193,7 +193,7 @@ struct WavySongTitle:View {
                 }.frame(width:geo.size.width,height:20,alignment:.leading)
             }
         }.frame(height:20).frame(maxWidth:.infinity,alignment:.leading)
-        .accessibilityElement(children:.ignore).accessibilityLabel(Text(title))
+        .accessibilityElement(children:.ignore).accessibilityLabel(Text(L10n.text(title)))
         .onChange(of:selected){v in
             if v && !reduced {
                 let start=Date();began=start
@@ -236,7 +236,7 @@ struct HeadlineWipe:View {
                 }
             }.frame(maxWidth:.infinity,alignment:.leading)
         }.frame(height:50)
-        .accessibilityElement(children:.ignore).accessibilityLabel(Text(title))
+        .accessibilityElement(children:.ignore).accessibilityLabel(Text(L10n.text(title)))
     }
 }
 private struct WipeLine:View {

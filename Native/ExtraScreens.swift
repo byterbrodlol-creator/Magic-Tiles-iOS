@@ -276,7 +276,7 @@ struct GameSettings:View {
                                     SpectrumSettingCaption(title:preset,selected:particlePreset==preset,accent:spectrumInk)
                                 }else{
                                 HStack(spacing:4) {
-                                    Text(preset).font(.caption.weight(.medium))
+                                    Text(L10n.text(preset)).font(.caption.weight(.medium))
                                     if particlePreset==preset {
                                         Image(systemName:"checkmark.circle.fill").font(.caption2).foregroundStyle(menuAccent)
                                     }
@@ -369,7 +369,7 @@ struct GameSettings:View {
                                     SpectrumSettingCaption(title:style,selected:lyricStyle==style,accent:spectrumInk)
                                 }else{
                                         HStack(spacing:4) {
-                                            Text(style).font(.caption.weight(.medium))
+                                            Text(L10n.text(style)).font(.caption.weight(.medium))
                                             if lyricStyle==style {
                                                 Image(systemName:"checkmark.circle.fill").font(.caption2).foregroundStyle(menuAccent)
                                             }
@@ -420,7 +420,7 @@ struct GameSettings:View {
             if lyricWave && lyricStyle=="Kinetic" {
                 settingsSection("Kinetic typography") {
                     Picker("Transition",selection:Binding(get:{KineticTransition.normalizedSelection(kineticTransition)},set:{kineticTransition=$0})) {
-                        ForEach(KineticTransition.choices,id:\.self){name in Text(name).tag(name)}
+                        ForEach(KineticTransition.choices,id:\.self){name in Text(L10n.text(name)).tag(name)}
                     }
                     Picker("Letter animation",selection:$kineticAccentLimit) {
                         Text("Off").tag(0)
@@ -434,7 +434,7 @@ struct GameSettings:View {
             if lyricWave && lyricStyle=="Cinematic" {
                 settingsSection("Cinematic typography") {
                     Picker("Text effect",selection:$cinematicEffect) {
-                        ForEach(CinematicEffect.choices,id:\.self){name in Text(name).tag(name)}
+                        ForEach(CinematicEffect.choices,id:\.self){name in Text(L10n.text(name)).tag(name)}
                     }
                     Text("Chromatic Burst uses brief color separation; Morph Focus brings text into focus; 3D Camera moves through perspective. Effects remain inside the lyric area.")
                         .font(.caption).foregroundStyle(.secondary)
@@ -494,7 +494,7 @@ struct GameSettings:View {
                 if spectrumSettings{SpectrumHitColorPicker(selection:$hitColor,accent:spectrumInk)}
                 else{
                     Picker("Tile hit color",selection:$hitColor) {
-                        ForEach(["White","Theme","Blue","Green","Violet","Gold","Judgment"],id:\.self){name in Text(name).tag(name)}
+                        ForEach(["White","Theme","Blue","Green","Violet","Gold","Judgment"],id:\.self){name in Text(L10n.text(name)).tag(name)}
                     }
                 }
                 Text("Tile flashes and particles are independent of score judgments.")

@@ -27,7 +27,7 @@ struct SpectrumMedals:View {
     var body:some View {
         VStack(alignment:.leading,spacing:8){
             HStack{
-                Text(heading).font(.caption2.bold()).tracking(0.9)
+                Text(L10n.text(heading)).font(.caption2.bold()).tracking(0.9)
                 Spacer()
                 Text("\(min(3,max(0,stars))+min(3,max(0,crowns)))/6").font(.caption2.monospacedDigit())
             }.foregroundStyle(.secondary)
@@ -77,8 +77,8 @@ struct SpectrumMatchPanel:View {
     }
     var body:some View{
         VStack(alignment:.leading,spacing:8){
-            HStack{Text(paused ? "MATCH / ON HOLD":"MATCH / INTERRUPTED");Spacer();Text(stage)}.font(.caption2.bold()).tracking(1.3).foregroundStyle(.secondary)
-            Text(paused ? "PAUSED.":L10n.text("GAME OVER.")).font(.system(size:38,weight:.heavy)).italic().lineLimit(1).minimumScaleFactor(0.65)
+            HStack{Text(L10n.text(paused ? "MATCH / ON HOLD":"MATCH / INTERRUPTED"));Spacer();Text(L10n.notice(stage))}.font(.caption2.bold()).tracking(1.3).foregroundStyle(.secondary)
+            Text(paused ? L10n.text("PAUSED."):L10n.text("GAME OVER.")).font(.system(size:38,weight:.heavy)).italic().lineLimit(1).minimumScaleFactor(0.65)
             HStack(spacing:10){
                 if let track {SongArtwork(track:track,size:57,cornerRadius:0).padding(3).overlay{SpectrumCoverBorder(accent:accent,radius:0)}}
                 VStack(alignment:.leading,spacing:5){
@@ -157,7 +157,7 @@ struct SpectrumStatsStrip:View {
         HStack(spacing:8){
             ForEach(values.indices,id:\.self){i in
                 VStack(alignment:.leading,spacing:4){
-                    Text(values[i].0).font(.system(size:9,weight:.heavy)).tracking(0.5).foregroundStyle(Color(white:0.27))
+                    Text(L10n.text(values[i].0)).font(.system(size:9,weight:.heavy)).tracking(0.5).foregroundStyle(Color(white:0.27))
                     Text(values[i].1).font(.system(size:26,weight:.heavy)).italic().monospacedDigit().foregroundStyle(Color(red:0.067,green:0.075,blue:0.063)).lineLimit(1).minimumScaleFactor(0.5)
                 }.frame(maxWidth:.infinity,alignment:.leading).padding(.leading,8)
                  .overlay(alignment:.leading){Rectangle().fill(Color.black.opacity(0.65)).frame(width:2,height:34)}

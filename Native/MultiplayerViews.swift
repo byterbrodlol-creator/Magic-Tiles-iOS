@@ -896,7 +896,7 @@ struct MultiplayerLobby: View {
         let timeLabel=remaining.map{String(Int(min($0.rounded(.up),Double(Int32.max))))+" s"} ?? "—"
         return VStack(alignment:.leading,spacing:4){
             HStack(spacing:6){
-                Text(client.status.isEmpty ? L10n.text("Receiving song"):client.status)
+                Text(client.status.isEmpty ? L10n.text("Receiving song"):L10n.notice(client.status))
                     .font(.caption.weight(.medium)).foregroundStyle(.white.opacity(0.85)).lineLimit(2)
                 Spacer(minLength:4)
                 Text(fraction.formatted(.percent.precision(.fractionLength(0)).locale(L10n.locale)))
@@ -973,7 +973,7 @@ struct MultiplayerLobby: View {
                     HStack{
                         VStack(alignment:.leading,spacing:4){
                             Text(L10n.text(engine.rawValue).uppercased()).font(.caption.bold()).foregroundStyle(spectrumInk)
-                            Text(client.status.isEmpty ? L10n.text("Preparing song…"):client.status).font(.caption2).lineLimit(2)
+                            Text(client.status.isEmpty ? L10n.text("Preparing song…"):L10n.notice(client.status)).font(.caption2).lineLimit(2)
                         };Spacer();ProgressView().tint(spectrumInk)
                     }.padding(.horizontal,12).frame(height:52).background(SpectrumStyle.surface).clipShape(SpectrumSlant(left:0,right:0.29))
                 }else{

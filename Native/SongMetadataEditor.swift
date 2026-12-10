@@ -162,10 +162,10 @@ struct SongMetadataEditor: View {
         }.padding(12).background(SpectrumStyle.surface)
     }
     @ViewBuilder private var songEditStatus:some View{
-                            if lookupBusy{HStack{ProgressView();Text(lookupStatus).font(.caption);Spacer();Button("Cancel"){metadataTask?.cancel()}}.padding(.vertical,10)}
-                            else if !lookupStatus.isEmpty{Text(lookupStatus).font(.caption).foregroundStyle(.secondary).padding(.top,10)}
+                            if lookupBusy{HStack{ProgressView();Text(L10n.notice(lookupStatus)).font(.caption);Spacer();Button("Cancel"){metadataTask?.cancel()}}.padding(.vertical,10)}
+                            else if !lookupStatus.isEmpty{Text(L10n.notice(lookupStatus)).font(.caption).foregroundStyle(.secondary).padding(.top,10)}
                             if readingCover{ProgressView().padding(.top,10)}
-                            if !error.isEmpty{Text(error).foregroundStyle(.orange).font(.caption).padding(.top,10)}
+                            if !error.isEmpty{Text(L10n.notice(error)).foregroundStyle(.orange).font(.caption).padding(.top,10)}
                             Text("Online lookups send only song title, artist, album and duration to metadata services. Review the match before saving. Local edits do not change the original audio file.").font(.footnote).foregroundStyle(.secondary).padding(.vertical,15)
     }
     private var spectrumSongEditor:some View{
@@ -176,7 +176,7 @@ struct SongMetadataEditor: View {
                     if let track=game.library.first(where:{$0.id==trackID}){songEditBanner(track)}
                     songEditMetadata
                     songEditSave
-                    if !error.isEmpty{Text(error).font(.caption).foregroundStyle(.orange)}
+                    if !error.isEmpty{Text(L10n.notice(error)).font(.caption).foregroundStyle(.orange)}
                     songEditorSection("LYRICS")
                     songEditLyrics
                     songEditorSection("COVER")
@@ -241,7 +241,7 @@ struct SongMetadataEditor: View {
     }
     @MainActor private func improveTiming(reference:String,url:URL,language:String)async throws{
         let result=try await LocalLyricSpeech.transcribe(url,language:language,separationStatus:{lookupStatus=$0}){part,total in
-            lookupStatus="Synchronizing lyrics locally · \(part)/\(total)"
+            lookupStatus=L10n.format("Synchronizing lyrics locally · %lld/%lld", Int64(part), Int64(total))
         }
         try Task.checkCancellation()
         let aligned=await Task.detached(priority:.utility){LyricAlignment.align(reference:reference,recognized:result.lrc)}.value
@@ -251,7 +251,7 @@ struct SongMetadataEditor: View {
             return
         }
         lyrics=aligned.lrc;alternateLyrics=nil
-        lookupStatus=(result.usedVocals ? "Phonon vocals · ":"Original audio · ")+"\(aligned.linked)/\(aligned.total) words linked. Original lyrics kept; no invented timestamps."
+        lookupStatus=L10n.text(result.usedVocals ? "Phonon vocals · ":"Original audio · ") + L10n.format("%lld/%lld words linked. Original lyrics kept; no invented timestamps.", Int64(aligned.linked), Int64(aligned.total))
     }
     private func findLyrics(){
         guard !editorBusy,let query=query() else{return}
@@ -295,12 +295,12 @@ struct SongMetadataEditor: View {
             do{
                 if reference.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty{
                     let result=try await LocalLyricSpeech.transcribe(url,language:language,generate:true,separationStatus:{lookupStatus=$0}){part,total in
-                        lookupStatus="Recognizing lyrics locally · \(part)/\(total)"
+                        lookupStatus=L10n.format("Recognizing lyrics locally · %lld/%lld", Int64(part), Int64(total))
                     }
                     try Task.checkCancellation()
                     // Preview in the editor; the user must explicitly save.
                     lyrics=result.lrc;alternateLyrics=nil
-                    lookupStatus=(result.usedVocals ? "Phonon vocals":"Original audio")+" · \(result.recognized)/\(result.total) segments recognized. Review the draft and timestamps before saving."
+                    lookupStatus=L10n.format("%@ · %lld/%lld segments recognized. Review the draft and timestamps before saving.", L10n.text(result.usedVocals ? "Phonon vocals":"Original audio"), Int64(result.recognized), Int64(result.total))
                 }else{try await improveTiming(reference:reference,url:url,language:language)}
             }
             catch is CancellationError{}
@@ -384,10 +384,10 @@ struct SongMetadataEditor: View {
                             Button("Restore embedded cover"){pendingCover=nil;removeCover=true;artwork=nil}
                                 .buttonStyle(RippleButtonStyle()).foregroundStyle(ThemeStyle.accent(GamePreferences.theme)).padding(.vertical,16).disabled(editorBusy)
                             Divider()
-                            if lookupBusy{HStack{ProgressView();Text(lookupStatus).font(.caption);Spacer();Button("Cancel"){metadataTask?.cancel()}}.padding(.vertical,10)}
-                            else if !lookupStatus.isEmpty{Text(lookupStatus).font(.caption).foregroundStyle(.secondary).padding(.top,10)}
+                            if lookupBusy{HStack{ProgressView();Text(L10n.notice(lookupStatus)).font(.caption);Spacer();Button("Cancel"){metadataTask?.cancel()}}.padding(.vertical,10)}
+                            else if !lookupStatus.isEmpty{Text(L10n.notice(lookupStatus)).font(.caption).foregroundStyle(.secondary).padding(.top,10)}
                             if readingCover{ProgressView().padding(.top,10)}
-                            if !error.isEmpty{Text(error).foregroundStyle(.orange).font(.caption).padding(.top,10)}
+                            if !error.isEmpty{Text(L10n.notice(error)).foregroundStyle(.orange).font(.caption).padding(.top,10)}
                             Text("Online lookups send only song title, artist, album and duration to metadata services. Review the match before saving. Local edits do not change the original audio file.").font(.footnote).foregroundStyle(.secondary).padding(.vertical,15)
                         }.padding(.horizontal,17).referenceCard(16)
                     }.padding(17)

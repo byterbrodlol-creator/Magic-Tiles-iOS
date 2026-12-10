@@ -244,7 +244,7 @@ struct ChartReportView: View {
             VStack(spacing:10){
                 ForEach(reports){item in
                     HStack(spacing:8){
-                        Text(item.mode).font(.caption.bold()).frame(width:50,alignment:.leading)
+                        Text(L10n.text(item.mode)).font(.caption.bold()).frame(width:50,alignment:.leading)
                         GeometryReader{geo in
                             Rectangle().fill(.white.opacity(0.07))
                             Rectangle().fill(item.id==report.id ? accent:.white.opacity(0.32))

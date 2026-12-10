@@ -12,6 +12,7 @@
 "%.0f BPM" = "%.0f BPM";
 "%.0f s" = "%.0f s";
 "%.1f h" = "%.1f h";
+"%.1f%% ACCURACY" = "%.1f%% ACCURACY";
 "%.2f BPM" = "%.2f BPM";
 "%.2f s" = "%.2f s";
 "%.2f× max speed" = "%.2f× max speed";
@@ -33,6 +34,7 @@
 "%@ will be removed. Songs stay in your library." = "%@ will be removed. Songs stay in your library.";
 "%@ · %@" = "%@ · %@";
 "%@ · %@ remaining" = "%@ · %@ remaining";
+"%@ · %lld/%lld segments recognized. Review the draft and timestamps before saving." = "%@ · %lld/%lld segments recognized. Review the draft and timestamps before saving.";
 "%@ · Part %@" = "%@ · Part %@";
 "%@, %lld selected" = "%@, %lld selected";
 "%@/s · about %lld s remaining" = "%@/s · about %lld s remaining";
@@ -46,6 +48,7 @@
 "%lld%%" = "%lld%%";
 "%lld%% scroll speed · Best %lld" = "%lld%% scroll speed · Best %lld";
 "%lld%% speed" = "%lld%% speed";
+"%lld/%lld words linked. Original lyrics kept; no invented timestamps." = "%lld/%lld words linked. Original lyrics kept; no invented timestamps.";
 "%lld/40 · Saved on this device" = "%lld/40 · Saved on this device";
 "%lld/600 today" = "%lld/600 today";
 "1 accent word" = "1 accent word";
@@ -113,6 +116,7 @@
 "Animation style" = "Animation style";
 "Animation, typography and highlights" = "Animation, typography and highlights";
 "Appearance" = "Appearance";
+"Appearance and controls" = "Appearance and controls";
 "Apply" = "Apply";
 "Artist" = "Artist";
 "Artist - Title → separate fields" = "Artist - Title → separate fields";
@@ -138,6 +142,7 @@
 "Avatar of " = "Avatar of ";
 "Avatar of %@" = "Avatar of %@";
 "Average accuracy" = "Average accuracy";
+"Awaiting response" = "Awaiting response";
 "BACKGROUND LYRICS" = "BACKGROUND LYRICS";
 "BEST" = "BEST";
 "BEST %lld" = "BEST %lld";
@@ -356,6 +361,7 @@
 "Direct transfer failed. Retry or import the files." = "Direct transfer failed. Retry or import the files.";
 "Direct transfer unavailable. Retry or import manually." = "Direct transfer unavailable. Retry or import manually.";
 "Dismiss banner" = "Dismiss banner";
+"Display" = "Display";
 "Display nickname" = "Display nickname";
 "Document" = "Document";
 "Done" = "Done";
@@ -380,6 +386,7 @@
 "EDIT SONG" = "EDIT SONG";
 "EDIT SONG INFORMATION" = "EDIT SONG INFORMATION";
 "EDIT THEME" = "EDIT THEME";
+"ENDLESS" = "ENDLESS";
 "ENDLESS MODE" = "ENDLESS MODE";
 "ENDLESS MODE ∞" = "ENDLESS MODE ∞";
 "EXTRACT COLORS" = "EXTRACT COLORS";
@@ -629,7 +636,9 @@
 "MAGIC TILES / " = "MAGIC TILES / ";
 "MAGIC TILES / CUSTOMIZATION" = "MAGIC TILES / CUSTOMIZATION";
 "MAGIC TILES / SPECTRUM" = "MAGIC TILES / SPECTRUM";
+"MATCH / INTERRUPTED" = "MATCH / INTERRUPTED";
 "MATCH / MILESTONE" = "MATCH / MILESTONE";
+"MATCH / ON HOLD" = "MATCH / ON HOLD";
 "MATCH COMPLETE" = "MATCH COMPLETE";
 "MATCH OVER" = "MATCH OVER";
 "MATCH RESULTS" = "MATCH RESULTS";
@@ -766,6 +775,7 @@
 "PALETTE" = "PALETTE";
 "PART SCORE" = "PART SCORE";
 "PAUSED" = "PAUSED";
+"PAUSED." = "PAUSED.";
 "PEAK NPS" = "PEAK NPS";
 "PERFECT" = "PERFECT";
 "PERSONALIZE" = "PERSONALIZE";
@@ -890,6 +900,7 @@
 "Recognition language" = "Recognition language";
 "Recognize lyrics from your imported audio locally when you request it." = "Recognize lyrics from your imported audio locally when you request it.";
 "Recognize lyrics with Phonon · Beta" = "Recognize lyrics with Phonon · Beta";
+"Recognizing lyrics locally · %lld/%lld" = "Recognizing lyrics locally · %lld/%lld";
 "Reconnecting" = "Reconnecting";
 "Reconnecting…" = "Reconnecting…";
 "Records" = "Records";
@@ -978,6 +989,7 @@
 "SONG COMPLETE" = "SONG COMPLETE";
 "SONG STATISTICS" = "SONG STATISTICS";
 "SONGS CLEARED" = "SONGS CLEARED";
+"SPECTRUM / SELECTED TRACK" = "SPECTRUM / SELECTED TRACK";
 "STAR EARNED" = "STAR EARNED";
 "STARS" = "STARS";
 "START MATCH" = "START MATCH";
@@ -1035,6 +1047,8 @@
 "Shorten" = "Shorten";
 "Show EARLY / LATE" = "Show EARLY / LATE";
 "Show colors" = "Show colors";
+"Show less" = "Show less";
+"Show more" = "Show more";
 "Sign In" = "Sign In";
 "Sign in or create account" = "Sign in or create account";
 "Sign in to enter multiplayer." = "Sign in to enter multiplayer.";
@@ -1103,6 +1117,7 @@
 "Sync to word timestamps" = "Sync to word timestamps";
 "Synced lyrics found · " = "Synced lyrics found · ";
 "Synchronize lyrics with Phonon · Beta" = "Synchronize lyrics with Phonon · Beta";
+"Synchronizing lyrics locally · %lld/%lld" = "Synchronizing lyrics locally · %lld/%lld";
 "System" = "System";
 "System default" = "System default";
 "TAP · %lld/16" = "TAP · %lld/16";
@@ -1122,6 +1137,7 @@
 "TILES" = "TILES";
 "TITLE" = "TITLE";
 "TRACK" = "TRACK";
+"TRACK %@" = "TRACK %@";
 "TRACK / " = "TRACK / ";
 "TRACK CLEARED." = "TRACK CLEARED.";
 "TRACKLIST" = "TRACKLIST";
