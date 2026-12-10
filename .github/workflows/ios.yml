@@ -309,14 +309,15 @@ jobs:
           test "$IPA" = success
   deploy:
     needs: [quality_gate]
-    if: ${{ (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish == true) || (github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[publish-0.42.29]')) }}
+    # A validated model may be reused, so an upstream skipped job is not a failure.
+    if: ${{ always() && !cancelled() && needs.quality_gate.result == 'success' && ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish == true) || (github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[publish-0.42.29]'))) }}
     uses: ./.github/workflows/multiplayer.yml
     with:
       publish: true
     secrets: inherit
   release:
-    needs: [ipa, deploy]
-    if: ${{ (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish == true) || (github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[publish-0.42.29]')) }}
+    needs: [ipa, quality_gate, deploy]
+    if: ${{ always() && !cancelled() && needs.ipa.result == 'success' && needs.quality_gate.result == 'success' && needs.deploy.result == 'success' && ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish == true) || (github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[publish-0.42.29]'))) }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
