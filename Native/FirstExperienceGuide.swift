@@ -4,7 +4,10 @@ enum FirstExperienceGuide {
     struct Module: Identifiable {
         let id: String
         let tips: [String]
-        var title: String { L10n.text("onboard.module." + id) }
+        var title: String {
+            let key = "onboard.module." + id
+            return L10n.text(key)
+        }
     }
     static let modules = [
         Module(id: "song", tips: ["import", "files", "analysis", "results", "edit", "source", "find", "recognize", "save", "lyricmode", "difficulty", "play"]),
@@ -15,8 +18,14 @@ enum FirstExperienceGuide {
         Module(id: "advanced", tips: ["audio", "library", "performance", "cloud", "language"])
     ]
     static let allTips = modules.flatMap(\.tips)
-    static func title(_ id: String) -> String { L10n.text("onboard.tip." + id) }
-    static func detail(_ id: String) -> String { L10n.text("onboard.tip." + id + ".detail") }
+    static func title(_ id: String) -> String {
+        let key = "onboard.tip." + id
+        return L10n.text(key)
+    }
+    static func detail(_ id: String) -> String {
+        let key = "onboard.tip." + id + ".detail"
+        return L10n.text(key)
+    }
 }
 
 private struct ExperienceAnchorKey: PreferenceKey {

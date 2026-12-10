@@ -32,7 +32,10 @@ struct FirstExperienceView: View {
         }
     }
     private var accent: Color { SpectrumStyle.accent(game.menuPalette(for: theme).accent) }
-    private func text(_ key: String) -> String { L10n.text("onboard." + key, locale: language.locale) }
+    private func text(_ key: String) -> String {
+        let localizedKey = "onboard." + key
+        return L10n.text(localizedKey, locale: language.locale)
+    }
 
     var body: some View {
         VStack(spacing: 0) {
