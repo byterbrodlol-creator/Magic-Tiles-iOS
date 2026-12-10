@@ -3,56 +3,31 @@ import SwiftUI
 import WebKit
 import QuartzCore
 
-struct MPStats: Codable, Equatable {
-    var score = 0, combo = 0, perfect = 0, great = 0, cool = 0, miss = 0
-    var progress = 0.0
-    var state = "playing"
-    var continues = 0
-    var xpSeconds:Int? = nil
-    func accuracy(_ count: Int) -> Double {
-        Double(3*perfect+2*great+cool)/Double(max(1,3*max(count,perfect+great+cool+miss)))
-    }
-}
-struct MPMember: Codable, Identifiable {
-    let id: String
-    let name: String
-    let avatar: String
-    let avatarJpeg: String?
-    let maxChartFormat: Int?
-    let ready: Bool
-    let loaded: Bool
-    let online: Bool
-    var ping: Int
-    let download: Double
-    let rank: Int
-    var stats: MPStats
-}
-struct MPRoom: Codable {
-    let code: String
-    let host: String
-    let phase: String
-    let round: Int
-    let start: Double
-    let relayAvailable:Bool?
-    let song: MPSong?
-    var members: [MPMember]
-}
 private struct MPSession: Codable {
     let code: String
     let id: String
     let token: String
     let v: Int
 }
-struct MPManualBundle: Codable {
-    let chart: String
-    let cover: String?
-}
 private struct MPServerError: LocalizedError {
     let message: String
     var errorDescription: String? { message }
 }
 
-@MainActor final class MultiplayerClient: NSObject, ObservableObject, WKScriptMessageHandler, WKNavigationDelegate {
+// WKUserContentController retains its registered handler.
+@MainActor private final class MultiplayerScriptHandler: NSObject, WKScriptMessageHandler {
+    weak var client: MultiplayerClient?
+
+    init(client: MultiplayerClient) {
+        self.client = client
+    }
+
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        client?.userContentController(controller, didReceive: message)
+    }
+}
+
+@MainActor final class MultiplayerClient: NSObject, ObservableObject, WKNavigationDelegate {
     static let avatars = ["music.note","star.fill","bolt.fill","moon.fill","heart.fill","flame.fill"]
     @Published private(set) var room: MPRoom?
     @Published private(set) var connected = false
@@ -84,20 +59,16 @@ private struct MPServerError: LocalizedError {
     private var publicationTimeout:Task<Void,Never>?
     private var preparationToken:PhononCancellation?
     private var session: MPSession?
-    private var socket: URLSessionWebSocketTask?
+    private let socket = MultiplayerSocket()
     private var loop: Task<Void,Never>?
     private var pings: Task<Void,Never>?
     private var preparation: Task<Void,Never>?
     private var rtcEvents: Task<Void,Never>?
     private var transferTimeout: Task<Void,Never>?
     private var statsLoop: Task<Void,Never>?
-    private var sendTail: Task<Void,Never>?
-    private var outbound: [MPStats] = []
-    private var sequence = 0
-    private var clockSamples: [(offset:Double,rtt:Double)] = []
+    private var outbox = MultiplayerStatsOutbox()
+    private var timing = MultiplayerTiming()
     private var matchStart = MatchStartGate()
-    private var lastPong = 0.0
-    private var latestStats: MPStats?
     private var selection: String?
     private var material: MPMaterial?
     var currentCoverURL:URL? {material?.song.id == room?.song?.id ? material?.cover:nil}
@@ -155,7 +126,7 @@ private struct MPServerError: LocalizedError {
                 }
                 let session=try JSONDecoder().decode(MPSession.self,from:data)
                 guard session.v==1 else { throw MPServerError(message:"Update the game to connect.") }
-                self.session=session;sequence=0;matchStart=MatchStartGate();clockSamples=[]
+                self.session=session;socket.beginSession();matchStart=MatchStartGate();timing.reset(at:CACurrentMediaTime())
                 iceReady=false;iceReceivedAt=0;pendingOffers=[]
                 makeRTC()
                 loop=Task { await connectionLoop(session,url:url) }
@@ -181,14 +152,15 @@ private struct MPServerError: LocalizedError {
                 }
                 try? await Task.sleep(nanoseconds:1_000_000_000);continue
             }
+            guard !Task.isCancelled, self.session?.id == session.id else { return }
             let ws=accounts.roomSocket(request)
-            socket=ws;ws.resume()
+            socket.attach(ws)
             do {
                 while !Task.isCancelled {
                     let message=try await ws.receive()
-                    guard self.session?.id==session.id, socket===ws else { return }
+                    guard self.session?.id==session.id, socket.task===ws else { return }
                     if !connected {
-                        connected=true;needsRoomResume=true;status="";clockSamples=[];delay=0.6;lastPong=CACurrentMediaTime()
+                        connected=true;needsRoomResume=true;status="";timing.reset(at:CACurrentMediaTime());delay=0.6
                         if !iceReady { send("turn") }
                         beginPings()
                         // Resume transfer only after the authoritative room snapshot.
@@ -196,15 +168,15 @@ private struct MPServerError: LocalizedError {
                     if case .string(let value)=message, let data=value.data(using:.utf8) { await process(data) }
                 }
             } catch {
+                guard !Task.isCancelled, self.session?.id == session.id, socket.task === ws else { return }
                 if connected { lostAt=CACurrentMediaTime() }
-                connected=false;pings?.cancel();transport.resetDial();transferTimeout?.cancel();sendTail?.cancel();sendTail=nil
-                if Task.isCancelled || self.session?.id != session.id { return }
+                connected=false;pings?.cancel();transport.resetDial();transferTimeout?.cancel()
                 if ws.closeCode.rawValue==4003 || CACurrentMediaTime()-lostAt>deadline {
                     teardown(ws.closeReason.flatMap{String(data:$0,encoding:.utf8)} ?? "Connection expired. Join the room again.")
                     return
                 }
                 status="Connection lost. Reconnecting…"
-                ws.cancel(with:.goingAway,reason:nil)
+                socket.close()
                 try? await Task.sleep(nanoseconds:UInt64(delay*1e9))
                 delay=min(6,delay*1.6)
             }
@@ -217,8 +189,8 @@ private struct MPServerError: LocalizedError {
             for index in 0..<Int.max {
                 if Task.isCancelled { return }
                 let now=CACurrentMediaTime()
-                if now-lastPong>12 {
-                    socket?.cancel(with:.goingAway,reason:nil)
+                if now-timing.lastPong>12 {
+                    socket.task?.cancel(with:.goingAway,reason:nil)
                     return
                 }
                 send("ping",["sent":now*1000,"rtt":rtt ?? 0])
@@ -227,20 +199,8 @@ private struct MPServerError: LocalizedError {
         }
     }
     private func send(_ type: String,_ fields: [String:Any] = [:]) {
-        guard let socket, connected else { return }
-        sequence+=1
-        var object=fields
-        object["type"]=type;object["v"]=1;object["seq"]=sequence
-        guard let data=try? JSONSerialization.data(withJSONObject:object),
-              let value=String(data:data,encoding:.utf8) else { return }
-        let previous=sendTail
-        sendTail=Task {
-            await previous?.value
-            guard self.socket===socket,!Task.isCancelled else { return }
-            if type=="relayChunk"{do{try await Task.sleep(nanoseconds:50_000_000)}catch{return}}
-            guard self.socket===socket,!Task.isCancelled else{return}
-            do{try await socket.send(.string(value))}catch{socket.cancel(with:.goingAway,reason:nil)}
-        }
+        guard connected else { return }
+        socket.send(type, fields: fields)
     }
     private func process(_ data: Data) async {
         guard let x=(try? JSONSerialization.jsonObject(with:data)) as? [String:Any], x["v"] as? Int==1,
@@ -279,7 +239,7 @@ private struct MPServerError: LocalizedError {
             } else if next.phase=="results" {
                 statsLoop?.cancel()
                 if matchGame?.multiplayerMode != nil { matchGame?.exitMultiplayer() }
-                outbound=[];latestStats=nil
+                outbox=MultiplayerStatsOutbox()
             }
         case "pingState":
             guard let id=x["id"] as? String,let ping=x["ping"] as? Int,
@@ -293,11 +253,8 @@ private struct MPServerError: LocalizedError {
             if update.id==id { flushStats() }
         case "pong":
             guard let sent=x["sent"] as? Double, let time=x["server"] as? Double else { return }
-            let now=CACurrentMediaTime()*1000, elapsed=now-sent
-            guard (0...60_000).contains(elapsed) else { return }
-            lastPong=CACurrentMediaTime();if rtt != Int(elapsed){rtt=Int(elapsed)}
-            clockSamples.append((time-(now+sent)/2,elapsed))
-            if clockSamples.count>12 { clockSamples.removeFirst() }
+            guard let elapsed=timing.receive(sent:sent,server:time,observedAt:CACurrentMediaTime()) else{return}
+            if rtt != elapsed {rtt=elapsed}
             startIfPossible()
         case "signal":
             guard let peer=x["from"] as? String, let manifest=x["song"] as? String, manifest==selection,
@@ -341,7 +298,7 @@ private struct MPServerError: LocalizedError {
     private func makeRTC() {
         guard webView==nil else { return }
         let controller=WKUserContentController()
-        controller.add(self,name:"multiplayer")
+        controller.add(MultiplayerScriptHandler(client:self),name:"multiplayer")
         let config=WKWebViewConfiguration()
         config.userContentController=controller
         config.websiteDataStore = .nonPersistent()
@@ -466,7 +423,7 @@ private struct MPServerError: LocalizedError {
             for packet in packets{
                 guard !Task.isCancelled,self.session?.token==token,self.selection==song.id,self.relayRequests[peer]==request,self.connected else{return}
                 send("relayChunk",["to":peer,"song":song.id,"request":request,"packet":packet.base64EncodedString()])
-                await sendTail?.value
+                await socket.pendingWrite?.value
             }
         }
     }
@@ -641,7 +598,7 @@ private struct MPServerError: LocalizedError {
     func kick(_ id: String) { send("kick",["id":id]) }
     func leave() {
         send("leave")
-        let pending=sendTail
+        let pending=socket.pendingWrite
         Task { await pending?.value; teardown("") }
     }
     private func teardown(_ message: String) {
@@ -649,25 +606,23 @@ private struct MPServerError: LocalizedError {
         rtcEvents?.cancel();pendingRTC=[];rtcGeneration=UUID();relayEvents?.cancel();relayRequests=[:];transport.stop();publicationTimeout?.cancel();preparationToken?.cancel();preparationToken=nil
         let old=files;files=MPFiles()
         if let pending=pendingPublication{Task{await pending.files.reset()}};pendingPublication=nil;busy=false
-        socket?.cancel(with:.goingAway,reason:nil);socket=nil
+        socket.close()
         if matchGame?.multiplayerMode != nil { matchGame?.exitMultiplayer() }
         webView?.configuration.userContentController.removeScriptMessageHandler(forName:"multiplayer")
         webView?.stopLoading();webView=nil;rtcReady=false;iceReady=false
         ice=[["urls":["stun:stun.cloudflare.com:3478"]]]
         connected=false;session=nil;room=nil;selection=nil;material=nil;transfer=nil
         verified=false;reusedAudio=false;receiving=false;exportURL=nil;canSave=false;status=message
-        outbound=[];latestStats=nil;matchStart=MatchStartGate()
+        outbox=MultiplayerStatsOutbox();matchStart=MatchStartGate()
         Task { await old.reset() }
     }
     private func startIfPossible() {
         guard connected,let room,room.phase=="match",room.round>matchStart.startedRound,let material,let game=matchGame,
-              material.song.id==room.song?.id,let sample=clockSamples.min(by:{$0.rtt<$1.rtt}) else { return }
-        let start=(room.start-sample.offset)/1000
+              material.song.id==room.song?.id,let start=timing.localStart(serverTime:room.start) else { return }
         guard matchStart.begin(round:room.round,now:CACurrentMediaTime(),deadline:start+material.song.duration) else { return }
         do {
             try game.startMultiplayer(material,at:start,playerID:id) { [weak self] stats in
-                self?.outbound.append(stats)
-                self?.latestStats=stats
+                self?.outbox.queue(stats)
                 self?.flushStats()
             }
             matchStart.succeeded(round:room.round)
@@ -676,7 +631,7 @@ private struct MPServerError: LocalizedError {
             statsLoop?.cancel()
             statsLoop=Task {
                 while !Task.isCancelled, room.round==self.room?.round, self.room?.phase=="match" {
-                    if game.playing && game.multiplayerMode != nil { latestStats=game.multiplayerStats() }
+                    if game.playing && game.multiplayerMode != nil { outbox.sample(game.multiplayerStats()) }
                     flushStats()
                     try? await Task.sleep(nanoseconds:250_000_000)
                 }
@@ -686,14 +641,7 @@ private struct MPServerError: LocalizedError {
     private func flushStats() {
         guard connected,let room,room.phase=="match",room.round==matchStart.startedRound,
               let member=room.members.first(where:{$0.id==id}) else { return }
-        while let event=outbound.first,
-              member.stats.continues>event.continues ||
-              (member.stats.state==event.state && member.stats.continues==event.continues &&
-               member.stats.perfect>=event.perfect && member.stats.great>=event.great && member.stats.cool>=event.cool &&
-               member.stats.miss>=event.miss && member.stats.progress>=event.progress && member.stats.score>=event.score) {
-            outbound.removeFirst()
-        }
-        guard let state=outbound.first ?? latestStats, state != member.stats,
+        guard let state=outbox.next(after:member.stats),
               let object=try? JSONSerialization.jsonObject(with:JSONEncoder().encode(state)) else { return }
         send("stats",["round":room.round,"stats":object])
     }

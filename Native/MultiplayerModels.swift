@@ -99,3 +99,42 @@ struct MPChart: Codable {
     var roleCharts:[MPRoleChart]? = nil
     func notes(for player:String)->[Note]? {version>=3 ? roleCharts?.first(where:{$0.player==player})?.notes:notes}
 }
+
+struct MPStats: Codable, Equatable {
+    var score = 0, combo = 0, perfect = 0, great = 0, cool = 0, miss = 0
+    var progress = 0.0
+    var state = "playing"
+    var continues = 0
+    var xpSeconds:Int? = nil
+    func accuracy(_ count: Int) -> Double {
+        Double(3*perfect+2*great+cool)/Double(max(1,3*max(count,perfect+great+cool+miss)))
+    }
+}
+struct MPMember: Codable, Identifiable {
+    let id: String
+    let name: String
+    let avatar: String
+    let avatarJpeg: String?
+    let maxChartFormat: Int?
+    let ready: Bool
+    let loaded: Bool
+    let online: Bool
+    var ping: Int
+    let download: Double
+    let rank: Int
+    var stats: MPStats
+}
+struct MPRoom: Codable {
+    let code: String
+    let host: String
+    let phase: String
+    let round: Int
+    let start: Double
+    let relayAvailable:Bool?
+    let song: MPSong?
+    var members: [MPMember]
+}
+struct MPManualBundle: Codable {
+    let chart: String
+    let cover: String?
+}

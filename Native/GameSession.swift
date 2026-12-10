@@ -6,7 +6,7 @@ import UniformTypeIdentifiers
 import Combine
 import CryptoKit
 
-final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
+final class Game: NSObject, ObservableObject {
     let frameUpdates=GameFrameUpdates()
     private var audioClock=AudioClock()
     private var gameplay=GameplayCore()
@@ -17,9 +17,8 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
     @Published var paused = false
     @Published private(set) var resumeRemaining:Double=0
     @Published private(set) var stageRemaining:Double=0
-    private var stageDeadline:Double?
-    private func clearStageTransition(){stageDeadline=nil;stageRemaining=0}
-    private var resumeDeadline:Double?
+    private var countdowns = RoundCountdowns()
+    private func clearStageTransition(){countdowns.clearStage();stageRemaining=0}
     @Published var finished = false
     var clock:Double {
         get{frameUpdates.clock}
@@ -73,14 +72,21 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
     @Published var failed = false
     @Published var failedNote: Int?
     @Published private(set) var missedTouch: CGPoint?
-    private var fingers: [ObjectIdentifier: Int] = [:]
-    private var suspendedHolds:[Int:(hold:ActiveHold,clock:Double)]=[:]
-    var displayHolds:[Int:ActiveHold]{if suspendedHolds.isEmpty{return holds};return holds.merging(suspendedHolds.mapValues{$0.hold},uniquingKeysWith:{a,_ in a})}
+    private var holdTracking = HoldTracking()
+    var displayHolds: [Int: ActiveHold] { holdTracking.display(holds) }
     private func suspendHolds() {
-        for (id,hold) in holds {suspendedHolds[id]=(hold,clock)}
-        holds=[:];fingers=[:]
+        holdTracking.suspend(holds, at: clock)
+        holds = [:]
     }
-    private var player: AVAudioPlayer?
+    private lazy var playback: GamePlayback = {
+        let playback = GamePlayback()
+        playback.didFinish = { [weak self] success in self?.audioDidFinish(successfully: success) }
+        return playback
+    }()
+    private var player: AVAudioPlayer? {
+        get { playback.player }
+        set { playback.player = newValue }
+    }
     private let haptics = UIImpactFeedbackGenerator(style: .light)
     private var file: URL?
     @Published private(set) var lap = 0
@@ -101,7 +107,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
     }
     private func resetLap() {
         audioClock.beginLap();gameplay.beginLap()
-        removed = []; successful = []; holds = [:]; fingers = [:]; suspendedHolds=[:]; releasedHolds = [:]
+        removed = []; successful = []; holds = [:]; holdTracking = HoldTracking(); releasedHolds = [:]
         hitEffect = nil; pairEffect = nil; tileEffects = []; failedNote = nil; missedTouch = nil
         audioClock.preRoll = true
         clock = -1.3*playbackRate-clockCorrection
@@ -129,7 +135,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
             let key=lap==1 ? "MT.pauseBeforeCrowns":"MT.pauseBeforeEndless"
             if UserDefaults.standard.object(forKey:key) as? Bool ?? true {
                 let now=CACurrentMediaTime()
-                stageDeadline=now+3;stageRemaining=3
+                countdowns.beginStage(at:now);stageRemaining=3
                 audioClock.startAt=now+3+1.3
             } else {clearStageTransition()}
             sessionHost=nil
@@ -159,17 +165,8 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         }
     }
     private func updateSlide(_ note: Note, _ hold: inout ActiveHold) {
-        let target = TileRules.xCenter(note,at:clock,y:hold.y)
-        guard abs(hold.x-target) <= 0.125,
-              TileRules.contains(note,at:clock,y:hold.y) else { return }
-        let span = max(0.001,TileRules.bottom(note,at:clock)-TileRules.top(note,at:clock))
-        let physical = min(1,max(0,(TileRules.bottom(note,at:clock)-hold.y)/span))
-        let progress=min(physical,hold.fillFraction)
-        hold.tracked = max(hold.tracked,progress)
-        let crossed = SlideCheckpoints.passed(progress,count:note.arrowCount)
-        // Each printed arrow emits exactly one pulse, never one per frame.
-        while hold.arrowCount < crossed {
-            hold.arrowCount += 1
+        let pulses = HoldTracking.updateSlide(note, &hold, at: clock)
+        for _ in 0..<pulses {
             if GamePreferences.vibration>0 {UIImpactFeedbackGenerator(style:.light).impactOccurred(intensity:CGFloat(GamePreferences.vibration))}
             slideHaptics.prepare()
         }
@@ -242,7 +239,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
     @Published private(set) var newRecordOnFailure=false
     private var sessionHost:Double?
     private var lastXPInputHost:Double = -.infinity
-    private var customMaps:[String:EditableMap] = Game.decode("MT.customMaps",fallback:[:])
+    private var customMaps = CustomMapStore()
     private let cloudSync=ProgressCloudSync()
     static func decode<T:Decodable>(_ key:String,fallback:T)->T {
         LocalProgressStore.read(key,fallback:fallback)
@@ -265,19 +262,15 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
     }
     var currentFingerprint:String {selectedTrackID.flatMap{songLibrary.track(id:$0)}?.fingerprint ?? ""}
     var originalMap:[Note]{chartService.maps[difficulty.rawValue] ?? []}
-    private var mapKey:String {
-        currentFingerprint+"|"+difficulty.rawValue+(chartEngine == .phonon ? "|Phonon":"")
-    }
     var studioTrack:SavedTrack? {selectedTrackID.flatMap{songLibrary.track(id:$0)}}
     var studioMap:EditableMap {
-        if customActive,let saved=customMaps[mapKey] {return saved}
+        if customActive,let saved=customMaps.map(fingerprint:currentFingerprint,mode:difficulty,engine:chartEngine) {return saved}
         return EditableMap(engine:chartEngine.rawValue,provenance:.generated(chartEngine),fingerprint:currentFingerprint,mode:difficulty.rawValue,duration:duration,notes:notes)
     }
     func studioMaps(replacing draft:EditableMap)->[EditableMap] {
         Difficulty.allCases.compactMap { mode in
             if mode.rawValue==draft.mode{return draft}
-            let key=currentFingerprint+"|"+mode.rawValue+(chartEngine == .phonon ? "|Phonon":"")
-            if let map=customMaps[key],ChartReport.inspect(map.normalized(for:mode),duration:duration,mode:mode,analysis:rawChart).valid{return map}
+            if let map=customMaps.map(fingerprint:currentFingerprint,mode:mode,engine:chartEngine),ChartReport.inspect(map.normalized(for:mode),duration:duration,mode:mode,analysis:rawChart).valid{return map}
             guard let notes=chartService.maps[mode.rawValue],!notes.isEmpty,ChartReport.inspect(notes,duration:duration,mode:mode,analysis:rawChart).valid else{return nil}
             return EditableMap(engine:chartEngine.rawValue,provenance:.generated(chartEngine),fingerprint:currentFingerprint,mode:mode.rawValue,duration:duration,notes:notes)
         }
@@ -288,17 +281,18 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         let normalized=map.normalized(for:difficulty)
         let report=inspectMap(normalized)
         guard report.valid else{return report.issues.joined(separator:", ")}
-        customMaps[mapKey]=map;persist(customMaps,"MT.customMaps");applyCustomMap();return "Saved"
+        customMaps.save(map,for:chartEngine);applyCustomMap();return "Saved"
     }
-    func resetCustomMap(){customMaps.removeValue(forKey:mapKey);persist(customMaps,"MT.customMaps");applyCustomMap()}
+    func resetCustomMap(){customMaps.remove(fingerprint:currentFingerprint,mode:difficulty,engine:chartEngine);applyCustomMap()}
     private func applyCustomMap(){
         let base=originalMap
-        let candidate=customMaps[mapKey]?.normalized(for:difficulty)
-        let chosen=candidate.flatMap{inspectMap($0).valid ? $0:nil}
+        let candidate=customMaps.map(fingerprint:currentFingerprint,mode:difficulty,engine:chartEngine)?.normalized(for:difficulty)
+        let report=candidate.map(inspectMap)
+        let chosen=report?.valid == true ? candidate:nil
         customActive=chosen != nil;notes=chosen ?? base
         updateRecordIdentity()
         if let i=chartReports.firstIndex(where:{$0.mode==difficulty.rawValue}) {
-            if chosen != nil {chartReports[i]=inspectMap(notes)}
+            if let report, report.valid {chartReports[i]=report}
             else if let saved=chartService.prepared(currentFingerprint)?.reports.first(where:{$0.mode==difficulty.rawValue}){chartReports[i]=saved}
             else {chartReports[i]=inspectMap(notes)}
         }
@@ -425,7 +419,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
             try SongLibrary.removeFiles(track,audio:audio)
             chartService.evict(track.fingerprint)
             objectWillChange.send();songLibrary.removeFromPlaylists(track.fingerprint)
-            customMaps=customMaps.filter{!$0.key.hasPrefix(track.fingerprint+"|")};persist(customMaps,"MT.customMaps")
+            customMaps.removeAll(fingerprint:track.fingerprint)
             library.removeAll{$0.id==track.id};persistLibrary();return ""
         }catch{return error.localizedDescription}
     }
@@ -540,33 +534,8 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
                 guard !library.contains(where:{$0.fingerprint==manifest.fingerprint}) else {
                     status="This audio is already in your library. Existing maps were not changed.";return
                 }
-                let id=UUID(),filename=id.uuidString+"."+manifest.audioExtension
-                let audio=folder.appendingPathComponent(filename), cover=folder.appendingPathComponent(id.uuidString+"-custom.jpg")
-                let hasCover=try await Task.detached(priority:.utility){
-                    do {
-                        try result.audio.write(to:audio,options:.atomic)
-                        if let bytes=result.cover {
-                            guard let jpeg=CoverCache.jpeg(bytes) else{throw VionError.invalid("Invalid artwork")}
-                            try jpeg.write(to:cover,options:.atomic)
-                        }
-                        return result.cover != nil
-                    }catch {
-                        try? FileManager.default.removeItem(at:audio);try? FileManager.default.removeItem(at:cover);throw error
-                    }
-                }.value
-                var track=SavedTrack(id:id,title:manifest.title,filename:filename,fingerprint:manifest.fingerprint,duration:manifest.duration)
-                track.userTitle=manifest.title;track.userArtist=manifest.artist
-                track.userLyrics=manifest.lyrics;track.vionLyricsEdited=manifest.lyricsEdited;track.vionTheme=manifest.theme
-                track.vionImported=true;track.vionSignerFingerprint=result.signerFingerprint
-                track.bpm=manifest.bpm;track.customCover=hasCover;track.addedAt=Date()
-                track.lastDifficulty=manifest.charts.first(where:{$0.mode==Difficulty.normal.rawValue})?.mode ?? manifest.charts.first?.mode
-                for var map in manifest.charts {
-                    var origin=map.provenance ?? .unknown;origin.imported=true;map.provenance=origin
-                    let key=manifest.fingerprint+"|"+map.mode
-                    // Imported charts remain custom/unranked on either engine.
-                    customMaps[key]=map;customMaps[key+"|Phonon"]=map
-                }
-                persist(customMaps,"MT.customMaps")
+                let track=try await Task.detached(priority:.utility){try result.install(in:folder)}.value
+                customMaps.importCharts(manifest.charts,fingerprint:manifest.fingerprint)
                 library.append(track);persistLibrary()
                 status="Vion imported · "+manifest.title+" · "+(result.signerFingerprint == nil ? "Unsigned":"Signature valid · author unverified")
             }catch{status="Vion import failed: "+error.localizedDescription}
@@ -657,10 +626,8 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
                         let p=preparedPlayer
                         let mode = Difficulty(rawValue: existing?.lastDifficulty ?? duplicate?.lastDifficulty ?? previousDifficulty.rawValue) ?? .normal
                         let notes = maps[mode.rawValue] ?? []
-                        let customKey=fingerprint+"|"+mode.rawValue+(engine == .phonon ? "|Phonon":"")
-                         let imported=self.customMaps[customKey]?.normalized(for:mode) ?? []
+                        let imported=self.customMaps.map(fingerprint:fingerprint,mode:mode,engine:engine)?.normalized(for:mode) ?? []
                          guard !notes.isEmpty || ChartReport.inspect(imported,duration:p.duration,mode:mode,analysis:chart).valid else { throw NSError(domain:"MagicTiles.Audio",code:1,userInfo:[NSLocalizedDescriptionKey:"No playable musical attacks detected in this audio file."]) }
-                        p.delegate = self
                         p.numberOfLoops = 0
                         p.enableRate = true
                         p.rate = 1
@@ -730,27 +697,24 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         try ChartService.analyze(url,token:token,progress:progress)
     }
 
-    func audioPlayerDidFinishPlaying(_ player: AVAudioPlayer, successfully flag: Bool) {
-        DispatchQueue.main.async { [weak self] in
-            guard let self = self, self.player === player, self.playing, !self.failed, !self.audioClock.preRoll, !self.audioClock.reachedEnd else { return }
-            if flag {
-                // AVAudioPlayer delegate signals the actual end of the original file.
-                self.audioClock.audioEndHost = CACurrentMediaTime()
-                if self.clockCorrection<=0 { self.completeAudioEnd() }
-            } else {
-                if self.multiplayerMode != nil { self.multiplayerAudioInterrupted=true;return }
-                self.audioClock.pauseAt=CACurrentMediaTime();self.suspendHolds();self.paused = true
-                self.feedback = "Playback interrupted"
-            }
+    private func audioDidFinish(successfully: Bool) {
+        guard playing, !failed, !audioClock.preRoll, !audioClock.reachedEnd else { return }
+        if successfully {
+            audioClock.audioEndHost = CACurrentMediaTime()
+            if clockCorrection <= 0 { completeAudioEnd() }
+        } else if multiplayerMode != nil {
+            multiplayerRun.audioInterrupted = true
+        } else {
+            audioClock.pauseAt = CACurrentMediaTime()
+            suspendHolds()
+            paused = true
+            feedback = "Playback interrupted"
         }
     }
 
     @Published private(set) var multiplayerMode: MPMode?
     @Published private(set) var multiplayerContinuePending=false
-    private var multiplayerContinues=0
-    private var multiplayerEvent: ((MPStats)->Void)?
-    private var multiplayerState="playing"
-    private var multiplayerAudioInterrupted=false
+    private var multiplayerRun = MultiplayerRun()
     private var multiplayerPreviousPalette: ThemeStyle.Palette?
 
     func multiplayerMap(for track: SavedTrack,difficulty mode: Difficulty,engine: ChartEngine)->[Note]? {
@@ -789,7 +753,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         let p=try AVAudioPlayer(contentsOf:item.audio)
         try AVAudioSession.sharedInstance().setCategory(.playback,mode:.default)
         try AVAudioSession.sharedInstance().setActive(true)
-        player=p;p.delegate=self;p.enableRate=true;p.volume=Float(GamePreferences.volume)
+        player=p;p.enableRate=true;p.volume=Float(GamePreferences.volume)
         duration=item.song.duration;notes=assigned;title=item.song.title
         difficulty=Difficulty(rawValue:item.song.difficulty) ?? .normal
         rawChart=MusicAnalysis(events:assigned.map{MusicEvent(time:$0.time,strength:0.6)},bpm:item.chart.bpm)
@@ -813,8 +777,8 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         backgroundSeed=BackdropVariation.seed(item.song.audio.sha)
         multiplayerPreviousPalette=ThemeStyle.adaptivePalette
         ThemeStyle.adaptivePalette=ThemeStyle.coverPalette(item.cover)
-        multiplayerMode=item.song.mode;multiplayerEvent=event
-        multiplayerContinues=0;multiplayerContinuePending=false;multiplayerState="playing";multiplayerAudioInterrupted=false
+        multiplayerMode=item.song.mode;multiplayerRun=MultiplayerRun(publish:event)
+        multiplayerContinuePending=false
         objectWillChange.send();gameplay.resetScore();best=0
         lap=0;lastMedal=0;medalIndex=0;shieldRemaining=0;goldenMedalHosts.removeAll()
         audioClock.runOffsetMS=AudioTiming.offset(for:AudioTiming.routeKey)
@@ -825,33 +789,35 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
     }
 
     func multiplayerStats()->MPStats {
-        MPStats(score:score,combo:combo,perfect:session?.perfect ?? 0,great:session?.great ?? 0,
-                cool:session?.cool ?? 0,miss:session?.totalMisses ?? 0,
-                progress:min(1,max(0,clock/max(duration,0.01))),state:multiplayerState,continues:multiplayerContinues,
-                xpSeconds:Int(min(1800,max(0,session?.xpSeconds ?? 0))))
+        multiplayerRun.stats(score:score,combo:combo,clock:clock,duration:duration,record:session)
+    }
+
+    private func emitMultiplayerStats() {
+        let snapshot = multiplayerStats()
+        multiplayerRun.publish?(snapshot)
     }
 
     func continueMultiplayer() {
         guard playing,multiplayerContinuePending,multiplayerMode != .survival,multiplayerMode != .ensemble else { return }
-        multiplayerContinuePending=false;multiplayerContinues+=1
+        multiplayerContinuePending=false;multiplayerRun.resume()
         objectWillChange.send();gameplay.applyContinuePenalty()
         shieldRemaining=2;shieldLastHost=CACurrentMediaTime()
-        failedNote=nil;missedTouch=nil;feedback="SHIELD";multiplayerState="playing"
-        multiplayerEvent?(multiplayerStats())
+        failedNote=nil;missedTouch=nil;feedback="SHIELD"
+        emitMultiplayerStats()
     }
 
     private func endMultiplayer(_ state:String) {
         guard playing,multiplayerMode != nil else { return }
-        multiplayerState=state;multiplayerContinuePending=false
+        multiplayerRun.finish(as:state);multiplayerContinuePending=false
         player?.stop();playing=false;waitingForStart=false
-        holds=[:];fingers=[:]
-        multiplayerEvent?(multiplayerStats())
+        holds=[:];holdTracking.clearFingers()
+        emitMultiplayerStats()
     }
 
     func exitMultiplayer() {
         player?.stop();player=nil;session=nil;playing=false;waitingForStart=false;failed=false
         ThemeStyle.adaptivePalette=multiplayerPreviousPalette;multiplayerPreviousPalette=nil
-        multiplayerMode=nil;multiplayerContinuePending=false;multiplayerEvent=nil
+        multiplayerMode=nil;multiplayerContinuePending=false;multiplayerRun=MultiplayerRun()
         motionRequest=UUID();motionTimeline=nil;colorTimeline=nil
     }
 
@@ -889,7 +855,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         haptics.prepare()
         removed = []; successful = []; objectWillChange.send();gameplay.resetScore(); feedback = ""; clock = -1.3-clockCorrection
         audioClock.reachedEnd = false; gameplay.nextMissIndex = 0; hitEffect = nil; pairEffect = nil
-        holds = [:]; fingers = [:]; suspendedHolds=[:]; failed = false; failedNote = nil
+        holds = [:]; holdTracking = HoldTracking(); failed = false; failedNote = nil
         audioClock.preRoll = true; waitingForStart = true
         finished = false; paused = false; playing = true
         player?.volume=Float(GamePreferences.volume)
@@ -904,15 +870,15 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         cancelResumeCountdown();clearStageTransition()
         if playing { if !failed && score>0{recordResult(completed:false)};saveSession() }
         player?.stop(); playing = false; paused = false; waitingForStart = false
-        finished = false; failed = false; holds = [:]; fingers = [:]; suspendedHolds=[:]; releasedHolds = [:]; shieldRemaining = 0; missedTouch = nil
+        finished = false; failed = false; holds = [:]; holdTracking = HoldTracking(); releasedHolds = [:]; shieldRemaining = 0; missedTouch = nil
         if wasPlaying{syncProgress()}
     }
     func cancelResumeCountdown(){
-        resumeDeadline=nil;resumeRemaining=0
+        countdowns.clearResume();resumeRemaining=0
     }
     func pauseForInterruption(){
         if multiplayerMode != nil {
-            if playing && !audioClock.preRoll { multiplayerAudioInterrupted=true }
+            if playing && !audioClock.preRoll { multiplayerRun.audioInterrupted=true }
             return
         }
         cancelResumeCountdown()
@@ -921,8 +887,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
     func togglePause() {
         guard playing, !failed, multiplayerMode==nil else { return }
         if paused {
-            guard resumeDeadline==nil else{return}
-            resumeDeadline=CACurrentMediaTime()+2
+            guard countdowns.beginResume(at:CACurrentMediaTime()) else{return}
             resumeRemaining=2
         }else{
             cancelResumeCountdown()
@@ -940,7 +905,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         do {
             if audioClock.preRoll {
                 let elapsed=audioClock.shiftPreroll(at:CACurrentMediaTime())
-                if let deadline=stageDeadline{stageDeadline=deadline+elapsed}
+                countdowns.shiftStage(by:elapsed)
             }
             else if audioClock.audioEndHost != nil { audioClock.shiftEnd(at:CACurrentMediaTime()) }
             else {
@@ -954,16 +919,14 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
         }
     }
     func tick() {
-        if paused,let deadline=resumeDeadline {
-            let left=max(0,deadline-CACurrentMediaTime())
+        if paused,let left=countdowns.resumeRemaining(at:CACurrentMediaTime()) {
             if left<=0 {resumeAfterCountdown()}
             else{resumeRemaining=left}
             return
         }
         guard playing, !paused, !failed, !waitingForStart, let p = player else { return }
         let frameHost = CACurrentMediaTime()
-        if let deadline=stageDeadline{
-            let left=max(0,deadline-frameHost)
+        if let left=countdowns.stageRemaining(at:frameHost){
             if left>0{stageRemaining=left;return}
             clearStageTransition();sessionHost=nil
         }
@@ -991,7 +954,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
                 clock = position-clockCorrection
                 p.rate = Float(playbackRate)
                 if !p.play() {
-                    if multiplayerMode != nil { multiplayerAudioInterrupted=true;return }
+                    if multiplayerMode != nil { multiplayerRun.audioInterrupted=true;return }
                     audioClock.pauseAt=frameHost;suspendHolds();paused=true
                     feedback="Tap to resume audio"
                     return
@@ -1000,13 +963,13 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
             }
         } else {
             if audioClock.reachedEnd { return }
-            if multiplayerMode != nil && (multiplayerAudioInterrupted || !p.isPlaying) && audioClock.audioEndHost==nil {
+            if multiplayerMode != nil && (multiplayerRun.audioInterrupted || !p.isPlaying) && audioClock.audioEndHost==nil {
                 let position=audioClock.position(at:frameHost)
                 if position>=duration { completeAudioEnd();return }
                 try? AVAudioSession.sharedInstance().setActive(true)
                 p.currentTime=position
                 guard p.play() else { return }
-                multiplayerAudioInterrupted=false
+                multiplayerRun.audioInterrupted=false
                 audioClock.resetSmoothing(audio:position,host:frameHost)
             }
             // isPlaying can also be false after an interruption. Only the
@@ -1075,8 +1038,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
     private func skipNote(_ id: Int) {
         if !successful.contains(id){registerMiss(id,shielded:true)}
         objectWillChange.send();gameplay.markResolved(id)
-        holds.removeValue(forKey:id);suspendedHolds.removeValue(forKey:id)
-        fingers = fingers.filter { $0.value != id }
+        holds.removeValue(forKey:id);holdTracking.discard(note:id)
     }
 
     func revive() {
@@ -1124,12 +1086,12 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
             registerMiss(id)
             if let id { skipNote(id) }
             for held in Array(holds.keys) { skipNote(held) }
-            fingers=[:];suspendedHolds=[:]
+            holdTracking = HoldTracking()
             if GamePreferences.vibration>0 { UINotificationFeedbackGenerator().notificationOccurred(.error) }
             if mode == .survival || mode == .ensemble { endMultiplayer("eliminated") }
             else {
-                multiplayerContinuePending=true;multiplayerState="continue"
-                multiplayerEvent?(multiplayerStats())
+                multiplayerContinuePending=true;multiplayerRun.awaitContinue()
+                emitMultiplayerStats()
             }
             return
         }
@@ -1144,14 +1106,14 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
             registerMiss(note.id)
         }
         newRecordOnFailure = !customActive && score>recordThreshold
-        holds = [:]; fingers = [:]; suspendedHolds=[:]; recordResult(completed: false)
+        holds = [:]; holdTracking = HoldTracking(); recordResult(completed: false)
         saveSession(finalize:false)
         if GamePreferences.vibration>0 {UINotificationFeedbackGenerator().notificationOccurred(.error)}
     }
 
     func finish() {
         player?.stop(); playing = false; paused = false; finished = true
-        holds = [:]; fingers = [:]; suspendedHolds=[:]
+        holds = [:]; holdTracking = HoldTracking()
         recordResult(completed: true)
         saveSession()
     }
@@ -1191,12 +1153,8 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
             lastXPInputHost=CACurrentMediaTime()
             let tailTime = clock + max(0.10,(touchY-TileRules.top(note,at:clock))/note.scrollSpeed)
             var hold = ActiveHold(start:clock,end:min(duration,tailTime),points:points,y:touchY,x:touchX,timingMS:timing)
-            if let saved=suspendedHolds.removeValue(forKey:note.id) {
-                hold=saved.hold
-                hold.start += max(0,clock-saved.clock)
-                // Keep the original tail deadline: dragging/regrabbing cannot shorten the tile.
-                hold.y=touchY;hold.x=touchX
-                holds[note.id]=hold;fingers[finger]=note.id
+            if let resumed=holdTracking.resume(note:note.id,at:clock,x:touchX,y:touchY) {
+                holds[note.id]=resumed;holdTracking.attach(finger,to:note.id)
                 feedback=note.isSlide ? "SLIDE":"HOLD"
                 return
             }
@@ -1210,7 +1168,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
                 slideHaptics.prepare()
             }
             holds[note.id] = hold
-            fingers[finger] = note.id
+            holdTracking.attach(finger,to:note.id)
             feedback = !note.isSlide ? "HOLD" : "SLIDE"
             pairEffect = hitEffect.flatMap { clock-$0.time < 0.13 && $0.lane != note.lane ? $0 : nil }
             let fx = HitEffect(lane:note.lane,noteTime:note.time,time:clock,perfect:true,y:touchY,label:feedback,x:touchX,rate:playbackRate,timingMS:timing)
@@ -1222,7 +1180,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
     }
 
     func move(_ finger: ObjectIdentifier, x: Double, y: Double) {
-        guard playing, !paused, !failed, let id = fingers[finger],
+        guard playing, !paused, !failed, let id = holdTracking[finger],
               var hold = holds[id] else { return }
         guard notes.indices.contains(id) else{return}
         // Do not clamp an off-board touch back onto the playing field.
@@ -1243,7 +1201,7 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
 
     func completeHold(_ id: Int, partial: Bool = false) {
         guard let hold = holds.removeValue(forKey:id), notes.indices.contains(id) else { return }
-        fingers = fingers.filter { $0.value != id }
+        holdTracking.detach(note:id)
         let fraction = partial ? min(1,max(0,(clock-hold.start)/max(0.01,hold.end-hold.start))) : 1
         let accuracy = !notes[id].isSlide ? 1.0 : hold.tracked
         let note = notes[id]
@@ -1265,12 +1223,12 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
     }
 
     func cancelTouch(_ finger:ObjectIdentifier) {
-        guard fingers[finger] != nil else{return}
+        guard holdTracking[finger] != nil else{return}
         if playing && !paused && !failed {togglePause()}
     }
 
     func release(_ finger: ObjectIdentifier) {
-        guard let id = fingers.removeValue(forKey:finger), let hold = holds[id] else { return }
+        guard let id = holdTracking.release(finger), let hold = holds[id] else { return }
         guard playing, !paused, !failed else { return }
         completeHold(id,partial:clock+0.075 < hold.end)
     }

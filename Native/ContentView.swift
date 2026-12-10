@@ -67,14 +67,29 @@ private final class SpectrumLibraryAnchors {
     var banner:CGRect = .zero
     var artwork:CGRect = .zero
 }
+private struct AppNavigation {
+    var importing = false
+    var reportSheet = false
+    var settingsSheet=false
+    var statsSheet=false
+    var editorSheet=false
+    var statsTrack:SavedTrack?
+    var deleteTrack:SavedTrack?
+    var playlistTrack:SavedTrack?
+    var deleteError=""
+    var socialPage:SocialPage?
+    var pendingFriendInvite:String?
+    var multiplayerOpen=false
+    var spectrumTab=1
+}
+
 struct ContentView: View {
+    @State private var navigation = AppNavigation()
     @StateObject private var soloGame = Game()
     @StateObject private var onlineGame = Game()
     @StateObject private var multiplayer = MultiplayerClient()
     @StateObject private var accounts = AccountStore()
     @StateObject private var social = SocialStore()
-    @State private var socialPage:SocialPage?
-    @State private var pendingFriendInvite:String?
     @State private var profileSheet=false
     @State private var profileAnchor:CGRect = .zero
     @State private var profileSource:CGRect = .zero
@@ -213,7 +228,6 @@ struct ContentView: View {
     }
     @State private var artworkExpanded=false
     @AppStorage("MT.interfaceStyle") private var interfaceStyle="Spectrum"
-    @State private var spectrumTab=1
     @State private var spectrumBanner:CGRect = .zero
     @State private var spectrumArt:CGRect = .zero
     @State private var spectrumLibraryAnchors=SpectrumLibraryAnchors()
@@ -249,20 +263,13 @@ struct ContentView: View {
         guard !expanded || displayedTrack != nil || game.pendingTitle != nil else{return}
         withAnimation(reduced ? nil : .spring(response:expanded ? 0.42:0.32,dampingFraction:expanded ? 0.88:1,blendDuration:0)){artworkExpanded=expanded}
     }
-    @State private var multiplayerOpen=false
     private var game: Game { onlineGame.playing ? onlineGame:soloGame }
-    @State private var importing = false
-    @State private var reportSheet = false
-    @State private var settingsSheet=false
-    @State private var statsSheet=false
-    @State private var editorSheet=false
     @State private var playlistFilter:UUID?
-    @State private var statsTrack:SavedTrack?
     private var spectrumStatisticsOverlay:some View{
         GeometryReader{safe in
             let insets=safe.safeAreaInsets
             ZStack{
-                if spectrumEnabled,let track=statsTrack{
+                if spectrumEnabled,let track=navigation.statsTrack{
                     TrackResultsScreen(game:game,trackID:track.id,onClose:{openTrackStatistics(nil)})
                         .frame(maxWidth:.infinity,maxHeight:.infinity)
                         .padding(insets)
@@ -272,25 +279,21 @@ struct ContentView: View {
                 }
             }.frame(maxWidth:.infinity,maxHeight:.infinity)
                 .ignoresSafeArea()
-        }.allowsHitTesting(spectrumEnabled && statsTrack != nil)
+        }.allowsHitTesting(spectrumEnabled && navigation.statsTrack != nil)
     }
     private func openTrackStatistics(_ track:SavedTrack?){
-        withAnimation(spectrumEnabled && !reduced ? .linear(duration:0.58):nil){statsTrack=track}
+        withAnimation(spectrumEnabled && !reduced ? .linear(duration:0.58):nil){navigation.statsTrack=track}
     }
-    @State private var deleteTrack:SavedTrack?
-    @State private var playlistTrack:SavedTrack?
-    @State private var deleteError=""
     @AppStorage("MT.theme") private var theme="Classic"
     @State private var query = ""
     @State private var filter = "All"
     @State private var sort = "Recent"
     @Environment(\.displayScale) private var displayScale
-    @Environment(\.scenePhase) private var phase
     @Environment(\.accessibilityReduceMotion) private var reduced
 
     private func openSocial(_ page:SocialPage){
         guard !game.playing,!profileTransitioning else{return}
-        if accounts.signedIn{social.message="";socialPage=page}
+        if accounts.signedIn{social.message="";navigation.socialPage=page}
         else if !profileSheet{showProfile(from:profileAnchor)}
     }
     private func inviteFriend(_ id:String){
@@ -300,22 +303,22 @@ struct ContentView: View {
             Task{await social.perform(accounts,"invite",SocialPayload(target:id,code:room.code),success:"Invitation sent.")}
         }else{
             guard !multiplayer.active,!multiplayer.busy else{social.message="Wait until your room is connected.";return}
-            pendingFriendInvite=id;socialPage=nil;social.message=""
+            navigation.pendingFriendInvite=id;navigation.socialPage=nil;social.message=""
             if profileSheet{hideProfile()}
-            multiplayerOpen=true
+            navigation.multiplayerOpen=true
             multiplayer.enter(server:MultiplayerClient.defaultServer,code:nil)
         }
     }
     private func joinInvitation(_ notice:SocialNotice){
         guard !game.playing,notice.pending,let code=notice.roomCode else{social.message="Invitation expired.";return}
         guard !multiplayer.active,!multiplayer.busy else{social.message="Leave your current room before joining.";return}
-        socialPage=nil;social.banner=nil
+        navigation.socialPage=nil;social.banner=nil
         if profileSheet{hideProfile()}
-        multiplayerOpen=true
+        navigation.multiplayerOpen=true
         multiplayer.enter(server:MultiplayerClient.defaultServer,code:code,invitation:notice.id)
     }
     private func socialHub(_ page:SocialPage)->some View{
-        SocialHub(store:social,accounts:accounts,client:multiplayer,page:page,onInvite:inviteFriend,onJoin:joinInvitation,presentationPalette:multiplayerOpen || profileSheet ? ThemeStyle.followingProfile(profilePalette,appearance:ProfileAppearance.decode(accounts.profile?.appearance)):nil)
+        SocialHub(store:social,accounts:accounts,client:multiplayer,page:page,onInvite:inviteFriend,onJoin:joinInvitation,presentationPalette:navigation.multiplayerOpen || profileSheet ? ThemeStyle.followingProfile(profilePalette,appearance:ProfileAppearance.decode(accounts.profile?.appearance)):nil)
     }
     private func respondToBanner(_ notice:SocialNotice,accept:Bool){
         if notice.kind=="invite" && accept{joinInvitation(notice);return}
@@ -328,10 +331,10 @@ struct ContentView: View {
 
     var body: some View {
         ZStack {
-            if !game.playing && !multiplayerOpen && spectrumEnabled {
+            if !game.playing && !navigation.multiplayerOpen && spectrumEnabled {
                 SpectrumStyle.base.ignoresSafeArea().allowsHitTesting(false).accessibilityHidden(true)
-            }else if !game.playing && !multiplayerOpen {
-                AmbientMenuBackdrop(palette:menuPalette,paused:profileSheet || socialPage != nil || settingsSheet || editorSheet || artworkExpanded)
+            }else if !game.playing && !navigation.multiplayerOpen {
+                AmbientMenuBackdrop(palette:menuPalette,paused:profileSheet || navigation.socialPage != nil || navigation.settingsSheet || navigation.editorSheet || artworkExpanded)
                     .ignoresSafeArea().allowsHitTesting(false).accessibilityHidden(true)
                     .animation(reduced ? nil:SongMenuMotion.palette,value:game.artworkRevision)
                     .animation(reduced ? nil:SongMenuMotion.palette,value:game.pendingTitle)
@@ -340,16 +343,18 @@ struct ContentView: View {
             }else{
                 ThemeStyle.screen(theme).ignoresSafeArea().allowsHitTesting(false)
             }
-            if multiplayerOpen && !onlineGame.playing {
-                MultiplayerLobby(client:multiplayer,game:soloGame,accounts:accounts,social:social,openFriends:{openSocial(multiplayer.room == nil ? .friends:.invite)},inviteFriend:inviteFriend,openProfile:{showProfile(from:profileAnchor)},close:{withAnimation(reduced ? nil:.easeInOut(duration:0.25)){multiplayerOpen=false}},profileFlying:profileFlying,profilePresented:profileSheet).transition(.opacity.combined(with:.offset(x:16)))
+            if navigation.multiplayerOpen && !onlineGame.playing {
+                MultiplayerLobby(client:multiplayer,game:soloGame,accounts:accounts,social:social,openFriends:{openSocial(multiplayer.room == nil ? .friends:.invite)},inviteFriend:inviteFriend,openProfile:{showProfile(from:profileAnchor)},close:{withAnimation(reduced ? nil:.easeInOut(duration:0.25)){navigation.multiplayerOpen=false}},profileFlying:profileFlying,profilePresented:profileSheet).transition(.opacity.combined(with:.offset(x:16)))
             } else if game.playing {
-                GameFrameView(updates:game.frameUpdates){playScreen}
+                GameFrameView(updates:game.frameUpdates){
+                    GameplayScreen(game:game,multiplayer:multiplayer,spectrumEnabled:spectrumEnabled,theme:theme)
+                }
                     .frame(maxWidth:UIDevice.current.userInterfaceIdiom == .pad ? 650:.infinity)
             } else { menu.frame(maxWidth:UIDevice.current.userInterfaceIdiom == .pad ? 850:.infinity) }
         }
         .onPreferenceChange(AvatarAnchorKey.self){if !profileSheet && !$0.isEmpty && profileAnchor != $0{profileAnchor=$0}}
-        .accessibilityHidden(profileSheet || (spectrumEnabled && statsTrack != nil))
-        .allowsHitTesting(!profileSheet && (!spectrumEnabled || statsTrack == nil))
+        .accessibilityHidden(profileSheet || (spectrumEnabled && navigation.statsTrack != nil))
+        .allowsHitTesting(!profileSheet && (!spectrumEnabled || navigation.statsTrack == nil))
         .overlay{
             if profileSheet{
                 ZStack{
@@ -384,7 +389,7 @@ struct ContentView: View {
             }
         }
         .overlay(alignment:.top){
-            if !game.playing,!profileSheet,socialPage==nil,let notice=social.banner{
+            if !game.playing,!profileSheet,navigation.socialPage==nil,let notice=social.banner{
                 SocialBannerView(notice:notice,accent:ThemeStyle.accent(theme),open:{social.banner=nil;openSocial(.notifications)},close:{social.banner=nil},respond:{respondToBanner(notice,accept:$0)})
                     .transition(.move(edge:.top).combined(with:.opacity)).zIndex(25)
                     .animation(reduced ? nil:.easeOut(duration:0.22),value:social.banner?.id)
@@ -397,100 +402,60 @@ struct ContentView: View {
         .preferredColorScheme(.dark)
         .tint(menuAccent)
         .background(FrameClock(running: game.playing && !game.failed && ((!game.paused && !game.waitingForStart) || game.resumeRemaining>0), tick: { game.tick() }).frame(width: 0, height: 0).allowsHitTesting(false))
-        .onChange(of: phase) { value in if value != .active {game.pauseForInterruption()}else{accounts.retry()} }
-        .onReceive(NotificationCenter.default.publisher(for:AVAudioSession.interruptionNotification).receive(on:RunLoop.main)){notification in
-            if (notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt)==AVAudioSession.InterruptionType.began.rawValue,game.playing,!game.failed {game.pauseForInterruption()}
-        }
-        .onReceive(NotificationCenter.default.publisher(for:AVAudioSession.routeChangeNotification).receive(on:RunLoop.main)){notification in
-            if (notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt)==AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue,game.playing,!game.failed {game.pauseForInterruption()}
-        }
-        .sheet(isPresented: $importing) {
+        .sheet(isPresented: $navigation.importing) {
             SongDocumentPicker(onPick: { urls in
                 game.loadMany(urls)
-                importing = false
-            }, onCancel: { importing = false })
+                navigation.importing = false
+            }, onCancel: { navigation.importing = false })
                 .ignoresSafeArea()
         }
-        .sheet(isPresented:$reportSheet) { ChartReportView(reports:game.chartReports,bpm:game.detectedBPM,attacks:game.detectedAttacks) }
-        .sheet(isPresented:$settingsSheet){GameSettings(game:game)}
-        .sheet(isPresented:Binding(get:{statsSheet && !spectrumEnabled},set:{statsSheet=$0})){StatsScreen(game:game)}
-        .fullScreenCover(isPresented:Binding(get:{statsSheet && spectrumEnabled},set:{statsSheet=$0})){StatsScreen(game:game)}
-        .sheet(item:Binding<SavedTrack?>(get:{spectrumEnabled ? nil:statsTrack},set:{statsTrack=$0})){track in TrackResultsScreen(game:game,trackID:track.id)}
-        .sheet(item:$playlistTrack){track in AddSongPlaylist(game:game,track:track)}
-        .alert("Delete song?",isPresented:Binding(get:{deleteTrack != nil},set:{if !$0{deleteTrack=nil}}),presenting:deleteTrack){track in
-            Button("Delete",role:.destructive){deleteError=game.deleteSong(track);deleteTrack=nil}
-            Button("Cancel",role:.cancel){deleteTrack=nil}
+        .sheet(isPresented:$navigation.reportSheet) { ChartReportView(reports:game.chartReports,bpm:game.detectedBPM,attacks:game.detectedAttacks) }
+        .sheet(isPresented:$navigation.settingsSheet){GameSettings(game:game)}
+        .sheet(isPresented:Binding(get:{navigation.statsSheet && !spectrumEnabled},set:{navigation.statsSheet=$0})){StatsScreen(game:game)}
+        .fullScreenCover(isPresented:Binding(get:{navigation.statsSheet && spectrumEnabled},set:{navigation.statsSheet=$0})){StatsScreen(game:game)}
+        .sheet(item:Binding<SavedTrack?>(get:{spectrumEnabled ? nil:navigation.statsTrack},set:{navigation.statsTrack=$0})){track in TrackResultsScreen(game:game,trackID:track.id)}
+        .sheet(item:$navigation.playlistTrack){track in AddSongPlaylist(game:game,track:track)}
+        .alert("Delete song?",isPresented:Binding(get:{navigation.deleteTrack != nil},set:{if !$0{navigation.deleteTrack=nil}}),presenting:navigation.deleteTrack){track in
+            Button("Delete",role:.destructive){navigation.deleteError=game.deleteSong(track);navigation.deleteTrack=nil}
+            Button("Cancel",role:.cancel){navigation.deleteTrack=nil}
         }message:{track in Text("Remove \(track.displayTitle) from this device? Its imported audio, local cover and custom maps will be deleted. Original source file and past results are kept.")}
-        .alert("Could not delete",isPresented:Binding(get:{!deleteError.isEmpty},set:{if !$0{deleteError=""}})){Button("OK",role:.cancel){deleteError=""}}message:{Text(deleteError)}
+        .alert("Could not delete",isPresented:Binding(get:{!navigation.deleteError.isEmpty},set:{if !$0{navigation.deleteError=""}})){Button("OK",role:.cancel){navigation.deleteError=""}}message:{Text(navigation.deleteError)}
         .onChange(of:game.playlists.map{$0.id}){ids in if let id=playlistFilter,!ids.contains(id){playlistFilter=nil;filter="All"}}
-        .fullScreenCover(isPresented:$editorSheet){MapEditor(game:game)}
-        .onOpenURL { url in if url.pathExtension.lowercased()=="vion" && !soloGame.loading && !onlineGame.playing {soloGame.loadMany([url])} }
-        .sheet(item:Binding<SocialPage?>(get:{spectrumEnabled ? nil:socialPage},set:{socialPage=$0})){page in
+        .fullScreenCover(isPresented:$navigation.editorSheet){MapEditor(game:game)}
+        .sheet(item:Binding<SocialPage?>(get:{spectrumEnabled ? nil:navigation.socialPage},set:{navigation.socialPage=$0})){page in
             socialHub(page)
                 .presentationDragIndicator(.visible)
         }
-        .fullScreenCover(item:Binding<SocialPage?>(get:{spectrumEnabled ? socialPage:nil},set:{socialPage=$0})){page in
+        .fullScreenCover(item:Binding<SocialPage?>(get:{spectrumEnabled ? navigation.socialPage:nil},set:{navigation.socialPage=$0})){page in
             socialHub(page)
         }
         .task(id:profilePaletteIdentity){prepareProfilePalette()}
         .onChange(of:customThemeRevision){_ in }
         .onChange(of:profileThemeRevision){_ in }
-        .onAppear { multiplayer.game=soloGame;multiplayer.matchGame=onlineGame;multiplayer.accounts=accounts;accounts.start(game:soloGame);soloGame.refreshMetadata();soloGame.syncProgress() }
-        .task {
-            while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds:45_000_000_000)
-                if !Task.isCancelled && phase == .active && !game.playing { await accounts.sync() }
-            }
-        }
-        .task(id:(accounts.owner ?? "")+"|"+String(phase == .active)+"|"+String(game.playing)){
-            social.bind(accounts.owner)
-            guard accounts.signedIn,phase == .active else{return}
-            while !Task.isCancelled{
-                if game.playing{await social.pulse(accounts)}
-                else{await social.refresh(accounts)}
-                if Task.isCancelled{return}
-                try? await Task.sleep(nanoseconds:game.playing ? 45_000_000_000:15_000_000_000)
-            }
-        }
         .onChange(of:accounts.owner){value in
-            social.bind(value);socialPage=nil;pendingFriendInvite=nil
+            social.bind(value);navigation.socialPage=nil;navigation.pendingFriendInvite=nil
             if value==nil && multiplayer.active {multiplayer.leave()}
         }
-        .onChange(of:game.playing){playing in if playing{socialPage=nil;social.banner=nil;artworkExpanded=false;resetSpectrumPreview()}}
+        .onChange(of:game.playing){playing in if playing{navigation.socialPage=nil;social.banner=nil;artworkExpanded=false;resetSpectrumPreview()}}
         .onChange(of:game.loading){loading in
             if !loading && game.selectedTrackID==nil && artworkExpanded{toggleArtwork(false)}
             if !loading && game.chartPlayable{spectrumSweepRevision += 1}
         }
         .onChange(of:multiplayer.room?.code){code in
-            guard let code,let id=pendingFriendInvite,multiplayer.host else{return}
-            pendingFriendInvite=nil
+            guard let code,let id=navigation.pendingFriendInvite,multiplayer.host else{return}
+            navigation.pendingFriendInvite=nil
             Task{await social.perform(accounts,"invite",SocialPayload(target:id,code:code),success:"Invitation sent.")}
         }
         .onChange(of:multiplayer.busy){busy in
-            if !busy && !multiplayer.active && pendingFriendInvite != nil{
-                pendingFriendInvite=nil;social.message="Could not create an invitation room."
+            if !busy && !multiplayer.active && navigation.pendingFriendInvite != nil{
+                navigation.pendingFriendInvite=nil;social.message="Could not create an invitation room."
             }
         }
-        .onReceive(NotificationCenter.default.publisher(for:NSUbiquitousKeyValueStore.didChangeExternallyNotification)){_ in if !game.playing{game.syncProgress()}}
+        .modifier(AppLifecycle(game:game,soloGame:soloGame,onlineGame:onlineGame,multiplayer:multiplayer,accounts:accounts,social:social))
     }
     var filteredTracks: [SavedTrack] {
-        let term=query.trimmingCharacters(in:.whitespacesAndNewlines)
-        let tracks=game.library.filter { track in
-            let matches=term.isEmpty || [track.displayTitle,track.title,track.artist,track.metadata?.album ?? ""].contains{ $0.localizedCaseInsensitiveContains(term) }
-            let inPlaylist=playlistFilter == nil || game.playlists.first(where:{$0.id==playlistFilter})?.fingerprints.contains(track.fingerprint)==true
-            return inPlaylist && matches && (playlistFilter != nil || filter=="All" || (filter=="Completed" && track.completions>0) || (filter=="New" && track.completions==0) || (filter=="Favorites" && track.favorite==true))
-        }
-        switch sort {
-        case "Title": return tracks.sorted{$0.displayTitle.localizedStandardCompare($1.displayTitle) == .orderedAscending}
-        case "Artist": return tracks.sorted{$0.artist.localizedStandardCompare($1.artist) == .orderedAscending}
-        case "Best": return tracks.sorted{$0.best>$1.best}
-        case "BPM": return tracks.sorted{($0.bpm ?? 0)>($1.bpm ?? 0)}
-        case "Duration": return tracks.sorted{$0.duration>$1.duration}
-        default: return tracks.sorted{a,b in
-            let x=a.lastPlayed ?? a.addedAt ?? .distantPast, y=b.lastPlayed ?? b.addedAt ?? .distantPast
-            if x != y{return x>y};return a.id.uuidString<b.id.uuidString
-        }
-        }
+        LibrarySelection.tracks(in: game.library, playlists: game.playlists, query: query,
+                                filter: filter, sort: sort, playlistFilter: playlistFilter)
     }
     @ViewBuilder var menu: some View { if spectrumEnabled{spectrumMenu}else{libraryMenu} }
 
@@ -498,11 +463,11 @@ struct ContentView: View {
     private var spectrumMenu:some View {
         VStack(spacing:0){
             ZStack{
-                if spectrumTab==1{
+                if navigation.spectrumTab==1{
                     ScrollView(showsIndicators:false){
                         LazyVStack(alignment:.leading,spacing:0){
                             spectrumHeader("RHYTHM",subtitle:"MAGIC TILES / SPECTRUM"){
-                                Button{importing=true}label:{SpectrumToolbarIcon(symbol:"plus",accent:.white,size:24)}
+                                Button{navigation.importing=true}label:{SpectrumToolbarIcon(symbol:"plus",accent:.white,size:24)}
                                     .buttonStyle(MenuMotionButtonStyle()).disabled(game.loading).accessibilityLabel("Import music")
                             }.padding(.bottom,12)
                             if game.finished{
@@ -519,15 +484,15 @@ struct ContentView: View {
                     }.clipped()
                      .onPreferenceChange(SpectrumBannerAnchor.self){if !spectrumPreview{spectrumLibraryAnchors.banner=$0}}
                      .onPreferenceChange(SpectrumArtworkAnchor.self){if !spectrumPreview{spectrumLibraryAnchors.artwork=$0}}
-                }else if spectrumTab==0{
+                }else if navigation.spectrumTab==0{
                     spectrumProfileTab
                 }else{
                     GameSettings(game:game,embedded:true)
                 }
             }.frame(maxWidth:.infinity,maxHeight:.infinity)
-            SpectrumSegments(labels:["Profile","Play","Settings"],icons:["person.crop.circle","gamecontroller","slider.horizontal.3"],selected:spectrumTab,accent:spectrumAccent,height:62){index in
+            SpectrumSegments(labels:["Profile","Play","Settings"],icons:["person.crop.circle","gamecontroller","slider.horizontal.3"],selected:navigation.spectrumTab,accent:spectrumAccent,height:62){index in
                 guard !spectrumPreview else{return}
-                spectrumTab=index
+                navigation.spectrumTab=index
             }.padding(.horizontal,8).padding(.vertical,2).background(SpectrumStyle.base)
         }
         .overlay{
@@ -552,7 +517,7 @@ struct ContentView: View {
     }
     private func spectrumFramedArt(_ size:CGFloat)->some View{
         selectedArtwork(size:max(1,size-6),cornerRadius:0).padding(3)
-            .overlay{SpectrumCoverBorder(accent:spectrumAccent,radius:0,paused:profileSheet || settingsSheet || socialPage != nil)}
+            .overlay{SpectrumCoverBorder(accent:spectrumAccent,radius:0,paused:profileSheet || navigation.settingsSheet || navigation.socialPage != nil)}
             .modifier(SpectrumCoverPulse(trigger:displayedTrack?.id))
     }
     private var spectrumSongBanner:some View{
@@ -620,14 +585,14 @@ struct ContentView: View {
                 }else{
                     Button{
                         resetSpectrumPreview()
-                        withAnimation(reduced ? nil:.easeInOut(duration:0.25)){multiplayerOpen=true}
+                        withAnimation(reduced ? nil:.easeInOut(duration:0.25)){navigation.multiplayerOpen=true}
                     }label:{SpectrumIcon(symbol:"person.2.fill",size:24).frame(width:52,height:52).overlay{Rectangle().strokeBorder(.white.opacity(0.25)).allowsHitTesting(false)}}
                     .buttonStyle(MenuMotionButtonStyle()).disabled(game.loading).accessibilityLabel("Multiplayer")
                 }
             }
             HStack(spacing:8){
-                Button{reportSheet=true}label:{SpectrumLabel(title:"Analysis",symbol:"waveform.path").frame(maxWidth:.infinity,minHeight:44)}
-                Button{editorSheet=true}label:{SpectrumLabel(title:"Studio",symbol:"pencil.and.outline").frame(maxWidth:.infinity,minHeight:44)}
+                Button{navigation.reportSheet=true}label:{SpectrumLabel(title:"Analysis",symbol:"waveform.path").frame(maxWidth:.infinity,minHeight:44)}
+                Button{navigation.editorSheet=true}label:{SpectrumLabel(title:"Studio",symbol:"pencil.and.outline").frame(maxWidth:.infinity,minHeight:44)}
                 Button{openTrackStatistics(game.library.first(where:{$0.id==game.selectedTrackID}))}label:{SpectrumLabel(title:"Results",symbol:"chart.bar").frame(maxWidth:.infinity,minHeight:44)}
             }.font(.caption.bold()).foregroundStyle(.white.opacity(0.7)).buttonStyle(MenuMotionButtonStyle())
                 .disabled(game.loading || game.selectedTrackID==nil).opacity(game.loading || game.selectedTrackID==nil ? 0.4:1)
@@ -695,7 +660,7 @@ struct ContentView: View {
         ForEach(Array(tracks.enumerated()),id:\.element.id){entry in
             let track=entry.element
             let count=medals[track.fingerprint] ?? (0,0)
-            SpectrumSongRow(track:track,index:entry.offset+1,stars:count.0,crowns:count.1,selected:(game.pendingTitle != nil ? game.pendingTrack?.id:game.selectedTrackID)==track.id,busy:game.loading,accent:spectrumAccent,select:{game.select(track)},favorite:{game.toggleFavorite(track)},stats:{openTrackStatistics(track)},remove:{deleteTrack=track},addPlaylist:{playlistTrack=track})
+            SpectrumSongRow(track:track,index:entry.offset+1,stars:count.0,crowns:count.1,selected:(game.pendingTitle != nil ? game.pendingTrack?.id:game.selectedTrackID)==track.id,busy:game.loading,accent:spectrumAccent,select:{game.select(track)},favorite:{game.toggleFavorite(track)},stats:{openTrackStatistics(track)},remove:{navigation.deleteTrack=track},addPlaylist:{navigation.playlistTrack=track})
                 .modifier(SpectrumLibraryScrollMotion())
         }
     }
@@ -741,7 +706,7 @@ struct ContentView: View {
                     spectrumMetric("TRACKS",String(game.library.count))
                     spectrumMetric("COMPLETED",String(game.library.filter{$0.completions>0}.count))
                 }.padding(9).foregroundStyle(.black).background(Color(white:0.94))
-                Button{statsSheet=true}label:{SpectrumLabel(title:"Statistics",symbol:"chart.bar").frame(maxWidth:.infinity,alignment:.leading).padding(14).background(SpectrumStyle.surface)}.buttonStyle(MenuMotionButtonStyle())
+                Button{navigation.statsSheet=true}label:{SpectrumLabel(title:"Statistics",symbol:"chart.bar").frame(maxWidth:.infinity,alignment:.leading).padding(14).background(SpectrumStyle.surface)}.buttonStyle(MenuMotionButtonStyle())
                 Button{showProfile(from:profileAnchor,portal:spectrumBanner,publicPreview:true)}label:{SpectrumLabel(title:"View and edit profile",symbol:"person.crop.circle").frame(maxWidth:.infinity,alignment:.leading).padding(14).background(SpectrumStyle.surface)}.buttonStyle(MenuMotionButtonStyle())
                 Button{openSocial(.friends)}label:{SpectrumLabel(title:"Friends",symbol:"person.2.fill").frame(maxWidth:.infinity,alignment:.leading).padding(14).background(SpectrumStyle.surface)}.buttonStyle(MenuMotionButtonStyle())
                 Button{openSocial(.notifications)}label:{SpectrumLabel(title:"Notifications",symbol:"bell").frame(maxWidth:.infinity,alignment:.leading).padding(14).background(SpectrumStyle.surface)}.buttonStyle(MenuMotionButtonStyle())
@@ -827,7 +792,8 @@ struct ContentView: View {
     }
 
     var libraryMenu: some View {
-        GeometryReader { geo in
+        let tracks = filteredTracks
+        return GeometryReader { geo in
         ScrollViewReader { reader in
         ScrollView(showsIndicators:false) {
             VStack(alignment:.leading,spacing:22) {
@@ -862,7 +828,7 @@ struct ContentView: View {
                     Spacer(minLength:0)
                     SocialToolbarButton(symbol:"person.2.fill",label:"Friends",accent:ThemeStyle.accent(theme),action:{openSocial(.friends)})
                     SocialToolbarButton(symbol:"bell",label:"Notifications",accent:ThemeStyle.accent(theme),count:social.snapshot.unread,action:{openSocial(.notifications)})
-                    Button { settingsSheet=true } label: {
+                    Button { navigation.settingsSheet=true } label: {
                         Image(systemName:"slider.horizontal.3").font(.system(size:25,weight:.medium))
                             .foregroundStyle(ThemeStyle.accent(theme)).frame(width:52,height:52)
                             .background(ThemeStyle.accent(theme).opacity(0.13),in:RoundedRectangle(cornerRadius:16))
@@ -879,7 +845,7 @@ struct ContentView: View {
                         Text("Completed").font(.caption).foregroundStyle(.secondary)
                     }
                     Spacer()
-                    Button{statsSheet=true}label:{
+                    Button{navigation.statsSheet=true}label:{
                         Label("Statistics",systemImage:"chevron.right").font(.caption.bold()).foregroundStyle(menuAccent)
                             .frame(minHeight:44)
                     }.buttonStyle(MenuMotionButtonStyle(scale:0.94))
@@ -925,8 +891,8 @@ struct ContentView: View {
                         .animation(reduced ? nil:.easeInOut(duration:0.22),value:displayedTitle)
                     ZStack(alignment:.leading){
                         HStack(spacing:16) {
-                            Button { reportSheet=true } label:{Label("Analysis",systemImage:"waveform.path")}
-                            Button { editorSheet=true } label:{Label("Studio",systemImage:"pencil.and.outline")}
+                            Button { navigation.reportSheet=true } label:{Label("Analysis",systemImage:"waveform.path")}
+                            Button { navigation.editorSheet=true } label:{Label("Studio",systemImage:"pencil.and.outline")}
                             Button { openTrackStatistics(game.library.first(where:{$0.id==game.selectedTrackID})) } label:{Label("Results",systemImage:"chart.bar")}
                         }.font(.caption.bold()).foregroundStyle(menuAccent)
                             .buttonStyle(MenuMotionButtonStyle(scale:0.95))
@@ -962,7 +928,7 @@ struct ContentView: View {
                                     .foregroundStyle(game.difficulty == mode ? Color.black : Color.white)
                                     .background{
                                         if game.difficulty==mode{
-                                            DifficultySelectionHighlight(accent:menuAccent,colors:menuPalette.ring,paused:profileSheet || socialPage != nil || settingsSheet || editorSheet)
+                                            DifficultySelectionHighlight(accent:menuAccent,colors:menuPalette.ring,paused:profileSheet || navigation.socialPage != nil || navigation.settingsSheet || navigation.editorSheet)
                                                 .matchedGeometryEffect(id:"difficulty",in:difficultyMotion,properties:reduced ? .position:.frame)
                                                 .transition(.identity)
                                         }
@@ -984,12 +950,12 @@ struct ContentView: View {
                         .animation(reduced ? nil:.easeOut(duration:0.26),value:game.loading)
                     if !artworkExpanded {
                         HStack(spacing:8){
-                            Button {importing=true}label:{
+                            Button {navigation.importing=true}label:{
                                 Label("Import music",systemImage:"plus.circle").font(.caption.bold())
                                     .frame(maxWidth:.infinity,minHeight:44)
                                     .background(menuAccent.opacity(0.10),in:RoundedRectangle(cornerRadius:9))
                             }.buttonStyle(MenuMotionButtonStyle()).disabled(game.loading)
-                            Button {withAnimation(reduced ? nil:.easeInOut(duration:0.25)){multiplayerOpen=true}}label:{
+                            Button {withAnimation(reduced ? nil:.easeInOut(duration:0.25)){navigation.multiplayerOpen=true}}label:{
                                 Label("Multiplayer",systemImage:"person.2.fill").font(.caption.bold())
                                     .frame(maxWidth:.infinity,minHeight:44)
                                     .background(menuAccent.opacity(0.10),in:RoundedRectangle(cornerRadius:9))
@@ -1049,9 +1015,9 @@ struct ContentView: View {
                             }
                         }
                     }
-                    Text("\(filteredTracks.count) tracks").font(.caption).foregroundStyle(.secondary)
-                    if filteredTracks.isEmpty { Text("No matching tracks. Import music to get started.").font(.subheadline).foregroundStyle(.secondary) }
-                    LazyVStack(spacing:10) { ForEach(filteredTracks) { track in trackRow(track) } }
+                    Text("\(tracks.count) tracks").font(.caption).foregroundStyle(.secondary)
+                    if tracks.isEmpty { Text("No matching tracks. Import music to get started.").font(.subheadline).foregroundStyle(.secondary) }
+                    LazyVStack(spacing:10) { ForEach(tracks) { track in trackRow(track) } }
                         .animation(reduced ? nil:SongMenuMotion.filter,value:filter)
                         .animation(reduced ? nil:SongMenuMotion.filter,value:playlistFilter)
                         .animation(reduced ? nil:SongMenuMotion.selection,value:sort)
@@ -1092,160 +1058,7 @@ struct ContentView: View {
         }.padding(13).frame(maxWidth:.infinity).background(ThemeStyle.panel(theme),in:RoundedRectangle(cornerRadius:18))
     }
     func trackRow(_ track:SavedTrack)->some View {
-        LibrarySongRow(track:track,selected:(game.pendingTitle != nil ? game.pendingTrack?.id:game.selectedTrackID)==track.id,busy:game.loading,selectionNamespace:librarySelectionMotion,select:{game.select(track)},favorite:{game.toggleFavorite(track)},stats:{openTrackStatistics(track)},remove:{deleteTrack=track},addPlaylist:{playlistTrack=track})
+        LibrarySongRow(track:track,selected:(game.pendingTitle != nil ? game.pendingTrack?.id:game.selectedTrackID)==track.id,busy:game.loading,selectionNamespace:librarySelectionMotion,select:{game.select(track)},favorite:{game.toggleFavorite(track)},stats:{openTrackStatistics(track)},remove:{navigation.deleteTrack=track},addPlaylist:{navigation.playlistTrack=track})
             .transition(.opacity.combined(with:.offset(y:6)))
     }
-    var playScreen: some View {
-        GeometryReader { geo in
-            let width = geo.size.width
-            let h = geo.size.height
-            let w = width / 4
-            let safeTop=UIApplication.shared.connectedScenes.compactMap{$0 as? UIWindowScene}.flatMap{$0.windows}.first(where:{$0.isKeyWindow})?.safeAreaInsets.top ?? 0
-            let hudTop=max(h*0.055+6,max(safeTop,geo.safeAreaInsets.top)+4)
-            ZStack(alignment: .topLeading) {
-                ZStack {
-                let reactiveFrame=game.reactiveColorFrame
-                TileBackdrop(clock: game.clock, progress: max(0, min(1, game.clock / max(0.01,game.duration))), combo: game.combo, effect: game.hitEffect,beatPulse:game.beatPulse,particleSeed:game.backgroundSeed,motionFrame:game.motionFrame,reactiveColorFrame:reactiveFrame)
-                    .frame(width: width, height: h)
-                if GamePreferences.lyricWave,let timeline=game.lyricTicker{
-                    BackgroundLyrics(timeline:timeline,clock:game.lyricTime,backgroundClock:game.clock,rate:game.playbackRate,opacity:GamePreferences.lyricOpacity,theme:theme,style:GamePreferences.lyricStyle,reactiveColorFrame:reactiveFrame)
-                        .frame(width:width,height:h).allowsHitTesting(false)
-                }
-                TileBoard(notes: game.waitingForStart || game.stageRemaining>0 ? [] : game.notes, removed: game.removed,
-                          successful: game.successful, clock: game.clock, duration: game.duration,
-                          holds: game.displayHolds, releasedHolds:game.releasedHolds, failedNote: game.failedNote,
-                          effects:game.tileEffects, scale: displayScale)
-                    .frame(width: width, height: h)
-                    .allowsHitTesting(false)
-                }
-                .frame(width:width,height:h)
-                .compositingGroup()
-                .blur(radius:game.failed || game.paused ? 9:0,opaque:true)
-                .clipped()
-                .allowsHitTesting(false)
-                TouchBoard(onDown: { x,y,finger,timestamp in game.hit(x,at:y,finger:finger,timestamp:timestamp) },
-                           onMove: { finger,x,y in game.move(finger,x:x,y:y) },
-                           onUp: { finger in game.release(finger) },onCancel:{game.cancelTouch($0)})
-                    .frame(width:width,height:h).allowsHitTesting(!game.failed && !game.paused && !game.waitingForStart && game.stageRemaining<=0)
-                VStack(spacing: 3) {
-                    if !game.failed {
-                        if spectrumEnabled && !game.paused { Color.clear.frame(height:26) }
-                        else if spectrumEnabled {
-                            GoldenMedalRail(progress:game.medalProgress,earned:game.medalIndex,hosts:[:],now:0,reduced:true,multiplayer:game.multiplayerMode != nil)
-                        } else { starTrack }
-                    }
-                                        if !game.failed {ScoreHUD(score:game.score,best:game.best,chain:game.perfectChain,effect:game.hitEffect,clock:game.clock,rate:game.playbackRate).frame(maxWidth:.infinity)}
-                    if game.shieldRemaining > 0 {
-                        ShieldBanner(remaining:game.shieldRemaining)
-                    }
-                }
-                .padding(.horizontal, 15)
-                .padding(.top,hudTop)
-                .allowsHitTesting(false)
-                if !spectrumEnabled && game.medalIndex > 0 && !game.waitingForStart && !game.failed && game.stageRemaining<=0 {
-                    let age = (game.clock-game.medalAt)/max(0.01,game.playbackRate)
-                    if age >= 0 && age < 1.65 {
-                        MedalCelebration(index:game.medalIndex,age:age)
-                            .position(x:width/2,y:h*0.34).allowsHitTesting(false)
-                    }
-                }
-                if game.waitingForStart && !game.paused {
-                    VStack(spacing: 10) {
-                        Text(game.title).font(.headline).foregroundStyle(.white).lineLimit(2)
-                        StartRippleButton(label:"Start",radius:2,enabled:true,accent:ThemeStyle.accent(theme),onLight:false,action:{game.beginRound()}) {
-                            Text("НАЧАТЬ")
-                                .font(.system(size: 15, weight: .heavy))
-                                .foregroundStyle(.white)
-                                .frame(width: w-1, height: h * CGFloat(game.difficulty.noteHeight))
-                                .background(.black)
-                        }
-                    }
-                    .position(x: width * 0.375, y: h * 0.66)
-                }
-                if game.multiplayerMode==nil && !game.failed && !game.paused {Button { game.togglePause() } label: {
-                    if spectrumEnabled { GoldenHUDControl(pause:true) }
-                    else { Image(systemName:"pause.fill").font(.system(size:14,weight:.bold))
-                        .frame(width:32,height:32).background(.black.opacity(0.13),in:Circle()) }
-                }.accessibilityLabel("Pause").foregroundStyle(.white).position(x:30,y:h*0.025+9)
-                Button { game.stop() } label: {
-                    if spectrumEnabled { GoldenHUDControl(pause:false) }
-                    else { Image(systemName:"xmark").font(.system(size:14,weight:.bold))
-                        .frame(width:32,height:32).background(.black.opacity(0.13),in:Circle()) }
-                }.accessibilityLabel("Exit").foregroundStyle(.white).position(x:width-30,y:h*0.025+9)}
-                if game.shieldRemaining > 0 && !game.failed {
-                    RoundedRectangle(cornerRadius:28)
-                        .strokeBorder(LinearGradient(colors:[.white,ThemeStyle.current.accent,ThemeStyle.current.accentDeep,ThemeStyle.current.accent,.white],startPoint:.topLeading,endPoint:.bottomTrailing),lineWidth:3)
-                        .shadow(color:ThemeStyle.current.accent.opacity(0.8),radius:12)
-                        .padding(3).allowsHitTesting(false)
-                }
-                if game.stageRemaining>0 && !game.paused && !game.failed {
-                    Color.black.opacity(0.42).allowsHitTesting(false)
-                    StageTransitionPanel(lap:game.lap,rate:game.playbackRate,remaining:game.stageRemaining)
-                        .frame(maxWidth:.infinity,maxHeight:.infinity).allowsHitTesting(false)
-                }
-                if game.paused && !game.failed {
-                    Color.black.opacity(0.55)
-                    if game.resumeRemaining>0 {
-                        ResumeCountdown(remaining:game.resumeRemaining)
-                            .frame(maxWidth:.infinity,maxHeight:.infinity)
-                    }else{
-                        PausePanel(track:game.library.first(where:{$0.id==game.selectedTrackID}),title:game.title,score:game.score,mode:game.difficulty.rawValue,progress:max(0,min(1,game.clock/max(0.01,game.duration))),medals:min(6,max(0,Int(game.medalProgress*6))),stage:game.stageLabel,resume:{game.togglePause()},restart:{game.start()},quit:{game.stop()})
-                            .frame(maxWidth:430).padding(24).frame(maxWidth:.infinity,maxHeight:.infinity)
-                    }
-                }
-            }.frame(width: width, height: h, alignment: .topLeading).clipped()
-            .overlay(alignment:.top) {
-                if spectrumEnabled && !game.failed && !game.paused {
-                    GoldenMedalRail(progress:game.medalProgress,earned:game.medalIndex,hosts:game.goldenMedalHosts,
-                                    now:CACurrentMediaTime(),reduced:reduced,multiplayer:game.multiplayerMode != nil)
-                        .padding(.horizontal,15).padding(.top,hudTop)
-                        .allowsHitTesting(false)
-                }
-            }
-            .overlay(alignment:.top) {
-                if game.multiplayerMode != nil {
-                    MultiplayerHUD(client:multiplayer,game:game)
-                        .padding(.horizontal,14).padding(.top,hudTop+100)
-                }
-            }
-            .overlay {
-                if game.failed {
-                    FailureForeground(topInset:max(safeTop,geo.safeAreaInsets.top),bottomInset:max(geo.safeAreaInsets.bottom,12)){
-                        FailurePanel(track:game.library.first(where:{$0.id==game.selectedTrackID}),title:game.title,mode:game.difficulty.rawValue,score:game.score,best:game.best,record:game.lastResult,newRecord:game.newRecordOnFailure,continueGame:{game.revive()},retry:{game.start()},quit:{game.stop()})
-                    }
-                    .zIndex(100)
-                }
-            }
-        }.ignoresSafeArea().statusBarHidden(true)
-    }
-
-    var starTrack: some View {
-        GeometryReader { geo in
-            let width = geo.size.width
-            let progress = game.medalProgress
-            let left: CGFloat = 12
-            let length = max(1,width-24)
-            let filled = length*CGFloat(progress)
-            ZStack(alignment:.topLeading) {
-                Capsule().fill(.black.opacity(0.15)).frame(width:length,height:6).position(x:width/2,y:14)
-                Capsule().fill(.white.opacity(0.5)).frame(width:length,height:3).position(x:width/2,y:13)
-                Capsule().fill(LinearGradient(colors:[Color(red:1,green:0.74,blue:0.18),.white,Color(red:1,green:0.94,blue:0.45)],startPoint:.leading,endPoint:.trailing))
-                    .frame(width:max(1,filled),height:4)
-                    .position(x:left+filled/2,y:13)
-                    .shadow(color:.yellow.opacity(0.7),radius:3)
-                ForEach(0..<6) { i in
-                    let fraction = Double(i+1)/6
-                    let active = progress >= fraction
-                    MedalMark(crown:i>=3,earned:active,size:22)
-                        .shadow(color:active ? .yellow.opacity(0.85):.white.opacity(0.25),radius:active ? 5:2)
-                        .position(x:left+length*CGFloat(fraction),y:13)
-                }
-                ZStack {
-                    Circle().fill(.yellow.opacity(0.3)).frame(width:20,height:20)
-                    Circle().fill(.white).frame(width:9,height:9)
-                }.position(x:left+filled,y:13)
-            }
-        }.frame(height:26).allowsHitTesting(false)
-    }
-
 }

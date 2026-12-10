@@ -1,11 +1,3 @@
-import SwiftUI
-import UIKit
-import QuartzCore
-import AVFoundation
-import UniformTypeIdentifiers
-import Combine
-import CryptoKit
-
 struct HitEffect {
     let lane: Int
     let noteTime: Double
