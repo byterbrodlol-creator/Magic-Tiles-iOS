@@ -12,6 +12,8 @@ struct FirstExperienceView: View {
     @State private var confirmation = 0.0
     @State private var confirming = false
     @State private var accountPresented = false
+    @AppStorage(FirstExperienceState.tipsKey) private var existingTips = false
+    @AppStorage(FirstExperienceState.completedKey) private var completed = false
     @State private var tips = true
     @Namespace private var languageSelection
 
@@ -50,6 +52,7 @@ struct FirstExperienceView: View {
         .preferredColorScheme(.dark)
         .environment(\.locale, language.locale)
         .interactiveDismissDisabled()
+        .onAppear { if completed { tips = existingTips } }
         .sheet(isPresented: $accountPresented) {
             ProfileView(accounts: accounts, game: game, closeProfile: { accountPresented = false })
         }

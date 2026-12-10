@@ -1181,7 +1181,7 @@ private struct MPTrackPicker:View {
                 Button{choose(track)}label:{SpectrumReadyLabel(title:"SHARE AND PREPARE",accent:ink,animateOnAppear:false)}.buttonStyle(MenuMotionButtonStyle()).disabled(game.loading).experienceTip("share")
                 Button{withAnimation(reduced ? nil:.easeOut(duration:0.22)){candidate=nil}}label:{SpectrumActionLabel(title:"Cancel",icon:"xmark",accent:ink)}.buttonStyle(MenuMotionButtonStyle())
             }.padding(16)
-        }
+        }.modifier(FirstExperienceSpotlight(accent:ink))
     }
     private var spectrumBody:some View{
         VStack(spacing:0){

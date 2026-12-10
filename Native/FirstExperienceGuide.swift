@@ -26,8 +26,10 @@ private struct ExperienceAnchorKey: PreferenceKey {
     }
 }
 extension View {
-    func experienceTip(_ id: String) -> some View {
-        anchorPreference(key: ExperienceAnchorKey.self, value: .bounds) { [id: $0] }
+    func experienceTip(_ id: String, available: Bool = true) -> some View {
+        transformAnchorPreference(key: ExperienceAnchorKey.self, value: .bounds) { anchors, anchor in
+            if available { anchors[id] = anchor }
+        }
     }
 }
 
@@ -131,7 +133,17 @@ struct FirstExperienceHelp: View {
                         VStack(alignment: .leading, spacing: 12) {
                             ForEach(module.tips, id: \.self) { id in
                                 VStack(alignment: .leading, spacing: 4) {
-                                    Text(FirstExperienceGuide.title(id)).font(.subheadline.bold())
+                                    HStack {
+                                        Text(FirstExperienceGuide.title(id)).font(.subheadline.bold())
+                                        Spacer()
+                                        Button {
+                                            seen = FirstExperienceState.marking(id, in: seen)
+                                        } label: {
+                                            Image(systemName: FirstExperienceState.seen(seen).contains(id) ? "checkmark.circle.fill" : "circle")
+                                                .foregroundStyle(accent).frame(width: 44, height: 44)
+                                        }.buttonStyle(.plain)
+                                         .accessibilityLabel(L10n.text("onboard.gotIt"))
+                                    }
                                     Text(FirstExperienceGuide.detail(id)).font(.caption).foregroundStyle(.secondary)
                                 }.frame(maxWidth: .infinity, alignment: .leading)
                             }

@@ -26,7 +26,7 @@ struct FirstExperienceGlobe: View {
                 // Animate these same two circles; no extra waves or return.
                 Circle().stroke(accent.opacity(0.23 * (1 - confirmation)), lineWidth: 1)
                     .frame(width: radius * 2.28, height: radius * 2.28)
-                    .scaleEffect(1 + CGFloat(confirmation) * 1.15)
+                    .scaleEffect(1 + CGFloat(confirmation) * 1.05)
                 Circle().stroke(accent.opacity(0.23 * (1 - confirmation)), style: StrokeStyle(lineWidth: 1, dash: [2, 4]))
                     .frame(width: radius * 2.48, height: radius * 2.48)
                     .scaleEffect(1 + CGFloat(confirmation) * 1.05)

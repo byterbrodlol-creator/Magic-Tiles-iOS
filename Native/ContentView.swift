@@ -493,7 +493,7 @@ struct ContentView: View {
                         LazyVStack(alignment:.leading,spacing:0){
                             spectrumHeader("RHYTHM",subtitle:"MAGIC TILES / SPECTRUM"){
                                 Button{navigation.importing=true}label:{SpectrumToolbarIcon(symbol:"plus",accent:.white,size:24)}
-                                    .buttonStyle(MenuMotionButtonStyle()).disabled(game.loading).accessibilityLabel("Import music").experienceTip("import")
+                                    .buttonStyle(MenuMotionButtonStyle()).disabled(game.loading).accessibilityLabel("Import music").experienceTip("import",available:!game.loading).experienceTip("files",available:!game.loading && soloGame.library.isEmpty)
                             }.padding(.bottom,12)
                             if game.finished{
                                 HStack{
@@ -602,9 +602,9 @@ struct ContentView: View {
             let modes=Array(Difficulty.allCases)
             SpectrumSegments(labels:modes.map(\.rawValue),icons:[],selected:modes.firstIndex(of:game.difficulty) ?? 0,accent:spectrumAccent){index in
                 game.changeDifficulty(modes[index])
-            }.disabled(game.loading).experienceTip("difficulty")
+            }.disabled(game.loading).experienceTip("difficulty",available:!game.loading && game.selectedTrackID != nil)
             HStack(spacing:8){
-                SpectrumPlayControl(loading:game.loading,playable:game.chartPlayable,engine:game.analysisEngine,status:game.status,fraction:game.analysisProgress,accent:spectrumAccent,trigger:spectrumSweepRevision,action:{game.start()}).experienceTip("play")
+                SpectrumPlayControl(loading:game.loading,playable:game.chartPlayable,engine:game.analysisEngine,status:game.status,fraction:game.analysisProgress,accent:spectrumAccent,trigger:spectrumSweepRevision,action:{game.start()}).experienceTip("play",available:game.chartPlayable && !game.loading)
                 if game.loading && game.canCancelAnalysis{
                     Button{game.cancelAnalysis()}label:{SpectrumIcon(symbol:"xmark",size:22).frame(width:52,height:52).overlay{Rectangle().strokeBorder(.white.opacity(0.25)).allowsHitTesting(false)}}
                         .buttonStyle(MenuMotionButtonStyle()).accessibilityLabel("Cancel analysis")
@@ -617,9 +617,9 @@ struct ContentView: View {
                 }
             }
             HStack(spacing:8){
-                Button{navigation.reportSheet=true}label:{SpectrumLabel(title:"Analysis",symbol:"waveform.path").frame(maxWidth:.infinity,minHeight:44)} .experienceTip("analysis")
-                Button{navigation.editorSheet=true}label:{SpectrumLabel(title:"Studio",symbol:"pencil.and.outline").frame(maxWidth:.infinity,minHeight:44)} .experienceTip("studio")
-                Button{openTrackStatistics(game.library.first(where:{$0.id==game.selectedTrackID}))}label:{SpectrumLabel(title:"Results",symbol:"chart.bar").frame(maxWidth:.infinity,minHeight:44)} .experienceTip("results")
+                Button{navigation.reportSheet=true}label:{SpectrumLabel(title:"Analysis",symbol:"waveform.path").frame(maxWidth:.infinity,minHeight:44)}.experienceTip("analysis",available:!game.loading && game.selectedTrackID != nil)
+                Button{navigation.editorSheet=true}label:{SpectrumLabel(title:"Studio",symbol:"pencil.and.outline").frame(maxWidth:.infinity,minHeight:44)}.experienceTip("studio",available:!game.loading && game.selectedTrackID != nil)
+                Button{openTrackStatistics(game.library.first(where:{$0.id==game.selectedTrackID}))}label:{SpectrumLabel(title:"Results",symbol:"chart.bar").frame(maxWidth:.infinity,minHeight:44)}.experienceTip("results",available:!game.loading && game.selectedTrackID != nil)
             }.font(.caption.bold()).foregroundStyle(.white.opacity(0.7)).buttonStyle(MenuMotionButtonStyle())
                 .disabled(game.loading || game.selectedTrackID==nil).opacity(game.loading || game.selectedTrackID==nil ? 0.4:1)
             if !game.loading && (game.selectedTrackID==nil || !game.status.contains(" tiles")){
