@@ -48,6 +48,15 @@ enum LocalProgressStore {
         check(library.tracks.count==2,"playlist edits do not mutate tracks")
         check(SongLibrary.coverURL(a)?.lastPathComponent==a.id.uuidString+".jpg","original cover path")
         check(SongLibrary.customCoverURL(a)?.lastPathComponent==a.id.uuidString+"-custom.jpg","custom cover path")
+        let source=URL(fileURLWithPath:"/tmp/selected.MP3")
+        let existing=AudioImportFiles.destination(existing:a,duplicate:b,source:source)
+        check(existing.0==a.id && existing.1==a.filename,"existing track wins over duplicate")
+        let duplicate=AudioImportFiles.destination(existing:nil,duplicate:b,source:source)
+        check(duplicate.0==b.id && duplicate.1==b.filename,"duplicate keeps original file")
+        let fresh=AudioImportFiles.destination(existing:nil,duplicate:nil,source:source)
+        check(fresh.1==fresh.0.uuidString+".MP3","new import preserves extension")
+        let noExtension=AudioImportFiles.destination(existing:nil,duplicate:nil,source:URL(fileURLWithPath:"/tmp/selected"))
+        check(noExtension.1==noExtension.0.uuidString,"extensionless import has no trailing dot")
         print("SongLibrary fixture: \(checks) assertions passed")
     }
 }

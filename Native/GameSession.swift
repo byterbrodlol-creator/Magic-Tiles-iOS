@@ -602,85 +602,34 @@ final class Game: NSObject, ObservableObject, AVAudioPlayerDelegate {
             let tempCover=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString+".jpg")
             var newlyCopied:URL?
             do {
-                try token.check()
-                // Read artwork and metadata before the expensive analysis; reuse them at commit.
-                var metadata=existing?.metadata ?? TrackMetadata.read(url,cover:tempCover)
-                let previewURL=existing.flatMap{Self.displayCoverURL($0)} ?? tempCover
-                let previewPalette=ThemeStyle.coverPalette(previewURL)
-                let previewImage=CoverCache.shared.image(previewURL)
-                let previewTitle=existing?.displayTitle ?? metadata.title ?? importedTitle
-                let previewArtist=existing?.artist ?? metadata.artist
-                DispatchQueue.main.async {
-                    guard self.chartService.isCurrent(request) else{return}
-                    self.pendingTitle=previewTitle;self.pendingArtist=previewArtist
-                    self.pendingCover=previewImage;self.pendingPalette=previewPalette
-                }
-                let fingerprint = try existing?.fingerprint ?? SongLibrary.fingerprint(url,token:token)
-                try token.check()
-                // Resolve the target against the immutable library snapshot. The
-                // main-thread commit rechecks identity before publishing anything.
-                let snapshotDuplicate=librarySnapshot.first(where:{$0.fingerprint==fingerprint})
-                let id=existing?.id ?? snapshotDuplicate?.id ?? UUID()
-                let filename=existing?.filename ?? snapshotDuplicate?.filename ?? (id.uuidString+(url.pathExtension.isEmpty ? "":"."+url.pathExtension))
-                let dst=try Self.trackFolder().appendingPathComponent(filename)
-                if existing == nil,!FileManager.default.fileExists(atPath:dst.path){
-                    // A private staging path ensures failed copies never leave a
-                    // partially written file at the library's destination.
-                    let staged=dst.deletingLastPathComponent().appendingPathComponent(".import-"+UUID().uuidString)
-                    defer{try? FileManager.default.removeItem(at:staged)}
-                    try FileManager.default.copyItem(at:url,to:staged)
-                    try token.check()
-                    try FileManager.default.moveItem(at:staged,to:dst)
-                    newlyCopied=dst
-                }
-                let preparedPlayer=try AVAudioPlayer(contentsOf:dst)
-                let measuredDuration=preparedPlayer.duration
-                var validatedCharts:[String:[Note]]=[:]
-                let chart:MusicAnalysis
-                if let cached {chart=cached.analysis}
-                else{
-                    #if canImport(CPhonon)
-                    if engine == .phonon {
-                        chart=try PhononV3.prepare(url,fingerprint:fingerprint,token:token,chartDuration:measuredDuration,
-                                                  onValidatedCharts:{validatedCharts=$0}){stage,value in
-                            DispatchQueue.main.async {
-                                guard self.chartService.isCurrent(request),value.isFinite else{return}
-                                self.analysisProgress=max(self.analysisProgress,min(0.85,value*0.85))
-                                if self.analysisProgress<=0.85{self.status=stage.rawValue}
-                            }
+                let prepared=try SongPreparation.prepare(url,existing:existing,importedTitle:importedTitle,engine:engine,
+                    cached:cached,librarySnapshot:librarySnapshot,token:token,tempCover:tempCover,newlyCopied:&newlyCopied,
+                    legacyProgress:legacyProgress,
+                    onPreview:{previewTitle,previewArtist,previewImage,previewPalette in
+                        DispatchQueue.main.async {
+                            guard self.chartService.isCurrent(request) else{return}
+                            self.pendingTitle=previewTitle;self.pendingArtist=previewArtist
+                            self.pendingCover=previewImage;self.pendingPalette=previewPalette
                         }
-                    }else{
-                        chart=try ChartService.cachedAnalysis(url,fingerprint:fingerprint,token:token,progress:legacyProgress)
-                    }
-                    #else
-                    chart=try ChartService.cachedAnalysis(url,fingerprint:fingerprint,token:token,progress:legacyProgress)
-                    #endif
-                }
-                try token.check()
-                let envelope:ColorLoudnessEnvelope
-                do{envelope=try ChartService.colorEnvelope(url,fingerprint:fingerprint,token:token)}
-                catch is CancellationError{throw CancellationError()}
-                catch{envelope=ColorLoudnessEnvelope(levels:[])}
-                let colorScore=BeatReactiveColorScores(analysis:chart,envelope:envelope,phonon:engine == .phonon)
-                let (maps,reports)=try ChartService.prepareMaps(chart:chart,cached:cached,engine:engine,
-                    fingerprint:fingerprint,duration:measuredDuration,validatedCharts:validatedCharts,token:token,
+                    },
+                    onPhononProgress:{stage,value in
+                        DispatchQueue.main.async {
+                            guard self.chartService.isCurrent(request),value.isFinite else{return}
+                            self.analysisProgress=max(self.analysisProgress,min(0.85,value*0.85))
+                            if self.analysisProgress<=0.85{self.status=stage}
+                        }
+                    },
                     onStage:{stage in DispatchQueue.main.async{if self.chartService.isCurrent(request){self.status=stage}}},
-                    onProgress:{index,mode in DispatchQueue.main.async{
+                    onMapProgress:{index,mode in DispatchQueue.main.async{
                         guard self.chartService.isCurrent(request) else{return}
                         self.analysisProgress=max(self.analysisProgress,min(0.99,0.86+Double(index+1)*0.025))
                         if engine != .phonon {self.status="Checking \(mode.rawValue) chart…"}
                     }})
-                preparedPlayer.enableRate=true;preparedPlayer.rate=1
-                if existing != nil{preparedPlayer.prepareToPlay()}
-                if metadata.lyrics==nil{metadata.lyrics=TrackMetadata.readLyrics(url)}
-                let keys=cached?.keys ?? Dictionary(uniqueKeysWithValues:Difficulty.allCases.map{($0.rawValue,ChartService.recordKey(maps[$0.rawValue] ?? [],engine:engine,mode:$0,phononRevision:chart.phonon?.mode == "Neural separation 3.0" ? 3:2))})
-                let artworkTrack=existing ?? librarySnapshot.first(where:{$0.fingerprint==fingerprint})
-                let coverURL=artworkTrack.flatMap{Self.displayCoverURL($0)} ?? tempCover
-                let coverPalette=ThemeStyle.coverPalette(coverURL)
-                _ = CoverCache.shared.image(coverURL)
-                let preparedLyrics=LyricTimeline(artworkTrack?.userLyrics ?? metadata.lyrics ?? "")
-                let preparedMotion=MotionDesignTimeline(chart)
-                let coverBytes=metadata.artwork ? (try? Data(contentsOf:tempCover)):nil
+                let metadata=prepared.metadata,fingerprint=prepared.fingerprint,snapshotDuplicate=prepared.snapshotDuplicate
+                let id=prepared.id,filename=prepared.filename,dst=prepared.dst,preparedPlayer=prepared.preparedPlayer
+                let chart=prepared.chart,maps=prepared.maps,reports=prepared.reports,keys=prepared.keys
+                let coverPalette=prepared.coverPalette,preparedLyrics=prepared.preparedLyrics,preparedMotion=prepared.preparedMotion
+                let colorScore=prepared.colorScore,coverBytes=prepared.coverBytes
                 let copiedAudio=newlyCopied
                 try token.check()
                 DispatchQueue.main.async {

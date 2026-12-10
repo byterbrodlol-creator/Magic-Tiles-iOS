@@ -2,6 +2,13 @@ import Foundation
 
 // Coordinates security-scoped imports off the main queue. The session owns UI and queue state.
 enum AudioImportFiles {
+    // Existing selections take precedence over a fingerprint duplicate.
+    static func destination(existing:SavedTrack?,duplicate:SavedTrack?,source:URL)->(UUID,String) {
+        let id=existing?.id ?? duplicate?.id ?? UUID()
+        let filename=existing?.filename ?? duplicate?.filename ?? (id.uuidString+(source.pathExtension.isEmpty ? "":"."+source.pathExtension))
+        return (id,filename)
+    }
+
     static func copySelected(_ urls:[URL])->(imported:[(URL,String)],failures:[String]) {
         var errors:[String]=[]
         var copied:[(URL,String)]=[]
