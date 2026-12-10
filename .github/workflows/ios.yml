@@ -1,4 +1,5 @@
 name: Build iOS IPA
+# Release 0.42.30 (build 121): publish only after the existing quality gate.
 on:
   workflow_dispatch:
     inputs:
