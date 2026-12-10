@@ -18,7 +18,7 @@ enum SongPreparation {
         let reports:[ChartReport]
         let keys:[String:String]
         let coverPalette:ThemeStyle.Palette
-        let preparedLyrics:LyricTimeline
+        let preparedLyrics:LyricTimeline?
         let preparedMotion:MotionDesignTimeline
         let colorScore:BeatReactiveColorScores
         let coverBytes:Data?
