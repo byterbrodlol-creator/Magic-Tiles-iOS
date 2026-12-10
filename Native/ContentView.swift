@@ -346,9 +346,7 @@ struct ContentView: View {
             if navigation.multiplayerOpen && !onlineGame.playing {
                 MultiplayerLobby(client:multiplayer,game:soloGame,accounts:accounts,social:social,openFriends:{openSocial(multiplayer.room == nil ? .friends:.invite)},inviteFriend:inviteFriend,openProfile:{showProfile(from:profileAnchor)},close:{withAnimation(reduced ? nil:.easeInOut(duration:0.25)){navigation.multiplayerOpen=false}},profileFlying:profileFlying,profilePresented:profileSheet).transition(.opacity.combined(with:.offset(x:16)))
             } else if game.playing {
-                GameFrameView(updates:game.frameUpdates){
-                    GameplayScreen(game:game,multiplayer:multiplayer,spectrumEnabled:spectrumEnabled,theme:theme)
-                }
+                GameplayScreen(game:game,multiplayer:multiplayer,spectrumEnabled:spectrumEnabled,theme:theme)
                     .frame(maxWidth:UIDevice.current.userInterfaceIdiom == .pad ? 650:.infinity)
             } else { menu.frame(maxWidth:UIDevice.current.userInterfaceIdiom == .pad ? 850:.infinity) }
         }

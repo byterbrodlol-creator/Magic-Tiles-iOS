@@ -3,12 +3,21 @@ import UIKit
 import QuartzCore
 
 struct GameplayScreen: View {
-    let game: Game
+    @ObservedObject var game: Game
+    @ObservedObject private var updates: GameFrameUpdates
     let multiplayer: MultiplayerClient
     let spectrumEnabled: Bool
     let theme: String
     @Environment(\.displayScale) private var displayScale
     @Environment(\.accessibilityReduceMotion) private var reduced
+
+    init(game: Game, multiplayer: MultiplayerClient, spectrumEnabled: Bool, theme: String) {
+        self.game = game
+        updates = game.frameUpdates
+        self.multiplayer = multiplayer
+        self.spectrumEnabled = spectrumEnabled
+        self.theme = theme
+    }
 
     var body: some View {
         GeometryReader { geo in
@@ -20,15 +29,15 @@ struct GameplayScreen: View {
             ZStack(alignment: .topLeading) {
                 ZStack {
                 let reactiveFrame=game.reactiveColorFrame
-                TileBackdrop(clock: game.clock, progress: max(0, min(1, game.clock / max(0.01,game.duration))), combo: game.combo, effect: game.hitEffect,beatPulse:game.beatPulse,particleSeed:game.backgroundSeed,motionFrame:game.motionFrame,reactiveColorFrame:reactiveFrame)
+                TileBackdrop(clock: updates.clock, progress: max(0, min(1, updates.clock / max(0.01,game.duration))), combo: game.combo, effect: game.hitEffect,beatPulse:game.beatPulse,particleSeed:game.backgroundSeed,motionFrame:game.motionFrame,reactiveColorFrame:reactiveFrame)
                     .frame(width: width, height: h)
                 if GamePreferences.lyricWave,let timeline=game.lyricTicker{
-                    BackgroundLyrics(timeline:timeline,clock:game.lyricTime,backgroundClock:game.clock,rate:game.playbackRate,opacity:GamePreferences.lyricOpacity,theme:theme,style:GamePreferences.lyricStyle,reactiveColorFrame:reactiveFrame)
+                    BackgroundLyrics(timeline:timeline,clock:game.lyricTime,backgroundClock:updates.clock,rate:game.playbackRate,opacity:GamePreferences.lyricOpacity,theme:theme,style:GamePreferences.lyricStyle,reactiveColorFrame:reactiveFrame)
                         .frame(width:width,height:h).allowsHitTesting(false)
                 }
                 TileBoard(notes: game.waitingForStart || game.stageRemaining>0 ? [] : game.notes, removed: game.removed,
-                          successful: game.successful, clock: game.clock, duration: game.duration,
-                          holds: game.displayHolds, releasedHolds:game.releasedHolds, failedNote: game.failedNote,
+                          successful: game.successful, clock: updates.clock, duration: game.duration,
+                          holds: game.displayHolds, releasedHolds:updates.releasedHolds, failedNote: game.failedNote,
                           effects:game.tileEffects, scale: displayScale)
                     .frame(width: width, height: h)
                     .allowsHitTesting(false)
@@ -49,16 +58,16 @@ struct GameplayScreen: View {
                             GoldenMedalRail(progress:game.medalProgress,earned:game.medalIndex,hosts:[:],now:0,reduced:true,multiplayer:game.multiplayerMode != nil)
                         } else { starTrack }
                     }
-                                        if !game.failed {ScoreHUD(score:game.score,best:game.best,chain:game.perfectChain,effect:game.hitEffect,clock:game.clock,rate:game.playbackRate).frame(maxWidth:.infinity)}
-                    if game.shieldRemaining > 0 {
-                        ShieldBanner(remaining:game.shieldRemaining)
+                                        if !game.failed {ScoreHUD(score:game.score,best:game.best,chain:game.perfectChain,effect:game.hitEffect,clock:updates.clock,rate:game.playbackRate).frame(maxWidth:.infinity)}
+                    if updates.shieldRemaining > 0 {
+                        ShieldBanner(remaining:updates.shieldRemaining)
                     }
                 }
                 .padding(.horizontal, 15)
                 .padding(.top,hudTop)
                 .allowsHitTesting(false)
                 if !spectrumEnabled && game.medalIndex > 0 && !game.waitingForStart && !game.failed && game.stageRemaining<=0 {
-                    let age = (game.clock-game.medalAt)/max(0.01,game.playbackRate)
+                    let age = (updates.clock-game.medalAt)/max(0.01,game.playbackRate)
                     if age >= 0 && age < 1.65 {
                         MedalCelebration(index:game.medalIndex,age:age)
                             .position(x:width/2,y:h*0.34).allowsHitTesting(false)
@@ -87,7 +96,7 @@ struct GameplayScreen: View {
                     else { Image(systemName:"xmark").font(.system(size:14,weight:.bold))
                         .frame(width:32,height:32).background(.black.opacity(0.13),in:Circle()) }
                 }.accessibilityLabel("Exit").foregroundStyle(.white).position(x:width-30,y:h*0.025+9)}
-                if game.shieldRemaining > 0 && !game.failed {
+                if updates.shieldRemaining > 0 && !game.failed {
                     RoundedRectangle(cornerRadius:28)
                         .strokeBorder(LinearGradient(colors:[.white,ThemeStyle.current.accent,ThemeStyle.current.accentDeep,ThemeStyle.current.accent,.white],startPoint:.topLeading,endPoint:.bottomTrailing),lineWidth:3)
                         .shadow(color:ThemeStyle.current.accent.opacity(0.8),radius:12)
@@ -104,7 +113,7 @@ struct GameplayScreen: View {
                         ResumeCountdown(remaining:game.resumeRemaining)
                             .frame(maxWidth:.infinity,maxHeight:.infinity)
                     }else{
-                        PausePanel(track:game.library.first(where:{$0.id==game.selectedTrackID}),title:game.title,score:game.score,mode:game.difficulty.rawValue,progress:max(0,min(1,game.clock/max(0.01,game.duration))),medals:min(6,max(0,Int(game.medalProgress*6))),stage:game.stageLabel,resume:{game.togglePause()},restart:{game.start()},quit:{game.stop()})
+                        PausePanel(track:game.library.first(where:{$0.id==game.selectedTrackID}),title:game.title,score:game.score,mode:game.difficulty.rawValue,progress:max(0,min(1,updates.clock/max(0.01,game.duration))),medals:min(6,max(0,Int(game.medalProgress*6))),stage:game.stageLabel,resume:{game.togglePause()},restart:{game.start()},quit:{game.stop()})
                             .frame(maxWidth:430).padding(24).frame(maxWidth:.infinity,maxHeight:.infinity)
                     }
                 }
