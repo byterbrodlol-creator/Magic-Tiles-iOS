@@ -57,6 +57,7 @@ Native/MPTransferState.swift
 Native/MultiplayerModels.swift
 Native/MultiplayerFiles.swift
 Native/MultiplayerViews.swift
+Native/MPTrackPicker.swift
 Native/Accounts.swift
 Native/ProfileView.swift
 Native/Social.swift
