@@ -1420,3 +1420,11 @@
 "Offline sleep timer" = "Sleep timer";
 "Offline timer off" = "Off";
 "Offline minutes %lld" = "%lld min";
+"Spotify library" = "Spotify library";
+"Spotify library unavailable" = "Direct library access is unavailable in this build. You can open your library in Spotify.";
+"Spotify open app" = "Open Spotify";
+"Spotify read only" = "Read your saved songs and playlists. Playback stays in Spotify.";
+"Spotify connect" = "Connect Spotify";
+"Spotify disconnect" = "Disconnect";
+"Spotify more" = "Load more";
+"Spotify connection failed" = "Could not connect to Spotify. Try again.";

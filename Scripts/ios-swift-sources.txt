@@ -99,3 +99,6 @@ Native/OfflinePlayerMotion.swift
 Native/OfflinePlayerLibrary.swift
 Native/OfflinePlayerLyrics.swift
 Native/OfflinePlayerView.swift
+Native/OfflineNowPlaying.swift
+Native/SpotifyLibraryAccess.swift
+Native/SpotifyLibraryView.swift

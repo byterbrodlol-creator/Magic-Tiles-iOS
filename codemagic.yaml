@@ -260,6 +260,9 @@ workflows:
           <key>UIDeviceFamily</key><array><integer>1</integer><integer>2</integer></array>
           <key>UISupportedInterfaceOrientations~ipad</key><array><string>UIInterfaceOrientationPortrait</string><string>UIInterfaceOrientationPortraitUpsideDown</string><string>UIInterfaceOrientationLandscapeLeft</string><string>UIInterfaceOrientationLandscapeRight</string></array>
           <key>UISupportedInterfaceOrientations</key><array><string>UIInterfaceOrientationPortrait</string></array>
+          <key>UIBackgroundModes</key><array><string>audio</string></array>
+          <key>CFBundleURLTypes</key><array><dict><key>CFBundleURLName</key><string>com.byterbrod.magictiles.spotify</string><key>CFBundleURLSchemes</key><array><string>com.byterbrod.magictiles.spotify</string></array></dict></array>
+          <key>SpotifyLibraryApproved</key><false/>
           <key>UILaunchScreen</key><dict/>
           </dict></plist>
           PLIST

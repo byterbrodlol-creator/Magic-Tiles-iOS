@@ -22,6 +22,9 @@ final class OfflinePlaybackClock: ObservableObject {
 
     private weak var game: Game?
     private let playback = GamePlayback()
+    private let nowPlaying = OfflineNowPlaying()
+    private var foreground = true
+    private var ownsAudioSession = false
     private var loadTask: Task<Void, Never>?
     private var analysisTask: Task<Void, Never>?
     private var request = UUID()
@@ -95,9 +98,10 @@ final class OfflinePlaybackClock: ObservableObject {
         playing = false; error = nil; samples = []; adaptiveAccent = nil
         clock.time = 0
         guard let track = track(id), let url = game?.audioURL(for: id) else {
-            duration = 0; loading = false; error = "Offline audio unavailable"; return
+            duration = 0; loading = false; error = "Offline audio unavailable"; nowPlaying.deactivate(); return
         }
         duration = max(0, track.duration)
+        publishNowPlaying()
         loading = true
         pendingAutoplay = autoplay
         let token = request
@@ -114,7 +118,7 @@ final class OfflinePlaybackClock: ObservableObject {
             self.loading = false
             let shouldPlay = self.pendingAutoplay
             self.pendingAutoplay = false
-            guard let audio = prepared else { self.error = "Offline playback failed"; return }
+            guard let audio = prepared else { self.error = "Offline playback failed"; self.nowPlaying.deactivate(); return }
             self.playback.player = audio
             self.duration = max(0, audio.duration)
             self.seek(self.clock.time)
@@ -156,10 +160,14 @@ final class OfflinePlaybackClock: ObservableObject {
         do {
             try AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
             try AVAudioSession.sharedInstance().setActive(true)
+            ownsAudioSession = true
             audio.volume = Float(min(1, max(0, GamePreferences.volume)))
             if audio.currentTime >= audio.duration { audio.currentTime = 0 }
             guard audio.play() else { error = "Offline playback failed"; return }
-            error = nil; playing = true; startClock()
+            error = nil; playing = true
+            nowPlaying.activate(player: self)
+            publishNowPlaying()
+            startClock()
         } catch { self.error = "Offline playback failed" }
     }
     func pause() {
@@ -167,18 +175,35 @@ final class OfflinePlaybackClock: ObservableObject {
         playback.player?.pause()
         if let audio = playback.player { clock.time = audio.currentTime }
         playing = false; stopClock()
+        publishNowPlaying()
     }
     func seek(_ value: Double) {
         guard value.isFinite else { return }
         let time = max(0, min(duration, value))
         playback.player?.currentTime = time
         clock.time = time
+        publishNowPlaying()
     }
     func stop() {
         cancelLoad(); pause()
         playback.player?.stop(); playback.player = nil
         loading = false; duration = 0; clock.time = 0; samples = []
         adaptiveAccent = nil; setSleep(0)
+        nowPlaying.deactivate()
+        if ownsAudioSession {
+            ownsAudioSession = false
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        }
+    }
+    /// Keep audio alive during locking/backgrounding. Only the UI clock sleeps.
+    func setForeground(_ value: Bool) {
+        foreground = value
+        if let audio = playback.player { clock.time = audio.currentTime }
+        if value && playing { startClock() } else { stopClock() }
+        publishNowPlaying()
+    }
+    private func publishNowPlaying() {
+        nowPlaying.update(track: track, duration: duration, time: playback.player?.currentTime ?? clock.time, playing: playing)
     }
     func setSleep(_ minutes: Int) {
         sleepTask?.cancel(); sleepTask = nil; sleepMinutes = max(0, min(60, minutes))
@@ -192,6 +217,7 @@ final class OfflinePlaybackClock: ObservableObject {
     }
     private func startClock() {
         stopClock()
+        guard foreground else { return }
         timer = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 guard let self = self, self.playing, let audio = self.playback.player else { return }

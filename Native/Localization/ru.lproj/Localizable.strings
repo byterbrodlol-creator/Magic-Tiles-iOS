@@ -1420,3 +1420,11 @@
 "Offline sleep timer" = "Таймер сна";
 "Offline timer off" = "Выключен";
 "Offline minutes %lld" = "%lld мин";
+"Spotify library" = "Медиатека Spotify";
+"Spotify library unavailable" = "Прямой доступ к медиатеке в этой сборке недоступен. Можно открыть её в Spotify.";
+"Spotify open app" = "Открыть Spotify";
+"Spotify read only" = "Просмотр сохранённых песен и плейлистов. Воспроизведение остаётся в Spotify.";
+"Spotify connect" = "Подключить Spotify";
+"Spotify disconnect" = "Отключить";
+"Spotify more" = "Загрузить ещё";
+"Spotify connection failed" = "Не удалось подключиться к Spotify. Попробуйте ещё раз.";

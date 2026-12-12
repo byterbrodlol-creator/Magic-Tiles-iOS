@@ -99,7 +99,7 @@ struct OfflinePlayerView: View {
             .onAppear { player.attach(game) }
             .onDisappear { player.stop() }
             .onChange(of: game.library.map(\.id)) { _ in player.reconcile() }
-            .onChange(of: scenePhase) { phase in if phase != .active { player.pause() } }
+            .onChange(of: scenePhase) { phase in player.setForeground(phase == .active) }
             .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) { event in
                 if (event.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt) == AVAudioSession.InterruptionType.began.rawValue { player.pause() }
             }

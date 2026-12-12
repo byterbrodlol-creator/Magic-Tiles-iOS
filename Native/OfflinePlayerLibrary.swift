@@ -11,6 +11,7 @@ struct OfflinePlayerLibrary: View {
     @State private var filter = 0
     @State private var playlist: UUID?
     @State private var dragged: UUID?
+    @State private var spotifyPresented = false
     @Environment(\.accessibilityReduceMotion) private var reduced
 
     private var tracks: [SavedTrack] {
@@ -28,8 +29,20 @@ struct OfflinePlayerLibrary: View {
             Button(action: close) {
                 Label(L10n.text("Offline back to player"), systemImage: "chevron.left").font(.subheadline.bold()).frame(minHeight: 44)
             }.buttonStyle(.plain).padding(.horizontal, 16)
-            Text(L10n.text(addOnly ? "Offline add to queue" : "MUSIC LIBRARY"))
-                .font(.system(size: 30, weight: .heavy)).italic().padding(.horizontal, 16)
+            HStack {
+                Text(L10n.text(addOnly ? "Offline add to queue" : "MUSIC LIBRARY"))
+                    .font(.system(size: 30, weight: .heavy)).italic().lineLimit(1).minimumScaleFactor(0.65)
+                Spacer(minLength: 4)
+                if !addOnly {
+                    Button { spotifyPresented = true } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "link")
+                            Text("Spotify").font(.caption.bold())
+                        }.foregroundStyle(Color(red: 0.114, green: 0.725, blue: 0.329))
+                            .padding(.horizontal, 10).frame(minHeight: 44).background(SpectrumStyle.surface)
+                    }.buttonStyle(.plain).accessibilityLabel(L10n.text("Spotify library"))
+                }
+            }.padding(.horizontal, 16)
             TextField(L10n.text("Search songs or artists"), text: $query)
                 .padding(12).background(SpectrumStyle.surface).padding(.horizontal, 16)
             SpectrumSegments(labels: ["All", "Favorites", "Playlists"], icons: [], selected: filter, accent: accent, height: 48) { value in
@@ -90,6 +103,7 @@ struct OfflinePlayerLibrary: View {
                 }.padding(8).background(SpectrumStyle.surface).padding(.horizontal, 8)
             }
         }.padding(.top, 8).background(SpectrumStyle.base).foregroundStyle(.white)
+            .sheet(isPresented: $spotifyPresented) { SpotifyLibraryView(beforeOpeningSpotify: { player.pause() }) }
     }
 }
 
