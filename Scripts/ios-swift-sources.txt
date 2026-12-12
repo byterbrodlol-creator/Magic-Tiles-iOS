@@ -102,3 +102,4 @@ Native/OfflinePlayerView.swift
 Native/OfflineNowPlaying.swift
 Native/SpotifyLibraryAccess.swift
 Native/SpotifyLibraryView.swift
+Native/SpotifyWebPlayerView.swift

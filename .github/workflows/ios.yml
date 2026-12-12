@@ -18,6 +18,8 @@ on:
     paths:
       - Native/**
       - Scripts/ios-swift-sources.txt
+      - Scripts/build-spotify-edition.sh
+      - Scripts/check-ipa-editions.py
       - Scripts/check-ios-localization.py
       - codemagic.yaml
       - PhononCore/**
@@ -272,8 +274,6 @@ jobs:
           <key>UISupportedInterfaceOrientations~ipad</key><array><string>UIInterfaceOrientationPortrait</string><string>UIInterfaceOrientationPortraitUpsideDown</string><string>UIInterfaceOrientationLandscapeLeft</string><string>UIInterfaceOrientationLandscapeRight</string></array>
           <key>UISupportedInterfaceOrientations</key><array><string>UIInterfaceOrientationPortrait</string></array>
           <key>UIBackgroundModes</key><array><string>audio</string></array>
-          <key>CFBundleURLTypes</key><array><dict><key>CFBundleURLName</key><string>com.byterbrod.magictiles.spotify</string><key>CFBundleURLSchemes</key><array><string>com.byterbrod.magictiles.spotify</string></array></dict></array>
-          <key>SpotifyLibraryApproved</key><false/>
           <key>UILaunchScreen</key><dict/>
           </dict></plist>
           PLIST
@@ -286,10 +286,13 @@ jobs:
           python3 Scripts/check-ios-localization.py --ipa Magic-Tiles-0.42.31.ipa
           du -h Magic-Tiles-0.42.31.ipa
           du -sh Payload/MagicTiles.app
+          bash Scripts/build-spotify-edition.sh
       - uses: actions/upload-artifact@v4
         with:
           name: Magic-Tiles-IPA
-          path: Magic-Tiles-0.42.31.ipa
+          path: |
+            Magic-Tiles-0.42.31.ipa
+            Magic-Tiles-Spotify-0.42.31.ipa
   quality_gate:
     name: Audit quality gate
     needs: [multiplayer, phonon, model_source, separation, ipa]
@@ -344,9 +347,12 @@ jobs:
           fi
           TAG=native-v0.42.31
           IPA=Magic-Tiles-0.42.31.ipa
+          SPOTIFY_IPA=Magic-Tiles-Spotify-0.42.31.ipa
+          test -s "$SPOTIFY_IPA"
+          unzip -t "$SPOTIFY_IPA"
           test -s "$IPA"
           unzip -t "$IPA"
           python3 -c 'import plistlib,zipfile,sys; p=plistlib.loads(zipfile.ZipFile(sys.argv[1]).read("Payload/MagicTiles.app/Info.plist")); assert p["CFBundleShortVersionString"]=="0.42.31" and p["CFBundleVersion"] == "122"' "$IPA"
           if gh release view "$TAG" >/dev/null 2>&1; then echo "Release already exists; refusing overwrite"; exit 1; fi
           if gh api "repos/$GH_REPO/git/ref/tags/$TAG" >/dev/null 2>&1; then echo "Tag already exists; refusing reuse"; exit 1; fi
-          gh release create "$TAG" "$IPA" --target "$GITHUB_SHA" --title "Magic Tiles iOS 0.42.31" --notes "Architecture: isolate multiplayer track selection and import UI from lobby. No gameplay changes. Unsigned IPA."
+          gh release create "$TAG" "$IPA" "$SPOTIFY_IPA" --target "$GITHUB_SHA" --title "Magic Tiles iOS 0.42.31" --notes "Standard and experimental Spotify editions. Spotify web playback is not verified. Both IPAs are unsigned."

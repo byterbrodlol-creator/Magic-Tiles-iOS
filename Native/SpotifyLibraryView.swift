@@ -1,9 +1,10 @@
+#if SPOTIFY_EDITION
 import SwiftUI
 
 struct SpotifyLibraryView: View {
     @StateObject private var access = SpotifyLibraryAccess()
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.openURL) private var openURL
+    @State private var webURL: URL?
     let beforeOpeningSpotify: () -> Void
     private let green = Color(red: 0.114, green: 0.725, blue: 0.329)
     var body: some View {
@@ -14,12 +15,12 @@ struct SpotifyLibraryView: View {
                 Button { dismiss() } label: { Image(systemName: "xmark").frame(width: 44, height: 44) }.accessibilityLabel(L10n.text("Close"))
             }
             if SpotifyLibraryAccess.clientID == nil {
-                Text(L10n.text("Spotify library unavailable")).font(.subheadline).foregroundStyle(.secondary)
+                Text(L10n.text("Spotify experimental web note")).font(.subheadline).foregroundStyle(.secondary)
                 Button {
                     beforeOpeningSpotify()
-                    openURL(URL(string: "https://open.spotify.com/collection/tracks")!)
+                    webURL = URL(string: "https://open.spotify.com/")
                 } label: {
-                    Label(L10n.text("Spotify open app"), systemImage: "arrow.up.right")
+                    Label(L10n.text("Spotify web player"), systemImage: "play.rectangle")
                         .font(.subheadline.bold()).frame(maxWidth: .infinity, minHeight: 48)
                         .background(green).foregroundStyle(.black)
                 }.buttonStyle(.plain)
@@ -38,7 +39,7 @@ struct SpotifyLibraryView: View {
                         ForEach(access.entries) { item in
                             Button {
                                 beforeOpeningSpotify()
-                                openURL(item.url)
+                                webURL = item.url
                             } label: {
                                 HStack {
                                     VStack(alignment: .leading, spacing: 4) {
@@ -68,6 +69,11 @@ struct SpotifyLibraryView: View {
             Spacer(minLength: 0)
         }.padding(16).background(SpectrumStyle.base.ignoresSafeArea()).foregroundStyle(.white)
             .preferredColorScheme(.dark)
-            .onDisappear { access.disconnect() }
+            .fullScreenCover(isPresented: Binding(get: { webURL != nil }, set: { if !$0 { webURL = nil } })) {
+                if let url = webURL { SpotifyWebPlayerView(url: url) }
+            }
+            .onDisappear { if webURL == nil { access.disconnect() } }
     }
 }
+
+#endif

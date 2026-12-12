@@ -1428,3 +1428,7 @@
 "Spotify disconnect" = "Отключить";
 "Spotify more" = "Загрузить ещё";
 "Spotify connection failed" = "Не удалось подключиться к Spotify. Попробуйте ещё раз.";
+"Spotify experimental web note" = "Экспериментальный встроенный сайт Spotify. Войдите на самом Spotify; воспроизведение во встроенном браузере iOS может не работать.";
+"Spotify web player" = "Открыть веб-плеер";
+"Spotify retry" = "Перезагрузить";
+"Spotify experimental web failure" = "Не удалось загрузить веб-плеер. Spotify может не поддерживать встроенный браузер.";

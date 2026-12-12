@@ -1428,3 +1428,7 @@
 "Spotify disconnect" = "Disconnect";
 "Spotify more" = "Load more";
 "Spotify connection failed" = "Could not connect to Spotify. Try again.";
+"Spotify experimental web note" = "Experimental embedded Spotify website. Sign in on Spotify itself; playback may not work in an embedded iOS browser.";
+"Spotify web player" = "Open web player";
+"Spotify retry" = "Reload";
+"Spotify experimental web failure" = "The web player could not load. Spotify may not support this embedded browser.";

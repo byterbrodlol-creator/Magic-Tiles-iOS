@@ -1,3 +1,4 @@
+#if SPOTIFY_EDITION
 import Foundation
 import AuthenticationServices
 import CryptoKit
@@ -172,3 +173,5 @@ import Combine
     }
     private static func allowed(_ url: URL) -> Bool { url.scheme == "https" && url.host == "open.spotify.com" }
 }
+
+#endif
