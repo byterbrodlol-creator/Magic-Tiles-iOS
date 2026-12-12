@@ -25,6 +25,7 @@ final class OfflinePlaybackClock: ObservableObject {
     private var loadTask: Task<Void, Never>?
     private var analysisTask: Task<Void, Never>?
     private var request = UUID()
+    private var pendingAutoplay = false
     private var timer: Timer?
     private var sleepTask: Task<Void, Never>?
     private static let orderKey = "MT.offlinePlayer.order"
@@ -42,13 +43,6 @@ final class OfflinePlaybackClock: ObservableObject {
             queue.reconcile(saved)
         }
         reconcile()
-        playback.didFinish = { [weak self] success in
-            Task { @MainActor in
-                guard let self = self else { return }
-                if success { self.skip(1, automatic: true) }
-                else { self.pause(); self.error = "Offline playback failed" }
-            }
-        }
         if queue.current == nil, let id = game.selectedTrackID ?? queue.order.first {
             select(id, source: queue.order, autoplay: false)
         }
@@ -81,7 +75,7 @@ final class OfflinePlaybackClock: ObservableObject {
     }
 
     func skip(_ direction: Int, automatic: Bool = false) {
-        let wasPlaying = playing || automatic
+        let wasPlaying = playing || pendingAutoplay || automatic
         let old = queue.current
         guard let id = direction > 0 ? queue.advance(automatic: automatic) : queue.previous() else {
             if automatic { pause() }
@@ -105,37 +99,53 @@ final class OfflinePlaybackClock: ObservableObject {
         }
         duration = max(0, track.duration)
         loading = true
+        pendingAutoplay = autoplay
         let token = request
         // Decode/prepare outside the main thread. A superseded result never
         // installs a player or overwrites the new track's state.
         loadTask = Task { [weak self] in
-            let prepared = await Task.detached(priority: .userInitiated) { () -> AVAudioPlayer? in
-                guard let audio = try? AVAudioPlayer(contentsOf: url) else { return nil }
-                guard audio.prepareToPlay() else { return nil }
-                return audio
-            }.value
+            let worker = Task.detached(priority: .userInitiated) { () -> AVAudioPlayer? in
+                guard !Task.isCancelled, let audio = try? AVAudioPlayer(contentsOf: url),
+                      !Task.isCancelled, audio.prepareToPlay() else { return nil }
+                return Task.isCancelled ? nil : audio
+            }
+            let prepared = await withTaskCancellationHandler(operation: { await worker.value }, onCancel: { worker.cancel() })
             guard let self = self, !Task.isCancelled, self.request == token else { return }
             self.loading = false
+            let shouldPlay = self.pendingAutoplay
+            self.pendingAutoplay = false
             guard let audio = prepared else { self.error = "Offline playback failed"; return }
             self.playback.player = audio
             self.duration = max(0, audio.duration)
-            if autoplay { self.resume() }
+            self.seek(self.clock.time)
+            self.playback.didFinish = { [weak self] success in
+                Task { @MainActor in
+                    guard let self = self, self.request == token, self.playing else { return }
+                    if success { self.skip(1, automatic: true) }
+                    else { self.pause(); self.error = "Offline playback failed" }
+                }
+            }
+            if shouldPlay { self.resume() }
         }
         let cover = SongLibrary.displayCoverURL(track)
         let key = track.fingerprint
         analysisTask = Task { [weak self] in
-            let result = await Task.detached(priority: .utility) {
+            let worker = Task.detached(priority: .utility) { () -> ([Float], Color)? in
+                guard !Task.isCancelled else { return nil }
                 let waveform = (try? AudioWaveform.samples(url, key: key)) ?? []
+                guard !Task.isCancelled else { return nil }
                 let palette = ThemeStyle.coverPalette(cover)
                 return (waveform, palette.accent)
-            }.value
-            guard let self = self, !Task.isCancelled, self.request == token else { return }
+            }
+            let result = await withTaskCancellationHandler(operation: { await worker.value }, onCancel: { worker.cancel() })
+            guard let self = self, !Task.isCancelled, self.request == token, let result = result else { return }
             self.samples = result.0; self.adaptiveAccent = result.1
         }
     }
 
     private func cancelLoad() {
         request = UUID()
+        pendingAutoplay = false
         loadTask?.cancel(); loadTask = nil
         analysisTask?.cancel(); analysisTask = nil
     }
@@ -153,6 +163,7 @@ final class OfflinePlaybackClock: ObservableObject {
         } catch { self.error = "Offline playback failed" }
     }
     func pause() {
+        pendingAutoplay = false
         playback.player?.pause()
         if let audio = playback.player { clock.time = audio.currentTime }
         playing = false; stopClock()

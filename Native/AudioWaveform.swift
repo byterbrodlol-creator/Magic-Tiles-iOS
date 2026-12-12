@@ -11,6 +11,7 @@ enum AudioWaveform {
         guard file.length>0,let buffer=AVAudioPCMBuffer(pcmFormat:file.processingFormat,frameCapacity:4096) else{return []}
         var bins=[Float](repeating:0,count:count),offset:Int64=0
         while offset<file.length {
+            try Task.checkCancellation()
             try file.read(into:buffer,frameCount:AVAudioFrameCount(min(4096,file.length-offset)))
             let frames=Int(buffer.frameLength)
             guard frames>0,let channels=buffer.floatChannelData else{break}
@@ -20,6 +21,7 @@ enum AudioWaveform {
             }
             offset+=Int64(frames)
         }
+        try Task.checkCancellation()
         let peak=max(0.001,bins.max() ?? 1)
         bins=bins.map{min(1,$0/peak)}
         cache.setObject(bins.map{NSNumber(value:$0)} as NSArray,forKey:key as NSString)

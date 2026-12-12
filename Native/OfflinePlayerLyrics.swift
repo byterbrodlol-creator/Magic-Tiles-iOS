@@ -31,7 +31,14 @@ struct OfflinePlayerLyrics: View {
             if raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 Text(L10n.text("No lyrics. Find or recognize them in Edit song.")).font(.subheadline).foregroundStyle(.secondary)
             } else if parsed.isEmpty {
-                Text(raw).font(.title3.bold()).italic().foregroundStyle(.white.opacity(0.9))
+                if full {
+                    ScrollView {
+                        Text(raw).font(.title3.bold()).italic().foregroundStyle(.white.opacity(0.9))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                } else {
+                    Text(raw).font(.title3.bold()).italic().foregroundStyle(.white.opacity(0.9)).lineLimit(8)
+                }
             } else {
                 ScrollViewReader { proxy in
                     let rows = LazyVStack(alignment: .leading, spacing: 14) {
