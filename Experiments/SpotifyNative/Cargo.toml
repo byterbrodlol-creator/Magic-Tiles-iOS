@@ -11,3 +11,9 @@ crate-type = ["staticlib", "rlib"]
 librespot-core = { version = "=0.8.0", default-features = false, features = ["rustls-tls-native-roots"] }
 librespot-playback = { version = "=0.8.0", default-features = false, features = ["rustls-tls-native-roots", "rodio-backend"] }
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros"] }
+
+# Match the upstream v0.8.0 Cargo.lock. vergen 9.1 switches to a
+# different vergen-lib trait ABI, incompatible with vergen-gitcl 1.0.8.
+[build-dependencies]
+vergen = { version = "=9.0.6", default-features = false, features = ["build"] }
+vergen-gitcl = { version = "=1.0.8", default-features = false, features = ["build"] }
