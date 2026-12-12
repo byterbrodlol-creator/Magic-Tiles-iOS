@@ -22,6 +22,8 @@ jobs:
         working-directory: Experiments/SpotifyNative
         run: |
           cargo +stable generate-lockfile
+          python3 prepare-ios-dependency.py
+          cargo +stable update -p sysinfo --precise 0.36.1
           cargo +stable test --locked
       - name: Compile ARM64 iOS static library
         working-directory: Experiments/SpotifyNative

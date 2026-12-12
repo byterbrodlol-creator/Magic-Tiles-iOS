@@ -7,3 +7,5 @@ The Rust worker handles a single track, connects with a timeout, reports actual 
 Next acceptance criteria: approved authentication, actual playback of an authorized track on an iPhone without Spotify installed, pause/resume/seek, background and interruption tests, then shared Spectrum UI and queue integration. If the service rejects access, report it and stop. No production WebView replacement or IPA until this feasibility gate passes. Keep both editions and the local playback path intact.
 
 Upstream: https://github.com/librespot-org/librespot/tree/v0.8.0 (MIT). Dependency versions are pinned for librespot itself; Cargo.lock produced by the first CI run must be reviewed and committed before release integration.
+
+CI compatibility: sysinfo 0.36.1 calls macOS-only proc_pidinfo from ProcessInner::open_files. prepare-ios-dependency.py copies the registry crate locally and applies an iOS-only guard returning None, matching the behavior of newer upstream versions. macOS behavior remains unchanged. This is a compilation compatibility fix, not a change to Spotify authentication or audio protections.
