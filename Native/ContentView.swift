@@ -96,6 +96,7 @@ struct ContentView: View {
             navigation.settingsSheet = false
         } else { firstExperiencePresented = true }
     }
+    @State private var offlinePlayerPresented = false
     @StateObject private var soloGame = Game()
     @StateObject private var onlineGame = Game()
     @StateObject private var multiplayer = MultiplayerClient()
@@ -411,6 +412,9 @@ struct ContentView: View {
         .preferredColorScheme(.dark)
         .tint(menuAccent)
         .background(FrameClock(running: game.playing && !game.failed && ((!game.paused && !game.waitingForStart) || game.resumeRemaining>0), tick: { game.tick() }).frame(width: 0, height: 0).allowsHitTesting(false))
+        .fullScreenCover(isPresented: $offlinePlayerPresented) {
+            OfflinePlayerView(game: soloGame) { offlinePlayerPresented = false }
+        }
         .sheet(isPresented: $navigation.importing) {
             SongDocumentPicker(onPick: { urls in
                 game.loadMany(urls)
@@ -532,7 +536,9 @@ struct ContentView: View {
         HStack{
             VStack(alignment:.leading,spacing:5){
                 Text(L10n.text(subtitle)).font(.caption2.bold()).tracking(1.5).foregroundStyle(.secondary)
-                Text(L10n.text(title)).font(.system(size:32,weight:.heavy)).italic().lineLimit(2)
+                if title == "RHYTHM" {
+                    OfflineModeTitle(title:L10n.text(title),accent:spectrumAccent,enabled:!game.loading && !game.playing && !navigation.multiplayerOpen) { offlinePlayerPresented = true }
+                } else { Text(L10n.text(title)).font(.system(size:32,weight:.heavy)).italic().lineLimit(2) }
             }
             Spacer(minLength:8);trailing()
         }

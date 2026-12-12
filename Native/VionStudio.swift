@@ -31,29 +31,6 @@ private enum VionDraftStore {
         queue.async{if let url=try? LocalProgressStore.url(key){try? FileManager.default.removeItem(at:url)}}
     }
 }
-private enum VionWaveform {
-    static let cache=NSCache<NSString,NSArray>()
-    static func samples(_ url:URL,key:String)throws->[Float] {
-        if let hit=cache.object(forKey:key as NSString) as? [NSNumber]{return hit.map(\.floatValue)}
-        let file=try AVAudioFile(forReading:url),count=512
-        guard file.length>0,let buffer=AVAudioPCMBuffer(pcmFormat:file.processingFormat,frameCapacity:4096) else{return []}
-        var bins=[Float](repeating:0,count:count),offset:Int64=0
-        while offset<file.length {
-            try file.read(into:buffer,frameCount:AVAudioFrameCount(min(4096,file.length-offset)))
-            let frames=Int(buffer.frameLength)
-            guard frames>0,let channels=buffer.floatChannelData else{break}
-            for i in stride(from:0,to:frames,by:8) {
-                let bin=min(count-1,Int(Double(offset+Int64(i))/Double(file.length)*Double(count)))
-                for c in 0..<Int(buffer.format.channelCount){bins[bin]=max(bins[bin],abs(channels[c][i]))}
-            }
-            offset+=Int64(frames)
-        }
-        let peak=max(0.001,bins.max() ?? 1)
-        bins=bins.map{min(1,$0/peak)}
-        cache.countLimit=16;cache.setObject(bins.map{NSNumber(value:$0)} as NSArray,forKey:key as NSString)
-        return bins
-    }
-}
 
 private enum VionTool:String,CaseIterable,Identifiable {
     case select="Select",tap="Tap",hold="Hold",pair="Double tap",slide="Slide",zig="Zigzag"
@@ -239,7 +216,7 @@ struct MapEditor:View {
         }
         .task {
             if let track=game.studioTrack,let url=game.audioURL(for:track.id) {
-                let samples=await Task.detached(priority:.utility){try? VionWaveform.samples(url,key:track.fingerprint)}.value
+                let samples=await Task.detached(priority:.utility){try? AudioWaveform.samples(url,key:track.fingerprint)}.value
                 if !Task.isCancelled{waveform=samples ?? []}
             }
         }

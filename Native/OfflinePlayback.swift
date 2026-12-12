@@ -1,0 +1,194 @@
+import Foundation
+import SwiftUI
+import AVFoundation
+import Combine
+
+/// Only progress/lyrics subscribers observe the clock; the catalogue never
+/// invalidates at audio tick frequency.
+final class OfflinePlaybackClock: ObservableObject {
+    @Published fileprivate(set) var time: Double = 0
+}
+
+@MainActor final class OfflinePlayback: ObservableObject {
+    @Published private(set) var queue = OfflineQueue()
+    @Published private(set) var playing = false
+    @Published private(set) var loading = false
+    @Published private(set) var duration: Double = 0
+    @Published private(set) var samples: [Float] = []
+    @Published private(set) var adaptiveAccent: Color?
+    @Published private(set) var error: String?
+    @Published private(set) var sleepMinutes = 0
+    let clock = OfflinePlaybackClock()
+
+    private weak var game: Game?
+    private let playback = GamePlayback()
+    private var loadTask: Task<Void, Never>?
+    private var analysisTask: Task<Void, Never>?
+    private var request = UUID()
+    private var timer: Timer?
+    private var sleepTask: Task<Void, Never>?
+    private static let orderKey = "MT.offlinePlayer.order"
+
+    var track: SavedTrack? { track(queue.current) }
+    func track(_ id: UUID?) -> SavedTrack? {
+        guard let id = id else { return nil }
+        return game?.library.first { $0.id == id }
+    }
+
+    func attach(_ game: Game) {
+        self.game = game
+        if queue.order.isEmpty {
+            let saved = (UserDefaults.standard.stringArray(forKey: Self.orderKey) ?? []).compactMap { UUID(uuidString: $0) }
+            queue.reconcile(saved)
+        }
+        reconcile()
+        playback.didFinish = { [weak self] success in
+            Task { @MainActor in
+                guard let self = self else { return }
+                if success { self.skip(1, automatic: true) }
+                else { self.pause(); self.error = "Offline playback failed" }
+            }
+        }
+        if queue.current == nil, let id = game.selectedTrackID ?? queue.order.first {
+            select(id, source: queue.order, autoplay: false)
+        }
+    }
+
+    func reconcile() {
+        let old = queue.current
+        queue.reconcile(game?.library.map(\.id) ?? [])
+        if old != nil && queue.current == nil { stop() }
+    }
+
+    func reorder(_ ids: [UUID]) {
+        queue.setOrder(ids)
+        UserDefaults.standard.set(queue.order.map(\.uuidString), forKey: Self.orderKey)
+    }
+    func moveUpcoming(_ id: UUID, before target: UUID) { queue.moveUpcoming(id, before: target) }
+    func enqueue(_ id: UUID) { queue.append(id) }
+    func removeUpcoming(_ id: UUID) { queue.remove(id) }
+    func toggleShuffle() { queue.shuffle.toggle() }
+    func cycleRepeat() { queue.repeatMode = OfflineQueue.RepeatMode(rawValue: (queue.repeatMode.rawValue + 1) % 3) ?? .off }
+
+    func select(_ id: UUID, source: [UUID]? = nil, autoplay: Bool = true) {
+        guard track(id) != nil else { return }
+        if queue.current == id && source == nil && playback.player != nil {
+            if autoplay { resume() }
+            return
+        }
+        queue.select(id, from: source)
+        load(id, autoplay: autoplay)
+    }
+
+    func skip(_ direction: Int, automatic: Bool = false) {
+        let wasPlaying = playing || automatic
+        let old = queue.current
+        guard let id = direction > 0 ? queue.advance(automatic: automatic) : queue.previous() else {
+            if automatic { pause() }
+            return
+        }
+        if old == id, playback.player != nil {
+            seek(0)
+            if wasPlaying { resume() }
+        } else { load(id, autoplay: wasPlaying) }
+    }
+
+    private func load(_ id: UUID, autoplay: Bool) {
+        cancelLoad()
+        playback.player?.stop()
+        playback.player = nil
+        stopClock()
+        playing = false; error = nil; samples = []; adaptiveAccent = nil
+        clock.time = 0
+        guard let track = track(id), let url = game?.audioURL(for: id) else {
+            duration = 0; loading = false; error = "Offline audio unavailable"; return
+        }
+        duration = max(0, track.duration)
+        loading = true
+        let token = request
+        // Decode/prepare outside the main thread. A superseded result never
+        // installs a player or overwrites the new track's state.
+        loadTask = Task { [weak self] in
+            let prepared = await Task.detached(priority: .userInitiated) { () -> AVAudioPlayer? in
+                guard let audio = try? AVAudioPlayer(contentsOf: url) else { return nil }
+                guard audio.prepareToPlay() else { return nil }
+                return audio
+            }.value
+            guard let self = self, !Task.isCancelled, self.request == token else { return }
+            self.loading = false
+            guard let audio = prepared else { self.error = "Offline playback failed"; return }
+            self.playback.player = audio
+            self.duration = max(0, audio.duration)
+            if autoplay { self.resume() }
+        }
+        let cover = SongLibrary.displayCoverURL(track)
+        let key = track.fingerprint
+        analysisTask = Task { [weak self] in
+            let result = await Task.detached(priority: .utility) {
+                let waveform = (try? AudioWaveform.samples(url, key: key)) ?? []
+                let palette = ThemeStyle.coverPalette(cover)
+                return (waveform, palette.accent)
+            }.value
+            guard let self = self, !Task.isCancelled, self.request == token else { return }
+            self.samples = result.0; self.adaptiveAccent = result.1
+        }
+    }
+
+    private func cancelLoad() {
+        request = UUID()
+        loadTask?.cancel(); loadTask = nil
+        analysisTask?.cancel(); analysisTask = nil
+    }
+    func clearError() { error = nil }
+    func toggle() { playing ? pause() : resume() }
+    func resume() {
+        guard !loading, let audio = playback.player else { return }
+        do {
+            try AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
+            try AVAudioSession.sharedInstance().setActive(true)
+            audio.volume = Float(min(1, max(0, GamePreferences.volume)))
+            if audio.currentTime >= audio.duration { audio.currentTime = 0 }
+            guard audio.play() else { error = "Offline playback failed"; return }
+            error = nil; playing = true; startClock()
+        } catch { self.error = "Offline playback failed" }
+    }
+    func pause() {
+        playback.player?.pause()
+        if let audio = playback.player { clock.time = audio.currentTime }
+        playing = false; stopClock()
+    }
+    func seek(_ value: Double) {
+        guard value.isFinite else { return }
+        let time = max(0, min(duration, value))
+        playback.player?.currentTime = time
+        clock.time = time
+    }
+    func stop() {
+        cancelLoad(); pause()
+        playback.player?.stop(); playback.player = nil
+        loading = false; duration = 0; clock.time = 0; samples = []
+        adaptiveAccent = nil; setSleep(0)
+    }
+    func setSleep(_ minutes: Int) {
+        sleepTask?.cancel(); sleepTask = nil; sleepMinutes = max(0, min(60, minutes))
+        guard sleepMinutes > 0 else { return }
+        let delay = UInt64(sleepMinutes) * 60_000_000_000
+        sleepTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: delay)
+            guard !Task.isCancelled else { return }
+            self?.pause(); self?.sleepMinutes = 0
+        }
+    }
+    private func startClock() {
+        stopClock()
+        timer = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                guard let self = self, self.playing, let audio = self.playback.player else { return }
+                self.clock.time = audio.currentTime
+            }
+        }
+        if let timer = timer { RunLoop.main.add(timer, forMode: .common) }
+    }
+    private func stopClock() { timer?.invalidate(); timer = nil }
+    deinit { timer?.invalidate(); loadTask?.cancel(); analysisTask?.cancel(); sleepTask?.cancel() }
+}
