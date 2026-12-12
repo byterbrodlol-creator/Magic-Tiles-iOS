@@ -3,7 +3,7 @@ import AVFoundation
 
 /// The music mode does not select a gameplay chart, modify records, or
 /// start the analysis engine. It consumes the existing local catalogue.
-struct OfflinePlayerView: View {
+@MainActor struct OfflinePlayerView: View {
     @ObservedObject var game: Game
     @StateObject private var player = OfflinePlayback()
     var close: () -> Void

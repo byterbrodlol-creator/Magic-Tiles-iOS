@@ -1,7 +1,7 @@
 #if SPOTIFY_EDITION
 import SwiftUI
 
-struct SpotifyLibraryView: View {
+@MainActor struct SpotifyLibraryView: View {
     @StateObject private var access = SpotifyLibraryAccess()
     @Environment(\.dismiss) private var dismiss
     @State private var webURL: URL?

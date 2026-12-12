@@ -150,6 +150,8 @@ workflows:
           /tmp/session-components-tests
           swiftc -O Native/SongLibrary.swift Native/AudioImportFiles.swift Tests/SongLibraryFixtureTests.swift -o /tmp/song-library-fixture-tests
           /tmp/song-library-fixture-tests
+          swiftc -O Native/OfflineQueue.swift Tests/OfflineQueueTests.swift -o /tmp/offline-queue-tests
+          /tmp/offline-queue-tests
       - name: Prepare local validation artifacts
         script: |
           set -euo pipefail
@@ -250,8 +252,8 @@ workflows:
             </dict>
           </dict></array>
           <key>LSSupportsOpeningDocumentsInPlace</key><true/>
-          <key>CFBundleVersion</key><string>122</string>
-          <key>CFBundleShortVersionString</key><string>0.42.31</string>
+          <key>CFBundleVersion</key><string>123</string>
+          <key>CFBundleShortVersionString</key><string>0.42.32</string>
           <key>NSSpeechRecognitionUsageDescription</key><string>Recognize lyrics from your imported audio locally when you request it.</string>
           <key>MinimumOSVersion</key><string>16.0</string>
           <key>LSRequiresIPhoneOS</key><true/>
@@ -268,15 +270,15 @@ workflows:
             /usr/libexec/PlistBuddy -c "Add :MultiplayerServer string $MULTIPLAYER_SERVER" Payload/MagicTiles.app/Info.plist
           fi
           plutil -lint Payload/MagicTiles.app/Info.plist
-          zip -qry Magic-Tiles-0.42.31.ipa Payload
-          unzip -t Magic-Tiles-0.42.31.ipa
-          python3 Scripts/check-ios-localization.py --ipa Magic-Tiles-0.42.31.ipa
-          du -h Magic-Tiles-0.42.31.ipa
+          zip -qry Magic-Tiles-0.42.32.ipa Payload
+          unzip -t Magic-Tiles-0.42.32.ipa
+          python3 Scripts/check-ios-localization.py --ipa Magic-Tiles-0.42.32.ipa
+          du -h Magic-Tiles-0.42.32.ipa
           du -sh Payload/MagicTiles.app
           bash Scripts/build-spotify-edition.sh
     artifacts:
-      - Magic-Tiles-0.42.31.ipa
-      - Magic-Tiles-Spotify-0.42.31.ipa
+      - Magic-Tiles-0.42.32.ipa
+      - Magic-Tiles-Spotify-0.42.32.ipa
       - .codemagic-work/phonon3-artifact/validation.json
       - .codemagic-work/phonon3-artifact/compiled-sha256.txt
       - .codemagic-work/phonon3-artifact/compiled-size-kib.txt

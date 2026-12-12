@@ -1,7 +1,7 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-struct OfflinePlayerLibrary: View {
+@MainActor struct OfflinePlayerLibrary: View {
     @ObservedObject var game: Game
     @ObservedObject var player: OfflinePlayback
     let accent: Color
@@ -113,7 +113,7 @@ struct OfflinePlayerLibrary: View {
     }
 }
 
-struct OfflineQueuePanel: View {
+@MainActor struct OfflineQueuePanel: View {
     @ObservedObject var player: OfflinePlayback
     let accent: Color
     var close: () -> Void
