@@ -1432,3 +1432,12 @@
 "Spotify web player" = "Открыть веб-плеер";
 "Spotify retry" = "Перезагрузить";
 "Spotify experimental web failure" = "Не удалось загрузить веб-плеер. Spotify может не поддерживать встроенный браузер.";
+"Spotify native test" = "Нативное воспроизведение • тест";
+"Spotify native setup" = "Используйте собственный Client ID приложения с разрешением на нативный стриминг. Зарегистрируйте указанный ниже URI в Spotify Dashboard. Одного Premium недостаточно.";
+"Spotify native permission" = "У меня есть разрешение на тестирование стриминга с этим приложением";
+"Spotify native idle" = "Выберите трек";
+"Spotify native connecting" = "Подключение к аудиосервису…";
+"Spotify native loading" = "Загрузка аудио…";
+"Spotify native playing" = "Воспроизведение";
+"Spotify native ended" = "Трек завершён";
+"Spotify native failed" = "Нативное воспроизведение не удалось. Проверьте разрешения и совместимость сервиса.";

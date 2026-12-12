@@ -1432,3 +1432,12 @@
 "Spotify web player" = "Open web player";
 "Spotify retry" = "Reload";
 "Spotify experimental web failure" = "The web player could not load. Spotify may not support this embedded browser.";
+"Spotify native test" = "Native playback • device test";
+"Spotify native setup" = "Use your own registered app Client ID with permission for native streaming. Register the callback URI below in the Spotify dashboard. Premium alone does not grant this access.";
+"Spotify native permission" = "I have permission to test streaming with this app";
+"Spotify native idle" = "Select a track";
+"Spotify native connecting" = "Connecting to audio service…";
+"Spotify native loading" = "Loading audio…";
+"Spotify native playing" = "Playing";
+"Spotify native ended" = "Track ended";
+"Spotify native failed" = "Native playback failed. Check permissions and service compatibility.";

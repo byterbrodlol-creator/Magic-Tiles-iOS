@@ -108,7 +108,7 @@ import UniformTypeIdentifiers
             }
         }.padding(.top, 8).background(SpectrumStyle.base).foregroundStyle(.white)
             #if SPOTIFY_EDITION
-            .sheet(isPresented: $spotifyPresented) { SpotifyLibraryView(beforeOpeningSpotify: { player.pause() }) }
+            .sheet(isPresented: $spotifyPresented) { SpotifyLibraryView(accent: accent, beforeOpeningSpotify: { player.stop() }) }
             #endif
     }
 }

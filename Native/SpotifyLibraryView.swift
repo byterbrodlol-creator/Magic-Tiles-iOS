@@ -1,10 +1,11 @@
-#if SPOTIFY_EDITION
+#if SPOTIFY_EDITION && !SPOTIFY_NATIVE_TEST
 import SwiftUI
 
 @MainActor struct SpotifyLibraryView: View {
     @StateObject private var access = SpotifyLibraryAccess()
     @Environment(\.dismiss) private var dismiss
     @State private var webURL: URL?
+    var accent: Color = Color(red: 0.114, green: 0.725, blue: 0.329)
     let beforeOpeningSpotify: () -> Void
     private let green = Color(red: 0.114, green: 0.725, blue: 0.329)
     var body: some View {
