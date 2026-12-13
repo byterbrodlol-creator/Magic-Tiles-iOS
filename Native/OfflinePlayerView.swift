@@ -41,6 +41,7 @@ import AVFoundation
                                     index: player.queue.order.firstIndex(where: { $0 == player.queue.current }) ?? 0,
                                     drag: coverDrag / max(1, geo.size.width * 0.78), accent: accent)
                                     .padding(.vertical, 10)
+                                    .animation(motion, value: player.queue.current)
                             }
                             VStack(alignment: .leading, spacing: 10) {
                                 metadata

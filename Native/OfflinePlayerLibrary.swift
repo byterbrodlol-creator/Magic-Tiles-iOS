@@ -72,11 +72,9 @@ import UniformTypeIdentifiers
                             trailing: { if addOnly { player.enqueue(track.id) } else { game.toggleFavorite(track) } },
                             trailingIcon: addOnly ? "plus.circle" : (track.favorite == true ? "heart.fill" : "heart"),
                             trailingLabel: addOnly ? "Offline add to queue" : (track.favorite == true ? "Remove from favorites" : "Add to favorites"),
-                            favorite: track.favorite == true && !addOnly)
-                        .contextMenu {
-                            Button { player.playNext(track.id) } label: { Label(L10n.text("Offline play next"), systemImage: "text.line.first.and.arrowtriangle.forward") }
-                            Button { player.enqueue(track.id) } label: { Label(L10n.text("Offline add to queue"), systemImage: "plus") }
-                        }
+                            favorite: track.favorite == true && !addOnly,
+                            playNext: addOnly ? nil : { player.playNext(track.id) },
+                            addToQueue: addOnly ? nil : { player.enqueue(track.id) })
                         .modifier(SpectrumLibraryScrollMotion())
                         .onDrag {
                             dragged = track.id
@@ -213,6 +211,8 @@ private struct OfflineTrackRow: View {
     let trailingIcon: String
     let trailingLabel: String
     let favorite: Bool
+    var playNext: (() -> Void)? = nil
+    var addToQueue: (() -> Void)? = nil
     var body: some View {
         HStack(spacing: 8) {
             Button(action: select) {
@@ -229,6 +229,14 @@ private struct OfflineTrackRow: View {
             Button(action: trailing) {
                 Image(systemName: trailingIcon).font(.system(size: 19)).foregroundStyle(favorite ? accent : .secondary).frame(width: 44, height: 44)
             }.buttonStyle(.plain).accessibilityLabel(L10n.text(trailingLabel))
+            if let playNext, let addToQueue {
+                Menu {
+                    Button(action: playNext) { Label(L10n.text("Offline play next"), systemImage: "text.line.first.and.arrowtriangle.forward") }
+                    Button(action: addToQueue) { Label(L10n.text("Offline add to queue"), systemImage: "plus") }
+                } label: {
+                    Image(systemName: "ellipsis").foregroundStyle(.secondary).frame(width: 44, height: 44)
+                }.accessibilityLabel(L10n.text("Offline queue"))
+            }
         }.frame(height: 68)
          .overlay(alignment: .bottom) { Rectangle().fill(.white.opacity(0.08)).frame(height: 1) }
          .contentShape(Rectangle())

@@ -101,7 +101,9 @@ final class OfflinePlaybackClock: ObservableObject {
         playback.player?.stop()
         playback.player = nil
         stopClock()
-        playing = false; error = nil; samples = []; adaptiveAccent = nil
+        // Retain the previous palette until the new artwork's analysis completes.
+        // Resetting to fallback here flashes the backdrop on every track change.
+        playing = false; error = nil; samples = []
         clock.time = 0
         guard let track = track(id), let url = game?.audioURL(for: id) else {
             duration = 0; loading = false; error = "Offline audio unavailable"; nowPlaying.deactivate(); return

@@ -80,11 +80,13 @@ struct OfflineArrowIcon: View {
     var body: some View {
         OfflineArrowChase(shuffle: shuffle, active: active, accent: accent, phase: phase)
             .frame(width: 30, height: 30)
-            .onChange(of: trigger) { _ in
-                guard !reduced else { return }
+            .task(id: trigger) {
+                guard trigger > 0, !reduced else { phase = 1; return }
                 var transaction = Transaction(animation: nil)
                 transaction.disablesAnimations = true
                 withTransaction(transaction) { phase = 0 }
+                try? await Task.sleep(nanoseconds: 16_000_000)
+                guard !Task.isCancelled else { return }
                 withAnimation(.linear(duration: 0.62)) { phase = 1 }
             }
     }
@@ -271,6 +273,7 @@ private struct OfflineFLACRow: View {
     @Environment(\.accessibilityReduceMotion) private var reduced
     @State private var offset: CGFloat = 1.12
     @State private var alpha: Double = 0
+    @State private var exitStarted: Date?
     var body: some View {
         GeometryReader { geo in
             OfflineFLACOutline().stroke(accent, style: StrokeStyle(lineWidth: 1.2, lineJoin: .round))
@@ -279,12 +282,19 @@ private struct OfflineFLACRow: View {
                 .offset(y: geo.size.height * offset)
                 .opacity(alpha)
         }.clipped()
-            .onAppear { update(visible) }
+            .onAppear { if visible { update(true) } }
             .onChange(of: visible) { update($0) }
     }
     private func update(_ show: Bool) {
         if reduced { offset = show ? 0 : -1.12; alpha = show ? 0.8 : 0; return }
-        if show && alpha == 0 { offset = 1.12 }
+        if show {
+            if let exitStarted, Date().timeIntervalSince(exitStarted) >= 0.42 + Double(index) * 0.055 {
+                var reset = Transaction(animation: nil)
+                reset.disablesAnimations = true
+                withTransaction(reset) { offset = 1.12; alpha = 0 }
+            }
+            exitStarted = nil
+        } else { exitStarted = Date() }
         let motion = show
             ? Animation.timingCurve(0.16, 1, 0.3, 1, duration: 0.53).delay(Double(index) * 0.085)
             : Animation.timingCurve(0.42, 0, 0.68, 1, duration: 0.42).delay(Double(index) * 0.055)
