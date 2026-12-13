@@ -50,6 +50,7 @@ struct OfflineQueue {
             guard !automatic || repeatMode == .all else { return nil }
             upcoming = order.filter { $0 != old }
             if upcoming.isEmpty { return repeatMode == .all ? old : nil }
+            if shuffle && automatic { reshuffleUpcoming() }
         }
         let index = shuffle ? min(upcoming.count - 1, max(0, randomIndex(upcoming.count))) : 0
         let next = upcoming.remove(at: index)
@@ -70,6 +71,19 @@ struct OfflineQueue {
     mutating func append(_ id: UUID) {
         guard order.contains(id), id != current, !upcoming.contains(id) else { return }
         upcoming.append(id)
+    }
+    mutating func playNext(_ id: UUID) {
+        guard order.contains(id), id != current else { return }
+        upcoming.removeAll { $0 == id }
+        upcoming.insert(id, at: 0)
+    }
+    mutating func reshuffleUpcoming(randomIndex: (Int) -> Int = { Int.random(in: 0..<$0) }) {
+        guard upcoming.count > 1 else { return }
+        let old = upcoming
+        for i in stride(from: upcoming.count - 1, through: 1, by: -1) {
+            upcoming.swapAt(i, max(0, min(i, randomIndex(i + 1))))
+        }
+        if upcoming == old { upcoming.append(upcoming.removeFirst()) }
     }
     mutating func remove(_ id: UUID) { upcoming.removeAll { $0 == id } }
     mutating func moveUpcoming(_ id: UUID, before target: UUID) {

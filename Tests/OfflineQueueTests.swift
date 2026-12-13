@@ -21,6 +21,17 @@ import Foundation
         precondition(!queue.upcoming.contains(d))
         precondition(OfflineQueue.replacingVisible([a,b,c,d], with: [d,b]) == [a,d,c,b])
         precondition(OfflineQueue.unique([a,b,a]) == [a,b])
+        var reshuffled = OfflineQueue()
+        reshuffled.reconcile([a,b,c,d])
+        reshuffled.select(a, from: [a,b,c,d])
+        reshuffled.reshuffleUpcoming(randomIndex: { $0 - 1 })
+        precondition(reshuffled.upcoming == [c,d,b])
+        precondition(reshuffled.current == a)
+        reshuffled.playNext(b)
+        precondition(reshuffled.nextPreview == b)
+        reshuffled.shuffle = true
+        precondition(reshuffled.advance(automatic: false, randomIndex: { _ in 0 }) == b)
+        precondition(reshuffled.upcoming == [c,d])
         print("Offline queue tests passed")
     }
 }

@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
     @ObservedObject var game: Game
     @ObservedObject var player: OfflinePlayback
     let accent: Color
+    let artworkNamespace: Namespace.ID
     var addOnly = false
     var close: () -> Void
     @State private var query = ""
@@ -29,7 +30,7 @@ import UniformTypeIdentifiers
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Button(action: close) {
-                Label(L10n.text("Offline back to player"), systemImage: "chevron.left").font(.subheadline.bold()).frame(minHeight: 44)
+                Label(L10n.text(addOnly ? "Offline queue" : "Offline back to player"), systemImage: "chevron.left").font(.subheadline.bold()).frame(minHeight: 44)
             }.buttonStyle(.plain).padding(.horizontal, 16)
             HStack {
                 Text(L10n.text(addOnly ? "Offline add to queue" : "MUSIC LIBRARY"))
@@ -66,12 +67,16 @@ import UniformTypeIdentifiers
                         OfflineTrackRow(track: track, current: track.id == player.queue.current, accent: accent,
                             select: {
                                 if addOnly { player.enqueue(track.id) }
-                                else { player.select(track.id, source: tracks.map(\.id)); close() }
+                                else { player.select(track.id, source: tracks.map(\.id)) }
                             },
                             trailing: { if addOnly { player.enqueue(track.id) } else { game.toggleFavorite(track) } },
                             trailingIcon: addOnly ? "plus.circle" : (track.favorite == true ? "heart.fill" : "heart"),
                             trailingLabel: addOnly ? "Offline add to queue" : (track.favorite == true ? "Remove from favorites" : "Add to favorites"),
                             favorite: track.favorite == true && !addOnly)
+                        .contextMenu {
+                            Button { player.playNext(track.id) } label: { Label(L10n.text("Offline play next"), systemImage: "text.line.first.and.arrowtriangle.forward") }
+                            Button { player.enqueue(track.id) } label: { Label(L10n.text("Offline add to queue"), systemImage: "plus") }
+                        }
                         .modifier(SpectrumLibraryScrollMotion())
                         .onDrag {
                             dragged = track.id
@@ -90,7 +95,15 @@ import UniformTypeIdentifiers
                 HStack(spacing: 8) {
                     Button(action: close) {
                         HStack(spacing: 8) {
-                            SongArtwork(track: current, size: 44, cornerRadius: 0, compactScrolling: true)
+                            Group {
+                                if reduced { SongArtwork(track: current, size: 44, cornerRadius: 0, compactScrolling: true) }
+                                else {
+                                    SongArtwork(track: current, size: 44, cornerRadius: 0, compactScrolling: true)
+                                        .overlay { SpectrumCoverBorder(accent: accent, paused: true) }
+                                        .matchedGeometryEffect(id: current.id, in: artworkNamespace)
+                                        .transition(.identity)
+                                }
+                            }
                             VStack(alignment: .leading) {
                                 Text(current.displayTitle).font(.subheadline.bold()).lineLimit(1)
                                 Text(L10n.artist(current)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
@@ -104,7 +117,9 @@ import UniformTypeIdentifiers
                     Button { player.skip(1) } label: {
                         Image(systemName: "forward.end.fill").frame(width: 44, height: 44)
                     }.buttonStyle(.plain).accessibilityLabel(L10n.text("Next"))
-                }.padding(8).background(SpectrumStyle.surface).padding(.horizontal, 8)
+                }.padding(8).background(SpectrumStyle.surface)
+                    .overlay(alignment: .top) { OfflineMiniProgress(clock: player.clock, duration: player.duration, accent: accent) }
+                    .padding(.horizontal, 8)
             }
         }.padding(.top, 8).background(SpectrumStyle.base).foregroundStyle(.white)
             #if SPOTIFY_EDITION
@@ -119,6 +134,7 @@ import UniformTypeIdentifiers
     var close: () -> Void
     var add: () -> Void
     @State private var dragged: UUID?
+    @State private var shuffleTrigger = 0
     @Environment(\.accessibilityReduceMotion) private var reduced
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -129,18 +145,45 @@ import UniformTypeIdentifiers
                 Button(action: close) { Image(systemName: "xmark").frame(width: 44, height: 44) }.buttonStyle(.plain).accessibilityLabel(L10n.text("Close"))
             }
             if let track = player.track {
-                Text(L10n.text("Playing now")).font(.caption2.bold()).foregroundStyle(.secondary)
-                HStack {
-                    SongArtwork(track: track, size: 44, cornerRadius: 0)
-                    Text(track.displayTitle).font(.subheadline.bold()).lineLimit(1)
+                HStack(spacing: 10) {
+                    SongArtwork(track: track, size: 54, cornerRadius: 0)
+                        .overlay { SpectrumCoverBorder(accent: accent, paused: true) }
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text(L10n.text("Playing now")).font(.caption2.bold()).foregroundStyle(accent)
+                        Text(track.displayTitle).font(.subheadline.bold()).italic().lineLimit(1)
+                        Text(L10n.artist(track) + " · " + track.offlineFormat).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                    Button { player.toggle() } label: {
+                        Image(systemName: player.playing ? "pause.fill" : "play.fill").frame(width: 44, height: 44)
+                    }.buttonStyle(.plain).accessibilityLabel(L10n.text(player.playing ? "Pause" : "Play"))
+                }.padding(12)
+                    .background(SpectrumStyle.mix(SpectrumStyle.base, accent, 0.12))
+                    .overlay(alignment: .leading) { Rectangle().fill(accent).frame(width: 3) }
+            }
+            HStack {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(L10n.text("Offline upcoming")).font(.subheadline.bold())
+                    Text(L10n.format("Offline tracks %lld", Int64(player.queue.upcoming.count))).font(.caption).foregroundStyle(.secondary)
                 }
+                Spacer()
+                Button {
+                    withAnimation(reduced ? nil : .timingCurve(0.16, 1, 0.3, 1, duration: 0.36)) { player.reshuffleUpcoming() }
+                    shuffleTrigger += 1
+                } label: {
+                    HStack(spacing: 6) {
+                        OfflineArrowIcon(shuffle: true, trigger: shuffleTrigger, accent: accent, active: true)
+                        Text(L10n.text("Offline shuffle")).font(.caption.bold())
+                    }.foregroundStyle(accent).padding(.horizontal, 8).frame(minHeight: 44)
+                        .background(SpectrumStyle.base)
+                }.buttonStyle(.plain).disabled(player.queue.upcoming.count < 2)
             }
             ScrollView {
                 LazyVStack(spacing: 0) {
                     ForEach(player.queue.upcoming, id: \.self) { id in
                         if let track = player.track(id) {
                             OfflineTrackRow(track: track, current: false, accent: accent,
-                                select: { player.select(id); close() }, trailing: { player.removeUpcoming(id) },
+                                select: { player.select(id) }, trailing: { player.removeUpcoming(id) },
                                 trailingIcon: "xmark", trailingLabel: "Remove", favorite: false)
                                 .modifier(SpectrumLibraryScrollMotion())
                                 .onDrag { dragged = id; return NSItemProvider(object: id.uuidString as NSString) }
@@ -178,7 +221,7 @@ private struct OfflineTrackRow: View {
                         .padding(3).overlay { if current { SpectrumCoverBorder(accent: accent, paused: true) } }
                     VStack(alignment: .leading, spacing: 4) {
                         Text(track.displayTitle).font(.subheadline.weight(.semibold)).foregroundStyle(current ? accent : .white).lineLimit(1)
-                        Text(L10n.artist(track) + " · " + track.timeLabel).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        Text(L10n.artist(track) + " · " + track.offlineFormat + " · " + track.timeLabel).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                     }.frame(maxWidth: .infinity, alignment: .leading)
                 }.contentShape(Rectangle())
             }.buttonStyle(.plain)
@@ -202,4 +245,15 @@ private struct OfflineReorderDrop: DropDelegate {
     }
     func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }
     func performDrop(info: DropInfo) -> Bool { dragged = nil; return true }
+}
+
+private struct OfflineMiniProgress: View {
+    @ObservedObject var clock: OfflinePlaybackClock
+    let duration: Double
+    let accent: Color
+    var body: some View {
+        GeometryReader { geo in
+            Rectangle().fill(accent).frame(width: geo.size.width * CGFloat(duration > 0 ? min(1, max(0, clock.time / duration)) : 0), height: 2)
+        }.frame(height: 2).allowsHitTesting(false).accessibilityHidden(true)
+    }
 }

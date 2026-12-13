@@ -16,7 +16,7 @@ import AVFoundation
     @State private var queue = false
     @State private var lyrics = false
     @State private var wave = false
-    @State private var source = CGRect.zero
+    @Namespace private var artworkTransition
     @State private var coverDrag: CGFloat = 0
     @State private var nextTrigger = 0
     @State private var prevTrigger = 0
@@ -35,16 +35,19 @@ import AVFoundation
                     header
                     ScrollView(showsIndicators: false) {
                         VStack(spacing: 12) {
-                            covers(width: min(geo.size.width, 500))
+                            VStack(spacing: 0) {
+                                covers(width: geo.size.width)
+                                OfflineCarouselIndicator(count: player.queue.order.count,
+                                    index: player.queue.order.firstIndex(where: { $0 == player.queue.current }) ?? 0,
+                                    drag: coverDrag / max(1, geo.size.width * 0.78), accent: accent)
+                                    .padding(.vertical, 10)
+                            }
                             VStack(alignment: .leading, spacing: 10) {
                                 metadata
                                 seek
                                 transport
                                 HStack(spacing: 8) {
                                     action("Library", icon: "music.note.list") { showLibrary(false) }
-                                        .background { GeometryReader { g in
-                                            Color.clear.preference(key: OfflineLibraryAnchor.self, value: g.frame(in: .named("OfflinePlayerSurface")))
-                                        }}
                                     action("Offline queue", icon: "list.bullet") {
                                         withAnimation(reduced ? nil : .easeOut(duration: 0.29)) { queue = true }
                                     }
@@ -60,10 +63,10 @@ import AVFoundation
                  .allowsHitTesting(!library && !queue && !lyrics)
                  .accessibilityHidden(library || queue || lyrics)
                 if library {
-                    OfflinePlayerLibrary(game: game, player: player, accent: accent, addOnly: addOnly, close: hideLibrary)
+                    OfflinePlayerLibrary(game: game, player: player, accent: accent, artworkNamespace: artworkTransition, addOnly: addOnly, close: hideLibrary)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .background(SpectrumStyle.base)
-                        .transition(reduced ? .identity : .modifier(active: OfflinePortalMask(source: source, progress: 0), identity: OfflinePortalMask(source: source, progress: 1)))
+                        .transition(reduced ? .identity : .opacity)
                         .zIndex(10)
                 }
                 if lyrics, let track = player.track {
@@ -87,13 +90,12 @@ import AVFoundation
                     Color.black.opacity(0.55).ignoresSafeArea().onTapGesture { hideQueue() }.zIndex(30)
                     VStack {
                         Spacer(minLength: 0)
-                        OfflineQueuePanel(player: player, accent: accent, close: hideQueue, add: { hideQueue(); showLibrary(true) })
-                            .frame(height: geo.size.height * 0.65)
+                        OfflineQueuePanel(player: player, accent: accent, close: hideQueue, add: { withAnimation(motion) { queue = false }; showLibrary(true) })
+                            .frame(height: geo.size.height * 0.68)
                             .gesture(DragGesture(minimumDistance: 25).onEnded { v in if v.translation.height > 70 && abs(v.translation.width) < 30 { hideQueue() } }, including: .gesture)
                     }.transition(.move(edge: .bottom)).zIndex(31)
                 }
-            }.coordinateSpace(name: "OfflinePlayerSurface")
-             .onPreferenceChange(OfflineLibraryAnchor.self) { if !library && !$0.isEmpty { source = $0 } }
+            }
         }.background(SpectrumStyle.base.ignoresSafeArea()).foregroundStyle(.white)
             .preferredColorScheme(.dark)
             .onAppear { player.attach(game) }
@@ -141,7 +143,10 @@ import AVFoundation
         HStack {
             VStack(alignment: .leading, spacing: 4) {
                 Text(player.track?.displayTitle ?? L10n.text("Offline empty library")).font(.system(size: 29, weight: .heavy)).italic().lineLimit(2)
-                if let track = player.track { Text(L10n.artist(track)).font(.subheadline).foregroundStyle(.secondary).lineLimit(1) }
+                if let track = player.track {
+                    Text(L10n.artist(track) + (track.offlineFormat.isEmpty ? "" : " · " + track.offlineFormat))
+                        .font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                }
             }
             Spacer(minLength: 8)
             if let track = player.track {
@@ -154,19 +159,40 @@ import AVFoundation
         let step = width * 0.78
         let ids = OfflineQueue.unique([player.queue.previousPreview, player.queue.current, player.queue.nextPreview].compactMap { $0 })
         return ZStack {
+            LinearGradient(colors: [SpectrumStyle.mix(SpectrumStyle.base, accent, 0.18),
+                                    SpectrumStyle.mix(SpectrumStyle.base, accent, 0.05)],
+                           startPoint: .topLeading, endPoint: .bottomTrailing)
+            OfflineCoverPlane().fill(.white.opacity(0.025))
+            OfflineFLACBackdrop(visible: player.track?.offlineFormat == "FLAC", accent: accent).zIndex(1)
             ForEach(ids, id: \.self) { id in
                 if let track = player.track(id) {
                     let slot: CGFloat = id == player.queue.current ? 0 : (id == player.queue.previousPreview ? -1 : 1)
                     let distance = abs(slot + coverDrag / max(1, step))
-                    SongArtwork(track: track, size: size, cornerRadius: 0)
-                        .overlay { SpectrumCoverBorder(accent: accent, paused: true).opacity(max(0, 1 - distance * 1.25)) }
+                    Group {
+                        if id == player.queue.current && library && !reduced {
+                            Color.clear.frame(width: size, height: size)
+                        } else if id == player.queue.current && !reduced {
+                            SongArtwork(track: track, size: size, cornerRadius: 0)
+                                .overlay { SpectrumCoverBorder(accent: accent, paused: true).opacity(max(0, 1 - distance * 1.25)) }
+                                .matchedGeometryEffect(id: track.id, in: artworkTransition)
+                                .transition(.identity)
+                        } else {
+                            SongArtwork(track: track, size: size, cornerRadius: 0)
+                                .overlay { SpectrumCoverBorder(accent: accent, paused: true).opacity(max(0, 1 - distance * 1.25)) }
+                        }
+                    }
                         .scaleEffect(1 - min(1.6, distance) * 0.095)
                         .opacity(max(0, 1 - distance * 0.43))
                         .offset(x: slot * step + coverDrag)
-                        .zIndex(Double(2 - distance))
+                        .zIndex(distance < 0.55 ? 3 : 0.5)
                 }
             }
-        }.frame(width: width, height: size + 22).clipped().contentShape(Rectangle())
+        }.frame(width: width, height: size + 44)
+            .overlay(alignment: .top) { Rectangle().fill(accent.opacity(0.18)).frame(height: 1) }
+            .overlay(alignment: .bottom) { Rectangle().fill(accent.opacity(0.18)).frame(height: 1) }
+            .clipped().contentShape(Rectangle())
+            .animation(motion, value: player.queue.current)
+            .animation(motion, value: accent)
             .gesture(DragGesture(minimumDistance: 12)
                 .onChanged { v in if abs(v.translation.width) > abs(v.translation.height) { coverDrag = min(step, max(-step, v.translation.width)) } }
                 .onEnded { v in
@@ -183,8 +209,8 @@ import AVFoundation
     }
     private var transport: some View {
         HStack(spacing: 4) {
-            Button { player.toggleShuffle(); shuffleTrigger += 1 } label: {
-                OfflineArrowIcon(shuffle: true, trigger: shuffleTrigger, accent: accent)
+            Button { withAnimation(motion) { player.toggleShuffle() }; shuffleTrigger += 1 } label: {
+                OfflineArrowIcon(shuffle: true, trigger: shuffleTrigger, accent: accent, active: player.queue.shuffle)
                     .foregroundStyle(player.queue.shuffle ? accent : .secondary).frame(width: 44, height: 52)
             }.accessibilityLabel(L10n.text("Offline shuffle"))
             Button { withAnimation(motion) { skip(-1) } } label: {
@@ -205,7 +231,7 @@ import AVFoundation
                 OfflineSkipIcon(forward: true, trigger: nextTrigger).frame(width: 54, height: 52).background { SpectrumSlant(left: 0.09, right: 0.09).fill(SpectrumStyle.surface) }
             }.accessibilityLabel(L10n.text("Next"))
             Button { player.cycleRepeat(); repeatTrigger += 1 } label: {
-                OfflineArrowIcon(shuffle: false, trigger: repeatTrigger, accent: accent)
+                OfflineArrowIcon(shuffle: false, trigger: repeatTrigger, accent: accent, active: player.queue.repeatMode != .off)
                     .foregroundStyle(player.queue.repeatMode == .off ? .secondary : accent)
                     .overlay(alignment: .bottomTrailing) { if player.queue.repeatMode == .one { Text("1").font(.caption2.bold()).foregroundStyle(accent) } }
                     .frame(width: 44, height: 52)
@@ -220,6 +246,9 @@ import AVFoundation
     }
     private func skip(_ direction: Int) { player.skip(direction); if direction > 0 { nextTrigger += 1 } else { prevTrigger += 1 } }
     private func showLibrary(_ add: Bool) { addOnly = add; withAnimation(reduced ? nil : .easeOut(duration: 0.38)) { library = true } }
-    private func hideLibrary() { withAnimation(reduced ? nil : .easeInOut(duration: 0.24)) { library = false } }
+    private func hideLibrary() {
+        let returningToQueue = addOnly
+        withAnimation(reduced ? nil : .easeInOut(duration: 0.24)) { library = false; addOnly = false; queue = returningToQueue }
+    }
     private func hideQueue() { withAnimation(reduced ? nil : .easeInOut(duration: 0.24)) { queue = false } }
 }
