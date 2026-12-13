@@ -1432,3 +1432,7 @@
 "Spotify web player" = "Открыть веб-плеер";
 "Spotify retry" = "Перезагрузить";
 "Spotify experimental web failure" = "Не удалось загрузить веб-плеер. Spotify может не поддерживать встроенный браузер.";
+
+"Offline play next" = "Играть следующим";
+"Offline upcoming" = "Далее";
+"Offline tracks %lld" = "%lld треков";

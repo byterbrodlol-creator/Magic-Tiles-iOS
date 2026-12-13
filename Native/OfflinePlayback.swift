@@ -64,7 +64,12 @@ final class OfflinePlaybackClock: ObservableObject {
     func moveUpcoming(_ id: UUID, before target: UUID) { queue.moveUpcoming(id, before: target) }
     func enqueue(_ id: UUID) { queue.append(id) }
     func removeUpcoming(_ id: UUID) { queue.remove(id) }
-    func toggleShuffle() { queue.shuffle.toggle() }
+    func playNext(_ id: UUID) { queue.playNext(id) }
+    func reshuffleUpcoming() { queue.reshuffleUpcoming() }
+    func toggleShuffle() {
+        queue.shuffle.toggle()
+        if queue.shuffle { queue.reshuffleUpcoming() }
+    }
     func cycleRepeat() { queue.repeatMode = OfflineQueue.RepeatMode(rawValue: (queue.repeatMode.rawValue + 1) % 3) ?? .off }
 
     func select(_ id: UUID, source: [UUID]? = nil, autoplay: Bool = true) {
@@ -74,13 +79,14 @@ final class OfflinePlaybackClock: ObservableObject {
             return
         }
         queue.select(id, from: source)
+        if queue.shuffle && source != nil { queue.reshuffleUpcoming() }
         load(id, autoplay: autoplay)
     }
 
     func skip(_ direction: Int, automatic: Bool = false) {
         let wasPlaying = playing || pendingAutoplay || automatic
         let old = queue.current
-        guard let id = direction > 0 ? queue.advance(automatic: automatic) : queue.previous() else {
+        guard let id = direction > 0 ? queue.advance(automatic: automatic, randomIndex: { _ in 0 }) : queue.previous() else {
             if automatic { pause() }
             return
         }
@@ -95,7 +101,9 @@ final class OfflinePlaybackClock: ObservableObject {
         playback.player?.stop()
         playback.player = nil
         stopClock()
-        playing = false; error = nil; samples = []; adaptiveAccent = nil
+        // Retain the previous palette until the new artwork's analysis completes.
+        // Resetting to fallback here flashes the backdrop on every track change.
+        playing = false; error = nil; samples = []
         clock.time = 0
         guard let track = track(id), let url = game?.audioURL(for: id) else {
             duration = 0; loading = false; error = "Offline audio unavailable"; nowPlaying.deactivate(); return

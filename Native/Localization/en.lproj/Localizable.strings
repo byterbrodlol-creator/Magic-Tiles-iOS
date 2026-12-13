@@ -1432,3 +1432,7 @@
 "Spotify web player" = "Open web player";
 "Spotify retry" = "Reload";
 "Spotify experimental web failure" = "The web player could not load. Spotify may not support this embedded browser.";
+
+"Offline play next" = "Play next";
+"Offline upcoming" = "Up next";
+"Offline tracks %lld" = "%lld tracks";

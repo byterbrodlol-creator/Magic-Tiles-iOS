@@ -48,10 +48,11 @@ struct OfflinePlayerLyrics: View {
                                     .foregroundStyle(i == active ? accent : .white.opacity(0.54))
                                     .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                             }.buttonStyle(.plain).id(i)
+                                .transition(reduced ? .identity : .offset(y: 9).combined(with: .opacity))
                         }
                     }
                     if full {
-                        ScrollView { rows }
+                        ScrollView { rows.animation(reduced ? nil : .easeOut(duration: 0.32), value: active) }
                             .onChange(of: active) { i in
                                 if let i = i { withAnimation(reduced ? nil : .easeOut(duration: 0.25)) { proxy.scrollTo(i, anchor: .center) } }
                             }
