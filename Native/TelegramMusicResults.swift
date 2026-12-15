@@ -126,6 +126,13 @@ extension TelegramMusicResults {
     static func searchInvitation(_ value: String) -> Bool {
         ["send me a song", "send me a track", "send a song", "send a track", "send me an artist", "send me a title", "send a title", "search for a song", "search for music", "find a song", "find music"].contains { value.contains($0) }
     }
+    static func mutedSettings(_ previous: JSON) -> JSON {
+        var settings = previous
+        settings["@type"] = "chatNotificationSettings"
+        settings["use_default_mute_for"] = false
+        settings["mute_for"] = Int32.max
+        return settings
+    }
     static func isMember(_ member: JSON) -> Bool {
         guard let status = member["status"] as? JSON else { return false }
         switch type(status) {

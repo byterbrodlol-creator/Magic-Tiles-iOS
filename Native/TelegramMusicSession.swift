@@ -81,6 +81,7 @@ private enum TelegramCredentialStore {
     enum Access: Equatable { case idle, probing, required, joined, verifying, open, failed }
     @Published private(set) var access: Access = .idle
     @Published private(set) var accessGate: TelegramMusicGate?
+    @Published private(set) var chatSettingsNotice: String?
     @Published private(set) var channelTitle = ""
     @Published private(set) var channelJoined = false
     @Published private(set) var codeLength = 5
@@ -385,6 +386,13 @@ private enum TelegramCredentialStore {
                 return
             }
             if accessProbe && TelegramMusicResults.providerReady(message) {
+                // A welcome may carry an optional channel link; retain it for chat settings.
+                if let gate = TelegramMusicResults.gate(message) {
+                    if gateURL != gate.url {
+                        channelJoined = false; joinedChatID = nil; channelTitle = ""; gateURL = gate.url
+                    }
+                    accessGate = gate
+                }
                 accessProbe = false; access = .open; error = nil
                 busy = false; waiting?.cancel(); waiting = nil
             }
@@ -484,6 +492,70 @@ private enum TelegramCredentialStore {
             prepareAccess(force: true)
         }
     }
+    // Only the verified provider chat and a confirmed member channel are affected.
+    // These optional operations never gate audio access.
+    func applyMusicChatSettings(mute: Bool, archive: Bool) {
+        guard phase == .ready, access == .open, mute || archive,
+              activeBot.caseInsensitiveCompare(Self.provider) == .orderedSame,
+              let botID = chatID, let currentClient = client else { return }
+        let knownChannel = joinedChatID
+        let channelLink = accessGate.flatMap { TelegramChannelLink.parse($0.url) }
+        chatSettingsNotice = nil
+        Task {
+            var ids = [botID]
+            var channelFound = false
+            do {
+                var channelID = knownChannel
+                if channelID == nil, let channelLink {
+                    switch channelLink {
+                    case .publicName(let name):
+                        let chat = try await request(["@type":"searchPublicChat","username":name])
+                        if let kind = chat["type"] as? JSON,
+                           TelegramMusicResults.type(kind) == "chatTypeSupergroup",
+                           kind["is_channel"] as? Bool == true {
+                            channelID = TelegramMusicResults.int(chat["id"])
+                        }
+                    case .invite(let url):
+                        let info = try await request(["@type":"checkChatInviteLink","invite_link":url])
+                        if info["is_channel"] as? Bool == true,
+                           let id = TelegramMusicResults.int(info["chat_id"]), id != 0 {
+                            channelID = id
+                        }
+                    }
+                }
+                if let id = channelID, id != botID,
+                   client == currentClient, phase == .ready,
+                   try await verifyMembership(id) {
+                    ids.append(id)
+                    channelFound = true
+                }
+            } catch { /* Optional channel discovery must not block the bot or audio. */ }
+            var failed = false
+            for id in ids {
+                guard client == currentClient, phase == .ready else { return }
+                if mute {
+                    do {
+                        let chat = try await request(["@type":"getChat","chat_id":id])
+                        guard client == currentClient, phase == .ready,
+                              let old = chat["notification_settings"] as? JSON else { return }
+                        let settings = TelegramMusicResults.mutedSettings(old)
+                        _ = try await request(["@type":"setChatNotificationSettings","chat_id":id,"notification_settings":settings])
+                    } catch { failed = true }
+                }
+                guard client == currentClient, phase == .ready else { return }
+                if archive {
+                    do {
+                        _ = try await request(["@type":"addChatToList","chat_id":id,"chat_list":["@type":"chatListArchive"]])
+                    } catch { failed = true }
+                }
+            }
+            guard client == currentClient, phase == .ready else { return }
+            if failed { chatSettingsNotice = "Telegram chat settings failed" }
+            else if !channelFound { chatSettingsNotice = "Telegram bot settings only" }
+            else { chatSettingsNotice = "Telegram chat settings applied" }
+        }
+    }
+
     func choose(_ choice: TelegramMusicChoice) {
         guard phase == .ready, !busy, downloading == nil, choices.contains(choice), chatID == choice.chatID else { return }
         busy = true; error = nil; choices = []

@@ -1514,3 +1514,12 @@
 "Telegram already subscribed" = "I have subscribed — check again";
 "Telegram channel verification failed." = "Could not verify the channel. Open it in Telegram and check again.";
 "Telegram invalid international number." = "Enter a valid international phone number.";
+"Telegram chat settings" = "CHAT SETTINGS";
+"Telegram mute chats" = "Mute notifications";
+"Telegram mute chats detail" = "Bot and updates channel";
+"Telegram archive chats" = "Archive chats";
+"Telegram archive chats detail" = "Keep your Telegram chat list clean";
+"Telegram chat settings scope" = "Applied when you open music. Only affects these chats.";
+"Telegram chat settings failed" = "Some chat settings could not be applied. Music remains available.";
+"Telegram bot settings only" = "Bot settings applied. Channel could not be identified.";
+"Telegram chat settings applied" = "Music chat settings applied.";

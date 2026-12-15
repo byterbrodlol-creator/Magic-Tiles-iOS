@@ -63,6 +63,11 @@ import Foundation
         precondition(!TelegramLoginInput.validCredentials(id:"17349",hash:String(repeating:"a",count:32)))
         precondition(!TelegramLoginInput.validCredentials(id:"999999",hash:"invalid"))
         precondition(TelegramLoginInput.phone("+1 (202) 555-0100") == "+12025550100")
+        let settings = TelegramMusicResults.mutedSettings(["use_default_mute_for":true,"mute_for":0,"show_preview":false,"sound_id":"123"])
+        precondition(settings["use_default_mute_for"] as? Bool == false)
+        precondition(settings["mute_for"] as? Int32 == Int32.max)
+        precondition(settings["show_preview"] as? Bool == false)
+        precondition(settings["sound_id"] as? String == "123")
         print("Telegram music parser and connection progress fixtures passed")
     }
 }

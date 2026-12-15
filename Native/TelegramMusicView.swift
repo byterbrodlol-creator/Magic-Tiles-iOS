@@ -19,6 +19,8 @@ import SwiftUI
     @State private var neededPassword = false
     @State private var showCatalog = false
     @State private var showAccess = false
+    @AppStorage("telegram.music.muteNotifications") private var muteMusicChats = true
+    @AppStorage("telegram.music.archiveChats") private var archiveMusicChats = true
     @State private var sweep = 0
     @State private var query = ""
     @State private var selected: TelegramMusicTrack?
@@ -75,6 +77,9 @@ import SwiftUI
                         Text(L10n.notice(error)).font(.caption).foregroundStyle(Color(red:0.95,green:0.69,blue:0.61)).padding(.top,8)
                     }
                     if let notice { Text(notice).font(.caption).foregroundStyle(tone).padding(.top,8) }
+                    if let chatNotice = session.chatSettingsNotice, catalogOpen {
+                        Text(L10n.text(chatNotice)).font(.caption).foregroundStyle(.secondary).padding(.top,8)
+                    }
                     if !catalogOpen {
                         Spacer(minLength:16)
                         footer
@@ -244,10 +249,43 @@ import SwiftUI
             } else {
                 Text(L10n.text("Telegram provider response unavailable")).font(.caption).foregroundStyle(.secondary)
             }
+            chatSettings
             if !session.note.isEmpty && session.access != .open {
                 Text(session.note).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
             }
         }.animation(reduced ? nil:SpectrumStyle.motion(0.38),value:session.access)
+    }
+
+    private var chatSettings: some View {
+        VStack(alignment:.leading,spacing:4) {
+            Rectangle().fill(Color.white.opacity(0.10)).frame(height:1).padding(.vertical,4)
+            fieldLabel("Telegram chat settings")
+            chatSetting("Telegram mute chats", detail:"Telegram mute chats detail", glyph:"bell.slash", value:$muteMusicChats)
+            chatSetting("Telegram archive chats", detail:"Telegram archive chats detail", glyph:"archivebox", value:$archiveMusicChats)
+            Text(L10n.text("Telegram chat settings scope")).font(.caption2).foregroundStyle(.secondary)
+        }
+    }
+    private func chatSetting(_ title:String,detail:String,glyph:String,value:Binding<Bool>) -> some View {
+        Button {
+            withAnimation(reduced ? nil:SpectrumStyle.motion(0.24)) { value.wrappedValue.toggle() }
+        } label: {
+            HStack(spacing:12) {
+                Image(systemName:glyph).font(.system(size:20,weight:.medium))
+                    .foregroundStyle(value.wrappedValue ? tone : Color.secondary).frame(width:24)
+                VStack(alignment:.leading,spacing:4) {
+                    Text(L10n.text(title)).font(.system(size:13,weight:.semibold)).foregroundStyle(.white)
+                    Text(L10n.text(detail)).font(.caption2).foregroundStyle(.secondary)
+                }
+                Spacer(minLength:4)
+                ZStack(alignment:value.wrappedValue ? .trailing : .leading) {
+                    Rectangle().fill(value.wrappedValue ? tone : SpectrumStyle.surface)
+                    Rectangle().fill(value.wrappedValue ? SpectrumStyle.base : Color.secondary)
+                        .frame(width:18,height:18).padding(3)
+                }.frame(width:46,height:24)
+            }.frame(minHeight:52).contentShape(Rectangle())
+        }.buttonStyle(.plain)
+            .accessibilityLabel(L10n.text(title))
+            .accessibilityValue(L10n.text(value.wrappedValue ? "On" : "Off"))
     }
 
     private var footer:some View {
@@ -255,7 +293,10 @@ import SwiftUI
             if showAccess && authorized {
                 switch session.access {
                 case .open:
-                    TelegramActionButton(title:"Telegram open music",accent:tone,busy:false,sweep:sweep) { showCatalog=true }
+                    TelegramActionButton(title:"Telegram open music",accent:tone,busy:false,sweep:sweep) {
+                        session.applyMusicChatSettings(mute:muteMusicChats,archive:archiveMusicChats)
+                        showCatalog=true
+                    }
                 case .required:
                     TelegramActionButton(title:session.accessGate == nil ? "Telegram retry check":"Telegram subscribe action",accent:tone,busy:session.busy,sweep:sweep) {
                         if session.accessGate == nil { session.prepareAccess(force:true) }
