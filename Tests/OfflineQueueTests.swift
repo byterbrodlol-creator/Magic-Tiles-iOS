@@ -21,6 +21,19 @@ import Foundation
         precondition(!queue.upcoming.contains(d))
         precondition(OfflineQueue.replacingVisible([a,b,c,d], with: [d,b]) == [a,d,c,b])
         precondition(OfflineQueue.unique([a,b,a]) == [a,b])
+        var shuffled = OfflineQueue()
+        shuffled.reconcile([a,b,c,d])
+        shuffled.select(a, from: [a,b,c,d])
+        let oldUpcoming = shuffled.upcoming
+        shuffled.shuffleUpcoming()
+        precondition(Set(shuffled.upcoming) == Set(oldUpcoming))
+        precondition(shuffled.upcoming != oldUpcoming)
+        precondition(shuffled.current == a && shuffled.history.isEmpty)
+        shuffled.remove(b)
+        shuffled.remove(c)
+        let remaining = shuffled.upcoming
+        shuffled.shuffleUpcoming()
+        precondition(shuffled.upcoming == remaining)
         print("Offline queue tests passed")
     }
 }
