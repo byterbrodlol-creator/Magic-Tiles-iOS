@@ -96,6 +96,7 @@ Native/AudioWaveform.swift
 Native/OfflinePlayback.swift
 Native/OfflinePlayerSeek.swift
 Native/OfflinePlayerMotion.swift
+Native/OfflinePlayerControls.swift
 Native/OfflinePlayerLibrary.swift
 Native/OfflinePlayerLyrics.swift
 Native/OfflinePlayerView.swift

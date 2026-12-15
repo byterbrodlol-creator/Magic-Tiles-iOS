@@ -37,33 +37,6 @@ struct OfflineModeTitle: View {
     }
 }
 
-struct OfflineLibraryAnchor: PreferenceKey {
-    static var defaultValue: CGRect = .zero
-    static func reduce(value: inout CGRect, nextValue: () -> CGRect) {
-        let next = nextValue()
-        if !next.isEmpty { value = next }
-    }
-}
-
-struct OfflinePortalMask: AnimatableModifier {
-    let source: CGRect
-    var progress: CGFloat
-    var animatableData: CGFloat { get { progress } set { progress = newValue } }
-    func body(content: Content) -> some View {
-        content.mask {
-            GeometryReader { geo in
-                let rect = source.isEmpty ? CGRect(x: 0, y: geo.size.height, width: geo.size.width, height: 1) : source
-                let p = min(1, max(0, progress))
-                Rectangle()
-                    .frame(width: max(1, rect.width + (geo.size.width - rect.width) * p),
-                           height: max(1, rect.height + (geo.size.height - rect.height) * p))
-                    .position(x: rect.midX + (geo.size.width / 2 - rect.midX) * p,
-                              y: rect.midY + (geo.size.height / 2 - rect.midY) * p)
-            }
-        }
-    }
-}
-
 struct OfflineSkipIcon: View {
     let forward: Bool
     let trigger: Int
@@ -74,7 +47,7 @@ struct OfflineSkipIcon: View {
 
     var body: some View {
         HStack(spacing: 3) {
-            Image(systemName: "play.fill").font(.system(size: 18, weight: .bold))
+            OfflineGlyph("play.fill", size: 18)
                 .offset(x: triangle).opacity(opacity)
             Rectangle().frame(width: 3, height: 18).offset(x: bar)
         }.scaleEffect(x: forward ? 1 : -1, y: 1)
@@ -99,49 +72,30 @@ struct OfflineArrowIcon: View {
     let shuffle: Bool
     let trigger: Int
     let accent: Color
+    var active = false
     @Environment(\.accessibilityReduceMotion) private var reduced
-    @State private var phase: CGFloat = 0
-    @State private var arrowScale: CGFloat = 1
+    @State private var first: CGFloat = 1
+    @State private var second: CGFloat = 1
     var body: some View {
         ZStack {
-            Image(systemName: shuffle ? "shuffle" : "repeat").font(.system(size: 22, weight: .medium))
-            ForEach(0..<2, id: \.self) { i in
-                OfflineArrowPath(shuffle: shuffle, second: i == 1)
-                    .trim(from: max(0, min(1, phase * 1.5 - CGFloat(i) * 0.2 - 0.23)),
-                          to: max(0, min(1, phase * 1.5 - CGFloat(i) * 0.2)))
-                    .stroke(accent, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
-                    .frame(width: 23, height: 21)
+            OfflineArrowShape(shuffle: shuffle, second: false)
+                .stroke(style: StrokeStyle(lineWidth: 1.8, lineCap: .round, lineJoin: .round)).scaleEffect(first)
+            OfflineArrowShape(shuffle: shuffle, second: true)
+                .stroke(style: StrokeStyle(lineWidth: 1.8, lineCap: .round, lineJoin: .round)).scaleEffect(second)
+        }.frame(width: 23, height: 21)
+            .task(id: trigger) {
+                guard trigger > 0, !reduced else { return }
+                first = 0.76; second = 0.76
+                try? await Task.sleep(nanoseconds: 16_000_000)
+                guard !Task.isCancelled else { return }
+                withAnimation(.spring(response: 0.28, dampingFraction: 0.55)) { first = active ? 1.2 : 0.88 }
+                try? await Task.sleep(nanoseconds: 70_000_000)
+                guard !Task.isCancelled else { return }
+                withAnimation(.spring(response: 0.28, dampingFraction: 0.55)) { second = active ? 1.2 : 0.88 }
+                try? await Task.sleep(nanoseconds: 140_000_000)
+                guard !Task.isCancelled else { return }
+                withAnimation(.easeOut(duration: 0.22)) { first = 1; second = 1 }
             }
-        }.frame(width: 30, height: 30).scaleEffect(arrowScale)
-         .task(id: trigger) {
-             guard trigger > 0, !reduced else { return }
-             phase = 0
-             arrowScale = 0.78
-             withAnimation(.easeInOut(duration: 0.58)) { phase = 1 }
-             withAnimation(.spring(response: 0.32, dampingFraction: 0.55)) { arrowScale = 1 }
-         }
-    }
-}
-private struct OfflineArrowPath: Shape {
-    let shuffle: Bool
-    let second: Bool
-    func path(in r: CGRect) -> Path {
-        let w = r.width, h = r.height
-        var p = Path()
-        if shuffle {
-            let y = h * (second ? 0.76 : 0.24), end = h - y
-            p.move(to: CGPoint(x: 0, y: y))
-            p.addCurve(to: CGPoint(x: w, y: end), control1: CGPoint(x: w * 0.45, y: y), control2: CGPoint(x: w * 0.55, y: end))
-        } else if second {
-            p.move(to: CGPoint(x: w, y: h * 0.52))
-            p.addQuadCurve(to: CGPoint(x: w * 0.72, y: h * 0.76), control: CGPoint(x: w, y: h * 0.76))
-            p.addLine(to: CGPoint(x: 0, y: h * 0.76))
-        } else {
-            p.move(to: CGPoint(x: 0, y: h * 0.48))
-            p.addQuadCurve(to: CGPoint(x: w * 0.28, y: h * 0.24), control: CGPoint(x: 0, y: h * 0.24))
-            p.addLine(to: CGPoint(x: w, y: h * 0.24))
-        }
-        return p
     }
 }
 
@@ -165,7 +119,7 @@ struct OfflineHeart: View {
             if GamePreferences.vibration > 0 { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
         } label: {
             ZStack {
-                Image(systemName: liked ? "heart.fill" : "heart").font(.system(size: 25, weight: .medium))
+                OfflineGlyph(liked ? "heart.fill" : "heart", size: 26)
                     .foregroundStyle(liked ? accent : .white).scaleEffect(scale)
                 OfflineHeartParticles(phase: phase, accent: accent).frame(width: 100, height: 100).allowsHitTesting(false)
             }.frame(width: 44, height: 44).contentShape(Rectangle())
@@ -206,12 +160,12 @@ struct OfflineChangingArtwork: View {
     var body: some View {
         ZStack {
             if let track = track {
-                SongArtwork(track: track, size: size, cornerRadius: 0, compactScrolling: true)
+                SongArtwork(track: track, size: size, cornerRadius: 0, compactScrolling: true, offlineIcon: true)
                     .id(track.id)
                     .transition(.opacity.combined(with: .scale(scale: 0.96)))
             } else {
                 Rectangle().fill(SpectrumStyle.surface)
-                Image(systemName: "music.note").font(.caption)
+                OfflineGlyph("music.note", size: 17)
             }
         }.frame(width: size, height: size)
             .animation(reduced ? nil : .easeInOut(duration: 0.32), value: track?.id)
@@ -228,7 +182,7 @@ struct OfflineVinylArtwork: View {
     let opened: Bool
     let spinning: Bool
     @Environment(\.accessibilityReduceMotion) private var reduced
-    @State private var pressed = false
+    @GestureState private var pressed = false
     private var motion: Animation? { reduced ? nil : .timingCurve(0.16, 1, 0.3, 1, duration: 0.62) }
 
     var body: some View {
@@ -237,15 +191,14 @@ struct OfflineVinylArtwork: View {
                 .frame(width: size * 0.87, height: size * 0.87)
                 .offset(x: opened ? size * 0.27 : 0)
                 .accessibilityHidden(true)
-            SongArtwork(track: track, size: size, cornerRadius: 0)
+            SongArtwork(track: track, size: size, cornerRadius: 0, compactScrolling: true, offlineIcon: true)
                 .overlay { Rectangle().strokeBorder(.white.opacity(0.20), lineWidth: 1) }
                 .scaleEffect(pressed ? 0.98 : 1)
                 .offset(x: opened ? -size * 0.18 : 0)
-                .onTapGesture {
-                    guard !reduced else { return }
-                    pressed = true
-                    withAnimation(.spring(response: 0.28, dampingFraction: 0.75)) { pressed = false }
-                }
+                .animation(reduced ? nil : .spring(response: 0.28, dampingFraction: 0.75), value: pressed)
+                .simultaneousGesture(DragGesture(minimumDistance: 0).updating($pressed) { value, state, _ in
+                    state = !reduced && abs(value.translation.width) < 8 && abs(value.translation.height) < 8
+                })
         }.frame(width: size, height: size)
             .animation(motion, value: opened)
     }
@@ -254,40 +207,98 @@ struct OfflineVinylArtwork: View {
 private struct OfflineVinylDisc: View {
     let accent: Color
     let spinning: Bool
-    @State private var angle: Double = 0
-    @State private var start: Date = .now
-
     var body: some View {
-        GeometryReader { geo in
-            let d = min(geo.size.width, geo.size.height)
-            ZStack {
-                Circle().fill(Color(red: 0.045, green: 0.05, blue: 0.065))
-                Canvas { context, bounds in
-                    let diameter = min(bounds.width, bounds.height)
-                    for i in 0..<18 {
-                        let radius = diameter * (0.20 + CGFloat(i) * 0.016)
-                        let rect = CGRect(x: bounds.width / 2 - radius, y: bounds.height / 2 - radius, width: radius * 2, height: radius * 2)
-                        context.stroke(Path(ellipseIn: rect), with: .color(.white.opacity(i % 3 == 0 ? 0.12 : 0.055)), lineWidth: 0.7)
-                    }
+        ZStack {
+            Circle().fill(Color(red: 0.045, green: 0.05, blue: 0.065))
+            Canvas { context, bounds in
+                let diameter = min(bounds.width, bounds.height)
+                for i in 0..<18 {
+                    let radius = diameter * (0.20 + CGFloat(i) * 0.016)
+                    let rect = CGRect(x: bounds.width / 2 - radius, y: bounds.height / 2 - radius, width: radius * 2, height: radius * 2)
+                    context.stroke(Path(ellipseIn: rect), with: .color(.white.opacity(i % 3 == 0 ? 0.12 : 0.055)), lineWidth: 0.7)
                 }
-                TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: !spinning)) { context in
-                    ZStack {
-                        Circle().fill(accent)
-                        Circle().strokeBorder(.black.opacity(0.28), lineWidth: 1).padding(5)
-                        Capsule().fill(.black.opacity(0.42)).frame(width: d * 0.14, height: 2).offset(y: -d * 0.10)
-                        Circle().fill(Color.black).frame(width: d * 0.025, height: d * 0.025)
-                    }.frame(width: d * 0.35, height: d * 0.35)
-                        .rotationEffect(.degrees(angle + (spinning ? context.date.timeIntervalSince(start) * 200 : 0)))
-                        .animation(.easeInOut(duration: 0.6), value: accent)
-                }
-                Circle().fill(AngularGradient(colors: [.clear, .white.opacity(0.16), .clear, .clear, .white.opacity(0.09), .clear], center: .center))
-                Circle().strokeBorder(.white.opacity(0.10), lineWidth: 1)
             }
-        }.onChange(of: spinning) { nowSpinning in
-            let now = Date()
-            if nowSpinning { start = now }
-            else { angle = (angle + now.timeIntervalSince(start) * 200).truncatingRemainder(dividingBy: 360) }
-        }.onAppear { start = Date() }
+            GeometryReader { geo in
+                let d = min(geo.size.width, geo.size.height) * 0.35
+                ZStack {
+                    Circle().fill(accent).animation(.easeInOut(duration: 0.60), value: accent)
+                    Circle().strokeBorder(.black.opacity(0.28), lineWidth: 1).padding(5)
+                    OfflineVinylRotor(spinning: spinning)
+                    Circle().fill(Color.black).frame(width: d * 0.075, height: d * 0.075)
+                }.frame(width: d, height: d).position(x: geo.size.width / 2, y: geo.size.height / 2)
+            }
+            Circle().fill(AngularGradient(colors: [.clear, .white.opacity(0.16), .clear, .clear, .white.opacity(0.09), .clear], center: .center))
+            Circle().strokeBorder(.white.opacity(0.10), lineWidth: 1)
+        }
+    }
+}
+
+/// Core Animation owns the rotation. No per-frame SwiftUI state or clock.
+private struct OfflineVinylRotor: UIViewRepresentable {
+    let spinning: Bool
+    func makeUIView(context: Context) -> RotorView { RotorView() }
+    func updateUIView(_ uiView: RotorView, context: Context) { uiView.setSpinning(spinning) }
+    static func dismantleUIView(_ uiView: RotorView, coordinator: ()) { uiView.setSpinning(false, immediate: true) }
+
+    final class RotorView: UIView {
+        private let marker = CAShapeLayer()
+        private var running = false
+        private var targetAngle: Double = 0
+        private var generation = 0
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            isUserInteractionEnabled = false
+            backgroundColor = .clear
+            layer.addSublayer(marker)
+            marker.fillColor = UIColor.black.withAlphaComponent(0.48).cgColor
+        }
+        convenience init() { self.init(frame: .zero) }
+        required init?(coder: NSCoder) { return nil }
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            CATransaction.begin(); CATransaction.setDisableActions(true)
+            marker.bounds = bounds
+            marker.position = CGPoint(x: bounds.midX, y: bounds.midY)
+            let path = UIBezierPath(roundedRect: CGRect(x: bounds.width * 0.29, y: bounds.height * 0.19, width: bounds.width * 0.42, height: 2), cornerRadius: 1)
+            path.append(UIBezierPath(roundedRect: CGRect(x: bounds.width * 0.40, y: bounds.height * 0.77, width: bounds.width * 0.20, height: 1.5), cornerRadius: 0.75))
+            marker.path = path.cgPath
+            CATransaction.commit()
+        }
+        func setSpinning(_ value: Bool, immediate: Bool = false) {
+            guard running != value || immediate else { return }
+            generation += 1
+            let token = generation
+            let angle = (marker.presentation()?.value(forKeyPath: "transform.rotation.z") as? NSNumber)?.doubleValue ?? targetAngle
+            marker.removeAllAnimations()
+            running = value
+            if immediate {
+                targetAngle = angle
+                marker.setAffineTransform(CGAffineTransform(rotationAngle: CGFloat(angle)))
+                return
+            }
+            let delta = value ? 0.44 : 0.55
+            let destination = angle + delta
+            targetAngle = destination
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            marker.setAffineTransform(CGAffineTransform(rotationAngle: CGFloat(destination)))
+            let ramp = CABasicAnimation(keyPath: "transform.rotation.z")
+            ramp.fromValue = angle; ramp.toValue = destination
+            ramp.duration = value ? 0.25 : 0.32
+            ramp.timingFunction = CAMediaTimingFunction(name: value ? .easeIn : .easeOut)
+            if value {
+                CATransaction.setCompletionBlock { [weak self] in
+                    guard let self = self, self.running, self.generation == token else { return }
+                    let loop = CABasicAnimation(keyPath: "transform.rotation.z")
+                    loop.fromValue = destination; loop.toValue = destination + 2 * Double.pi
+                    loop.duration = 1.8; loop.repeatCount = .infinity
+                    loop.timingFunction = CAMediaTimingFunction(name: .linear)
+                    self.marker.add(loop, forKey: "offline.spin")
+                }
+            }
+            marker.add(ramp, forKey: "offline.ramp")
+            CATransaction.commit()
+        }
     }
 }
 
