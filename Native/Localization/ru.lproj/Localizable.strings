@@ -1423,3 +1423,18 @@
 "Offline vinyl style" = "Виниловый плеер";
 "Offline vinyl animations" = "Анимации винила";
 "Offline shuffle queue" = "Перемешать очередь";
+
+"Online music" = "Музыка онлайн";
+"Online search failed" = "Ошибка поиска";
+"Online playback failed" = "Не удалось воспроизвести";
+"Online track imported" = "Трек импортирован";
+"Online import failed" = "Не удалось импортировать";
+"Online downloading" = "Импорт трека…";
+"Online searching" = "Поиск…";
+"Online source unavailable" = "Источник недоступен";
+"Online no results" = "Ничего не найдено";
+"Online import" = "Импорт трека";
+"Online open source" = "Открыть в сервисе";
+"Online external search" = "Поиск во внешних сервисах";
+"Online confirm import" = "Импортировать";
+"Online import permission" = "Импортируй запись только при наличии права использовать её в игре.";

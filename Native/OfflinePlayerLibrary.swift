@@ -9,6 +9,7 @@ import UniformTypeIdentifiers
     var vinyl = false
     var vinylStyle = false
     var close: () -> Void
+    @State private var online = false
     @State private var query = ""
     @State private var filter = 0
     @State private var playlist: UUID?
@@ -34,6 +35,10 @@ import UniformTypeIdentifiers
                 Text(L10n.text(addOnly ? "Offline add to queue" : "MUSIC LIBRARY"))
                     .font(vinylStyle ? .system(size: 30, weight: .bold) : .system(size: 30, weight: .heavy).italic()).lineLimit(1).minimumScaleFactor(0.65)
                 Spacer(minLength: 4)
+                Button { online = true } label: {
+                    Text(L10n.text("Online music")).font(.caption.bold()).foregroundStyle(SpectrumStyle.ink(accent))
+                        .padding(.horizontal, 12).frame(minHeight: 44).background(accent)
+                }.buttonStyle(OfflineArtworkPressStyle())
             }.padding(.horizontal, 16)
             TextField(L10n.text("Search songs or artists"), text: $query)
                 .padding(12).background(SpectrumStyle.surface).padding(.horizontal, 16)
@@ -102,6 +107,14 @@ import UniformTypeIdentifiers
                 }.padding(8).background(SpectrumStyle.surface).padding(.horizontal, 8)
             }
         }.padding(.top, 8).background(vinylStyle ? OfflinePlayerPalette.background : SpectrumStyle.base).foregroundStyle(.white)
+        .fullScreenCover(isPresented: $online) {
+            OnlineMusicView(accent: accent, pauseLocal: { player.pause() }, importTrack: { url, title, artist in
+                let id = try await game.importExternalAudio(url, title: title, artist: artist)
+                player.reconcile()
+                if addOnly { player.enqueue(id) } else { player.select(id) }
+                return id
+            }, close: { online = false })
+        }
     }
 }
 

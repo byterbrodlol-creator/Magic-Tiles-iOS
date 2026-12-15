@@ -1423,3 +1423,18 @@
 "Offline vinyl style" = "Vinyl player";
 "Offline vinyl animations" = "Vinyl animations";
 "Offline shuffle queue" = "Shuffle queue";
+
+"Online music" = "Online music";
+"Online search failed" = "Search failed";
+"Online playback failed" = "Playback failed";
+"Online track imported" = "Track imported";
+"Online import failed" = "Import failed";
+"Online downloading" = "Importing track…";
+"Online searching" = "Searching…";
+"Online source unavailable" = "Source unavailable";
+"Online no results" = "No results";
+"Online import" = "Import track";
+"Online open source" = "Open on service";
+"Online external search" = "Search on external services";
+"Online confirm import" = "Import";
+"Online import permission" = "Only import if you have permission to use this recording in the game.";
