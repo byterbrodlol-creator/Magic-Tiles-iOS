@@ -19,6 +19,7 @@ on:
       - Native/**
       - Scripts/ios-swift-sources.txt
       - Scripts/telegram-build-flags.sh
+      - Scripts/configure-telegram-app.py
       - Scripts/check-ios-localization.py
       - codemagic.yaml
       - PhononCore/**
@@ -212,6 +213,8 @@ jobs:
           run-id: ${{ needs.model_source.outputs.run_id }}
       - name: Compile native SwiftUI application
         env:
+          MT_TELEGRAM_API_ID: ${{ secrets.MT_TELEGRAM_API_ID }}
+          MT_TELEGRAM_API_HASH: ${{ secrets.MT_TELEGRAM_API_HASH }}
           MULTIPLAYER_SERVER: ${{ needs.multiplayer.outputs.server || 'https://magic-tiles-multiplayer.x8k4v9m2q7n6r3w5z1c8t4p6.workers.dev' }}
         run: |
           set -euo pipefail
@@ -289,6 +292,7 @@ jobs:
           if [[ -n "$MULTIPLAYER_SERVER" ]]; then
             /usr/libexec/PlistBuddy -c "Add :MultiplayerServer string $MULTIPLAYER_SERVER" Payload/MagicTiles.app/Info.plist
           fi
+          python3 Scripts/configure-telegram-app.py Payload/MagicTiles.app/Info.plist
           plutil -lint Payload/MagicTiles.app/Info.plist
           zip -qry Magic-Tiles-0.42.38.ipa Payload
           unzip -t Magic-Tiles-0.42.38.ipa

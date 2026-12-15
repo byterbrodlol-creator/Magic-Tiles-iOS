@@ -103,6 +103,17 @@ private enum TelegramCredentialStore {
     private static let maxBytes: Int64 = 100 * 1024 * 1024
 
     private init() {}
+    private static var bundledCredentials: (id: String, hash: String)? {
+        guard let id = Bundle.main.object(forInfoDictionaryKey: "MTTelegramAPIID") as? String,
+              let hash = Bundle.main.object(forInfoDictionaryKey: "MTTelegramAPIHash") as? String,
+              TelegramLoginInput.validCredentials(id: id, hash: hash) else { return nil }
+        return (id, hash)
+    }
+    var hasBundledCredentials: Bool { Self.bundledCredentials != nil }
+    func connectBundled() {
+        guard let pair = Self.bundledCredentials else { return }
+        configure(id: pair.id, hash: pair.hash)
+    }
     var hasStoredCredentials: Bool { TelegramCredentialStore.load() != nil }
 
     func restore() {
@@ -272,7 +283,11 @@ private enum TelegramCredentialStore {
         guard !text.isEmpty, !busy else { return }
         let payload: JSON
         switch phase {
-        case .phone: payload = ["@type":"setAuthenticationPhoneNumber", "phone_number":text]
+        case .phone:
+            guard let number = TelegramLoginInput.phone(text) else {
+                error = TelegramMusicError.invalidCredentials.localizedDescription; return
+            }
+            payload = ["@type":"setAuthenticationPhoneNumber", "phone_number":number]
         case .code: payload = ["@type":"checkAuthenticationCode", "code":text]
         case .password: payload = ["@type":"checkAuthenticationPassword", "password":value]
         default: return

@@ -48,6 +48,10 @@ import Foundation
         precondition(TelegramConnectionProgress.overall(login:1,joined:false,verified:false) == 1.0/3.0)
         precondition(TelegramConnectionProgress.overall(login:1,joined:true,verified:false) == 2.0/3.0)
         precondition(TelegramConnectionProgress.overall(login:1,joined:true,verified:true) == 1)
+        precondition(TelegramLoginInput.validCredentials(id:"999999",hash:String(repeating:"a",count:32)))
+        precondition(!TelegramLoginInput.validCredentials(id:"17349",hash:String(repeating:"a",count:32)))
+        precondition(!TelegramLoginInput.validCredentials(id:"999999",hash:"invalid"))
+        precondition(TelegramLoginInput.phone("+1 (202) 555-0100") == "+12025550100")
         print("Telegram music parser and connection progress fixtures passed")
     }
 }

@@ -277,6 +277,7 @@ workflows:
           if [[ -n "$MULTIPLAYER_SERVER" ]]; then
             /usr/libexec/PlistBuddy -c "Add :MultiplayerServer string $MULTIPLAYER_SERVER" Payload/MagicTiles.app/Info.plist
           fi
+          python3 Scripts/configure-telegram-app.py Payload/MagicTiles.app/Info.plist
           plutil -lint Payload/MagicTiles.app/Info.plist
           zip -qry Magic-Tiles-0.42.38.ipa Payload
           unzip -t Magic-Tiles-0.42.38.ipa

@@ -151,3 +151,21 @@ extension TelegramMusicResults {
         return ["search","send me","send a","choose","select","welcome","find a song","find music"].contains(where:{value.contains($0)}) || !choices(message).isEmpty
     }
 }
+
+enum TelegramLoginInput {
+    static func validCredentials(id: String, hash: String) -> Bool {
+        guard let number = Int32(id), number > 0, number != 17349 else { return false }
+        return hash.range(of: "^[0-9a-fA-F]{32}$", options: .regularExpression) != nil
+    }
+    static func phone(_ value: String) -> String? {
+        let text = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard text.hasPrefix("+") else { return nil }
+        var digits = ""
+        for character in text.dropFirst() {
+            if character.isASCII, character.isNumber { digits.append(character) }
+            else if !" ()-".contains(character) { return nil }
+        }
+        guard (7...15).contains(digits.count), digits.first != "0" else { return nil }
+        return "+" + digits
+    }
+}
