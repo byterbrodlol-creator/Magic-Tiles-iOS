@@ -372,6 +372,21 @@ import SwiftUI
                 if session.busy { ProgressView().tint(tone) }
             }.padding(.vertical,6)
             LazyVStack(alignment:.leading,spacing:0) {
+                ForEach(session.inlineItems) { item in
+                    Button { session.selectInline(item) } label: {
+                        HStack(spacing:10) {
+                            TelegramVectorIcon(glyph:.record,size:30).foregroundStyle(tone.opacity(0.7))
+                                .frame(width:46,height:46).background(SpectrumStyle.surface)
+                            VStack(alignment:.leading,spacing:4) {
+                                Text(item.title).font(.subheadline.bold()).lineLimit(2)
+                                Text(item.detail).font(.caption).foregroundStyle(.secondary).lineLimit(3)
+                            }
+                            Spacer(minLength:0)
+                            TelegramVectorIcon(glyph:.arrow,size:19)
+                        }.frame(minHeight:66).contentShape(Rectangle())
+                    }.buttonStyle(.plain).disabled(importing || session.busy)
+                    Divider().overlay(Color.white.opacity(0.08))
+                }
                 ForEach(session.tracks) { track in
                     HStack(spacing:10) {
                         TelegramVectorIcon(glyph:.record,size:32).foregroundStyle(tone.opacity(0.7))
@@ -404,7 +419,7 @@ import SwiftUI
                 }
                 if !session.note.isEmpty { Text(session.note).font(.caption).foregroundStyle(.secondary).textSelection(.enabled).padding(.top,12) }
             }
-            if session.tracks.isEmpty && session.choices.isEmpty && session.note.isEmpty && !session.busy {
+            if session.inlineItems.isEmpty && session.tracks.isEmpty && session.choices.isEmpty && session.note.isEmpty && !session.busy {
                 Text(L10n.text("Telegram search hint")).font(.caption).foregroundStyle(.secondary)
             }
             Button(L10n.text("Disconnect Telegram")) { session.disconnect() }.font(.caption)
@@ -413,7 +428,7 @@ import SwiftUI
     }
     private func performSearch() {
         guard !importing,!session.busy else { return }
-        localError=nil;notice=nil;session.search(bot:TelegramMusicSession.provider,query:query)
+        localError=nil;notice=nil;session.searchInline(query)
     }
     private func confirm(_ track:TelegramMusicTrack,play:Bool) {
         localError=nil;notice=nil;playAfterImport=play;selected=track

@@ -73,6 +73,7 @@ private enum TelegramCredentialStore {
     #endif
     @Published private(set) var tracks: [TelegramMusicTrack] = []
     @Published private(set) var choices: [TelegramMusicChoice] = []
+    @Published private(set) var inlineItems: [TelegramInlineMusicItem] = []
     @Published private(set) var note = ""
     @Published private(set) var busy = false
     @Published private(set) var error: String?
@@ -100,6 +101,9 @@ private enum TelegramCredentialStore {
     private var baseline: Int64 = 0
     private var seen = Set<Int64>()
     private var generation = UUID()
+    private var inlineMode = false
+    private var awaitingInlineReply = false
+    private var pendingInlineMessageID: Int64?
     private var waiting: Task<Void, Never>?
     private var downloading: Int32?
     private var logoutRequested = false
@@ -207,6 +211,23 @@ private enum TelegramCredentialStore {
             if let state = json["authorization_state"] as? JSON { authorization(state) }
         case "updateNewMessage":
             if let message = json["message"] as? JSON { accept(message) }
+        case "updateMessageSendSucceeded":
+            if let pendingID = pendingInlineMessageID,
+               TelegramMusicResults.int(json["old_message_id"]) == pendingID,
+               let message = json["message"] as? JSON,
+               TelegramMusicResults.int(message["chat_id"]) == chatID {
+                pendingInlineMessageID = nil
+                acceptSelectedInlineAudio(message)
+            }
+        case "updateMessageSendFailed":
+            if let pendingID = pendingInlineMessageID,
+               TelegramMusicResults.int(json["old_message_id"]) == pendingID,
+               let message = json["message"] as? JSON,
+               TelegramMusicResults.int(message["chat_id"]) == chatID {
+                pendingInlineMessageID = nil; awaitingInlineReply = false
+                busy = false; waiting?.cancel(); waiting = nil
+                error = "Telegram could not send the selected result."
+            }
         case "updateMessageEdited", "updateMessageContent", "updateMessageReplyMarkup":
             guard let chatID, let id = TelegramMusicResults.int(json["message_id"]),
                   TelegramMusicResults.int(json["chat_id"]) == chatID, seen.contains(id) else { return }
@@ -317,7 +338,8 @@ private enum TelegramCredentialStore {
     private func clearSearch() {
         waiting?.cancel(); waiting = nil; generation = UUID()
         chatID = nil; senderID = nil; baseline = 0; seen.removeAll()
-        tracks = []; choices = []; note = ""; activeBot = ""; busy = false
+        tracks = []; choices = []; inlineItems = []; note = ""; activeBot = ""; busy = false
+        inlineMode = false; awaitingInlineReply = false; pendingInlineMessageID = nil
     }
     private func armWait(_ current: UUID) {
         waiting?.cancel()
@@ -365,6 +387,7 @@ private enum TelegramCredentialStore {
         }
     }
     private func accept(_ message: JSON) {
+        guard !inlineMode || awaitingInlineReply else { return }
         guard let chatID, let senderID,
               TelegramMusicResults.accepts(message, chatID:chatID, senderID:senderID, after:baseline),
               let mid = TelegramMusicResults.int(message["id"]) else { return }
@@ -408,6 +431,74 @@ private enum TelegramCredentialStore {
             busy = false; waiting?.cancel(); waiting = nil
         }
     }
+    // Inline results are metadata, not trusted URLs or files. The query goes
+    // through Telegram using the already authenticated and verified bot.
+    func searchInline(_ query: String) {
+        let term = query.trimmingCharacters(in:.whitespacesAndNewlines)
+        guard phase == .ready, access == .open, !busy, downloading == nil,
+              !term.isEmpty, term.utf8.count <= 400 else { return }
+        clearSearch(); inlineMode = true; busy = true; error = nil
+        let current = generation
+        Task {
+            defer { if generation == current { busy = false } }
+            do {
+                let chat = try await request(["@type":"searchPublicChat","username":Self.provider])
+                guard generation == current,
+                      let cid = TelegramMusicResults.int(chat["id"]),
+                      let type = chat["type"] as? JSON, TelegramMusicResults.type(type) == "chatTypePrivate",
+                      let uid = TelegramMusicResults.int(type["user_id"]) else { throw TelegramMusicError.invalidBot }
+                let user = try await request(["@type":"getUser","user_id":uid])
+                guard generation == current, TelegramMusicResults.type(user["type"] as? JSON) == "userTypeBot" else {
+                    throw TelegramMusicError.invalidBot
+                }
+                chatID = cid; senderID = uid; activeBot = Self.provider
+                baseline = TelegramMusicResults.int((chat["last_message"] as? JSON)?["id"]) ?? 0
+                let result = try await request(["@type":"getInlineQueryResults","bot_user_id":uid,"chat_id":cid,
+                    "query":term,"offset":""])
+                guard generation == current else { return }
+                inlineItems = TelegramMusicResults.inlineItems(result)
+                if inlineItems.isEmpty { note = "No matching inline results." }
+            } catch { if generation == current { report(error) } }
+        }
+    }
+
+    // Only an explicit selection sends a message. Import still requires the
+    // existing permission confirmation and TDLib message saveability checks.
+    func selectInline(_ item: TelegramInlineMusicItem) {
+        guard phase == .ready, access == .open, inlineMode, !busy, downloading == nil,
+              inlineItems.contains(item), let cid = chatID else { return }
+        busy = true; error = nil; note = ""; tracks = []; choices = []
+        awaitingInlineReply = true
+        let current = generation
+        Task {
+            do {
+                let chat = try await request(["@type":"getChat","chat_id":cid])
+                guard generation == current else { return }
+                baseline = TelegramMusicResults.int((chat["last_message"] as? JSON)?["id"]) ?? baseline
+                let message = try await request(["@type":"sendInlineQueryResultMessage","chat_id":cid,
+                    "query_id":String(item.queryID),"result_id":item.resultID,"hide_via_bot":false])
+                guard generation == current else { return }
+                if let state = message["sending_state"] as? JSON, TelegramMusicResults.type(state) == "messageSendingStatePending" {
+                    pendingInlineMessageID = TelegramMusicResults.int(message["id"])
+                } else {
+                    acceptSelectedInlineAudio(message)
+                }
+                if busy { armWait(current) }
+            } catch {
+                if generation == current { awaitingInlineReply = false; pendingInlineMessageID = nil; busy = false; report(error) }
+            }
+        }
+    }
+    private func acceptSelectedInlineAudio(_ message: JSON) {
+        guard inlineMode, awaitingInlineReply,
+              let cid = chatID, TelegramMusicResults.int(message["chat_id"]) == cid,
+              message["is_outgoing"] as? Bool == true,
+              let track = TelegramMusicResults.track(message) else { return }
+        tracks.removeAll { $0.messageID == track.messageID }
+        tracks.insert(track, at:0)
+        pendingInlineMessageID = nil; busy = false; waiting?.cancel(); waiting = nil
+    }
+
     func prepareAccess(force: Bool = false) {
         guard phase == .ready, !busy, downloading == nil, force || access == .idle || access == .failed else { return }
         access = channelJoined ? .verifying : .probing

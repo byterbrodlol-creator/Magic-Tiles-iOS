@@ -1523,3 +1523,5 @@
 "Telegram chat settings failed" = "Some chat settings could not be applied. Music remains available.";
 "Telegram bot settings only" = "Bot settings applied. Channel could not be identified.";
 "Telegram chat settings applied" = "Music chat settings applied.";
+"No matching inline results." = "No matching tracks found.";
+"Telegram could not send the selected result." = "Telegram could not send the selected result.";

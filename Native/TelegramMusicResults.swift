@@ -191,3 +191,38 @@ extension TelegramLoginInput {
         return allowed.contains(value) ? value : nil
     }
 }
+
+struct TelegramInlineMusicItem: Identifiable, Equatable {
+    let queryID: Int64
+    let resultID: String
+    let title: String
+    let detail: String
+    var id: String { "\(queryID):\(resultID)" }
+}
+
+extension TelegramMusicResults {
+    static func inlineItems(_ response: JSON) -> [TelegramInlineMusicItem] {
+        guard type(response) == "inlineQueryResults",
+              let queryID = int(response["inline_query_id"]), queryID != 0,
+              let results = response["results"] as? [JSON] else { return [] }
+        var seen = Set<String>()
+        return results.prefix(100).compactMap { item in
+            guard let id = item["id"] as? String, !id.isEmpty,
+                  id.utf8.count <= 512, seen.insert(id).inserted else { return nil }
+            let title: String
+            let detail: String
+            switch type(item) {
+            case "inlineQueryResultArticle":
+                title = item["title"] as? String ?? ""
+                detail = item["description"] as? String ?? ""
+            case "inlineQueryResultAudio":
+                guard let audio = item["audio"] as? JSON else { return nil }
+                title = audio["title"] as? String ?? ""
+                detail = audio["performer"] as? String ?? ""
+            default: return nil
+            }
+            guard !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+            return TelegramInlineMusicItem(queryID:queryID,resultID:id,title:String(title.prefix(250)),detail:String(detail.prefix(600)))
+        }
+    }
+}

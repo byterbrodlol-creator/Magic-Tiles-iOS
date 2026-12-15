@@ -68,6 +68,19 @@ import Foundation
         precondition(settings["mute_for"] as? Int32 == Int32.max)
         precondition(settings["show_preview"] as? Bool == false)
         precondition(settings["sound_id"] as? String == "123")
-        print("Telegram music parser and connection progress fixtures passed")
+        let inlineResponse: [String:Any] = ["@type":"inlineQueryResults","inline_query_id":"9223372036854775806","results":[
+            ["@type":"inlineQueryResultArticle","id":"a","title":"Fixture title","description":"Artist: Fixture\nAlbum: Fixture album"],
+            ["@type":"inlineQueryResultAudio","id":"b","audio":["title":"Audio fixture","performer":"Fixture artist"]],
+            ["@type":"inlineQueryResultArticle","id":"a","title":"Duplicate"],
+            ["@type":"inlineQueryResultPhoto","id":"c","title":"Not music"]
+        ]]
+        let inline = TelegramMusicResults.inlineItems(inlineResponse)
+        precondition(inline.count == 2)
+        precondition(inline.first?.queryID == Int64.max - 1)
+        precondition(inline.first?.title == "Fixture title")
+        precondition(inline.first?.detail.contains("Album:") == true)
+        precondition(inline.last?.detail == "Fixture artist")
+        precondition(TelegramMusicResults.inlineItems(["@type":"error","code":400]).isEmpty)
+        print("Telegram music parser, inline results and connection progress fixtures passed")
     }
 }
