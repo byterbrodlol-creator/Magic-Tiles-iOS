@@ -141,6 +141,14 @@ import AVFoundation
             withAnimation(motion) { skip(1); wave = true }
             repeatTrigger += 1; player.cycleRepeat()
         }
+        for _ in 0..<100 {
+            if Task.isCancelled { return }
+            if coverSettlement == nil && player.duration > 0 && !player.seekPeaks.isEmpty { break }
+            try? await Task.sleep(nanoseconds: 100_000_000)
+        }
+        let state = "mode=\(scenario ?? "none") wave=\(wave) queue=\(queue) peaks=\(player.seekPeaks.count) duration=\(player.duration)\n"
+        let destination = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Documents/spectrum-visual-state.txt")
+        try? state.write(to: destination, atomically: true, encoding: .utf8)
     }
 #endif
 
@@ -317,7 +325,7 @@ import AVFoundation
                 })
     }
     private var seek: some View {
-        OfflinePlayerSeek(clock: player.clock, duration: player.duration, samples: player.samples, accent: accent, seek: { time in player.seek(time); react(.seek) }, expanded: $wave, codec: player.track.map { URL(fileURLWithPath: $0.filename).pathExtension.uppercased() }, vinyl: vinylStyle, expectsSamples: player.track != nil && player.archiveRecording == nil)
+        OfflinePlayerSeek(clock: player.clock, duration: player.duration, peaks: player.seekPeaks, accent: accent, seek: { time in player.seek(time); react(.seek) }, expanded: $wave, codec: player.track.map { URL(fileURLWithPath: $0.filename).pathExtension.uppercased() }, vinyl: vinylStyle, expectsSamples: player.track != nil && player.archiveRecording == nil)
     }
     private func transport(width: CGFloat) -> some View {
         let compact = width < 312

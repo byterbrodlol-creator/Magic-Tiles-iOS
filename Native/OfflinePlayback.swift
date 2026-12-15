@@ -16,7 +16,7 @@ final class OfflinePlaybackClock: ObservableObject {
     @Published private(set) var artworkPlaying = false
     @Published private(set) var loading = false
     @Published private(set) var duration: Double = 0
-    @Published private(set) var samples: [Float] = []
+    @Published private(set) var seekPeaks: [CGFloat] = []
     @Published private(set) var adaptiveAccent: Color?
     @Published private(set) var error: String?
     @Published private(set) var sleepMinutes = 0
@@ -111,7 +111,7 @@ final class OfflinePlaybackClock: ObservableObject {
         playback.player = nil
         stopClock()
         artworkPlaying = autoplay
-        playing = false; error = nil; samples = []
+        playing = false; error = nil; seekPeaks = []
         clock.time = 0
         guard let track = track(id), let url = game?.audioURL(for: id) else {
             duration = 0; loading = false; artworkPlaying = false; error = "Offline audio unavailable"; nowPlaying.deactivate(); return
@@ -153,15 +153,15 @@ final class OfflinePlaybackClock: ObservableObject {
         }
         let key = track.fingerprint
         analysisTask = Task { [weak self] in
-            let worker = Task.detached(priority: .utility) { () -> [Float]? in
+            let worker = Task.detached(priority: .utility) { () -> [CGFloat]? in
                 guard !Task.isCancelled else { return nil }
                 let waveform = (try? AudioWaveform.samples(url, key: key)) ?? []
                 guard !Task.isCancelled else { return nil }
-                return waveform
+                return OfflineSeekGeometry.downsample(waveform)
             }
             let result = await withTaskCancellationHandler(operation: { await worker.value }, onCancel: { worker.cancel() })
             guard let self = self, !Task.isCancelled, self.request == token, let result = result else { return }
-            self.samples = result
+            self.seekPeaks = result
         }
     }
 
@@ -173,7 +173,7 @@ final class OfflinePlaybackClock: ObservableObject {
         playback.player = nil
         leaveArchive()
         duration = recording.duration ?? 0
-        samples = []
+        seekPeaks = []
         clock.time = 0
         error = nil
         loading = true
@@ -318,7 +318,7 @@ final class OfflinePlaybackClock: ObservableObject {
     func stop() {
         cancelLoad(); pause(); leaveArchive()
         playback.player?.stop(); playback.player = nil
-        loading = false; duration = 0; clock.time = 0; samples = []
+        loading = false; duration = 0; clock.time = 0; seekPeaks = []
         setSleep(0)
         nowPlaying.deactivate()
         if ownsAudioSession {

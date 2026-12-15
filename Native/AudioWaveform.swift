@@ -7,7 +7,7 @@ enum AudioWaveform {
     }()
     static func samples(_ url:URL,key:String)throws->[Float] {
         if let hit=cache.object(forKey:key as NSString) as? [NSNumber]{return hit.map(\.floatValue)}
-        let file=try AVAudioFile(forReading:url),count=512
+        let file=try AVAudioFile(forReading:url,commonFormat:.pcmFormatFloat32,interleaved:false),count=512
         guard file.length>0,let buffer=AVAudioPCMBuffer(pcmFormat:file.processingFormat,frameCapacity:4096) else{return []}
         var bins=[Float](repeating:0,count:count),offset:Int64=0
         while offset<file.length {
@@ -22,6 +22,7 @@ enum AudioWaveform {
             offset+=Int64(frames)
         }
         try Task.checkCancellation()
+        guard offset > 0 else { return [] }
         let peak=max(0.001,bins.max() ?? 1)
         bins=bins.map{min(1,$0/peak)}
         cache.setObject(bins.map{NSNumber(value:$0)} as NSArray,forKey:key as NSString)

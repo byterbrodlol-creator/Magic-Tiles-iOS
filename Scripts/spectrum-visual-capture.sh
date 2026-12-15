@@ -47,15 +47,23 @@ xcrun simctl bootstatus "$device" -b
 xcrun simctl status_bar "$device" override --time '9:41' --dataNetwork wifi --wifiMode active --wifiBars 3 --cellularMode active --cellularBars 4 --batteryState discharging --batteryLevel 100
 id=com.byterbrod.spectrum.visual
 xcrun simctl install "$device" "$app"
+container=$(xcrun simctl get_app_container "$device" "$id" data)
+marker="$container/Documents/spectrum-visual-state.txt"
+mkdir -p "$(dirname "$marker")"
 for mode in vinyl spectrum rail queue motion; do
   xcrun simctl terminate "$device" "$id" 2>/dev/null || true
+  rm -f "$marker"
   if [[ "$mode" == motion ]]; then
     xcrun simctl io "$device" recordVideo --codec=h264 "$root/captures/motion.mp4" &
     recorder=$!
     sleep 1
   fi
   SIMCTL_CHILD_SPECTRUM_QA_CASE="$mode" xcrun simctl launch "$device" "$id"
-  sleep 4
+  for attempt in {1..60}; do
+    [[ ! -s "$marker" ]] || break
+    sleep 1
+  done
+  if [[ -s "$marker" ]]; then tee "$root/captures/$mode.txt" < "$marker"; fi
   xcrun simctl io "$device" screenshot "$root/captures/$mode.png"
   if [[ "$mode" == motion ]]; then
     kill -INT "$recorder"
@@ -63,4 +71,8 @@ for mode in vinyl spectrum rail queue motion; do
     test -s "$root/captures/motion.mp4"
   fi
   test -s "$root/captures/$mode.png"
+  test -s "$marker"
+  grep -Eq 'peaks=[1-9][0-9]*' "$marker"
+  if [[ "$mode" == rail ]]; then grep -Fq 'wave=false' "$marker"; fi
+  if [[ "$mode" == queue ]]; then grep -Fq 'queue=true' "$marker"; fi
 done

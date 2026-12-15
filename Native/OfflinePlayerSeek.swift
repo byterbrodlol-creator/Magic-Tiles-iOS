@@ -3,7 +3,7 @@ import SwiftUI
 struct OfflinePlayerSeek: View {
     @ObservedObject var clock: OfflinePlaybackClock
     let duration: Double
-    let samples: [Float]
+    let peaks: [CGFloat]
     let accent: Color
     var seek: (Double) -> Void
     @Binding var expanded: Bool
@@ -14,7 +14,6 @@ struct OfflinePlayerSeek: View {
     @State private var gesture: SeekAxis?
     @State private var preview: Double?
     @GestureState private var touching = false
-    @State private var peaks: [CGFloat] = []
 
     private enum SeekAxis {
         case vertical
@@ -73,8 +72,6 @@ struct OfflinePlayerSeek: View {
             }.frame(height: waveformVisible ? 64 : 40)
                 .animation(motion, value: waveformVisible)
         }
-        .onAppear { updatePeaks() }
-        .onChange(of: samples) { _ in updatePeaks() }
         .onChange(of: touching) { if !$0 { resetGesture() } }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(L10n.text("Offline seek"))
@@ -91,8 +88,6 @@ struct OfflinePlayerSeek: View {
     }
 
     private func resetGesture() { preview = nil; gesture = nil }
-
-    private func updatePeaks() { peaks = OfflineSeekGeometry.downsample(samples) }
 
     static func format(_ seconds: Double) -> String {
         guard seconds.isFinite else { return "00:00" }
