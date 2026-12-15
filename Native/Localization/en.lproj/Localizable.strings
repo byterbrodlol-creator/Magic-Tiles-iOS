@@ -1510,3 +1510,7 @@
 "Archive return to local" = "Back to local music";
 "Archive source options" = "Archive recording options";
 "Archive playback unavailable" = "Could not play this Archive recording";
+"Telegram open channel" = "Open channel in Telegram";
+"Telegram already subscribed" = "I have subscribed — check again";
+"Telegram channel verification failed." = "Could not verify the channel. Open it in Telegram and check again.";
+"Telegram invalid international number." = "Enter a valid international phone number.";

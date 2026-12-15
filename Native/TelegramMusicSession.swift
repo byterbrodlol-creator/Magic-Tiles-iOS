@@ -7,7 +7,7 @@ import TDLibFramework
 #endif
 
 enum TelegramMusicError: LocalizedError {
-    case unavailable, invalidCredentials, notReady, invalidBot, invalidReply, timeout, protectedAudio, tooLarge, server(Int)
+    case unavailable, invalidCredentials, notReady, invalidBot, invalidReply, timeout, protectedAudio, tooLarge, invalidPhone, channelVerification, server(Int, String?)
     var errorDescription: String? {
         switch self {
         case .unavailable: return "Telegram is not included in this build."
@@ -18,7 +18,9 @@ enum TelegramMusicError: LocalizedError {
         case .timeout: return "Telegram did not respond in time."
         case .protectedAudio: return "Telegram does not allow saving this message."
         case .tooLarge: return "Audio exceeds the 100 MB download limit."
-        case .server(let code): return "Telegram error (\(code))."
+        case .invalidPhone: return "Telegram invalid international number."
+        case .channelVerification: return "Telegram channel verification failed."
+        case .server(let code, let identifier): return identifier.map { "Telegram error (\(code)): \($0)" } ?? "Telegram error (\(code))."
         }
     }
 }
@@ -195,7 +197,7 @@ private enum TelegramCredentialStore {
               let client, TelegramMusicResults.int(json["@client_id"]) == Int64(client) else { return }
         if let token = json["@extra"] as? String, let continuation = pending.removeValue(forKey: token) {
             if TelegramMusicResults.type(json) == "error" {
-                continuation.resume(throwing: TelegramMusicError.server(Int(TelegramMusicResults.int(json["code"]) ?? 0)))
+                continuation.resume(throwing: TelegramMusicError.server(Int(TelegramMusicResults.int(json["code"]) ?? 0), TelegramLoginInput.errorIdentifier(json["message"] as? String)))
             } else { continuation.resume(returning: json) }
             return
         }
@@ -285,7 +287,7 @@ private enum TelegramCredentialStore {
         switch phase {
         case .phone:
             guard let number = TelegramLoginInput.phone(text) else {
-                error = TelegramMusicError.invalidCredentials.localizedDescription; return
+                error = TelegramMusicError.invalidPhone.localizedDescription; return
             }
             payload = ["@type":"setAuthenticationPhoneNumber", "phone_number":number]
         case .code: payload = ["@type":"checkAuthenticationCode", "code":text]
@@ -383,7 +385,7 @@ private enum TelegramCredentialStore {
                 return
             }
             if accessProbe && TelegramMusicResults.providerReady(message) {
-                accessProbe = false; access = .open
+                accessProbe = false; access = .open; error = nil
                 busy = false; waiting?.cancel(); waiting = nil
             }
         }
@@ -424,7 +426,7 @@ private enum TelegramCredentialStore {
                     chat = try await request(["@type":"searchPublicChat","username":name])
                     guard let cid = TelegramMusicResults.int(chat["id"]),
                           let kind = chat["type"] as? JSON, TelegramMusicResults.type(kind) == "chatTypeSupergroup",
-                          kind["is_channel"] as? Bool == true else { throw TelegramMusicError.invalidReply }
+                          kind["is_channel"] as? Bool == true else { throw TelegramMusicError.channelVerification }
                     if (try? await verifyMembership(cid)) != true {
                         _ = try await request(["@type":"joinChat","chat_id":cid])
                     }
@@ -432,7 +434,7 @@ private enum TelegramCredentialStore {
                     let info = try await request(["@type":"checkChatInviteLink","invite_link":url])
                     guard info["is_channel"] as? Bool == true,
                           info["subscription_info"] == nil || info["subscription_info"] is NSNull else {
-                        throw TelegramMusicError.invalidReply
+                        throw TelegramMusicError.channelVerification
                     }
                     if let id = TelegramMusicResults.int(info["chat_id"]), id != 0,
                        (try? await verifyMembership(id)) == true {
@@ -440,10 +442,10 @@ private enum TelegramCredentialStore {
                     } else { chat = try await request(["@type":"joinChatByInviteLink","invite_link":url]) }
                 }
                 guard let id = TelegramMusicResults.int(chat["id"]),
-                      try await verifyMembership(id) else { throw TelegramMusicError.invalidReply }
+                      try await verifyMembership(id) else { throw TelegramMusicError.channelVerification }
                 joinedChatID = id; channelTitle = chat["title"] as? String ?? ""
                 channelJoined = true; access = .joined
-            } catch { report(error) }
+            } catch { self.error = TelegramMusicError.channelVerification.localizedDescription }
         }
     }
     func verifyAccessChannel() {
@@ -465,6 +467,21 @@ private enum TelegramCredentialStore {
             } catch {
                 busy = false; access = .joined; report(error)
             }
+        }
+    }
+    // The user explicitly confirms after joining in Telegram. The bot itself
+    // verifies access; a callback acknowledgement is never treated as proof.
+    func recheckAccessAfterSubscription() {
+        guard phase == .ready, !busy, downloading == nil else { return }
+        busy = true; error = nil; access = .verifying
+        let confirmation = accessGate?.confirmation
+        Task {
+            if let choice = confirmation {
+                _ = try? await request(["@type":"getCallbackQueryAnswer","chat_id":choice.chatID,"message_id":choice.messageID,
+                    "payload":["@type":"callbackQueryPayloadData","data":choice.data]])
+            }
+            busy = false
+            prepareAccess(force: true)
         }
     }
     func choose(_ choice: TelegramMusicChoice) {

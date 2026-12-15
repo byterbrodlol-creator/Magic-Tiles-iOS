@@ -117,7 +117,14 @@ extension TelegramMusicResults {
     }
     static func requiresSubscription(_ message: JSON) -> Bool {
         let value = text(message)?.lowercased() ?? ""
-        return gate(message) != nil || value.contains("only channel subscribers") || value.contains("join updates channel")
+        let denied = ["only channel subscribers", "only subscribers", "not subscribed", "subscribe first", "subscription required", "must subscribe", "must join", "join the channel to", "please subscribe", "please join", "subscribe to use", "join updates channel to"].contains { value.contains($0) }
+        if denied { return true }
+        // A welcome with an explicit search invitation can include an optional updates link.
+        if searchInvitation(value) { return false }
+        return gate(message) != nil || value.contains("join updates channel")
+    }
+    static func searchInvitation(_ value: String) -> Bool {
+        ["send me a song", "send me a track", "send a song", "send a track", "send me an artist", "send me a title", "send a title", "search for a song", "search for music", "find a song", "find music"].contains { value.contains($0) }
     }
     static func isMember(_ member: JSON) -> Bool {
         guard let status = member["status"] as? JSON else { return false }
@@ -148,7 +155,7 @@ extension TelegramMusicResults {
         if track(message) != nil { return true }
         let value = text(message)?.lowercased() ?? ""
         if ["error","maintenance","unavailable","not subscribed","subscribe first","only subscribers","join the channel"].contains(where:{value.contains($0)}) { return false }
-        return ["search","send me","send a","choose","select","welcome","find a song","find music"].contains(where:{value.contains($0)}) || !choices(message).isEmpty
+        return searchInvitation(value) || (!choices(message).isEmpty && gate(message) == nil)
     }
 }
 
@@ -167,5 +174,13 @@ enum TelegramLoginInput {
         }
         guard (7...15).contains(digits.count), digits.first != "0" else { return nil }
         return "+" + digits
+    }
+}
+
+extension TelegramLoginInput {
+    static func errorIdentifier(_ value: String?) -> String? {
+        guard let value else { return nil }
+        let allowed: Set<String> = ["API_ID_INVALID", "API_ID_PUBLISHED_FLOOD", "PHONE_NUMBER_INVALID", "PHONE_NUMBER_BANNED", "PHONE_NUMBER_FLOOD", "PHONE_CODE_INVALID", "PHONE_CODE_EXPIRED", "PASSWORD_HASH_INVALID", "UPDATE_APP_TO_LOGIN", "AUTH_RESTART", "SEND_CODE_UNAVAILABLE"]
+        return allowed.contains(value) ? value : nil
     }
 }

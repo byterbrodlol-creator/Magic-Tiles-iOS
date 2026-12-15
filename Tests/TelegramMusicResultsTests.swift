@@ -39,6 +39,15 @@ import Foundation
         precondition(TelegramChannelLink.parse("https://t.me/ExampleUpdates?start=other") == nil)
         precondition(!TelegramMusicResults.providerReady(gated))
         precondition(TelegramMusicResults.providerReady(message))
+        var welcome = gated
+        welcome["content"] = ["@type":"messageText","text":["text":"Welcome to @DeezLoad2bot\nSend me a song title or artist to search.\nClick /help for more information."]]
+        precondition(!TelegramMusicResults.requiresSubscription(welcome))
+        precondition(TelegramMusicResults.providerReady(welcome))
+        var denied = welcome
+        denied["content"] = ["@type":"messageText","text":["text":"Only channel subscribers can use the Bot! Send me a song title after joining."]]
+        precondition(TelegramMusicResults.requiresSubscription(denied))
+        precondition(!TelegramMusicResults.providerReady(denied))
+        precondition(!TelegramMusicResults.providerReady(malformed))
         precondition(TelegramMusicResults.isMember(["status":["@type":"chatMemberStatusMember"]]))
         precondition(!TelegramMusicResults.isMember(["status":["@type":"chatMemberStatusLeft"]]))
         let codeProgress=(0...6).map { TelegramConnectionProgress.login(codeRequested:true,codeCount:$0,codeLength:6,passwordRequested:false,passwordCount:0,authorized:false) }

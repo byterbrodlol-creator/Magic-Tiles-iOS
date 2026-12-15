@@ -45,33 +45,9 @@ import AVFoundation
         let term = query
         resetArchive(term)
         tracks = []; failed = []; notice = nil; completed = false
-        searching = !term.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        guard searching else { return }
-        searchTask = Task { [weak self] in
-            await withTaskGroup(of: (OnlineMusicSource, OnlineMusicBatch?).self) { group in
-                for source in OnlineMusicSource.allCases {
-                    group.addTask { (source, try? await OnlineMusicCatalog.search(term, sources: [source])) }
-                }
-                var bySource: [OnlineMusicSource: [OnlineMusicTrack]] = [:]
-                for await (source, batch) in group {
-                    guard let self, !Task.isCancelled, self.searchGeneration == generation else {
-                        group.cancelAll()
-                        return
-                    }
-                    if let batch, batch.failed.isEmpty { bySource[source] = batch.tracks }
-                    else { self.failed.append(source) }
-                    self.tracks = (0..<25).flatMap { index in
-                        OnlineMusicSource.allCases.compactMap { source in
-                            let tracks = bySource[source] ?? []
-                            return tracks.indices.contains(index) ? tracks[index] : nil
-                        }
-                    }
-                }
-            }
-            guard let self, !Task.isCancelled, self.searchGeneration == generation else { return }
-            self.searching = false
-            self.completed = true
-        }
+        // Archive is the only public catalog. Telegram has its own authenticated screen.
+        searching = false
+        completed = true
     }
 
     private func resetArchive(_ term: String) {

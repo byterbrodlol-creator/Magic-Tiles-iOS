@@ -8,6 +8,7 @@ import SwiftUI
     var onPlay: () -> Void
     var initialQuery = ""
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
     @Environment(\.accessibilityReduceMotion) private var reduced
     @State private var apiID = ""
     @State private var apiHash = ""
@@ -225,7 +226,17 @@ import SwiftUI
                     Spacer(minLength:0)
                     if session.channelJoined { TelegramVectorIcon(glyph:.check).foregroundStyle(tone) }
                 }.padding(12).frame(minHeight:76).background(SpectrumStyle.surface)
-                Text(L10n.text("Telegram subscribe in app")).font(.caption).foregroundStyle(.secondary)
+                if let url = URL(string:gate.url), TelegramChannelLink.parse(gate.url) != nil, !accessConfirmed {
+                    Button { openURL(url) } label: {
+                        HStack {
+                            Text(L10n.text("Telegram open channel")).font(.caption.bold())
+                            Spacer()
+                            Image(systemName:"arrow.up.right")
+                        }.frame(minHeight:44).contentShape(Rectangle())
+                    }.buttonStyle(.plain).foregroundStyle(tone).disabled(session.busy)
+                    Button(L10n.text("Telegram already subscribed")) { session.recheckAccessAfterSubscription() }
+                        .font(.caption.bold()).frame(minHeight:44).foregroundStyle(tone).disabled(session.busy)
+                }
             } else if accessConfirmed {
                 Text(L10n.text("Telegram access ready detail")).font(.caption).foregroundStyle(tone)
             } else if session.access == .probing {
@@ -251,7 +262,7 @@ import SwiftUI
                         else { session.joinAccessChannel() }
                     }
                 case .joined:
-                    TelegramActionButton(title:"Telegram confirm subscription",accent:tone,busy:session.busy,sweep:sweep) { session.verifyAccessChannel() }
+                    TelegramActionButton(title:"Telegram confirm subscription",accent:tone,busy:session.busy,sweep:sweep) { session.recheckAccessAfterSubscription() }
                 case .probing,.verifying:
                     TelegramActionButton(title:"Telegram checking provider",accent:tone,busy:true,sweep:sweep,action:{})
                 default:
