@@ -127,7 +127,7 @@ jobs:
     permissions:
       contents: read
       actions: read
-    runs-on: ${{ github.head_ref == 'codex/spectrum-v13-downloads' && 'macos-15' || 'macos-latest' }}
+    runs-on: macos-latest
     # Full native tests, Core ML and optimized SwiftUI compilation need headroom.
     timeout-minutes: 45
     steps:

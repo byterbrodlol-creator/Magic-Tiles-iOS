@@ -6,6 +6,7 @@ on:
     paths:
       - 'Native/Offline*.swift'
       - 'Native/AudioWaveform.swift'
+      - 'Native/AppLifecycle.swift'
       - 'Native/SpectrumLibrary.swift'
       - 'Native/MultiplayerViews.swift'
       - 'Native/ThemeStyle.swift'
@@ -19,7 +20,7 @@ permissions:
   contents: read
 jobs:
   native-fixture:
-    runs-on: macos-15
+    runs-on: macos-latest
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4

@@ -10,7 +10,11 @@ struct AppLifecycle: ViewModifier {
     let social: SocialStore
     @Environment(\.scenePhase) private var phase
 
-    func body(content: Content) -> some View {
+    private var socialTaskID: String {
+        [accounts.owner ?? "", String(phase == .active), String(game.playing)].joined(separator: "|")
+    }
+
+    private func observingAudio(_ content: Content) -> some View {
         content
             .onChange(of: phase) { value in if value != .active {game.pauseForInterruption()}else{accounts.retry()} }
             .onReceive(NotificationCenter.default.publisher(for:AVAudioSession.interruptionNotification).receive(on:RunLoop.main)){notification in
@@ -19,6 +23,10 @@ struct AppLifecycle: ViewModifier {
             .onReceive(NotificationCenter.default.publisher(for:AVAudioSession.routeChangeNotification).receive(on:RunLoop.main)){notification in
                 if (notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt)==AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue,game.playing,!game.failed {game.pauseForInterruption()}
             }
+    }
+
+    func body(content: Content) -> some View {
+        observingAudio(content)
             .onAppear { multiplayer.game=soloGame;multiplayer.matchGame=onlineGame;multiplayer.accounts=accounts;accounts.start(game:soloGame);soloGame.refreshMetadata();soloGame.syncProgress() }
             .task {
                 while !Task.isCancelled {
@@ -26,7 +34,7 @@ struct AppLifecycle: ViewModifier {
                     if !Task.isCancelled && phase == .active && !game.playing { await accounts.sync() }
                 }
             }
-            .task(id:(accounts.owner ?? "")+"|"+String(phase == .active)+"|"+String(game.playing)){
+            .task(id: socialTaskID){
                 social.bind(accounts.owner)
                 guard accounts.signedIn,phase == .active else{return}
                 while !Task.isCancelled{
