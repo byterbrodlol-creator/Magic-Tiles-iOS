@@ -1420,18 +1420,6 @@
 "Offline sleep timer" = "Таймер сна";
 "Offline timer off" = "Выключен";
 "Offline minutes %lld" = "%lld мин";
-"Spotify library" = "Медиатека Spotify";
-"Spotify library unavailable" = "Прямой доступ к медиатеке в этой сборке недоступен. Можно открыть её в Spotify.";
-"Spotify open app" = "Открыть Spotify";
-"Spotify read only" = "Просмотр сохранённых песен и плейлистов. Воспроизведение остаётся в Spotify.";
-"Spotify connect" = "Подключить Spotify";
-"Spotify disconnect" = "Отключить";
-"Spotify more" = "Загрузить ещё";
-"Spotify connection failed" = "Не удалось подключиться к Spotify. Попробуйте ещё раз.";
-"Spotify experimental web note" = "Экспериментальный встроенный сайт Spotify. Войдите на самом Spotify; воспроизведение во встроенном браузере iOS может не работать.";
-"Spotify web player" = "Открыть веб-плеер";
-"Spotify retry" = "Перезагрузить";
-"Spotify experimental web failure" = "Не удалось загрузить веб-плеер. Spotify может не поддерживать встроенный браузер.";
 "Offline vinyl style" = "Виниловый плеер";
 "Offline vinyl animations" = "Анимации винила";
 "Offline shuffle queue" = "Перемешать очередь";
@@ -1459,7 +1447,6 @@
 "Telegram operation failed." = "Не удалось выполнить операцию Telegram.";
 "Unable to initialize the local Telegram session." = "Не удалось создать локальную сессию Telegram.";
 "Phone number" = "Номер телефона";
-
 "Telegram stage login" = "Вход";
 "Telegram stage subscription" = "Подписка";
 "Telegram stage verification" = "Проверка";

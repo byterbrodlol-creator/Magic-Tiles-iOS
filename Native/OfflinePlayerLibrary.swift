@@ -7,15 +7,13 @@ import UniformTypeIdentifiers
     let accent: Color
     var addOnly = false
     var vinyl = false
+    var vinylStyle = false
     var close: () -> Void
     @State private var telegramPresented = false
     @State private var query = ""
     @State private var filter = 0
     @State private var playlist: UUID?
     @State private var dragged: UUID?
-    #if SPOTIFY_EDITION
-    @State private var spotifyPresented = false
-    #endif
     @Environment(\.accessibilityReduceMotion) private var reduced
 
     private var tracks: [SavedTrack] {
@@ -31,39 +29,36 @@ import UniformTypeIdentifiers
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Button(action: close) {
-                Label(L10n.text("Offline back to player"), systemImage: "chevron.left").font(.subheadline.bold()).frame(minHeight: 44)
+                HStack(spacing: 6) { OfflineGlyph("chevron.left", size: 18); Text(L10n.text("Offline back to player")).font(.subheadline.bold()) }.frame(minHeight: 44)
             }.buttonStyle(.plain).padding(.horizontal, 16)
             HStack {
                 Text(L10n.text(addOnly ? "Offline add to queue" : "MUSIC LIBRARY"))
-                    .font(.system(size: 30, weight: .heavy)).italic().lineLimit(1).minimumScaleFactor(0.65)
+                    .font(vinylStyle ? .system(size: 30, weight: .bold) : .system(size: 30, weight: .heavy).italic()).lineLimit(1).minimumScaleFactor(0.65)
                 Spacer(minLength: 4)
                 if !addOnly {
                     Button { telegramPresented = true } label: {
-                        TelegramVectorIcon(glyph:.plane,size:20).foregroundStyle(accent).frame(width: 44, height: 44).background(SpectrumStyle.surface)
-                    }.buttonStyle(.plain).accessibilityLabel(L10n.text("Telegram music"))
+                        TelegramVectorIcon(glyph:.plane,size:20).foregroundStyle(accent)
+                            .frame(width:44,height:44).background(SpectrumStyle.surface)
+                    }.buttonStyle(OfflineArtworkPressStyle()).accessibilityLabel(L10n.text("Telegram music"))
                 }
-                #if SPOTIFY_EDITION
-                if !addOnly {
-                    Button { spotifyPresented = true } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: "link")
-                            Text("Spotify").font(.caption.bold())
-                        }.foregroundStyle(Color(red: 0.114, green: 0.725, blue: 0.329))
-                            .padding(.horizontal, 10).frame(minHeight: 44).background(SpectrumStyle.surface)
-                    }.buttonStyle(.plain).accessibilityLabel(L10n.text("Spotify library"))
-                }
-                #endif
             }.padding(.horizontal, 16)
             TextField(L10n.text("Search songs or artists"), text: $query)
                 .padding(12).background(SpectrumStyle.surface).padding(.horizontal, 16)
-            SpectrumSegments(labels: ["All", "Favorites", "Playlists"], icons: [], selected: filter, accent: accent, height: 48) { value in
-                filter = value; playlist = nil
+            HStack(spacing: 6) {
+                ForEach(0..<3, id: \.self) { i in
+                    Button { filter = i; playlist = nil } label: {
+                        Text(L10n.text(["All", "Favorites", "Playlists"][i])).font(.caption.bold()).lineLimit(1).minimumScaleFactor(0.7)
+                            .foregroundStyle(filter == i ? SpectrumStyle.ink(accent) : .white)
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .background(filter == i ? accent : OfflinePlayerPalette.surface)
+                    }.buttonStyle(OfflineArtworkPressStyle())
+                }
             }.padding(.horizontal, 16)
             if filter == 2 {
                 Menu {
                     ForEach(game.playlists) { list in Button(list.name) { playlist = list.id } }
                 } label: {
-                    HStack { Text(game.playlists.first(where: { $0.id == playlist })?.name ?? L10n.text("Playlists")); Spacer(); Image(systemName: "chevron.down") }
+                    HStack { Text(game.playlists.first(where: { $0.id == playlist })?.name ?? L10n.text("Playlists")); Spacer(); OfflineGlyph("chevron.down", size: 18) }
                         .padding(12).background(SpectrumStyle.surface)
                 }.padding(.horizontal, 16)
             }
@@ -80,7 +75,6 @@ import UniformTypeIdentifiers
                             trailingIcon: addOnly ? "plus.circle" : (track.favorite == true ? "heart.fill" : "heart"),
                             trailingLabel: addOnly ? "Offline add to queue" : (track.favorite == true ? "Remove from favorites" : "Add to favorites"),
                             favorite: track.favorite == true && !addOnly)
-                        .modifier(SpectrumLibraryScrollMotion())
                         .onDrag {
                             dragged = track.id
                             return NSItemProvider(object: track.id.uuidString as NSString)
@@ -107,20 +101,17 @@ import UniformTypeIdentifiers
                         }
                     }.buttonStyle(.plain)
                     Button { player.toggle() } label: {
-                        Image(systemName: player.playing ? "pause.fill" : "play.fill").frame(width: 44, height: 44)
-                    }.buttonStyle(.plain).accessibilityLabel(L10n.text(player.playing ? "Pause" : "Play"))
+                        OfflineGlyph(player.artworkPlaying ? "pause.fill" : "play.fill", size: 23).frame(width: 44, height: 44)
+                    }.buttonStyle(.plain).accessibilityLabel(L10n.text(player.artworkPlaying ? "Pause" : "Play"))
                     Button { player.skip(1) } label: {
-                        Image(systemName: "forward.end.fill").frame(width: 44, height: 44)
+                        OfflineGlyph("forward.end.fill", size: 23).frame(width: 44, height: 44)
                     }.buttonStyle(.plain).accessibilityLabel(L10n.text("Next"))
                 }.padding(8).background(SpectrumStyle.surface).padding(.horizontal, 8)
             }
-        }.padding(.top, 8).background(SpectrumStyle.base).foregroundStyle(.white)
-            .fullScreenCover(isPresented: $telegramPresented) {
-                TelegramMusicView(game: game, player: player, accent: accent, onPlay: { close() })
+        }.padding(.top, 8).background(vinylStyle ? OfflinePlayerPalette.background : SpectrumStyle.base).foregroundStyle(.white)
+            .fullScreenCover(isPresented:$telegramPresented) {
+                TelegramMusicView(game:game,player:player,accent:accent,onPlay:{ close() })
             }
-            #if SPOTIFY_EDITION
-            .sheet(isPresented: $spotifyPresented) { SpotifyLibraryView(beforeOpeningSpotify: { player.pause() }) }
-            #endif
     }
 }
 
@@ -128,6 +119,7 @@ import UniformTypeIdentifiers
     @ObservedObject var player: OfflinePlayback
     let accent: Color
     var vinyl = false
+    var vinylStyle = false
     var close: () -> Void
     var add: () -> Void
     @State private var dragged: UUID?
@@ -136,9 +128,9 @@ import UniformTypeIdentifiers
         VStack(alignment: .leading, spacing: 8) {
             HStack { Spacer(); Capsule().fill(.white.opacity(0.35)).frame(width: 34, height: 4); Spacer() }.padding(.top, 12)
             HStack {
-                Text(L10n.text("Offline queue")).font(.system(size: 24, weight: .heavy)).italic()
+                Text(L10n.text("Offline queue")).font(vinylStyle ? .system(size: 26, weight: .bold) : .system(size: 24, weight: .heavy).italic())
                 Spacer()
-                Button(action: close) { Image(systemName: "xmark").frame(width: 44, height: 44) }.buttonStyle(.plain).accessibilityLabel(L10n.text("Close"))
+                Button(action: close) { OfflineGlyph("xmark", size: 20).frame(width: 44, height: 44) }.buttonStyle(.plain).accessibilityLabel(L10n.text("Close"))
             }
             if let track = player.track {
                 Text(L10n.text("Playing now")).font(.caption2.bold()).foregroundStyle(.secondary)
@@ -153,7 +145,7 @@ import UniformTypeIdentifiers
                 Button {
                     withAnimation(reduced ? nil : .easeInOut(duration: 0.32)) { player.shuffleUpcoming() }
                 } label: {
-                    Label(L10n.text("Offline shuffle queue"), systemImage: "shuffle").font(.caption.bold()).foregroundStyle(accent)
+                    HStack(spacing: 6) { OfflineGlyph("shuffle", size: 19); Text(L10n.text("Offline shuffle queue")).font(.caption.bold()) }.foregroundStyle(accent)
                         .frame(minHeight: 44)
                 }.buttonStyle(.plain).disabled(player.queue.upcoming.count < 2)
             }
@@ -164,7 +156,6 @@ import UniformTypeIdentifiers
                             OfflineTrackRow(track: track, current: false, accent: accent,
                                 select: { player.select(id) }, trailing: { player.removeUpcoming(id) },
                                 trailingIcon: "xmark", trailingLabel: "Remove", favorite: false)
-                                .modifier(SpectrumLibraryScrollMotion())
                                 .onDrag { dragged = id; return NSItemProvider(object: id.uuidString as NSString) }
                                 .onDrop(of: [.plainText], delegate: OfflineReorderDrop(target: id, dragged: $dragged, move: { source, target in
                                     withAnimation(reduced ? nil : .easeOut(duration: 0.18)) { player.moveUpcoming(source, before: target) }
@@ -174,11 +165,11 @@ import UniformTypeIdentifiers
                 }
             }
             Button(action: add) {
-                Label(L10n.text("Offline add to queue"), systemImage: "plus").font(.subheadline.bold())
+                HStack(spacing: 7) { OfflineGlyph("plus", size: 19); Text(L10n.text("Offline add to queue")).font(.subheadline.bold()) }
                     .frame(maxWidth: .infinity, minHeight: 44).background(SpectrumStyle.base)
             }.buttonStyle(.plain)
         }.padding(.horizontal, 16).padding(.bottom, 12)
-            .background(SpectrumStyle.surface)
+            .background(vinylStyle ? OfflinePlayerPalette.surface : SpectrumStyle.surface)
             .overlay(alignment: .top) { Rectangle().fill(accent).frame(height: 2) }
     }
 }
@@ -198,18 +189,18 @@ private struct OfflineTrackRow: View {
             Button(action: select) {
                 HStack(spacing: 10) {
                     OfflineVinylThumbnail(track: track, size: 42, accent: accent, opened: vinylOpen)
-                        .padding(3).overlay { if current { SpectrumCoverBorder(accent: accent, paused: true) } }
+                        .padding(3)
                     VStack(alignment: .leading, spacing: 4) {
                         Text(track.displayTitle).font(.subheadline.weight(.semibold)).foregroundStyle(current ? accent : .white).lineLimit(1)
-                        Text(L10n.artist(track) + " · " + track.timeLabel).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        Text(L10n.artist(track) + " · " + URL(fileURLWithPath: track.filename).pathExtension.uppercased() + " · " + track.timeLabel).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                     }.frame(maxWidth: .infinity, alignment: .leading)
                 }.contentShape(Rectangle())
             }.buttonStyle(OfflineArtworkPressStyle())
-            Image(systemName: "line.3.horizontal").foregroundStyle(.secondary).frame(width: 28, height: 44).accessibilityHidden(true)
+            OfflineGlyph("line.3.horizontal", size: 18).foregroundStyle(.secondary).frame(width: 28, height: 44).accessibilityHidden(true)
             Button(action: trailing) {
-                Image(systemName: trailingIcon).font(.system(size: 19)).foregroundStyle(favorite ? accent : .secondary).frame(width: 44, height: 44)
+                OfflineGlyph(trailingIcon, size: 19).foregroundStyle(favorite ? accent : .secondary).frame(width: 44, height: 44)
             }.buttonStyle(.plain).accessibilityLabel(L10n.text(trailingLabel))
-        }.frame(height: 68)
+        }.frame(height: 65)
          .overlay(alignment: .bottom) { Rectangle().fill(.white.opacity(0.08)).frame(height: 1) }
          .contentShape(Rectangle())
     }

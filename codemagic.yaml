@@ -279,10 +279,8 @@ workflows:
           python3 Scripts/check-ios-localization.py --ipa Magic-Tiles-0.42.35.ipa
           du -h Magic-Tiles-0.42.35.ipa
           du -sh Payload/MagicTiles.app
-          ENABLE_TELEGRAM_MUSIC=1 bash Scripts/build-spotify-edition.sh
     artifacts:
       - Magic-Tiles-0.42.35.ipa
-      - Magic-Tiles-Spotify-0.42.35.ipa
       - .codemagic-work/phonon3-artifact/validation.json
       - .codemagic-work/phonon3-artifact/compiled-sha256.txt
       - .codemagic-work/phonon3-artifact/compiled-size-kib.txt
