@@ -1,4 +1,6 @@
 import SwiftUI
+import UIKit
+import QuartzCore
 
 enum OfflinePlayerPalette {
     static let background = Color(red: 20.0 / 255, green: 21.0 / 255, blue: 25.0 / 255)
@@ -11,9 +13,11 @@ struct OfflineGlyph: View {
     var size: CGFloat = 24
     init(_ name: String, size: CGFloat = 24) { self.name = name; self.size = size }
     var body: some View {
-        let filled = ["play.fill", "pause.fill", "heart.fill", "ellipsis", "forward.end.fill"].contains(name)
+        let filled = ["play.fill", "pause.fill", "skip.triangle", "heart.fill", "ellipsis", "forward.end.fill"].contains(name)
         return Group {
-            if name == "shuffle" || name == "repeat" {
+            if ["heart", "heart.fill", "chevron.left", "chevron.down", "xmark", "plus", "music.note.list", "checkmark", "arrow.up.left.and.arrow.down.right"].contains(name) {
+                SpectrumIcon(symbol: name, size: size)
+            } else if name == "shuffle" || name == "repeat" {
                 ZStack {
                     OfflineArrowShape(shuffle: name == "shuffle", second: false).stroke(style: StrokeStyle(lineWidth: 1.8, lineCap: .round, lineJoin: .round))
                     OfflineArrowShape(shuffle: name == "shuffle", second: true).stroke(style: StrokeStyle(lineWidth: 1.8, lineCap: .round, lineJoin: .round))
@@ -34,7 +38,8 @@ private struct OfflineGlyphShape: Shape {
         func rect(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat) { p.addRect(CGRect(x: pt(x,y).x, y: pt(x,y).y, width: w * r.width / 24, height: h * r.height / 24)) }
         func circle(_ x: CGFloat, _ y: CGFloat, _ d: CGFloat) { p.addEllipse(in: CGRect(x: pt(x-d/2,y-d/2).x, y: pt(x-d/2,y-d/2).y, width: d*r.width/24, height: d*r.height/24)) }
         switch name {
-        case "play.fill": move(6,3); line(21,12); line(6,21); p.closeSubpath()
+        case "play.fill": move(5,3); line(22,12); line(5,21); p.closeSubpath()
+        case "skip.triangle": move(2,3); line(22,12); line(2,21); p.closeSubpath()
         case "pause.fill": rect(5,4,5,16); rect(14,4,5,16)
         case "forward.end.fill": move(3,5); line(16,12); line(3,19); p.closeSubpath(); rect(18,5,3,14)
         case "heart", "heart.fill":
@@ -47,7 +52,7 @@ private struct OfflineGlyphShape: Shape {
         case "chevron.down": move(4,8); line(12,16); line(20,8)
         case "xmark": move(5,5); line(19,19); move(19,5); line(5,19)
         case "plus", "plus.circle": move(5,12); line(19,12); move(12,5); line(12,19)
-        case "ellipsis": circle(5,12,3); circle(12,12,3); circle(19,12,3)
+        case "ellipsis": rect(3,10,4,4); rect(10,10,4,4); rect(17,10,4,4)
         case "checkmark": move(4,12); line(9,17); line(20,6)
         case "line.3.horizontal": move(5,7); line(19,7); move(5,12); line(19,12); move(5,17); line(19,17)
         case "list.bullet": for y in [CGFloat(5),12,19] { move(3,y); line(4,y); move(8,y); line(21,y) }
@@ -142,5 +147,85 @@ struct OfflinePlayerSettings: View {
                 }.frame(width: 42, height: 24).animation(reduced ? nil : .easeOut(duration: 0.25), value: value.wrappedValue)
             }.frame(minHeight: 52).contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityValue(Text(L10n.text(value.wrappedValue ? "On" : "Off")))
+    }
+}
+
+
+/// A fixed viewport whose long text moves on the compositor, never in the
+/// parent's layout. The text begins at its leading edge and rests at both ends.
+struct OfflineMarqueeTitle: UIViewRepresentable {
+    let title: String
+    let italic: Bool
+    let reduced: Bool
+    func makeUIView(context: Context) -> TitleView { TitleView(frame: .zero) }
+    func updateUIView(_ uiView: TitleView, context: Context) {
+        uiView.configure(title: title, italic: italic, reduced: reduced)
+    }
+    static func dismantleUIView(_ uiView: TitleView, coordinator: ()) {
+        uiView.stop()
+    }
+
+    final class TitleView: UIView {
+        private let label = UILabel()
+        private var value = ""
+        private var italicStyle = false
+        private var motionDisabled = false
+        private var lastWidth: CGFloat = -1
+        private var dirty = true
+
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            clipsToBounds = true
+            isUserInteractionEnabled = false
+            label.numberOfLines = 1
+            label.textColor = .white
+            label.isAccessibilityElement = false
+            addSubview(label)
+        }
+        required init?(coder: NSCoder) { return nil }
+
+        func configure(title: String, italic: Bool, reduced: Bool) {
+            guard dirty || value != title || italicStyle != italic || motionDisabled != reduced else { return }
+            value = title; italicStyle = italic; motionDisabled = reduced
+            let font = UIFont.systemFont(ofSize: 30, weight: .bold)
+            if italic, let descriptor = font.fontDescriptor.withSymbolicTraits(.traitItalic) {
+                label.font = UIFont(descriptor: descriptor, size: 30)
+            } else { label.font = font }
+            label.text = title
+            dirty = true
+            setNeedsLayout()
+        }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            guard bounds.width > 0, bounds.height > 0 else { return }
+            guard dirty || abs(lastWidth - bounds.width) > 0.5 else { return }
+            dirty = false
+            lastWidth = bounds.width
+            stop()
+            let textWidth = ceil(label.sizeThatFits(CGSize(width: CGFloat.greatestFiniteMagnitude, height: bounds.height)).width)
+            let travel = max(0, textWidth - bounds.width)
+            label.lineBreakMode = motionDisabled ? .byTruncatingTail : .byClipping
+            label.frame = CGRect(x: 0, y: 0, width: motionDisabled ? bounds.width : max(bounds.width, textWidth), height: bounds.height)
+            guard !motionDisabled, travel > 1, window != nil else { return }
+            let rest = 0.95
+            let run = max(0.6, Double(travel) / 30)
+            let total = 2 * (rest + run)
+            let animation = CAKeyframeAnimation(keyPath: "transform.translation.x")
+            animation.values = [0, 0, -travel, -travel, 0]
+            animation.keyTimes = [0, NSNumber(value: rest / total), NSNumber(value: (rest + run) / total), NSNumber(value: (2 * rest + run) / total), 1]
+            animation.timingFunctions = Array(repeating: CAMediaTimingFunction(name: .linear), count: 4)
+            animation.duration = total
+            animation.repeatCount = .infinity
+            label.layer.add(animation, forKey: "offline.marquee")
+        }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            if window == nil { stop() }
+            else { dirty = true; setNeedsLayout() }
+        }
+
+        func stop() { label.layer.removeAnimation(forKey: "offline.marquee") }
     }
 }

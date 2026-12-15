@@ -24,16 +24,17 @@ struct OfflinePlayerSeek: View {
                     OfflineCodecBadge(codec: codec)
                     Spacer()
                     Text(Self.format(time) + " / " + Self.format(duration))
-                        .font(.system(size: 12, weight: .medium, design: .monospaced))
+                        .font(.system(size: 13, weight: .medium, design: .monospaced))
                         .foregroundStyle(.secondary)
                 }.padding(.bottom, 6)
             }
             GeometryReader { geo in
-                let pad: CGFloat = expanded ? 0 : 6
+                let hasWave = expanded && !peaks.isEmpty
+                let pad: CGFloat = hasWave ? 0 : 6
                 let width = max(1, geo.size.width - pad * 2)
                 let x = width * progress
                 ZStack {
-                    if expanded {
+                    if hasWave {
                         ZStack(alignment: .leading) {
                             OfflineWaveformGraphic(peaks: peaks, centered: codec != nil, tint: .white.opacity(0.26)).equatable()
                             OfflineWaveformGraphic(peaks: peaks, centered: codec != nil, tint: accent).equatable()
@@ -60,7 +61,7 @@ struct OfflinePlayerSeek: View {
                             let dx = value.translation.width, dy = value.translation.height
                             if axis == nil, max(abs(dx), abs(dy)) > 7 { axis = abs(dy) > abs(dx) }
                             if axis == true {
-                                if dy < -18 && !expanded && !samples.isEmpty { withAnimation(motion) { expanded = true } }
+                                if dy < -18 && !expanded { withAnimation(motion) { expanded = true } }
                                 if dy > 18 && expanded { withAnimation(motion) { expanded = false } }
                             } else if axis == false, duration > 0 {
                                 preview = duration * Double(min(1, max(0, (value.location.x - pad) / width)))
@@ -80,7 +81,15 @@ struct OfflinePlayerSeek: View {
         }
         .onAppear { updatePeaks() }
         .onChange(of: samples) { _ in updatePeaks() }
-        .onChange(of: touching) { value in if !value { preview = nil; axis = nil } }
+        .onChange(of: touching) { value in
+            if !value {
+                // Gesture end commits before cancellation cleanup.
+                Task { @MainActor in
+                    await Task.yield()
+                    if !touching { preview = nil; axis = nil }
+                }
+            }
+        }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(L10n.text("Offline seek"))
         .accessibilityValue(Self.format(time))

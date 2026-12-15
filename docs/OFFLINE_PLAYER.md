@@ -34,3 +34,12 @@ One unsigned standard IPA per release, retaining `com.byterbrod.magictiles`. The
 - No screen-wide accent animation or library portal clipping. Thumbnail transitions use opacity/scale without masks; active thumbnails reserve space for the disc. Queue swipe no longer competes with row drag or list scroll; adding tracks returns to queue.
 - Disc rotation uses a small Core Animation layer, with phase-preserving acceleration and braking; cover and grooves remain static. Lyrics only invalidate when their real active line changes. Waveform peaks are reduced once per samples change; actual audio seeking happens on gesture end instead of publishing system metadata on every pointer event. Shuffle consumes the advertised next item.
 - iOS compilation and device performance verification are required. No claim of measured FPS or exact pixel parity.
+
+## Device feedback: layout and interaction stability
+
+- Track titles use a fixed-height, single-line viewport and compositor-driven back-and-forth marquee only when needed. Reduce Motion uses truncation. No track title can resize the control region.
+- Both appearances place settings at the right of the library/queue action row with an explicit 48 x 52 point touch target. The intentional collapse of the seek region may still move the row vertically.
+- Vinyl's track strip renders the actual catalogue count in one Canvas and displays the exact current index/total. No artificial cap at 12. The indicator follows the real preview while dragging.
+- Reuse the game's angular Spectrum glyphs for navigation and favorites; player-specific transport glyphs are enlarged to a consistent design grid. Keep the approved Vinyl play-button style.
+- RHYTHM holds complete the accent fill before presentation; premature releases cancel and reset. Opening is guarded against duplicates and reset on dismissal. Existing restrictions during chart loading, gameplay and multiplayer remain.
+- Library uses an opaque slide, not a transparent full-screen crossfade. When waveform samples are unavailable, show the seek rail inside the allocated region rather than a blank display. Neighbor artwork is hidden at rest in Vinyl. Device verification still required.
