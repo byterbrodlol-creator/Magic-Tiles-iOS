@@ -1510,3 +1510,6 @@
 "Archive return to local" = "Back to local music";
 "Archive source options" = "Archive recording options";
 "Archive playback unavailable" = "Could not play this Archive recording";
+"Offline downloads" = "Downloads";
+"Offline no word times" = "Word timestamps unavailable";
+"Online download cancelled" = "Download canceled";

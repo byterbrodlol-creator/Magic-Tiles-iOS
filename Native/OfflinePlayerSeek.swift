@@ -8,6 +8,7 @@ struct OfflinePlayerSeek: View {
     var seek: (Double) -> Void
     @Binding var expanded: Bool
     var codec: String? = nil
+    var vinyl = false
     @Environment(\.accessibilityReduceMotion) private var reduced
     @State private var axis: Bool?
     @State private var preview: Double?
@@ -16,7 +17,7 @@ struct OfflinePlayerSeek: View {
     private var waveformVisible: Bool { expanded && !peaks.isEmpty }
     private var time: Double { preview ?? clock.time }
     private var progress: CGFloat { duration.isFinite && duration > 0 ? CGFloat(min(1, max(0, time / duration))) : 0 }
-    private var motion: Animation? { reduced ? nil : .timingCurve(0.16, 1, 0.3, 1, duration: 0.34) }
+    private var motion: Animation? { reduced ? nil : .timingCurve(0.16, 1, 0.3, 1, duration: 0.32) }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -36,14 +37,14 @@ struct OfflinePlayerSeek: View {
                 ZStack {
                     if waveformVisible {
                         ZStack(alignment: .leading) {
-                            OfflineWaveformGraphic(peaks: peaks, centered: codec != nil, tint: .white.opacity(0.26)).equatable()
-                            OfflineWaveformGraphic(peaks: peaks, centered: codec != nil, tint: accent).equatable()
+                            OfflineWaveformGraphic(peaks: peaks, centered: vinyl, tint: .white.opacity(0.26)).equatable()
+                            OfflineWaveformGraphic(peaks: peaks, centered: vinyl, tint: accent).equatable()
                                 .mask(alignment: .leading) { Rectangle().frame(width: x) }
-                            if codec != nil {
+                            if vinyl {
                                 Rectangle().fill(accent).frame(width: 1).offset(x: min(width - 1, x))
                             }
-                        }.frame(height: 70)
-                            .transition(.opacity.combined(with: .modifier(active: OfflineWaveFold(amount: 0.045, centered: codec != nil), identity: OfflineWaveFold(amount: 1, centered: codec != nil))))
+                        }.frame(height: 64)
+                            .transition(.opacity.combined(with: .modifier(active: OfflineWaveFold(amount: 0.045, centered: vinyl), identity: OfflineWaveFold(amount: 1, centered: vinyl))))
                     } else {
                         ZStack(alignment: .leading) {
                             Rectangle().fill(.white.opacity(0.22)).frame(height: 3)
@@ -61,7 +62,7 @@ struct OfflinePlayerSeek: View {
                             let dx = value.translation.width, dy = value.translation.height
                             if axis == nil, max(abs(dx), abs(dy)) > 7 { axis = abs(dy) > abs(dx) }
                             if axis == true {
-                                if dy < -18 && !expanded && !samples.isEmpty { withAnimation(motion) { expanded = true } }
+                                if dy < -18 && !expanded { withAnimation(motion) { expanded = true } }
                                 if dy > 18 && expanded { withAnimation(motion) { expanded = false } }
                             } else if axis == false, duration > 0 {
                                 preview = duration * Double(min(1, max(0, (value.location.x - pad) / width)))
@@ -72,7 +73,8 @@ struct OfflinePlayerSeek: View {
                             }
                             preview = nil; axis = nil
                         })
-            }.frame(height: 70)
+            }.frame(height: waveformVisible ? 64 : 40)
+                .animation(motion, value: waveformVisible)
             if codec == nil || codec?.isEmpty == true {
                 HStack {
                     Text(Self.format(time)); Spacer(); Text(Self.format(duration))
@@ -85,9 +87,12 @@ struct OfflinePlayerSeek: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(L10n.text("Offline seek"))
         .accessibilityValue(Self.format(time))
-        .accessibilityAdjustableAction { direction in seek(clock.time + (direction == .increment ? 5 : -5)) }
+        .accessibilityAdjustableAction { direction in
+            guard duration.isFinite, duration > 0 else { return }
+            seek(min(duration, max(0, clock.time + (direction == .increment ? 5 : -5))))
+        }
         .accessibilityAction(named: Text(L10n.text("Offline waveform"))) {
-            if !samples.isEmpty { withAnimation(motion) { expanded.toggle() } }
+            withAnimation(motion) { expanded.toggle() }
         }
     }
 
@@ -157,7 +162,7 @@ private struct OfflineCodecBadge: View {
             Text(codec).font(.system(size: 11, weight: .heavy, design: .monospaced))
                 .foregroundStyle(.black)
                 .id(codec)
-                .transition(.asymmetric(insertion: .offset(x: -64), removal: .offset(x: 64)))
+                .transition(.asymmetric(insertion: .offset(x: -90), removal: .offset(x: 90)))
         }.frame(width: CGFloat(max(3, min(8, codec.count))) * 8 + 22, height: 24)
             .background(tint).clipped()
             .animation(reduced ? nil : .timingCurve(0.16, 1, 0.3, 1, duration: 0.36), value: codec)

@@ -37,21 +37,15 @@ import AVFoundation
     var body: some View {
         GeometryReader { geo in
             ZStack {
-                VStack(spacing: 0) {
-                    vinylNavigation
+                ScrollView(showsIndicators: false) {
                     let width = min(geo.size.width, 540)
-                    let stageHeight = min(316, max(210, width - 80))
-                    if geo.size.height >= stageHeight + 375 {
-                        playerSurface(width: width, stageHeight: stageHeight)
-                        ScrollView(showsIndicators: false) {
-                            lyricsCard.padding(.horizontal, 16).padding(.bottom, 16)
-                        }.frame(maxWidth: 540).frame(maxWidth: .infinity)
-                    } else {
-                        ScrollView(showsIndicators: false) {
-                            playerSurface(width: width, stageHeight: stageHeight)
-                            lyricsCard.padding(.horizontal, 16).padding(.bottom, 16).frame(maxWidth: 540)
-                        }
+                    VStack(spacing: 0) {
+                        vinylNavigation
+                        playerSurface(width: width, stageHeight: min(322, width * 0.82))
+                        lyricsCard.padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 20)
                     }
+                    .frame(width: width)
+                    .frame(maxWidth: .infinity)
                 }.zIndex(0)
                  .allowsHitTesting(!library && !queue && !lyrics && !settings)
                  .accessibilityHidden(library || queue || lyrics || settings)
@@ -154,18 +148,18 @@ import AVFoundation
 
     private var settingsMenu: some View {
         Button { withAnimation(reduced ? nil : .timingCurve(0.16, 1, 0.3, 1, duration: 0.36)) { settings = true } } label: {
-            OfflineGlyph("ellipsis", size: 27).frame(width: 48, height: 56)
+            OfflineGlyph("ellipsis", size: 27).frame(width: 48, height: 58)
                 .contentShape(Rectangle())
-        }.buttonStyle(OfflineArtworkPressStyle()).accessibilityLabel(L10n.text("Settings"))
+        }.buttonStyle(OfflineArtworkPressStyle()).frame(width: 48).layoutPriority(1).accessibilityLabel(L10n.text("Settings"))
     }
 
     private var vinylNavigation: some View {
         HStack {
-            Button { player.stop(); close() } label: {
-                OfflineGlyph("chevron.left", size: 21).frame(width: 44, height: 44)
+            Button { close() } label: {
+                OfflineGlyph("chevron.left", size: 21).frame(width: 44, height: 44).contentShape(Rectangle())
             }.buttonStyle(.plain).accessibilityLabel(L10n.text("Offline back to game"))
             Spacer()
-        }.padding(.horizontal, 12)
+        }.padding(.horizontal, 16)
     }
 
     private var trackIndicator: some View {
@@ -174,9 +168,8 @@ import AVFoundation
         let destinationID = coverDrag < 0 ? player.queue.nextPreview : player.queue.previousPreview
         let destination = destinationID.flatMap { ids.firstIndex(of: $0) } ?? current ?? 0
         let fraction = min(1, abs(coverDrag) / max(1, coverPageWidth))
-        let index = CGFloat(current ?? 0) + CGFloat(destination - (current ?? 0)) * fraction
         return HStack(spacing: 9) {
-            OfflineTrackStrip(count: ids.count, index: current == nil ? nil : index, accent: accent)
+            OfflineTrackStrip(count: ids.count, current: current, destination: destination, fraction: fraction, accent: accent)
                 .animation(coverDrag == 0 ? motion : nil, value: current)
                 .frame(height: 4)
             Text("\(current.map { $0 + 1 } ?? 0)/\(ids.count)")
@@ -196,7 +189,7 @@ import AVFoundation
                     Text(count, format: .number).font(.system(size: 10, weight: .medium, design: .monospaced))
                         .foregroundStyle(OfflinePlayerPalette.muted).lineLimit(1)
                 }
-            }.padding(.horizontal, 8).frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
+            }.padding(.horizontal, 8).frame(minWidth: 0, maxWidth: .infinity, minHeight: 58, alignment: .leading)
              .contentShape(Rectangle())
         }.buttonStyle(OfflineArtworkPressStyle())
     }
@@ -228,8 +221,8 @@ import AVFoundation
             .overlay(alignment: .bottom) { Rectangle().fill(.white.opacity(0.13)).frame(height: 1) }
     }
     private func covers(width: CGFloat, height: CGFloat? = nil) -> some View {
-        let size = max(1, min(275, min(width * 0.70, (height ?? 316) - 20)))
-        let step = width * 1.04
+        let size = max(1, min(286, width * 0.71))
+        let step = width * (vinylStyle ? 1.04 : 0.77)
         let currentID = player.archiveSong?.id ?? player.queue.current
         let ids = player.archiveSong.map { [$0.id] } ??
             OfflineQueue.unique([player.queue.previousPreview, player.queue.current, player.queue.nextPreview].compactMap { $0 })
@@ -262,7 +255,7 @@ import AVFoundation
             .background { RadialGradient(colors: [accent.opacity(0.10), playerBackground], center: .center, startRadius: 0, endRadius: width * 0.72)
                 .animation(reduced ? nil : .easeInOut(duration: 0.50), value: accent) }
             .onAppear { coverPageWidth = step }
-            .onChange(of: step) { coverPageWidth = $0 }
+            .onChange(of: step) { coverPageWidth = $0; coverDrag = 0 }
             .onChange(of: coverGestureActive) { active in if !active && coverDrag != 0 { coverDrag = 0 } }
             .animation(motion, value: currentID)
             .animation(coverDrag == 0 ? motion : nil, value: coverDrag)
@@ -279,7 +272,7 @@ import AVFoundation
                 })
     }
     private var seek: some View {
-        OfflinePlayerSeek(clock: player.clock, duration: player.duration, samples: player.samples, accent: accent, seek: { time in player.seek(time); react(.seek) }, expanded: $wave, codec: player.track.map { URL(fileURLWithPath: $0.filename).pathExtension.uppercased() })
+        OfflinePlayerSeek(clock: player.clock, duration: player.duration, samples: player.samples, accent: accent, seek: { time in player.seek(time); react(.seek) }, expanded: $wave, codec: player.track.map { URL(fileURLWithPath: $0.filename).pathExtension.uppercased() }, vinyl: vinylStyle)
     }
     private func transport(width: CGFloat) -> some View {
         let compact = width < 312
@@ -297,10 +290,8 @@ import AVFoundation
             Button { player.toggle(); react(player.artworkPlaying ? .play : .pause) } label: {
                 ZStack {
                     if vinylStyle { Rectangle().fill(accent) } else { SpectrumSlant(left: 0.15, right: 0.15).fill(accent) }
-                    OfflineGlyph(player.artworkPlaying ? "pause.fill" : "play.fill", size: 29).foregroundStyle(SpectrumStyle.ink(accent))
-                        .id(player.artworkPlaying).transition(.scale(scale: 0.85).combined(with: .opacity))
+                    OfflinePlayMorph(playing: player.artworkPlaying, size: 29).foregroundStyle(SpectrumStyle.ink(accent))
                 }.frame(width: 82, height: 54)
-                    .animation(reduced ? nil : .spring(response: 0.27, dampingFraction: 0.73), value: player.artworkPlaying)
                     .animation(reduced ? nil : .easeInOut(duration: 0.45), value: accent)
             }.disabled(player.track == nil).accessibilityLabel(L10n.text(player.artworkPlaying ? "Pause" : "Play"))
             Spacer(minLength: 0)

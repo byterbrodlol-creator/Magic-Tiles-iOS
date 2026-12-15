@@ -1510,3 +1510,6 @@
 "Archive return to local" = "К локальной музыке";
 "Archive source options" = "Настройки записи из Архива";
 "Archive playback unavailable" = "Не удалось воспроизвести запись из Архива";
+"Offline downloads" = "Загрузки";
+"Offline no word times" = "Нет пословных таймкодов";
+"Online download cancelled" = "Загрузка отменена";

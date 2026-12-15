@@ -537,12 +537,21 @@ struct ContentView: View {
             VStack(alignment:.leading,spacing:5){
                 Text(L10n.text(subtitle)).font(.caption2.bold()).tracking(1.5).foregroundStyle(.secondary)
                 if title == "RHYTHM" {
-                    OfflineModeTitle(title:L10n.text(title),accent:spectrumAccent,enabled:!offlinePlayerPresented && !game.loading && !game.playing && !navigation.multiplayerOpen) { offlinePlayerPresented = true }
+                    OfflineModeTitle(title: L10n.text(title), accent: spectrumAccent, enabled: canOpenOfflinePlayer) {
+                        guard canOpenOfflinePlayer else { return }
+                        offlinePlayerPresented = true
+                    }
                 } else { Text(L10n.text(title)).font(.system(size:32,weight:.heavy)).italic().lineLimit(2) }
             }
             if title != "RHYTHM" { Spacer(minLength:8) };trailing()
         }
     }
+    private var canOpenOfflinePlayer: Bool {
+        !offlinePlayerPresented && !game.loading && !game.playing &&
+        !navigation.multiplayerOpen && !profileSheet && !spectrumPreview &&
+        navigation.spectrumTab == 1
+    }
+
     private var spectrumTrackNumber:String{
         guard let id=displayedTrack?.id,let index=game.library.firstIndex(where:{$0.id==id}) else{return "—"}
         return String(format:"%02d",index+1)

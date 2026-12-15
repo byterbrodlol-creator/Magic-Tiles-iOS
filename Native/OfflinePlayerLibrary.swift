@@ -1,6 +1,14 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
+private enum OfflineLibraryTab: String, CaseIterable {
+    case all = "All"
+    case downloads = "Offline downloads"
+    case favorites = "Favorites"
+    case playlists = "Playlists"
+    case flac = "FLAC"
+}
+
 @MainActor struct OfflinePlayerLibrary: View {
     @ObservedObject var game: Game
     @ObservedObject var player: OfflinePlayback
@@ -10,10 +18,10 @@ import UniformTypeIdentifiers
     var vinylStyle = false
     var close: () -> Void
     @State private var telegramPresented = false
-    @State private var online = false
+    private var online: Bool { tab == .downloads }
     @StateObject private var catalog = OnlineMusicModel()
     @State private var query = ""
-    @State private var filter = 0
+    @State private var tab: OfflineLibraryTab = .all
     @State private var playlist: UUID?
     @State private var dragged: UUID?
     @Environment(\.accessibilityReduceMotion) private var reduced
@@ -23,9 +31,9 @@ import UniformTypeIdentifiers
         let ids = player.queue.order
         let source = ids.compactMap { lookup[$0] }
         let matches = LibrarySelection.tracks(in: source, playlists: game.playlists, query: query,
-            filter: filter == 1 ? "Favorites" : "All", sort: "Recent", playlistFilter: filter == 2 ? playlist : nil)
+            filter: tab == .favorites ? "Favorites" : "All", sort: "Recent", playlistFilter: tab == .playlists ? playlist : nil)
         let valid = Set(matches.map(\.id))
-        return source.filter { valid.contains($0.id) && (filter != 3 || URL(fileURLWithPath: $0.filename).pathExtension.lowercased() == "flac") }
+        return source.filter { valid.contains($0.id) && (tab != .flac || URL(fileURLWithPath: $0.filename).pathExtension.lowercased() == "flac") }
     }
 
     var body: some View {
@@ -38,20 +46,10 @@ import UniformTypeIdentifiers
                     .font(vinylStyle ? .system(size: 26, weight: .bold) : .system(size: 26, weight: .heavy).italic())
                     .lineLimit(1).minimumScaleFactor(0.65)
                 Spacer(minLength: 4)
-                Button {
-                    if online { catalog.stopAudio() }
-                    online.toggle()
-                } label: {
-                    Text(L10n.text(online ? "Online return to library" : "Online music"))
-                        .font(.system(size: 12, weight: .bold)).lineLimit(1).minimumScaleFactor(0.7)
-                        .padding(.horizontal, 10).frame(minHeight: 44)
-                        .foregroundStyle(online ? SpectrumStyle.ink(accent) : accent)
-                        .background(online ? accent : OfflinePlayerPalette.surface)
-                }.buttonStyle(OfflineArtworkPressStyle())
             }.padding(.horizontal, 12)
             HStack(spacing: 8) {
                 TextField(L10n.text("Search songs or artists"), text: $query)
-                    .padding(12).background(SpectrumStyle.surface)
+                    .padding(12).background(vinylStyle ? OfflinePlayerPalette.surface : SpectrumStyle.surface)
                     .submitLabel(.search).onSubmit { if online { searchCatalog() } }
                 if online {
                     Button(action: searchCatalog) {
@@ -61,6 +59,7 @@ import UniformTypeIdentifiers
                     }.buttonStyle(OfflineArtworkPressStyle()).accessibilityLabel(L10n.text("Search"))
                 }
             }.padding(.horizontal, 16)
+            tabs
             if online {
                 OnlineMusicView(accent: accent, model: catalog, searchText: query, pauseLocal: { player.pause() },
                     importTrack: { url, title, artist, placement in
@@ -83,70 +82,92 @@ import UniformTypeIdentifiers
                         player.reconcile()
                         if placement == .next { player.playNext(id) }
                         else if addOnly || placement == .queue { player.enqueue(id) }
-                    }).padding(.horizontal, 16)
+                    }, embedded: true).padding(.horizontal, 16)
             } else {
-            HStack(spacing: 6) {
-                ForEach(0..<4, id: \.self) { i in
-                    Button { filter = i; playlist = nil } label: {
-                        Text(L10n.text(["All", "Favorites", "Playlists", "FLAC"][i])).font(.caption.bold()).lineLimit(1).minimumScaleFactor(0.7)
-                            .foregroundStyle(filter == i ? SpectrumStyle.ink(accent) : .white)
-                            .frame(maxWidth: .infinity, minHeight: 44)
-                            .background(filter == i ? accent : OfflinePlayerPalette.surface)
-                    }.buttonStyle(OfflineArtworkPressStyle())
+                if tab == .playlists {
+                    Menu {
+                        ForEach(game.playlists) { list in Button(list.name) { playlist = list.id } }
+                    } label: {
+                        HStack { Text(game.playlists.first(where: { $0.id == playlist })?.name ?? L10n.text("Playlists")); Spacer(); OfflineGlyph("chevron.down", size: 18) }
+                            .padding(12).background(vinylStyle ? OfflinePlayerPalette.surface : SpectrumStyle.surface)
+                    }.padding(.horizontal, 16)
                 }
-            }.padding(.horizontal, 16)
-            if filter == 2 {
-                Menu {
-                    ForEach(game.playlists) { list in Button(list.name) { playlist = list.id } }
-                } label: {
-                    HStack { Text(game.playlists.first(where: { $0.id == playlist })?.name ?? L10n.text("Playlists")); Spacer(); OfflineGlyph("chevron.down", size: 18) }
-                        .padding(12).background(SpectrumStyle.surface)
-                }.padding(.horizontal, 16)
-            }
-            ScrollView {
-                let visible = tracks
-                LazyVStack(spacing: 0) {
-                    if visible.isEmpty {
-                        Text(L10n.text("No results")).font(.subheadline)
-                            .foregroundStyle(OfflinePlayerPalette.muted).padding(.vertical, 16)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    ForEach(Array(visible.enumerated()), id: \.element.id) { index, track in
-                        OfflineTrackRow(track: track, number: index + 1,
-                            current: track.id == player.queue.current, accent: accent,
-                            vinylOpen: vinyl && player.artworkPlaying && track.id == player.queue.current,
-                            select: {
-                                if addOnly { player.enqueue(track.id) }
-                                else if track.id != player.queue.current {
-                                    player.select(track.id, source: visible.map(\.id), autoplay: player.artworkPlaying)
+                ScrollView {
+                    let visible = tracks
+                    LazyVStack(spacing: 0) {
+                        if visible.isEmpty {
+                            Text(L10n.text("No results")).font(.subheadline)
+                                .foregroundStyle(OfflinePlayerPalette.muted).padding(.vertical, 16)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        ForEach(Array(visible.enumerated()), id: \.element.id) { index, track in
+                            OfflineTrackRow(track: track, number: index + 1,
+                                current: track.id == player.track?.id, accent: accent,
+                                vinylOpen: vinyl && player.artworkPlaying && track.id == player.track?.id,
+                                select: {
+                                    if addOnly { player.enqueue(track.id); close() }
+                                    else if track.id != player.track?.id {
+                                        player.select(track.id, source: visible.map(\.id), autoplay: player.artworkPlaying)
+                                    }
+                                },
+                                trailing: { player.enqueue(track.id); if addOnly { close() } },
+                                trailingIcon: "plus", trailingLabel: "Offline add to queue",
+                                grip: {
+                                    dragged = track.id
+                                    return NSItemProvider(object: track.id.uuidString as NSString)
+                                },
+                                playNext: addOnly ? nil : { player.playNext(track.id) },
+                                toggleFavorite: addOnly ? nil : { game.toggleFavorite(track) })
+                            .onDrop(of: [.plainText], delegate: OfflineReorderDrop(target: track.id, dragged: $dragged, move: { id, target in
+                                let moved = OfflineQueue.moving(visible.map(\.id), id: id, before: target)
+                                withAnimation(reduced ? nil : .easeOut(duration: 0.18)) {
+                                    player.reorder(OfflineQueue.replacingVisible(player.queue.order, with: moved))
                                 }
-                            },
-                            trailing: { player.enqueue(track.id) },
-                            trailingIcon: "plus", trailingLabel: "Offline add to queue",
-                            grip: {
-                                dragged = track.id
-                                return NSItemProvider(object: track.id.uuidString as NSString)
-                            },
-                            playNext: addOnly ? nil : { player.playNext(track.id) },
-                            toggleFavorite: addOnly ? nil : { game.toggleFavorite(track) })
-                        .onDrop(of: [.plainText], delegate: OfflineReorderDrop(target: track.id, dragged: $dragged, move: { id, target in
-                            let moved = OfflineQueue.moving(visible.map(\.id), id: id, before: target)
-                            withAnimation(reduced ? nil : .easeOut(duration: 0.18)) {
-                                player.reorder(OfflineQueue.replacingVisible(player.queue.order, with: moved))
-                            }
-                        }))
-                    }
-                }.padding(.horizontal, 16)
-            }
-            if let current = player.track {
-                OfflinePanelMini(track: current, player: player, accent: accent, vinyl: vinyl,
-                    vinylStyle: vinylStyle, artworkAction: close).padding(.horizontal, 16)
-            }
+                            }))
+                        }
+                    }.padding(.horizontal, 16)
+                }
+                if let current = player.track {
+                    OfflinePanelMini(track: current, player: player, accent: accent, vinyl: vinyl,
+                        vinylStyle: vinylStyle, artworkAction: close).padding(.horizontal, 16)
+                }
             }
         }.padding(.top, 8).background(vinylStyle ? OfflinePlayerPalette.background : SpectrumStyle.base).foregroundStyle(.white)
-            .fullScreenCover(isPresented:$telegramPresented) {
+            .onDisappear {
+                if !telegramPresented { catalog.close() }
+            }
+            .fullScreenCover(isPresented: $telegramPresented) {
                 TelegramMusicView(game: game, player: player, accent: accent, onPlay: { close() }, initialQuery: query)
             }
+    }
+
+    private var tabs: some View {
+        ScrollViewReader { proxy in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(OfflineLibraryTab.allCases, id: \.self) { item in
+                        Button {
+                            guard item != tab else { return }
+                            if online { catalog.stopAudio() }
+                            tab = item
+                            withAnimation(reduced ? nil : .easeOut(duration: 0.22)) {
+                                proxy.scrollTo(item, anchor: .center)
+                            }
+                        } label: {
+                            Text(L10n.text(item.rawValue))
+                                .font(.caption.bold()).lineLimit(1).fixedSize()
+                                .padding(.horizontal, 12).frame(minWidth: 44, minHeight: 44)
+                                .foregroundStyle(tab == item ? SpectrumStyle.ink(accent) : .white)
+                                .background(tab == item ? accent : (vinylStyle ? OfflinePlayerPalette.surface : SpectrumStyle.surface))
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(OfflineArtworkPressStyle())
+                        .accessibilityAddTraits(tab == item ? .isSelected : [])
+                        .id(item)
+                    }
+                }.padding(.horizontal, 16)
+            }
+        }
     }
 
     private func searchCatalog() {
@@ -239,7 +260,7 @@ import UniformTypeIdentifiers
                 }.frame(minHeight: 44).contentShape(Rectangle())
             }.buttonStyle(.plain)
             Button { player.toggle() } label: {
-                OfflineGlyph(player.artworkPlaying ? "pause.fill" : "play.fill", size: 23)
+                OfflinePlayMorph(playing: player.artworkPlaying, size: 23)
                     .frame(width: 44, height: 44).contentShape(Rectangle())
             }.buttonStyle(.plain).accessibilityLabel(L10n.text(player.artworkPlaying ? "Pause" : "Play"))
             Button { player.skip(1) } label: {

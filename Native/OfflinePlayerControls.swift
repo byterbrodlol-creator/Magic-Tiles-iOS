@@ -42,7 +42,7 @@ private struct OfflineGlyphShape: Shape {
             if name == "forward.end.fill" { rect(17.7,3.7,2.6,16.6) }
         case "vinyl.skip.bar": rect(17.7,3.7,2.6,16.6)
         case "heart", "heart.fill":
-            move(12,21); line(3,12); line(3,6); line(7,3); line(12,7); line(17,3); line(21,6); line(21,12); p.closeSubpath()
+            move(12,21); line(3,12); line(3,6); line(7,3); line(12,7); line(17,3); line(21,6); line(21,13); p.closeSubpath()
         case "chevron.left": move(15,4); line(7,12); line(15,20)
         case "chevron.down": move(4,8); line(12,16); line(20,8)
         case "xmark": move(5,5); line(19,19); move(19,5); line(5,19)
@@ -62,28 +62,35 @@ private struct OfflineGlyphShape: Shape {
 struct OfflineArrowShape: Shape {
     let shuffle: Bool
     let second: Bool
+    var part: Int? = nil
     func path(in r: CGRect) -> Path {
         var p = Path()
         func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: r.minX + x * r.width / 24, y: r.minY + y * r.height / 24) }
         func move(_ x: CGFloat, _ y: CGFloat) { p.move(to: pt(x,y)) }
         func line(_ x: CGFloat, _ y: CGFloat) { p.addLine(to: pt(x,y)) }
-        if shuffle {
-            let y: CGFloat = second ? 19 : 5, end = 24-y
-            move(2,y); line(5,y)
-            p.addCurve(to: pt(19,end), control1: pt(11,y), control2: pt(13,end))
-            line(22,end); move(18,end-4); line(22,end); line(18,end+4)
-        } else if second {
-            move(21,13); line(21,14); p.addQuadCurve(to: pt(17,18), control: pt(21,18)); line(3,18)
-            move(7,14); line(3,18); line(7,22)
-        } else {
-            move(3,11); line(3,10); p.addQuadCurve(to: pt(7,6), control: pt(3,6)); line(21,6)
-            move(17,2); line(21,6); line(17,10)
+        let x: CGFloat = shuffle ? 22 : (second ? 3 : 21)
+        let y: CGFloat = shuffle != second ? 19 : 5
+        if part == nil || part == 0 {
+            if shuffle {
+                let start = 24 - y
+                move(2,start); line(5,start)
+                p.addCurve(to: pt(19,y), control1: pt(11,start), control2: pt(13,y))
+                line(x,y)
+            } else if second {
+                move(21,14); line(21,16); p.addQuadCurve(to: pt(18,19), control: pt(21,19)); line(x,y)
+            } else {
+                move(3,10); line(3,8); p.addQuadCurve(to: pt(6,5), control: pt(3,5)); line(x,y)
+            }
         }
+        let tip = x + (x == 3 ? 4 : -4)
+        if part == nil || part == 1 { move(x,y); line(tip,y-4) }
+        if part == nil || part == 2 { move(x,y); line(tip,y+4) }
         return p
     }
 }
 
 struct OfflinePlayerSettings: View {
+    @AppStorage("offline.wordMode") private var wordMode = false
     @Binding var theme: String
     @Binding var vinylStyle: Bool
     @Binding var vinylMotion: Bool
@@ -104,6 +111,8 @@ struct OfflinePlayerSettings: View {
                 VStack(alignment: .leading, spacing: 0) {
                     switchRow("Offline vinyl style", value: $vinylStyle)
                     switchRow("Offline vinyl animations", value: $vinylMotion)
+                    Text(L10n.text("Lyrics")).font(.caption.bold()).foregroundStyle(.secondary).padding(.top, 18)
+                    switchRow("Sync to word timestamps", value: $wordMode)
                     Text(L10n.text("Theme")).font(.caption.bold()).foregroundStyle(.secondary).padding(.top, 18)
                     ForEach(ThemeStyle.builtInThemes + ThemeStyle.savedThemes.map(\.key), id: \.self) { key in
                         Button { theme = key } label: {

@@ -4,28 +4,37 @@ import UIKit
 /// A single drawing layer, including the interpolated selection during a swipe.
 struct OfflineTrackStrip: View, Animatable {
     let count: Int
-    var index: CGFloat?
+    let current: Int?
+    let destination: Int
+    var fraction: CGFloat
     let accent: Color
 
     var animatableData: CGFloat {
-        get { index ?? -1 }
-        set { if index != nil { index = max(0, newValue) } }
+        get { fraction }
+        set { fraction = newValue }
     }
 
     var body: some View {
         Canvas { context, size in
-            guard count > 0 else { return }
-            let step = size.width / CGFloat(count)
-            let width = step - min(4, step * 0.25)
-            var slots = Path()
+            guard count > 0, size.width > 0 else { return }
+            let gap = min(3, size.width / CGFloat(count) * 0.2)
+            let available = size.width - gap * CGFloat(count - 1)
+            let extra: CGFloat = count == 1 || current == nil ? 0 : min(26, available * 0.23)
+            let base = (available - extra) / CGFloat(count)
+            let progress = min(1, max(0, fraction))
+            var x: CGFloat = 0
+            var inactive = Path()
+            var active = Path()
             for n in 0..<count {
-                slots.addRect(CGRect(x: CGFloat(n) * step, y: 0, width: width, height: size.height))
+                let weight = (current == n ? 1 - progress : 0) +
+                    (current != nil && destination == n ? progress : 0)
+                let width = base + extra * weight
+                let rect = CGRect(x: x, y: 0, width: width, height: size.height)
+                if weight > 0 { active.addRect(rect) } else { inactive.addRect(rect) }
+                x += width + gap
             }
-            context.fill(slots, with: .color(.white.opacity(0.16)))
-            if let index {
-                let x = min(CGFloat(count - 1), max(0, index)) * step
-                context.fill(Path(CGRect(x: x, y: 0, width: width, height: size.height)), with: .color(accent))
-            }
+            context.fill(inactive, with: .color(.white.opacity(0.16)))
+            context.fill(active, with: .color(accent))
         }.accessibilityHidden(true)
     }
 }

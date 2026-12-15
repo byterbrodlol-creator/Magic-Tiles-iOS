@@ -164,6 +164,8 @@ jobs:
           /tmp/song-library-fixture-tests
           swiftc -O Native/OfflineQueue.swift Tests/OfflineQueueTests.swift -o /tmp/offline-queue-tests
           /tmp/offline-queue-tests
+          swiftc -O Native/OnlineTransferState.swift Tests/OnlineTransferStateTests.swift -o /tmp/online-transfer-state-tests
+          /tmp/online-transfer-state-tests
           swiftc Native/TelegramMusicResults.swift Tests/TelegramMusicResultsTests.swift -o /tmp/telegram-results
           /tmp/telegram-results
           swiftc -O Native/OnlineMusicCatalog.swift Tests/OnlineMusicCatalogTests.swift -o /tmp/online-music-tests

@@ -7,7 +7,28 @@ import AVFoundation
     @Published private(set) var tracks: [OnlineMusicTrack] = []
     @Published private(set) var failed: [OnlineMusicSource] = []
     @Published private(set) var searching = false
-    @Published private(set) var downloading = false
+    enum Source {
+        case archive(ArchiveRecording), catalog(OnlineMusicTrack)
+        var title: String {
+            switch self {
+            case .archive(let song): return song.title
+            case .catalog(let song): return song.title
+            }
+        }
+    }
+    struct Transfer {
+        let source: Source
+        let placement: OnlineImportPlacement
+        var state = OnlineTransferState()
+        var phase: OnlineTransferState.Phase { state.phase }
+        var progress: Double? { state.progress }
+    }
+    @Published private(set) var transfer: Transfer?
+    var downloading: Bool { transfer?.phase == .transferring || transfer?.phase == .importing }
+    var archiveDownloading: Bool {
+        if case .archive? = transfer?.source { return downloading }
+        return false
+    }
     @Published private(set) var completed = false
     @Published private(set) var notice: String?
     @Published private(set) var playingID: String?
@@ -20,18 +41,14 @@ import AVFoundation
     @Published private(set) var archiveFailed = false
     @Published private(set) var archiveCompleted = false
     @Published private(set) var archiveNextPage: Int?
-    @Published private(set) var archiveDownloading = false
-    @Published private(set) var archiveProgress: Double?
-    @Published private(set) var archiveFailedDownload: String?
     private var archiveSearchTerm = ""
     private var archivePageTask: Task<Void, Never>?
     private var archiveItemTask: Task<Void, Never>?
-    private var archiveTransferTask: Task<Void, Never>?
-    private var archiveTransferToken = UUID()
     private var archiveQueryToken = UUID()
     private var archiveLoadingPage = 1
 
     private var searchTask: Task<Void, Never>?
+    private var transferToken = UUID()
     private var importTask: Task<Void, Never>?
     private var searchGeneration = UUID()
     private var audio: AVPlayer?
@@ -139,51 +156,68 @@ import AVFoundation
         toggleArchive(release)
     }
 
-    func downloadArchive(_ track: ArchiveRecording, action: @escaping (URL, String?, Data?) async throws -> Void) {
-        guard !archiveDownloading, !downloading, track.canImport else { return }
+    func startDownload(_ source: Source, placement: OnlineImportPlacement,
+                       importFile: @escaping (URL, String?, Data?) async throws -> Void) {
+        guard !downloading else { return }
+        switch source {
+        case .archive(let song): guard song.canImport else { return }
+        case .catalog(let song): guard song.canDownload else { return }
+        }
         stopAudio()
-        archiveDownloading = true
-        archiveProgress = nil
-        archiveFailedDownload = nil
         notice = nil
+        transfer = Transfer(source: source, placement: placement)
         let token = UUID()
-        archiveTransferToken = token
-        archiveTransferTask = Task { [weak self] in
+        transferToken = token
+        let progress: @Sendable (Double) async -> Void = { [weak self] value in
+            await self?.updateProgress(value, token: token)
+        }
+        importTask = Task { [weak self] in
             do {
-                let url = try await InternetArchiveTransfer.download(track) { [weak self] progress in
-                    await MainActor.run {
-                        guard let self, self.archiveTransferToken == token else { return }
-                        self.archiveProgress = progress
+                let url: URL
+                switch source {
+                case .archive(let song):
+                    url = try await InternetArchiveTransfer.download(song) { value in
+                        if let fraction = value { await progress(fraction) }
                     }
+                case .catalog(let song):
+                    url = try await OnlineMusicDownload.fetch(song, progress: progress)
                 }
                 defer { try? FileManager.default.removeItem(at: url) }
                 try Task.checkCancellation()
-                let asset = AVURLAsset(url: url)
-                let length = try await asset.load(.duration).seconds
-                guard length.isFinite, length > 0 else { throw ArchiveError.invalidMedia }
-                async let cover = InternetArchiveTransfer.cover(track.release)
-                async let lyrics = InternetArchiveLyrics.shared.lookup(track, audioDuration: length)
-                let (lrc, image) = await (lyrics, cover)
+                var lyrics: String?
+                var artwork: Data?
+                if case .archive(let song) = source {
+                    let length = try await AVURLAsset(url: url).load(.duration).seconds
+                    guard length.isFinite, length > 0 else { throw ArchiveError.invalidMedia }
+                    async let cover = InternetArchiveTransfer.cover(song.release)
+                    async let lrc = InternetArchiveLyrics.shared.lookup(song, audioDuration: length)
+                    (lyrics, artwork) = await (lrc, cover)
+                }
                 try Task.checkCancellation()
-                try await action(url, lrc, image)
-                guard let self, !Task.isCancelled, self.archiveTransferToken == token else { return }
-                self.notice = "Online track imported"
-                self.archiveDownloading = false
+                guard let self, self.transferToken == token else { return }
+                // Once the library transaction starts, cancellation could cause a duplicate retry.
+                self.transfer?.state.beginImport()
+                try await importFile(url, lyrics, artwork)
+                self.transfer?.state.succeed()
             } catch {
-                guard let self, !Task.isCancelled, self.archiveTransferToken == token else { return }
-                self.notice = "Online import failed"
-                self.archiveFailedDownload = track.id
-                self.archiveDownloading = false
+                guard let self, self.transferToken == token else { return }
+                self.transfer?.state.fail()
             }
         }
     }
 
-    func cancelArchiveDownload() {
-        archiveTransferToken = UUID()
-        archiveTransferTask?.cancel()
-        archiveTransferTask = nil
-        archiveDownloading = false
-        archiveProgress = nil
+    private func updateProgress(_ value: Double, token: UUID) {
+        guard transferToken == token, var next = transfer else { return }
+        next.state.report(value)
+        if next.progress != transfer?.progress { transfer = next }
+    }
+
+    func cancelDownload() {
+        guard transfer?.phase == .transferring else { return }
+        transferToken = UUID()
+        importTask?.cancel()
+        importTask = nil
+        transfer?.state.cancel()
     }
 
     func play(_ track: OnlineMusicTrack, pauseLocal: () -> Void) {
@@ -222,28 +256,10 @@ import AVFoundation
         endObserver = nil
     }
 
-    func importSong(_ track: OnlineMusicTrack, action: @escaping (URL, String, String) async throws -> UUID) {
-        guard !downloading, !archiveDownloading else { return }
-        stopAudio(); downloading = true; notice = nil
-        importTask = Task { [weak self] in
-            do {
-                let url = try await OnlineMusicDownload.fetch(track)
-                defer { try? FileManager.default.removeItem(at: url) }
-                try Task.checkCancellation()
-                _ = try await action(url, track.title, track.artist)
-                guard !Task.isCancelled else { return }
-                self?.notice = "Online track imported"
-            } catch {
-                if !Task.isCancelled { self?.notice = "Online import failed" }
-            }
-            self?.downloading = false
-        }
-    }
-
     func close() {
-        searchTask?.cancel(); importTask?.cancel(); searching = false; stopAudio()
+        searchTask?.cancel(); searching = false; stopAudio()
         archivePageTask?.cancel(); archiveItemTask?.cancel()
         archiveSearching = false; archiveLoadingItem = nil
-        cancelArchiveDownload()
+        cancelDownload()
     }
 }
