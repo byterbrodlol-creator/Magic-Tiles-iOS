@@ -12,6 +12,8 @@ final class OfflinePlaybackClock: ObservableObject {
 @MainActor final class OfflinePlayback: ObservableObject {
     @Published private(set) var queue = OfflineQueue()
     @Published private(set) var playing = false
+    /// Intent survives asynchronous track changes; artwork must not close between songs.
+    @Published private(set) var artworkPlaying = false
     @Published private(set) var loading = false
     @Published private(set) var duration: Double = 0
     @Published private(set) var samples: [Float] = []
@@ -65,6 +67,7 @@ final class OfflinePlaybackClock: ObservableObject {
     func enqueue(_ id: UUID) { queue.append(id) }
     func removeUpcoming(_ id: UUID) { queue.remove(id) }
     func toggleShuffle() { queue.shuffle.toggle() }
+    func shuffleUpcoming() { queue.shuffleUpcoming() }
     func cycleRepeat() { queue.repeatMode = OfflineQueue.RepeatMode(rawValue: (queue.repeatMode.rawValue + 1) % 3) ?? .off }
 
     func select(_ id: UUID, source: [UUID]? = nil, autoplay: Bool = true) {
@@ -95,10 +98,11 @@ final class OfflinePlaybackClock: ObservableObject {
         playback.player?.stop()
         playback.player = nil
         stopClock()
-        playing = false; error = nil; samples = []; adaptiveAccent = nil
+        artworkPlaying = autoplay
+        playing = false; error = nil; samples = []
         clock.time = 0
         guard let track = track(id), let url = game?.audioURL(for: id) else {
-            duration = 0; loading = false; error = "Offline audio unavailable"; nowPlaying.deactivate(); return
+            duration = 0; loading = false; artworkPlaying = false; error = "Offline audio unavailable"; nowPlaying.deactivate(); return
         }
         duration = max(0, track.duration)
         publishNowPlaying()
@@ -118,7 +122,7 @@ final class OfflinePlaybackClock: ObservableObject {
             self.loading = false
             let shouldPlay = self.pendingAutoplay
             self.pendingAutoplay = false
-            guard let audio = prepared else { self.error = "Offline playback failed"; self.nowPlaying.deactivate(); return }
+            guard let audio = prepared else { self.artworkPlaying = false; self.error = "Offline playback failed"; self.nowPlaying.deactivate(); return }
             self.playback.player = audio
             self.duration = max(0, audio.duration)
             self.seek(self.clock.time)
@@ -163,14 +167,15 @@ final class OfflinePlaybackClock: ObservableObject {
             ownsAudioSession = true
             audio.volume = Float(min(1, max(0, GamePreferences.volume)))
             if audio.currentTime >= audio.duration { audio.currentTime = 0 }
-            guard audio.play() else { error = "Offline playback failed"; return }
-            error = nil; playing = true
+            guard audio.play() else { artworkPlaying = false; error = "Offline playback failed"; return }
+            error = nil; playing = true; artworkPlaying = true
             nowPlaying.activate(player: self)
             publishNowPlaying()
             startClock()
-        } catch { self.error = "Offline playback failed" }
+        } catch { self.artworkPlaying = false; self.error = "Offline playback failed" }
     }
     func pause() {
+        artworkPlaying = false
         pendingAutoplay = false
         playback.player?.pause()
         if let audio = playback.player { clock.time = audio.currentTime }

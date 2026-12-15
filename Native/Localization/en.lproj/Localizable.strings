@@ -1432,6 +1432,9 @@
 "Spotify web player" = "Open web player";
 "Spotify retry" = "Reload";
 "Spotify experimental web failure" = "The web player could not load. Spotify may not support this embedded browser.";
+"Offline vinyl style" = "Vinyl player";
+"Offline vinyl animations" = "Vinyl animations";
+"Offline shuffle queue" = "Shuffle queue";
 "Telegram music" = "Telegram music";
 "Telegram local session" = "Sign in to Telegram with a local session. API ID and hash stay on your device.";
 "Connect Telegram" = "Connect Telegram";

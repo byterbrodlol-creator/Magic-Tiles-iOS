@@ -1,6 +1,6 @@
 # Experimental Telegram music provider
 
-Separate development branch. No release, version bump or merge into main.
+Separate development branch rebased onto Vinyl V8. Test version 0.42.34 (build 125); no release or merge into main.
 
 - Native search screen inside the offline music library. The user explicitly chooses a public bot and sends a query; the initial suggested handle is the requested DeezLoadApp. Actual bot availability, protocol, permissions and response format have not been verified by live Telegram login. A reply is displayed only if it comes from the resolved bot in the active private chat and is newer than the chat baseline.
 - TDLib 1.8.71 pinned by package-manifest SHA-256. The optional build setting ENABLE_TELEGRAM_MUSIC=1 adds the static framework to both existing editions. The normal build remains possible without TDLib.
@@ -8,5 +8,5 @@ Separate development branch. No release, version bump or merge into main.
 - Only typed audio messages and inline callback buttons are supported. No links or external code are followed. Bot text is displayed as text; no fabricated catalogue data. One request at a time, timeout and download progress. Generic callback support is not proof of compatibility with any particular bot. Delayed responses from a bot without reply IDs can still appear in a later search.
 - Explicit user confirmation of permission before import. TDLib must allow saving; protected content is rejected. Audio must be within 100 MB and within the TDLib files directory. Playback is **download then play**, not streaming; original metadata and artwork are read from the file. Imported tracks share the existing local catalogue, without generating a rhythm chart or replacing the current gameplay selection.
 - An authenticated TDLib session has broad underlying Telegram account privileges despite this UI's narrow functionality. Disconnect uses TDLib logout and removes stored credentials after close. Do not share session keys, login codes or database files. A separate account is preferable for testing.
-- CI, iOS compilation, phone login and end-to-end search/download remain unverified. No IPA was produced for this change. Do not publish until the native build and device checks pass. Confirm the music source is authorized before use; bot availability alone does not grant copyright permission.
+- CI, iOS compilation, phone login and end-to-end search/download remain unverified. IPA packaging is configured in CI; completion has not been verified. Do not publish until the native build and device checks pass. Confirm the music source is authorized before use; bot availability alone does not grant copyright permission.
 - Portable parser checks: `swiftc Native/TelegramMusicResults.swift Tests/TelegramMusicResultsTests.swift -o /tmp/telegram-results && /tmp/telegram-results`.

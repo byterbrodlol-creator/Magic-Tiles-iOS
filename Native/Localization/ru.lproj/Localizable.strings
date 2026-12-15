@@ -1432,6 +1432,9 @@
 "Spotify web player" = "Открыть веб-плеер";
 "Spotify retry" = "Перезагрузить";
 "Spotify experimental web failure" = "Не удалось загрузить веб-плеер. Spotify может не поддерживать встроенный браузер.";
+"Offline vinyl style" = "Виниловый плеер";
+"Offline vinyl animations" = "Анимации винила";
+"Offline shuffle queue" = "Перемешать очередь";
 "Telegram music" = "Музыка из Telegram";
 "Telegram local session" = "Вход в Telegram через локальную сессию. API ID и hash хранятся на устройстве.";
 "Connect Telegram" = "Подключить Telegram";
