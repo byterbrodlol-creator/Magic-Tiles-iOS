@@ -90,6 +90,18 @@ import Foundation
         photo["content"] = ["@type":"messagePhoto","caption":["text":"🎧 Track: Test song\n👤 Artist: Test artist"],"photo":["sizes":[["photo":["id":77,"size":1000]]]]]
         precondition(TelegramMusicResults.photoCover(photo,selection:selection) == 77)
         precondition(TelegramMusicResults.photoCover(photo,selection:other) == nil)
-        print("Telegram music parser, inline results, cover correlation and connection progress fixtures passed")
+        var originalInline = message
+        originalInline["is_outgoing"] = true
+        originalInline["content"] = ["@type":"messageText","text":["text":"Loading..."]]
+        precondition(TelegramMusicResults.selectedOutgoingTrack(originalInline,chatID:9,messageID:21) == nil)
+        var editedInline = originalInline
+        editedInline["content"] = message["content"]
+        precondition(TelegramMusicResults.selectedOutgoingTrack(editedInline,chatID:9,messageID:21)?.fileID == 42)
+        precondition(TelegramMusicResults.selectedOutgoingTrack(editedInline,chatID:9,messageID:22) == nil)
+        precondition(TelegramMusicResults.selectedOutgoingTrack(editedInline,chatID:10,messageID:21) == nil)
+        precondition(TelegramMusicResults.selectedOutgoingTrack(message,chatID:9,messageID:21) == nil)
+        editedInline["sending_state"] = ["@type":"messageSendingStatePending"]
+        precondition(TelegramMusicResults.selectedOutgoingTrack(editedInline,chatID:9,messageID:21) == nil)
+        print("Telegram music parser, edited outgoing inline results, cover correlation and connection progress fixtures passed")
     }
 }

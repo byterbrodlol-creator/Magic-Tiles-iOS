@@ -274,3 +274,14 @@ extension TelegramMusicResults {
         return bytes > 0 && bytes <= 4 * 1024 * 1024 ? id : nil
     }
 }
+
+extension TelegramMusicResults {
+    // An edited outgoing inline result is identified by its exact sent message ID,
+    // not by its title, sender name, or position in the chat.
+    static func selectedOutgoingTrack(_ message: JSON, chatID: Int64, messageID: Int64) -> TelegramMusicTrack? {
+        guard int(message["chat_id"]) == chatID, int(message["id"]) == messageID,
+              message["is_outgoing"] as? Bool == true,
+              !(message["sending_state"] is JSON) else { return nil }
+        return track(message)
+    }
+}
