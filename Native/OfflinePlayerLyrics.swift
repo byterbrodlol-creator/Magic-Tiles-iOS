@@ -27,7 +27,7 @@ struct OfflinePlayerLyrics: View {
                         .buttonStyle(.plain).accessibilityLabel(L10n.text("Offline expand lyrics"))
                 }
             }
-            if wordMode && !raw.isEmpty && (timedLines.isEmpty || active.map { !timedLines.contains($0) } == true) {
+            if wordMode && !raw.isEmpty && timedLines.isEmpty {
                 Text(L10n.text("Offline no word times")).font(.caption).foregroundStyle(.secondary)
             }
             if raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -73,11 +73,11 @@ struct OfflinePlayerLyrics: View {
         }.padding(full ? 0 : 16)
             .frame(minHeight: full ? nil : 200, alignment: .topLeading)
             .background(full ? Color.clear : SpectrumStyle.mix(SpectrumStyle.surface, accent, 0.12))
+            .animation(reduced ? nil : OfflineAccentMotion.transition, value: accent)
             .task(id: raw) {
                 parsed = TimedLyrics.parse(raw)
                 timedLines = Set(parsed.indices.filter { i in
-                    let words = parsed[i].words
-                    return !words.isEmpty && words.allSatisfy { $0.linked && $0.time >= parsed[i].time }
+                    LyricWords.exactSchedule(parsed[i], end: TimedLyrics.displayEnd(i, in: parsed)) != nil
                 })
                 manualScroll = false
                 active = TimedLyrics.index(at: clock.time, in: parsed)
@@ -88,7 +88,7 @@ struct OfflinePlayerLyrics: View {
             }
     }
     private func lyricFont(_ highlighted: Bool) -> Font {
-        let font = Font.system(size: vinyl ? (full ? 31 : 23) : (highlighted ? (full ? 34 : 29) : (full ? 29 : 23)), weight: .bold)
+        let font = Font.system(size: full ? 31 : 23, weight: highlighted ? .bold : .semibold)
         return vinyl ? font : font.italic()
 
     }
@@ -108,7 +108,7 @@ private struct OfflineWordLine: View {
             .accessibilityLabel(line.text)
             .animation(reduced ? nil : .easeOut(duration: 0.18), value: current)
             .onReceive(clock.$time) { time in
-                let index = line.words.lastIndex { $0.time <= time }
+                let index = LyricWords.index(at: time, in: line.words)
                 if current != index { current = index }
             }
     }

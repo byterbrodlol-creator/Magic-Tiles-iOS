@@ -144,6 +144,7 @@ struct OfflineVinylArtwork: View {
                 .onTapGesture { if !reduced { tapCount += 1 } }
         }.frame(width: size, height: size)
             .animation(motion, value: opened)
+            .animation(reduced ? nil : OfflineAccentMotion.transition, value: accent)
             .task(id: "\(event.serial)-\(tapCount)-\(event.kind)") {
                 let kind = tapCount != lastTap ? OfflineCoverEvent.Kind.tap : event.kind
                 lastTap = tapCount
@@ -200,7 +201,7 @@ private struct OfflineVinylDisc: View {
             GeometryReader { geo in
                 let d = min(geo.size.width, geo.size.height) * 0.35
                 ZStack {
-                    Circle().fill(accent).animation(.easeInOut(duration: 0.60), value: accent)
+                    Circle().fill(accent)
                     Circle().strokeBorder(.black.opacity(0.28), lineWidth: 1).padding(5)
                     OfflineVinylRotor(spinning: spinning)
                     Circle().fill(Color.black).frame(width: d * 0.075, height: d * 0.075)

@@ -76,106 +76,173 @@ struct OfflineArrowIcon: View {
     let trigger: Int
     let accent: Color
     var active = false
+    var repeatOne = false
     @Environment(\.accessibilityReduceMotion) private var reduced
-    @State private var scale: CGFloat = 1
-    @State private var lastTrigger: Int?
+    @State private var run: ArrowReaction?
+
+    private var input: Input { Input(trigger: trigger, active: active, one: repeatOne, reduced: reduced) }
+
+    private struct Input: Equatable {
+        let trigger: Int
+        let active: Bool
+        let one: Bool
+        let reduced: Bool
+    }
 
     var body: some View {
-        ZStack {
-            ForEach(0..<2, id: \.self) { index in
-                ArrowStream(shuffle: shuffle, second: index == 1, active: active,
-                            trigger: trigger, accent: accent)
-            }
-        }.frame(width: 29, height: 29)
-            .scaleEffect(reduced ? 1 : scale)
-            .onAppear { lastTrigger = trigger; scale = 1 }
-            .task(id: trigger) {
-                guard let previous = lastTrigger, previous != trigger, !reduced else { return }
-                lastTrigger = trigger
-                withAnimation(.easeOut(duration: 0.064)) { scale = 0.864 }
-                try? await Task.sleep(nanoseconds: 64_000_000)
-                guard !Task.isCancelled else { return }
-                withAnimation(.timingCurve(0.18,0.9,0.22,1.15,duration: 0.092)) { scale = 1.1554 }
-                try? await Task.sleep(nanoseconds: 92_000_000)
-                guard !Task.isCancelled else { return }
-                withAnimation(.easeOut(duration: 0.074)) { scale = 1 }
-            }
-            .accessibilityHidden(true)
-    }
-}
-
-private struct ArrowStream: View {
-    let shuffle: Bool
-    let second: Bool
-    let active: Bool
-    let trigger: Int
-    let accent: Color
-    @Environment(\.accessibilityReduceMotion) private var reduced
-    @State private var lastActive: Bool?
-    @State private var glint: CGFloat = 1
-    @State private var reverse = false
-    @State private var settled = true
-
-    var body: some View {
-        let duration = shuffle ? 0.155 : 0.145
-        let delay = second ? (shuffle ? 0.048 : 0.092) : 0
-        let paint = Animation.timingCurve(1.0/3,1,2.0/3,1,duration: duration).delay(delay)
-        ArrowLayers(shuffle: shuffle, second: second, accent: accent, reverse: reverse,
-                    progress: active ? 1 : 0, glint: reduced ? 1 : glint)
-            .animation(reduced ? nil : paint, value: active)
-            .onAppear { lastActive = active }
-            .task(id: active) {
-                if settled { reverse = !active }
-                settled = false
-                try? await Task.sleep(nanoseconds: UInt64((duration + delay) * 1_000_000_000))
-                guard !Task.isCancelled else { return }
-                settled = true
-            }
-            .onChange(of: trigger) { _ in
-                defer { lastActive = active }
-                glint = 1
-                guard !reduced, !shuffle, active, settled, lastActive == true else { return }
-                var reset = Transaction(animation: nil)
-                reset.disablesAnimations = true
-                withTransaction(reset) { glint = 0 }
-                withAnimation(.linear(duration: duration).delay(delay)) { glint = 1 }
-            }
-    }
-}
-
-/// Linear travel along the shaft (79%), then simultaneous tips (21%).
-private struct ArrowLayers: View, Animatable {
-    let shuffle: Bool
-    let second: Bool
-    let accent: Color
-    let reverse: Bool
-    var progress: CGFloat
-    var glint: CGFloat
-    var animatableData: AnimatablePair<CGFloat, CGFloat> {
-        get { AnimatablePair(progress, glint) }
-        set { progress = newValue.first; glint = newValue.second }
-    }
-    var body: some View {
-        Canvas { context, size in
-            let rect = CGRect(origin: .zero, size: size)
-            let style = StrokeStyle(lineWidth: size.width * 1.8 / 24, lineCap: .square, lineJoin: .miter)
-            for part in 0...2 {
-                let path = OfflineArrowShape(shuffle: shuffle, second: second, part: part).path(in: rect)
-                func fraction(_ phase: CGFloat) -> CGFloat {
-                    min(1, max(0, part == 0 ? phase / 0.79 : (phase - 0.79) / 0.21))
+        TimelineView(.animation(paused: run == nil || reduced)) { _ in
+            let sample = run?.sample(at: ProcessInfo.processInfo.systemUptime)
+                ?? .settled(active: active, one: repeatOne)
+            ZStack(alignment: .bottomTrailing) {
+                Canvas { context, size in
+                    let rect = CGRect(origin: .zero, size: size)
+                    let style = StrokeStyle(lineWidth: size.width * 1.8 / 24, lineCap: .square, lineJoin: .miter)
+                    for (index, stream) in [sample.first, sample.second].enumerated() {
+                        for part in 0...2 {
+                            let path = OfflineArrowShape(shuffle: shuffle, second: index == 1, part: part).path(in: rect)
+                            context.stroke(path, with: .color(OfflinePlayerPalette.muted), style: style)
+                            let window = stream.window(part: part)
+                            if window.upperBound > window.lowerBound {
+                                context.stroke(path.trimmedPath(from: window.lowerBound, to: window.upperBound),
+                                               with: .color(accent), style: style)
+                            }
+                            let gleam = stream.glintWindow(part: part)
+                            if gleam.upperBound > gleam.lowerBound {
+                                let segment = path.trimmedPath(from: gleam.lowerBound, to: gleam.upperBound)
+                                context.stroke(segment, with: .color(.white.opacity(0.35 * Double(stream.glintOpacity))), style: style)
+                            }
+                        }
+                    }
                 }
-                context.stroke(path, with: .color(OfflinePlayerPalette.muted), style: style)
-                let beginning: CGFloat = reverse ? fraction(1 - progress) : 0
-                let end: CGFloat = reverse ? 1 : fraction(progress)
-                if end > beginning {
-                    context.stroke(path.trimmedPath(from: beginning, to: end), with: .color(accent), style: style)
-                }
-                let front = glint * 1.32 - 0.16
-                let start = fraction(front - 0.2), finish = fraction(front)
-                if finish > start {
-                    context.stroke(path.trimmedPath(from: start, to: finish), with: .color(.white), style: style)
+                if !shuffle {
+                    Text("1").font(.caption2.bold()).foregroundStyle(accent)
+                        .opacity(Double(sample.one)).offset(y: 2 * (1 - sample.one))
                 }
             }
+            .scaleEffect(sample.scale)
         }
+        .frame(width: 29, height: 29)
+        .onChange(of: input) { next in
+            if next.reduced {
+                run = nil
+                lastSettled = .settled(active: next.active, one: next.one)
+                return
+            }
+            let now = ProcessInfo.processInfo.systemUptime
+            let previous = run?.sample(at: now) ?? lastSettled
+            run = ArrowReaction(start: now, origin: previous, active: next.active,
+                                one: next.one, shuffle: shuffle)
+            lastSettled = .settled(active: next.active, one: next.one)
+        }
+        .onAppear { lastSettled = .settled(active: active, one: repeatOne) }
+        .onDisappear { run = nil }
+        .task(id: run?.start) {
+            guard run != nil else { return }
+            try? await Task.sleep(nanoseconds: 260_000_000)
+            guard !Task.isCancelled else { return }
+            run = nil
+        }
+        .accessibilityHidden(true)
+    }
+
+    @State private var lastSettled = ArrowReaction.Sample.settled(active: false, one: false)
+}
+
+private struct ArrowReaction {
+    struct Stream {
+        var progress: CGFloat
+        var reverse = false
+        var glint: CGFloat = 1
+        var glintOpacity: CGFloat = 0
+
+        private func phase(_ value: CGFloat, part: Int) -> CGFloat {
+            ArrowReaction.clamp(part == 0 ? value / 0.79 : (value - 0.79) / 0.21)
+        }
+
+        func window(part: Int) -> ClosedRange<CGFloat> {
+            reverse ? phase(1 - progress, part: part)...1 : 0...phase(progress, part: part)
+        }
+
+        func glintWindow(part: Int) -> ClosedRange<CGFloat> {
+            let head = glint * 1.32 - 0.16
+            return phase(head - 0.2, part: part)...phase(head, part: part)
+        }
+    }
+
+    struct Sample {
+        var first: Stream
+        var second: Stream
+        var scale: CGFloat = 1
+        var one: CGFloat
+
+        static func settled(active: Bool, one: Bool) -> Self {
+            let stream = Stream(progress: active ? 1 : 0)
+            return Self(first: stream, second: stream, one: one ? 1 : 0)
+        }
+    }
+
+    let start: TimeInterval
+    let origin: Sample
+    let active: Bool
+    let one: Bool
+    let shuffle: Bool
+
+    func sample(at now: TimeInterval) -> Sample {
+        let elapsed = CGFloat(max(0, now - start))
+        let duration: CGFloat = shuffle ? 0.155 : 0.145
+        let stagger: CGFloat = shuffle ? 0.048 : 0.092
+        let target: CGFloat = active ? 1 : 0
+        let startGlint = !shuffle && one && origin.one == 0 && origin.first.progress == 1 && origin.second.progress == 1
+        func stream(_ previous: Stream, delay: CGFloat) -> Stream {
+            let t = Self.clamp((elapsed - delay) / duration)
+            let inverse = 1 - t
+            let eased = 1 - inverse * inverse * inverse
+            var next = previous
+            // Switch direction only where the neutral and accent windows have identical endpoints.
+            if previous.progress == 0 || previous.progress == 1 {
+                next.reverse = !active
+            }
+            next.progress += (target - previous.progress) * eased
+            if startGlint {
+                next.glint = t
+                next.glintOpacity = 1
+            } else {
+                next.glintOpacity *= 1 - Self.clamp(elapsed / 0.080)
+            }
+            return next
+        }
+
+        let phase = Self.clamp(elapsed / 0.238)
+        let scale: CGFloat
+        if phase < 0.28 {
+            scale = Self.mix(origin.scale, 0.9, Self.ease(phase / 0.28))
+        } else if phase < 0.68 {
+            scale = Self.mix(0.9, 1.08, Self.ease((phase - 0.28) / 0.40))
+        } else {
+            scale = Self.mix(1.08, 1, Self.ease((phase - 0.68) / 0.32))
+        }
+        return Sample(first: stream(origin.first, delay: 0), second: stream(origin.second, delay: stagger),
+                      scale: scale, one: Self.mix(origin.one, one ? 1 : 0, Self.ease(Self.clamp(elapsed / 0.180))))
+    }
+
+    private static func clamp(_ value: CGFloat) -> CGFloat { min(1, max(0, value)) }
+    private static func mix(_ a: CGFloat, _ b: CGFloat, _ phase: CGFloat) -> CGFloat {
+        a + (b - a) * phase
+    }
+
+    /// Invert V13's local button timing curve, without overshooting the requested scale limits.
+    private static func ease(_ value: CGFloat) -> CGFloat {
+        if value == 0 || value == 1 { return value }
+        func bezier(_ t: CGFloat, _ p1: CGFloat, _ p2: CGFloat) -> CGFloat {
+            let u = 1 - t
+            return 3 * u * u * t * p1 + 3 * u * t * t * p2 + t * t * t
+        }
+        var lower: CGFloat = 0
+        var upper: CGFloat = 1
+        for _ in 0..<12 {
+            let middle = (lower + upper) / 2
+            if bezier(middle, 0.18, 0.22) < value { lower = middle } else { upper = middle }
+        }
+        return clamp(bezier((lower + upper) / 2, 0.9, 1.15))
     }
 }

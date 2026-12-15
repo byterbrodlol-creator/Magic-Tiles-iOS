@@ -208,6 +208,10 @@ enum ThemeStyle {
         guard let url=url,let source=CGImageSourceCreateWithURL(url as CFURL,nil) else{return fallbackAdaptive}
         return imagePalette(source)
     }
+    static func coverPalette(data: Data) -> Palette {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return fallbackAdaptive }
+        return imagePalette(source)
+    }
     static func profilePalette(symbol:String,jpeg:String?,accountID:String?=nil)->Palette {
         if let jpeg,let data=Data(base64Encoded:jpeg),
            let source=CGImageSourceCreateWithData(data as CFData,nil){return imagePalette(source)}
