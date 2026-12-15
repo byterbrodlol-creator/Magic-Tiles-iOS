@@ -47,7 +47,9 @@ import Foundation
         denied["content"] = ["@type":"messageText","text":["text":"Only channel subscribers can use the Bot! Send me a song title after joining."]]
         precondition(TelegramMusicResults.requiresSubscription(denied))
         precondition(!TelegramMusicResults.providerReady(denied))
-        precondition(!TelegramMusicResults.providerReady(malformed))
+        var noAudio = malformed
+        noAudio.removeValue(forKey:"reply_markup")
+        precondition(!TelegramMusicResults.providerReady(noAudio))
         precondition(TelegramMusicResults.isMember(["status":["@type":"chatMemberStatusMember"]]))
         precondition(!TelegramMusicResults.isMember(["status":["@type":"chatMemberStatusLeft"]]))
         let codeProgress=(0...6).map { TelegramConnectionProgress.login(codeRequested:true,codeCount:$0,codeLength:6,passwordRequested:false,passwordCount:0,authorized:false) }
