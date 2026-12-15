@@ -24,5 +24,13 @@ One unsigned standard IPA per release, retaining `com.byterbrod.magictiles`. The
 ## Vinyl V8 alternate appearance
 
 - Player settings offer a persistent Vinyl player style and independent Vinyl animations switch. The original style remains the default. The vinyl layout retains a minimal back control, top track position strip, lower settings, real codec badge (file extension), crossfading library/queue thumbnails and the existing collapsible seek rail with thumb.
-- The current cover is centered when paused; the disc slides out when playback is requested and remains open across asynchronous track changes. The previous adaptive accent is retained until the next palette resolves. Only the disc label has a local animation timeline, suspended when inactive. Reduced Motion is respected.
+- The current cover is centered when paused; the disc slides out when playback is requested and remains open across asynchronous track changes. The previous adaptive accent is retained until the next palette resolves. The disc label rotates with a compositor animation suspended when the player is obscured or inactive. Reduced Motion is respected.
 - Library selection does not dismiss the list; current thumbnails show the disc and queue has a separate shuffle action. Existing library scroll motion, playlist filters, drag/drop, playback, lyrics and sleep timer are retained. The vinyl library uses a slide/fade transition instead of clipping. The native implementation needs iOS compilation and device motion verification; it is not the HTML prototype.
+
+## Native visual correction after device recordings
+
+- Vinyl uses the full-width artwork stage, a single centered cover at rest, no side previews, straight controls, neutral background, compact top indicator and a fixed player/control region on normal-height devices. Smaller screens can scroll all content.
+- Custom path-based glyphs replace system symbols in music mode; the settings sheet uses the existing theme/sleep values and independent motion switch. No system menu for player settings.
+- No screen-wide accent animation or library portal clipping. Thumbnail transitions use opacity/scale without masks; active thumbnails reserve space for the disc. Queue swipe no longer competes with row drag or list scroll; adding tracks returns to queue.
+- Disc rotation uses a small Core Animation layer, with phase-preserving acceleration and braking; cover and grooves remain static. Lyrics only invalidate when their real active line changes. Waveform peaks are reduced once per samples change; actual audio seeking happens on gesture end instead of publishing system metadata on every pointer event. Shuffle consumes the advertised next item.
+- iOS compilation and device performance verification are required. No claim of measured FPS or exact pixel parity.

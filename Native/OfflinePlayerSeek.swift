@@ -9,82 +9,98 @@ struct OfflinePlayerSeek: View {
     @Binding var expanded: Bool
     var codec: String? = nil
     @Environment(\.accessibilityReduceMotion) private var reduced
-    @State private var axis: Bool? // true = vertical; false = horizontal
-    private let barCount = 80
-    private var progress: CGFloat { duration > 0 ? CGFloat(min(1, max(0, clock.time / duration))) : 0 }
+    @State private var axis: Bool?
+    @State private var preview: Double?
+    @GestureState private var touching = false
+    @State private var peaks: [CGFloat] = []
+    private var time: Double { preview ?? clock.time }
+    private var progress: CGFloat { duration.isFinite && duration > 0 ? CGFloat(min(1, max(0, time / duration))) : 0 }
+    private var motion: Animation? { reduced ? nil : .timingCurve(0.16, 1, 0.3, 1, duration: 0.34) }
 
-    private func amplitude(_ index: Int) -> CGFloat {
-        guard !samples.isEmpty else { return 0 }
-        let start = index * samples.count / barCount
-        let end = max(start + 1, (index + 1) * samples.count / barCount)
-        guard start < samples.count else { return 0 }
-        let peak = samples[start..<min(end, samples.count)].max() ?? 0
-        return CGFloat(pow(Double(max(0, min(1, peak))), 1.35))
-    }
-    private var motion: Animation? { reduced ? nil : .timingCurve(0.19, 1, 0.3, 1, duration: 0.46) }
     var body: some View {
         VStack(spacing: 0) {
             if let codec = codec, !codec.isEmpty {
                 HStack {
                     OfflineCodecBadge(codec: codec)
                     Spacer()
-                    Text(Self.format(clock.time) + " / " + Self.format(duration)).font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
-                }.padding(.bottom, 5)
+                    Text(Self.format(time) + " / " + Self.format(duration))
+                        .font(.system(size: 12, weight: .medium, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                }.padding(.bottom, 6)
             }
             GeometryReader { geo in
-                ZStack(alignment: .bottomLeading) {
-                    ZStack(alignment: .leading) {
-                        Rectangle().fill(.white.opacity(0.22)).frame(height: 3)
-                        Rectangle().fill(accent).frame(width: geo.size.width * progress, height: 3)
-                        Circle().fill(.white).frame(width: 12, height: 12)
-                            .offset(x: max(0, min(geo.size.width - 12, geo.size.width * progress - 6)))
-                            .scaleEffect(expanded ? 0 : 1)
-                    }.frame(height: 16).opacity(expanded ? 0 : 1)
-                    Canvas { context, size in
-                        let step = size.width / CGFloat(barCount)
-                        let width = max(1, step - 2)
-                        for i in 0..<barCount {
-                            let height = max(3, amplitude(i) * 68)
-                            let path = Path(CGRect(x: CGFloat(i) * step, y: size.height - height, width: width, height: height))
-                            context.fill(path, with: .color(CGFloat(i) / CGFloat(barCount) < progress ? accent : .white.opacity(0.25)))
-                        }
-                    }.frame(height: 70)
-                        .scaleEffect(x: 1, y: expanded ? 1 : 0.045, anchor: .bottom)
-                        .opacity(expanded ? 1 : 0)
-                        .allowsHitTesting(false)
-                }.padding(.bottom, 10)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+                let pad: CGFloat = expanded ? 0 : 6
+                let width = max(1, geo.size.width - pad * 2)
+                let x = width * progress
+                ZStack {
+                    if expanded {
+                        ZStack(alignment: .leading) {
+                            OfflineWaveformGraphic(peaks: peaks, centered: codec != nil, tint: .white.opacity(0.26)).equatable()
+                            OfflineWaveformGraphic(peaks: peaks, centered: codec != nil, tint: accent).equatable()
+                                .mask(alignment: .leading) { Rectangle().frame(width: x) }
+                            if codec != nil {
+                                Rectangle().fill(accent).frame(width: 1).offset(x: min(width - 1, x))
+                            }
+                        }.frame(height: 70)
+                            .transition(.opacity.combined(with: .scale(scale: 0.07, anchor: codec != nil ? .center : .bottom)))
+                    } else {
+                        ZStack(alignment: .leading) {
+                            Rectangle().fill(.white.opacity(0.22)).frame(height: 3)
+                            Rectangle().fill(accent).frame(width: x, height: 3)
+                            Circle().fill(.white).frame(width: 12, height: 12).offset(x: x - 6)
+                        }.frame(height: 24).padding(.horizontal, pad)
+                            .transition(.opacity.combined(with: .scale(scale: 0.96)))
+                    }
+                }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .animation(preview != nil || reduced ? nil : .linear(duration: 0.1), value: progress)
                     .contentShape(Rectangle())
                     .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .local)
+                        .updating($touching) { _, state, _ in state = true }
                         .onChanged { value in
-                            let x = value.translation.width, y = value.translation.height
-                            if axis == nil, max(abs(x), abs(y)) > 7 { axis = abs(y) > abs(x) }
+                            let dx = value.translation.width, dy = value.translation.height
+                            if axis == nil, max(abs(dx), abs(dy)) > 7 { axis = abs(dy) > abs(dx) }
                             if axis == true {
-                                if y < -18 && !expanded && !samples.isEmpty { withAnimation(motion) { expanded = true } }
-                                if y > 18 && expanded { withAnimation(motion) { expanded = false } }
-                            } else if axis == false, geo.size.width > 0 {
-                                seek(duration * Double(min(1, max(0, value.location.x / geo.size.width))))
+                                if dy < -18 && !expanded && !samples.isEmpty { withAnimation(motion) { expanded = true } }
+                                if dy > 18 && expanded { withAnimation(motion) { expanded = false } }
+                            } else if axis == false, duration > 0 {
+                                preview = duration * Double(min(1, max(0, (value.location.x - pad) / width)))
                             }
                         }.onEnded { value in
-                            if axis != true, geo.size.width > 0 { seek(duration * Double(min(1, max(0, value.location.x / geo.size.width)))) }
-                            axis = nil
+                            if axis != true, duration > 0 {
+                                seek(duration * Double(min(1, max(0, (value.location.x - pad) / width))))
+                            }
+                            preview = nil; axis = nil
                         })
-            }.frame(height: expanded ? 96 : 44)
+            }.frame(height: expanded ? 78 : 44)
             if codec == nil || codec?.isEmpty == true {
                 HStack {
-                    Text(Self.format(clock.time)); Spacer(); Text(Self.format(duration))
+                    Text(Self.format(time)); Spacer(); Text(Self.format(duration))
                 }.font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
             }
-        }.accessibilityElement(children: .ignore)
-         .accessibilityLabel(L10n.text("Offline seek"))
-         .accessibilityValue(Self.format(clock.time))
-         .accessibilityAdjustableAction { direction in
-             seek(clock.time + (direction == .increment ? 5 : -5))
-         }
-         .accessibilityAction(named: Text(L10n.text("Offline waveform"))) {
-             if !samples.isEmpty { withAnimation(motion) { expanded.toggle() } }
-         }
+        }
+        .onAppear { updatePeaks() }
+        .onChange(of: samples) { _ in updatePeaks() }
+        .onChange(of: touching) { value in if !value { preview = nil; axis = nil } }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(L10n.text("Offline seek"))
+        .accessibilityValue(Self.format(time))
+        .accessibilityAdjustableAction { direction in seek(clock.time + (direction == .increment ? 5 : -5)) }
+        .accessibilityAction(named: Text(L10n.text("Offline waveform"))) {
+            if !samples.isEmpty { withAnimation(motion) { expanded.toggle() } }
+        }
     }
+
+    private func updatePeaks() {
+        let count = 96
+        guard !samples.isEmpty else { peaks = []; return }
+        peaks = (0..<count).map { index in
+            let start = min(samples.count - 1, index * samples.count / count)
+            let end = min(samples.count, max(start + 1, (index + 1) * samples.count / count))
+            let peak = samples[start..<end].max() ?? 0
+            return CGFloat(pow(Double(max(0, min(1, peak))), 1.35))
+        }
+    }
+
     static func format(_ seconds: Double) -> String {
         guard seconds.isFinite else { return "0:00" }
         let n = Int(max(0, seconds))
@@ -92,6 +108,29 @@ struct OfflinePlayerSeek: View {
     }
 }
 
+/// A whole static vector layer; progress only changes the clipping rectangle,
+/// not the waveform's sampling or individual bars.
+private struct OfflineWaveformGraphic: View, Equatable {
+    let peaks: [CGFloat]
+    let centered: Bool
+    let tint: Color
+    var body: some View {
+        Canvas { context, size in
+            guard !peaks.isEmpty else {
+                context.fill(Path(CGRect(x: 0, y: size.height / 2, width: size.width, height: 2)), with: .color(tint))
+                return
+            }
+            let step = size.width / CGFloat(peaks.count)
+            var path = Path()
+            for (index, peak) in peaks.enumerated() {
+                let height = max(3, peak * (size.height - 4))
+                path.addRect(CGRect(x: CGFloat(index) * step, y: centered ? (size.height - height) / 2 : size.height - height,
+                                    width: max(0.75, step - 1.4), height: height))
+            }
+            context.fill(path, with: .color(tint))
+        }.allowsHitTesting(false)
+    }
+}
 
 private struct OfflineCodecBadge: View {
     let codec: String

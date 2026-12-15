@@ -19,7 +19,7 @@ import AVFoundation
     @State private var lyrics = false
     @State private var settings = false
     @State private var lastDirection = 1
-    @State private var wave = false
+    @State private var wave = true
     @State private var coverDrag: CGFloat = 0
     @State private var nextTrigger = 0
     @State private var prevTrigger = 0
@@ -235,7 +235,7 @@ import AVFoundation
         }.frame(height: vinylStyle ? 76 : nil).frame(minHeight: 64)
     }
     private func covers(width: CGFloat, height: CGFloat? = nil) -> some View {
-        let size = max(1, min(330, width * (vinylStyle ? 0.70 : 0.73), (height ?? 400) - 24))
+        let size = max(1, min(330, min(width * (vinylStyle ? 0.70 : 0.73), (height ?? 400) - 24)))
         let step = width * (vinylStyle ? 1 : 0.78)
         let ids = OfflineQueue.unique([player.queue.previousPreview, player.queue.current, player.queue.nextPreview].compactMap { $0 })
         return ZStack {
