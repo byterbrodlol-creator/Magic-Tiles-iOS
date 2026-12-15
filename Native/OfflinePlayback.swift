@@ -197,7 +197,10 @@ final class OfflinePlaybackClock: ObservableObject {
             nowPlaying.activate(player: self)
             publishNowPlaying()
             startClock()
-        } catch { loading = false; error = "Offline playback failed" }
+        } catch {
+            loading = false; playing = false; artworkPlaying = false
+            self.error = "Offline playback failed"
+        }
     }
 
     private func handleArchive(_ event: InternetArchivePlayback.Event, recording: ArchiveRecording) {
