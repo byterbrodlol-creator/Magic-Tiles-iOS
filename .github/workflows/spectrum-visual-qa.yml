@@ -7,6 +7,7 @@ on:
       - 'Native/Offline*.swift'
       - 'Native/AudioWaveform.swift'
       - 'Native/SpectrumLibrary.swift'
+      - 'Native/MultiplayerViews.swift'
       - 'Native/ThemeStyle.swift'
       - 'Tests/SpectrumVisualFixture.swift'
       - 'Scripts/spectrum-visual-capture.sh'
