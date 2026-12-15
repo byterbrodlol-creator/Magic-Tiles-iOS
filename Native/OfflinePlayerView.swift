@@ -125,7 +125,7 @@ import AVFoundation
             covers(width: width, height: stageHeight)
             metadata.padding(.horizontal, 16)
             seek.padding(.horizontal, 16)
-            transport.frame(height: 66).padding(.horizontal, 16)
+            transport(width: width - 32).frame(height: 66).padding(.horizontal, 16)
             HStack(spacing: 0) {
                 artworkAction("Library", track: player.track) { showLibrary(false) }
                 divider
@@ -269,14 +269,17 @@ import AVFoundation
     private var seek: some View {
         OfflinePlayerSeek(clock: player.clock, duration: player.duration, samples: player.samples, accent: accent, seek: { time in player.seek(time); react(.seek) }, expanded: $wave, codec: player.track.map { URL(fileURLWithPath: $0.filename).pathExtension.uppercased() })
     }
-    private var transport: some View {
-        HStack(spacing: 4) {
+    private func transport(width: CGFloat) -> some View {
+        let compact = width < 312
+        let outer: CGFloat = compact ? 44 : 48
+        let skipWidth: CGFloat = compact ? 44 : 54
+        return HStack(spacing: compact ? 0 : 4) {
             Button { player.toggleShuffle(); shuffleTrigger += 1; react(.shuffle) } label: {
                 OfflineArrowIcon(shuffle: true, trigger: shuffleTrigger, accent: accent, active: player.queue.shuffle)
-                    .foregroundStyle(player.queue.shuffle ? accent : .secondary).frame(width: 48, height: 52)
+                    .foregroundStyle(player.queue.shuffle ? accent : .secondary).frame(width: outer, height: 52)
             }.accessibilityLabel(L10n.text("Offline shuffle"))
             Button { skip(-1) } label: {
-                OfflineSkipIcon(forward: false, trigger: prevTrigger).frame(width: 54, height: 52).background { if !vinylStyle { SpectrumSlant(left: 0.09, right: 0.09).fill(SpectrumStyle.surface) } }
+                OfflineSkipIcon(forward: false, trigger: prevTrigger).frame(width: skipWidth, height: 52).background { if !vinylStyle { SpectrumSlant(left: 0.09, right: 0.09).fill(SpectrumStyle.surface) } }
             }.accessibilityLabel(L10n.text("Previous"))
             Spacer(minLength: 0)
             Button { player.toggle(); react(player.artworkPlaying ? .play : .pause) } label: {
@@ -290,13 +293,13 @@ import AVFoundation
             }.disabled(player.track == nil).accessibilityLabel(L10n.text(player.artworkPlaying ? "Pause" : "Play"))
             Spacer(minLength: 0)
             Button { skip(1) } label: {
-                OfflineSkipIcon(forward: true, trigger: nextTrigger).frame(width: 54, height: 52).background { if !vinylStyle { SpectrumSlant(left: 0.09, right: 0.09).fill(SpectrumStyle.surface) } }
+                OfflineSkipIcon(forward: true, trigger: nextTrigger).frame(width: skipWidth, height: 52).background { if !vinylStyle { SpectrumSlant(left: 0.09, right: 0.09).fill(SpectrumStyle.surface) } }
             }.accessibilityLabel(L10n.text("Next"))
             Button { player.cycleRepeat(); repeatTrigger += 1; react(.repeatMode) } label: {
                 OfflineArrowIcon(shuffle: false, trigger: repeatTrigger, accent: accent, active: player.queue.repeatMode != .off)
                     .foregroundStyle(player.queue.repeatMode == .off ? .secondary : accent)
                     .overlay(alignment: .bottomTrailing) { if player.queue.repeatMode == .one { Text("1").font(.caption2.bold()).foregroundStyle(accent) } }
-                    .frame(width: 48, height: 52)
+                    .frame(width: outer, height: 52)
             }.accessibilityLabel(L10n.text("Offline repeat"))
         }.buttonStyle(OfflineArtworkPressStyle()).frame(maxWidth: .infinity)
     }

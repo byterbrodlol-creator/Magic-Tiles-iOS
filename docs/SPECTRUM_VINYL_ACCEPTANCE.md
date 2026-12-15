@@ -12,3 +12,5 @@ Design source: the supplied Spectrum Vinyl V9 interactive reference. Real catalo
 | Release guards | Existing native compile, localization, queue, Telegram, Phonon and Worker checks; one versioned unsigned IPA. | Validate TDLib login/OTP/2FA, explicit subscription, search and imported playback with a real Telegram account; measure FPS, memory, and energy on iPhone. |
 
 Native footage comparison, physical-device gesture/latency checks and account flows are not established by a CI result. Native screen-reader behavior, iPhone layout, and fine-grained animation parity require the playback and gesture passes in this table.
+
+Reference browser smoke test exercised all four panels, settings-slot position with the long-title fixture, 16/64 counts, playing vinyl, and short/complete RHYTHM holds. It tests the HTML, not native visual parity.

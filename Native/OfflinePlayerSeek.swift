@@ -103,9 +103,9 @@ struct OfflinePlayerSeek: View {
     }
 
     static func format(_ seconds: Double) -> String {
-        guard seconds.isFinite else { return "0:00" }
+        guard seconds.isFinite else { return "00:00" }
         let n = Int(max(0, seconds))
-        return "\(n / 60):\(String(format: "%02d", n % 60))"
+        return String(format: "%02d:%02d", n / 60, n % 60)
     }
 }
 
