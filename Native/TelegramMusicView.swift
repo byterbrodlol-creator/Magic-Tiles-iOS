@@ -56,6 +56,9 @@ import SwiftUI
             ScrollView {
                 VStack(alignment:.leading,spacing:0) {
                     header.padding(.bottom,22)
+                    if TelegramMusicSession.usesTestCredentials {
+                        Text(L10n.text("Telegram test build warning")).font(.caption).foregroundStyle(tone).padding(.bottom,12)
+                    }
                     if catalogOpen {
                         catalogue
                     } else {
@@ -149,6 +152,7 @@ import SwiftUI
         switch session.phase {
         case .setup:
             Text(L10n.text("Telegram local session")).font(.caption).foregroundStyle(.secondary).padding(.bottom,8)
+            if !TelegramMusicSession.usesTestCredentials {
             if let url=URL(string:"https://my.telegram.org") {
                 Link("my.telegram.org",destination:url).font(.caption.bold()).foregroundStyle(tone).padding(.bottom,12)
             }
@@ -156,6 +160,7 @@ import SwiftUI
             fieldSurface { TextField("API ID",text:$apiID).keyboardType(.numberPad) }.padding(.bottom,16)
             fieldLabel("API hash").padding(.bottom,8)
             fieldSurface { SecureField("API hash",text:$apiHash).textContentType(.none) }
+            }
         case .phone,.code,.password,.ready:
             VStack(alignment:.leading,spacing:16) {
                 VStack(alignment:.leading,spacing:8) {
@@ -278,7 +283,7 @@ import SwiftUI
     }
     private var authDisabled:Bool {
         switch session.phase {
-        case .setup:return apiID.isEmpty || apiHash.isEmpty
+        case .setup:return !TelegramMusicSession.usesTestCredentials && (apiID.isEmpty || apiHash.isEmpty)
         case .phone:return phone.filter { $0.isNumber }.count < 7
         case .code:return code.count != session.codeLength
         case .password:return password.isEmpty
@@ -288,7 +293,8 @@ import SwiftUI
     private func submit() {
         switch session.phase {
         case .setup:
-            session.configure(id:apiID,hash:apiHash)
+            if TelegramMusicSession.usesTestCredentials { session.configureTestCredentials() }
+            else { session.configure(id:apiID,hash:apiHash) }
             if session.phase != .setup { apiID="";apiHash="" }
         case .phone:session.submit(phone)
         case .code:session.submit(code)

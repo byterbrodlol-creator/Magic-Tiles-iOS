@@ -14,7 +14,7 @@ on:
   pull_request:
     branches: [main, codex/accounts-profiles, codex/online-music-catalog]
   push:
-    branches: [main, codex/telegram-music-preview]
+    branches: [main, codex/telegram-music-preview, codex/telegram-api-test-only]
     paths:
       - Native/**
       - Scripts/ios-swift-sources.txt
@@ -223,6 +223,9 @@ jobs:
           done
           export ENABLE_TELEGRAM_MUSIC=1
           source Scripts/telegram-build-flags.sh
+          if [[ "$GITHUB_REF" == "refs/heads/codex/telegram-api-test-only" && "$GITHUB_EVENT_NAME" == "push" ]]; then
+            telegram_swift_flags+=(-D TELEGRAM_API_TEST_ONLY)
+          fi
           swift_sources=()
           while IFS= read -r source; do swift_sources+=("$source"); done < Scripts/ios-swift-sources.txt
           xcrun --sdk iphoneos swiftc -swift-version 5 -D PHONON_PREVIEW -parse-as-library -O -module-name MagicTiles -target arm64-apple-ios16.0 -sdk "$SDK" -I PhononCore/include -Xlinker -lc++ "${telegram_swift_flags[@]}" "${swift_sources[@]}" "$RUNNER_TEMP"/phonon-ios/*.o -o Payload/MagicTiles.app/MagicTiles
@@ -290,6 +293,11 @@ jobs:
             /usr/libexec/PlistBuddy -c "Add :MultiplayerServer string $MULTIPLAYER_SERVER" Payload/MagicTiles.app/Info.plist
           fi
           plutil -lint Payload/MagicTiles.app/Info.plist
+          if [[ "$GITHUB_REF" == "refs/heads/codex/telegram-api-test-only" && "$GITHUB_EVENT_NAME" == "push" ]]; then
+            /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier com.byterbrod.magictiles.telegramtest" Payload/MagicTiles.app/Info.plist
+            /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName Magic Tiles TG Test" Payload/MagicTiles.app/Info.plist
+            /usr/libexec/PlistBuddy -c "Set :CFBundleVersion 130" Payload/MagicTiles.app/Info.plist
+          fi
           zip -qry Magic-Tiles-0.42.38.ipa Payload
           unzip -t Magic-Tiles-0.42.38.ipa
           python3 Scripts/check-ios-localization.py --ipa Magic-Tiles-0.42.38.ipa

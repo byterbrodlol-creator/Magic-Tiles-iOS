@@ -32,7 +32,11 @@ private struct TelegramCredentials: Codable {
 // An independent keychain item; nothing is sent to our game server or written
 // to UserDefaults. The database is encrypted by TDLib with a random local key.
 private enum TelegramCredentialStore {
+#if TELEGRAM_API_TEST_ONLY
+    static let service = "com.byterbrod.magictiles.telegram.music.test-only"
+#else
     static let service = "com.byterbrod.magictiles.telegram.music"
+#endif
     static var query: [String: Any] {
         [kSecClass as String: kSecClassGenericPassword,
          kSecAttrService as String: service, kSecAttrAccount as String: "local-session"]
@@ -103,6 +107,19 @@ private enum TelegramCredentialStore {
     private static let maxBytes: Int64 = 100 * 1024 * 1024
 
     private init() {}
+    static var usesTestCredentials: Bool {
+        #if TELEGRAM_API_TEST_ONLY
+        return true
+        #else
+        return false
+        #endif
+    }
+    func configureTestCredentials() {
+        #if TELEGRAM_API_TEST_ONLY
+        // Public test-only pair documented by Telegram Desktop; never ship in a release.
+        configure(id: "17349", hash: "344583e45741c457fe1862106095a5eb")
+        #endif
+    }
     var hasStoredCredentials: Bool { TelegramCredentialStore.load() != nil }
 
     func restore() {
@@ -217,7 +234,7 @@ private enum TelegramCredentialStore {
     }
     private func sessionDirectory() throws -> URL {
         let root = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
-        var folder = root.appendingPathComponent("TelegramMusicSession", isDirectory: true)
+        var folder = root.appendingPathComponent(Self.usesTestCredentials ? "TelegramMusicSessionTestOnly" : "TelegramMusicSession", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true,
                                                attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication])
         var values = URLResourceValues(); values.isExcludedFromBackup = true
