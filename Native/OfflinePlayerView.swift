@@ -96,6 +96,9 @@ import AVFoundation
         }.background(playerBackground.ignoresSafeArea()).foregroundStyle(OfflinePlayerPalette.text)
             .preferredColorScheme(.dark)
             .onAppear { player.attach(game) }
+#if SPECTRUM_VISUAL_CAPTURE
+            .task { await driveVisualFixture() }
+#endif
             .onDisappear { player.stop() }
             .onChange(of: game.library.map(\.id)) { _ in player.reconcile() }
             .onChange(of: scenePhase) { phase in player.setForeground(phase == .active) }
@@ -110,6 +113,34 @@ import AVFoundation
                 Button(L10n.text("Close")) { player.clearError() }
             } message: { Text(L10n.text(player.error ?? "Offline playback failed")) }
     }
+
+#if SPECTRUM_VISUAL_CAPTURE
+    private func driveVisualFixture() async {
+        let scenario = ProcessInfo.processInfo.environment["SPECTRUM_QA_CASE"]
+        try? await Task.sleep(nanoseconds: 750_000_000)
+        guard !Task.isCancelled else { return }
+        if scenario == "queue" {
+            queue = true
+        } else if scenario == "rail" {
+            wave = false
+        } else if scenario == "motion" {
+            player.resume()
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            guard !Task.isCancelled else { return }
+            shuffleTrigger += 1; player.toggleShuffle()
+            repeatTrigger += 1; player.cycleRepeat()
+            withAnimation(motion) { coverDrag = -0.12 * coverPageWidth }
+            try? await Task.sleep(nanoseconds: 120_000_000)
+            guard !Task.isCancelled else { return }
+            withAnimation(motion) { coverDrag = 0 }
+            withAnimation(motion) { wave = false }
+            try? await Task.sleep(nanoseconds: 420_000_000)
+            guard !Task.isCancelled else { return }
+            withAnimation(motion) { skip(1); wave = true }
+            repeatTrigger += 1; player.cycleRepeat()
+        }
+    }
+#endif
 
     private var playerBackground: Color { vinylStyle ? OfflinePlayerPalette.background : SpectrumStyle.base }
 
