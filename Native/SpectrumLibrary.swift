@@ -20,7 +20,9 @@ struct SpectrumPlaylistArtwork:View {
     private var urls:[URL?]{tracks.map{Game.displayCoverURL($0)}}
     private var key:String {
         let c=[palette.accent,palette.accentDeep,palette.panel].flatMap{SpectrumStyle.components($0)}.map{String(Int(($0*255).rounded()))}.joined(separator:",")
-        return tracks.map{ $0.fingerprint }.joined(separator:"|")+"|"+urls.map{$0?.path ?? "-"}.joined(separator:"|")+"|"+c+"|"+String(revision)
+        let fingerprints = tracks.map(\.fingerprint).joined(separator: "|")
+        let coverPaths = urls.map { $0?.path ?? "-" }.joined(separator: "|")
+        return [fingerprints, coverPaths, c, String(revision)].joined(separator: "|")
     }
     private func artwork(_ index:Int,_ side:CGFloat)->some View{
         SongArtwork(track:tracks[index],size:side,cornerRadius:0)
