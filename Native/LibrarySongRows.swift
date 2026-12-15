@@ -124,106 +124,118 @@ struct LibrarySongRow:View {
     @State private var holdingArtwork=false
     @State private var touching=false
     @State private var holdStarted=Date()
+    private var songDetails: some View {
+        HStack(spacing:12){
+            TimelineView(.animation(minimumInterval:1.0/30,paused:!holdingArtwork || reduced)){timeline in
+                let elapsed=max(0,timeline.date.timeIntervalSince(holdStarted))
+                let angle=holdingArtwork && !reduced ? sin(elapsed*2*Double.pi*4.2)*2.1:0
+                SongArtwork(track:track,size:spectrum ? 46:56)
+                    .padding(spectrum ? 3:0)
+                    .overlay{if spectrum && selected{SpectrumCoverBorder(accent:spectrumAccent,paused:offset != 0)}}
+                    .scaleEffect(spectrum && selected && !reduced ? 1.055:1)
+                    .animation(reduced ? nil:SpectrumStyle.selection,value:selected)
+                    .rotationEffect(.degrees(angle))
+                    .scaleEffect(holdingArtwork && !reduced ? 1.035:1)
+                    .animation(reduced ? nil:.easeOut(duration:0.12),value:holdingArtwork)
+            }
+            VStack(alignment:.leading,spacing:4){
+                Text(track.displayTitle).font(.system(size:14,weight:.semibold)).lineLimit(1).foregroundStyle(.white).frame(height:20,alignment:.leading)
+                Text(L10n.artist(track)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                HStack(spacing:5){Text(track.timeLabel);if let bpm=track.bpm{Text(L10n.format("· %lld BPM", Int64(Int(bpm.rounded()))))};if track.completions>0{Image(systemName:"checkmark.seal.fill").foregroundStyle(ThemeStyle.complete)}}
+                    .font(.caption2).foregroundStyle(.secondary)
+                Text(L10n.format("Best %lld", Int64(track.best))).font(.caption2.bold()).foregroundStyle(ThemeStyle.medal)
+            }.frame(maxWidth:.infinity,alignment:.leading).layoutPriority(1)
+        }.frame(maxWidth:.infinity,alignment:.leading).contentShape(Rectangle())
+        .overlay {
+            SongRowGestures(tap:{if !busy{select()}},pressing:{ active,point in
+                touching=active && !busy
+                if active && !busy {
+                    let wave=PressWave(point:CGPoint(x:point.x+12,y:point.y+12),time:Date())
+                    waves.append(wave);if waves.count>6{waves.removeFirst()}
+                    DispatchQueue.main.asyncAfter(deadline:.now()+0.5){waves.removeAll{$0.id==wave.id}}
+                }
+            },holding:{active in
+                if active && !busy {
+                    holdStarted=Date()
+                    holdingArtwork=true
+                    if GamePreferences.vibration>0{
+                        UIImpactFeedbackGenerator(style:.light).impactOccurred(intensity:CGFloat(min(1,GamePreferences.vibration)*0.65))
+                    }
+                    fill=0
+                    withAnimation(.linear(duration:2.55)){fill=1}
+                }else{
+                    holdingArtwork=false
+                    withAnimation(.easeOut(duration:0.12)){fill=0}
+                }
+            },held:{if !busy{
+                if GamePreferences.vibration>0{
+                    UIImpactFeedbackGenerator(style:.medium).impactOccurred(intensity:CGFloat(min(1,GamePreferences.vibration)))
+                }
+                stats()
+            }},drag:{value in if !busy{offset=value}},swiped:{left in if !busy{if left{remove()}else{addPlaylist()}}})
+        }
+    }
+
+    private var favoriteButton: some View {
+        Button {
+            if GamePreferences.vibration>0 {
+                UIImpactFeedbackGenerator(style:.light).impactOccurred(intensity:CGFloat(min(1,GamePreferences.vibration)*0.45))
+            }
+            withAnimation(reduced ? nil:SongMenuMotion.favorite){favorite()}
+        } label: {
+            ZStack {
+                if track.favorite==true {
+                    Image(systemName:"heart.fill").foregroundStyle(ThemeStyle.accent(theme))
+                        .transition(.scale(scale:0.68).combined(with:.opacity))
+                }else{
+                    Image(systemName:"heart").foregroundStyle(Color.secondary)
+                        .transition(.scale(scale:0.84).combined(with:.opacity))
+                }
+            }
+            .font(.system(size:20,weight:.medium))
+            .frame(width:44,height:44)
+            .contentShape(Rectangle())
+            .animation(reduced ? nil:SongMenuMotion.favorite,value:track.favorite)
+        }
+        .buttonStyle(RippleButtonStyle(radius:12))
+        .accessibilityLabel(track.favorite==true ? L10n.text("Remove from favorites"):L10n.text("Add to favorites"))
+    }
+
+    private var styledSongRow: some View {
+        HStack(spacing:12){
+            songDetails
+            favoriteButton
+        }.padding(spectrum ? 8:12).frame(height:spectrum ? 86:104)
+        .background {
+            GeometryReader{geo in
+                ZStack(alignment:.leading){
+                    RoundedRectangle(cornerRadius:spectrum ? 3:17).fill(spectrum ? SpectrumStyle.base:ThemeStyle.card(theme))
+                    RoundedRectangle(cornerRadius:17).fill(ThemeStyle.accent(theme).opacity(selected ? 0.045:0))
+                    Rectangle().fill(ThemeStyle.accent(theme).opacity(0.22)).frame(width:geo.size.width*fill)
+                }.clipShape(RoundedRectangle(cornerRadius:17))
+            }
+        }.overlay{RippleLayer(waves:waves,color:ThemeStyle.accent(theme),reduced:reduced).clipShape(RoundedRectangle(cornerRadius:17)).allowsHitTesting(false).accessibilityHidden(true)}
+        .overlay {
+            Group {
+                if selected && offset==0 && !spectrum {
+                    SelectedSongOutline(theme:theme,radius:17)
+                        .padding(4).transition(.opacity)
+                }
+            }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        }
+        .scaleEffect(touching && !reduced ? 0.986:1)
+        .animation(reduced ? nil:SongMenuMotion.press,value:touching)
+        .animation(reduced ? nil:SongMenuMotion.selection,value:selected)
+        .animation(reduced ? nil:SongMenuMotion.content,value:track.favorite)
+        .offset(x:offset).animation(reduced ? nil:.easeOut(duration:0.38),value:offset==0)
+    }
+
     var body:some View {
         ZStack(alignment:.trailing) {
             if offset != 0 {RoundedRectangle(cornerRadius:17).fill(offset<0 ? ThemeStyle.miss.opacity(0.85):ThemeStyle.accent(theme).opacity(0.32));HStack{if offset>0{Image(systemName:"music.note.list").padding(.leading,24);Spacer()}else{Spacer();Image(systemName:"trash.fill").padding(.trailing,24)}}}
-            HStack(spacing:12){
-                HStack(spacing:12){
-                    TimelineView(.animation(minimumInterval:1.0/30,paused:!holdingArtwork || reduced)){timeline in
-                        let elapsed=max(0,timeline.date.timeIntervalSince(holdStarted))
-                        let angle=holdingArtwork && !reduced ? sin(elapsed*2*Double.pi*4.2)*2.1:0
-                        SongArtwork(track:track,size:spectrum ? 46:56)
-                            .padding(spectrum ? 3:0)
-                            .overlay{if spectrum && selected{SpectrumCoverBorder(accent:spectrumAccent,paused:offset != 0)}}
-                            .scaleEffect(spectrum && selected && !reduced ? 1.055:1)
-                            .animation(reduced ? nil:SpectrumStyle.selection,value:selected)
-                            .rotationEffect(.degrees(angle))
-                            .scaleEffect(holdingArtwork && !reduced ? 1.035:1)
-                            .animation(reduced ? nil:.easeOut(duration:0.12),value:holdingArtwork)
-                    }
-                    VStack(alignment:.leading,spacing:4){
-                        Text(track.displayTitle).font(.system(size:14,weight:.semibold)).lineLimit(1).foregroundStyle(.white).frame(height:20,alignment:.leading)
-                        Text(L10n.artist(track)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                        HStack(spacing:5){Text(track.timeLabel);if let bpm=track.bpm{Text(L10n.format("· %lld BPM", Int64(Int(bpm.rounded()))))};if track.completions>0{Image(systemName:"checkmark.seal.fill").foregroundStyle(ThemeStyle.complete)}}
-                            .font(.caption2).foregroundStyle(.secondary)
-                        Text(L10n.format("Best %lld", Int64(track.best))).font(.caption2.bold()).foregroundStyle(ThemeStyle.medal)
-                    }.frame(maxWidth:.infinity,alignment:.leading).layoutPriority(1)
-                }.frame(maxWidth:.infinity,alignment:.leading).contentShape(Rectangle())
-                .overlay {
-                    SongRowGestures(tap:{if !busy{select()}},pressing:{ active,point in
-                        touching=active && !busy
-                        if active && !busy {
-                            let wave=PressWave(point:CGPoint(x:point.x+12,y:point.y+12),time:Date())
-                            waves.append(wave);if waves.count>6{waves.removeFirst()}
-                            DispatchQueue.main.asyncAfter(deadline:.now()+0.5){waves.removeAll{$0.id==wave.id}}
-                        }
-                    },holding:{active in
-                        if active && !busy {
-                            holdStarted=Date()
-                            holdingArtwork=true
-                            if GamePreferences.vibration>0{
-                                UIImpactFeedbackGenerator(style:.light).impactOccurred(intensity:CGFloat(min(1,GamePreferences.vibration)*0.65))
-                            }
-                            fill=0
-                            withAnimation(.linear(duration:2.55)){fill=1}
-                        }else{
-                            holdingArtwork=false
-                            withAnimation(.easeOut(duration:0.12)){fill=0}
-                        }
-                    },held:{if !busy{
-                        if GamePreferences.vibration>0{
-                            UIImpactFeedbackGenerator(style:.medium).impactOccurred(intensity:CGFloat(min(1,GamePreferences.vibration)))
-                        }
-                        stats()
-                    }},drag:{value in if !busy{offset=value}},swiped:{left in if !busy{if left{remove()}else{addPlaylist()}}})
-                }
-                Button {
-                    if GamePreferences.vibration>0 {
-                        UIImpactFeedbackGenerator(style:.light).impactOccurred(intensity:CGFloat(min(1,GamePreferences.vibration)*0.45))
-                    }
-                    withAnimation(reduced ? nil:SongMenuMotion.favorite){favorite()}
-                } label: {
-                    ZStack {
-                        if track.favorite==true {
-                            Image(systemName:"heart.fill").foregroundStyle(ThemeStyle.accent(theme))
-                                .transition(.scale(scale:0.68).combined(with:.opacity))
-                        }else{
-                            Image(systemName:"heart").foregroundStyle(Color.secondary)
-                                .transition(.scale(scale:0.84).combined(with:.opacity))
-                        }
-                    }
-                    .font(.system(size:20,weight:.medium))
-                    .frame(width:44,height:44)
-                    .contentShape(Rectangle())
-                    .animation(reduced ? nil:SongMenuMotion.favorite,value:track.favorite)
-                }
-                .buttonStyle(RippleButtonStyle(radius:12))
-                .accessibilityLabel(track.favorite==true ? L10n.text("Remove from favorites"):L10n.text("Add to favorites"))
-            }.padding(spectrum ? 8:12).frame(height:spectrum ? 86:104)
-            .background {
-                GeometryReader{geo in
-                    ZStack(alignment:.leading){
-                        RoundedRectangle(cornerRadius:spectrum ? 3:17).fill(spectrum ? SpectrumStyle.base:ThemeStyle.card(theme))
-                        RoundedRectangle(cornerRadius:17).fill(ThemeStyle.accent(theme).opacity(selected ? 0.045:0))
-                        Rectangle().fill(ThemeStyle.accent(theme).opacity(0.22)).frame(width:geo.size.width*fill)
-                    }.clipShape(RoundedRectangle(cornerRadius:17))
-                }
-            }.overlay{RippleLayer(waves:waves,color:ThemeStyle.accent(theme),reduced:reduced).clipShape(RoundedRectangle(cornerRadius:17)).allowsHitTesting(false).accessibilityHidden(true)}
-            .overlay {
-                Group {
-                    if selected && offset==0 && !spectrum {
-                        SelectedSongOutline(theme:theme,radius:17)
-                            .padding(4).transition(.opacity)
-                    }
-                }
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
-            }
-            .scaleEffect(touching && !reduced ? 0.986:1)
-            .animation(reduced ? nil:SongMenuMotion.press,value:touching)
-            .animation(reduced ? nil:SongMenuMotion.selection,value:selected)
-            .animation(reduced ? nil:SongMenuMotion.content,value:track.favorite)
-            .offset(x:offset).animation(reduced ? nil:.easeOut(duration:0.38),value:offset==0)
+            styledSongRow
         }.clipShape(RoundedRectangle(cornerRadius:17).inset(by:-6)).accessibilityElement(children:.combine)
         .onChange(of:busy){value in if value{touching=false;holdingArtwork=false;offset=0;withAnimation(reduced ? nil:.easeOut(duration:0.12)){fill=0}}}
         .onDisappear{touching=false;holdingArtwork=false;fill=0}
