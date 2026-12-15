@@ -155,7 +155,7 @@ final class OfflinePlaybackClock: ObservableObject {
         analysisTask = Task { [weak self] in
             let worker = Task.detached(priority: .utility) { () -> [CGFloat]? in
                 guard !Task.isCancelled else { return nil }
-                let waveform = (try? AudioWaveform.samples(url, key: key)) ?? []
+                let waveform = (try? AudioWaveform.samples(url, key: key, envelope: .rms)) ?? []
                 guard !Task.isCancelled else { return nil }
                 return OfflineSeekGeometry.downsample(waveform)
             }

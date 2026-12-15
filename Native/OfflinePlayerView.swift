@@ -11,6 +11,8 @@ import AVFoundation
     var gameplayAudioActive = false
     var reportAccent: ((Color) -> Void)? = nil
     @State private var telegram = false
+    @State private var visibleCaption = OfflineTrackCaption(title: "", artist: "")
+    @State private var captionDirection = 1
     private var activeTab: Int { embeddedTab?.wrappedValue ?? 1 }
     private var libraryVisible: Bool { library || activeTab == 0 }
     private var settingsVisible: Bool { settings || activeTab == 2 }
@@ -51,7 +53,7 @@ import AVFoundation
                     let width = min(geo.size.width, 540)
                     VStack(spacing: 0) {
                         if embeddedTab == nil { vinylNavigation } else { Color.clear.frame(height: 12) }
-                        playerSurface(width: width, stageHeight: max(210, min(296, width * 0.72)))
+                        playerSurface(width: width, stageHeight: coverSize(for: width) + 24)
                         lyricsCard.padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 20)
                     }
                     .frame(width: width)
@@ -286,14 +288,21 @@ import AVFoundation
 
     private var metadata: some View {
         HStack(spacing: 8) {
-            VStack(alignment: .leading, spacing: 0) {
-                OfflineMarqueeTitle(text: player.track?.displayTitle ?? L10n.text("Offline empty library"),
-                    vinyl: vinylStyle, running: !reduced && scenePhase == .active && !libraryVisible && !queue && !lyrics && !settingsVisible)
-                    .frame(height: 39)
-                Text(player.track.map { L10n.artist($0) } ?? "")
-                    .font(.system(size: 15)).foregroundStyle(OfflinePlayerPalette.muted).lineLimit(1)
-                    .frame(height: 21, alignment: .leading)
-            }.frame(maxWidth: .infinity, alignment: .leading)
+            ZStack(alignment: .leading) {
+                caption(visibleCaption)
+                    .id(visibleCaption)
+                    .transition(captionTransition)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(height: 60)
+            .clipped()
+            .onAppear { visibleCaption = trackCaption }
+            .onChange(of: trackCaption) { next in
+                captionDirection = lastDirection
+                withAnimation(reduced ? nil : .timingCurve(0.16, 1, 0.3, 1, duration: 0.29)) {
+                    visibleCaption = next
+                }
+            }
             if let archive = player.archiveRecording {
                 Menu {
                     Button(L10n.text("Archive return to local")) { player.returnToLocal() }
@@ -310,8 +319,39 @@ import AVFoundation
         }.frame(height: 70)
             .overlay(alignment: .bottom) { Rectangle().fill(.white.opacity(0.13)).frame(height: 1) }
     }
+    private struct OfflineTrackCaption: Hashable {
+        let title: String
+        let artist: String
+    }
+
+    private var trackCaption: OfflineTrackCaption {
+        OfflineTrackCaption(title: player.track?.displayTitle ?? L10n.text("Offline empty library"),
+            artist: player.track.map { L10n.artist($0) } ?? "")
+    }
+
+    private var captionTransition: AnyTransition {
+        guard !reduced else { return .identity }
+        let step = CGFloat(captionDirection) * 16
+        return .asymmetric(insertion: .offset(x: step).combined(with: .opacity),
+                           removal: .offset(x: -step).combined(with: .opacity))
+    }
+
+    private func caption(_ info: OfflineTrackCaption) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            OfflineMarqueeTitle(text: info.title, vinyl: vinylStyle,
+                running: !reduced && scenePhase == .active && !libraryVisible && !queue && !lyrics && !settingsVisible)
+                .frame(height: 39)
+            Text(info.artist).font(.system(size: 15)).foregroundStyle(OfflinePlayerPalette.muted)
+                .lineLimit(1).frame(height: 21, alignment: .leading)
+        }.frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func coverSize(for width: CGFloat) -> CGFloat {
+        max(1, min(vinylStyle ? 250 : 260, width * (vinylStyle ? 0.62 : 0.66)))
+    }
+
     private func covers(width: CGFloat, height: CGFloat? = nil) -> some View {
-        let size = max(1, min(286, width * 0.71))
+        let size = coverSize(for: width)
         let step = width * (vinylStyle ? 1.04 : 0.77)
         let currentID = player.archiveSong?.id ?? player.queue.current
         let ids = player.archiveSong.map { [$0.id] } ??
@@ -332,7 +372,18 @@ import AVFoundation
                                 if let cover = player.archiveRecording?.release.artwork { ArchiveRemoteArtwork(url: cover, size: size) }
                                 else { SongArtwork(track: track, size: size, cornerRadius: 0, compactScrolling: true, offlineIcon: true) }
                             }
-                                .overlay { if slot == 0 { SpectrumCoverBorder(accent: accent, paused: true) } }
+                                .overlay {
+                                    // Follow the same distance as the sleeve, not its logical slot.
+                                    // At commit the incoming cover is already centered and outlined.
+                                    let focus = max(0, 1 - distance)
+                                    Rectangle()
+                                        .strokeBorder(accent, lineWidth: 2)
+                                        .padding(-3)
+                                        .scaleEffect(reduced ? 1 : 0.965 + 0.035 * focus)
+                                        .opacity(Double(focus * focus))
+                                        .allowsHitTesting(false)
+                                        .accessibilityHidden(true)
+                                }
                         }
                     }
                         .scaleEffect(vinylStyle ? 1 : 1 - min(1, distance) * 0.06)

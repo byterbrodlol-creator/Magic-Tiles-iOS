@@ -12,6 +12,7 @@ import SwiftUI
     @ViewBuilder var gameScene: () -> GameScene
     @ViewBuilder var musicScene: () -> MusicScene
 
+    @AppStorage("MT.offlinePlayer.vinylStyle") private var vinylStyle = true
     @Environment(\.accessibilityReduceMotion) private var reduced
     @Environment(\.scenePhase) private var scenePhase
     @State private var mountedMusic = false
@@ -53,6 +54,14 @@ import SwiftUI
                     },
                     onSwitchMode: { switchMode(to: !musicMode) }
                 )
+            }
+        }
+        .background {
+            if musicMode || transitioning {
+                (vinylStyle ? OfflinePlayerPalette.background : SpectrumStyle.base)
+                    .ignoresSafeArea()
+            } else if showDock {
+                SpectrumStyle.base.ignoresSafeArea()
             }
         }
         .onAppear { settle(musicMode) }

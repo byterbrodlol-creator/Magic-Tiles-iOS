@@ -8,6 +8,12 @@ import Foundation
         let downsampled = OfflineSeekGeometry.downsample(isolatedPeak)
         precondition(downsampled.count == 104 && downsampled.last == 1)
         precondition(downsampled.dropLast().allSatisfy { $0 == 0 })
+        let mastered = (0..<512).map { Float($0 < 128 ? 0.60 : $0 < 256 ? 0.78 : $0 < 384 ? 0.92 : 1) }
+        let contrast = OfflineSeekGeometry.downsample(mastered)
+        precondition(contrast[10] < 0.35 && contrast[36] < 0.60 && contrast[66] < 0.85)
+        precondition(contrast[100] == 1)
+        let uniform = OfflineSeekGeometry.downsample(Array(repeating: 0.7, count: 512))
+        precondition(uniform.allSatisfy { abs($0 - 1) < 1e-8 })
         precondition(OfflineSeekGeometry.fraction(-10, pad: 6, width: 100) == 0)
         precondition(OfflineSeekGeometry.fraction(56, pad: 6, width: 100) == 0.5)
         precondition(OfflineSeekGeometry.fraction(116, pad: 6, width: 100) == 1)

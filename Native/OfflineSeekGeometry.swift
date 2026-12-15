@@ -8,11 +8,24 @@ enum OfflineSeekGeometry {
     static func downsample(_ samples: [Float]) -> [CGFloat] {
         let count = min(peakCount, samples.count)
         guard count > 0 else { return [] }
-        return (0..<count).map { index in
+        let levels: [Double] = (0..<count).map { index in
             let start = index * samples.count / count
             let end = (index + 1) * samples.count / count
-            let peak = samples[start..<end].lazy.filter(\.isFinite).max() ?? 0
-            return CGFloat(pow(Double(max(0, min(1, peak))), 1.35))
+            let power = samples[start..<end].reduce(0.0) { sum, sample in
+                guard sample.isFinite else { return sum }
+                let amplitude = min(1, max(0, Double(sample)))
+                return sum + amplitude * amplitude
+            }
+            return sqrt(power / Double(end - start))
+        }
+        let peak = levels.max() ?? 0
+        guard peak > 0 else { return levels.map { _ in 0 } }
+        // Give mastered tracks visible contrast without inventing motion.
+        // Equal real levels remain equal and silence remains at the floor.
+        return levels.map { level in
+            let ratio = level / peak
+            let contrast = pow(ratio, 2.45)
+            return CGFloat(contrast)
         }
     }
 
