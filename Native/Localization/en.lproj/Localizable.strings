@@ -1510,3 +1510,8 @@
 "Archive return to local" = "Back to local music";
 "Archive source options" = "Archive recording options";
 "Archive playback unavailable" = "Could not play this Archive recording";
+
+"Telegram lab title" = "Developer test build";
+"Telegram lab warning" = "Official TDLib sample credentials are limited to testing. Login may be rejected. Do not distribute this build. Use a separate test account.";
+"Telegram lab demo" = "Try demonstration API";
+"Telegram lab manual" = "Or use your own application credentials";

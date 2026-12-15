@@ -32,7 +32,11 @@ private struct TelegramCredentials: Codable {
 // An independent keychain item; nothing is sent to our game server or written
 // to UserDefaults. The database is encrypted by TDLib with a random local key.
 private enum TelegramCredentialStore {
+#if TELEGRAM_AUTH_LAB
+    static let service = "com.byterbrod.magictiles.telegram.authlab"
+#else
     static let service = "com.byterbrod.magictiles.telegram.music"
+#endif
     static var query: [String: Any] {
         [kSecClass as String: kSecClassGenericPassword,
          kSecAttrService as String: service, kSecAttrAccount as String: "local-session"]
@@ -110,6 +114,14 @@ private enum TelegramCredentialStore {
         credentials = saved
         begin()
     }
+    #if TELEGRAM_AUTH_LAB
+    // Public demonstration credentials from TDLib's official Swift example.
+    // For developer testing only, never enable this flag in a release build.
+    func configureDemonstration() {
+        guard phase == .setup else { return }
+        configure(id: "94575", hash: "a3406de8d171bb422bb6ddf3bbd800e2")
+    }
+    #endif
     func configure(id: String, hash: String) {
         guard phase == .setup else { return }
         guard let apiID = Int32(id.trimmingCharacters(in: .whitespacesAndNewlines)), apiID > 0,
@@ -217,7 +229,11 @@ private enum TelegramCredentialStore {
     }
     private func sessionDirectory() throws -> URL {
         let root = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+        #if TELEGRAM_AUTH_LAB
+        var folder = root.appendingPathComponent("TelegramAuthLabSession", isDirectory: true)
+        #else
         var folder = root.appendingPathComponent("TelegramMusicSession", isDirectory: true)
+        #endif
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true,
                                                attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication])
         var values = URLResourceValues(); values.isExcludedFromBackup = true

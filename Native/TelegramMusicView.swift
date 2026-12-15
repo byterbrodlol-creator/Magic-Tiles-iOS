@@ -148,6 +148,16 @@ import SwiftUI
         heading("Telegram connection title","Telegram connection subtitle")
         switch session.phase {
         case .setup:
+            #if TELEGRAM_AUTH_LAB
+            VStack(alignment:.leading,spacing:8) {
+                Text(L10n.text("Telegram lab title")).font(.subheadline.bold()).foregroundStyle(tone)
+                Text(L10n.text("Telegram lab warning")).font(.caption).foregroundStyle(.secondary)
+                TelegramActionButton(title:"Telegram lab demo",accent:tone,busy:false,sweep:sweep) {
+                    session.configureDemonstration()
+                }
+                Text(L10n.text("Telegram lab manual")).font(.caption.bold()).padding(.top,8)
+            }.padding(.bottom,18)
+            #endif
             Text(L10n.text("Telegram local session")).font(.caption).foregroundStyle(.secondary).padding(.bottom,8)
             if let url=URL(string:"https://my.telegram.org") {
                 Link("my.telegram.org",destination:url).font(.caption.bold()).foregroundStyle(tone).padding(.bottom,12)
