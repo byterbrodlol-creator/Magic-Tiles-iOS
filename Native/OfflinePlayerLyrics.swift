@@ -71,7 +71,7 @@ struct OfflinePlayerLyrics: View {
             }
     }
     private func lyricFont(_ highlighted: Bool) -> Font {
-        let font = Font.system(size: highlighted ? (full ? 34 : 25) : (full ? 29 : 23), weight: .bold)
+        let font = Font.system(size: vinyl ? (full ? 31 : 23) : (highlighted ? (full ? 34 : 29) : (full ? 29 : 23)), weight: .bold)
         return vinyl ? font : font.italic()
 
     }

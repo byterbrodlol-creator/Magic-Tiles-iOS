@@ -19,6 +19,7 @@ import AVFoundation
     @State private var lyrics = false
     @State private var settings = false
     @State private var lastDirection = 1
+    @State private var coverEvent = OfflineCoverEvent()
     @State private var wave = true
     @State private var coverDrag: CGFloat = 0
     @State private var nextTrigger = 0
@@ -109,6 +110,7 @@ import AVFoundation
             .onDisappear { player.stop() }
             .onChange(of: game.library.map(\.id)) { _ in player.reconcile() }
             .onChange(of: scenePhase) { phase in player.setForeground(phase == .active) }
+            .onChange(of: wave) { _ in react(.wave) }
             .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) { event in
                 if (event.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt) == AVAudioSession.InterruptionType.began.rawValue { player.pause() }
             }
@@ -152,6 +154,7 @@ import AVFoundation
                 artworkAction("Library", icon: "music.note.list", track: player.track) { showLibrary(false) }
                 if vinylStyle { Rectangle().fill(.white.opacity(0.14)).frame(width: 1, height: 52) }
                 artworkAction("Offline queue", icon: "list.bullet", track: player.track(player.queue.nextPreview)) {
+                    react(.queue)
                     withAnimation(motion) { queue = true }
                 }
                 if vinylStyle {
@@ -230,7 +233,10 @@ import AVFoundation
             }
             Spacer(minLength: 8)
             if let track = player.track {
-                OfflineHeart(liked: track.favorite == true, accent: accent) { game.toggleFavorite(track) }.id(track.id)
+                OfflineHeart(liked: track.favorite == true, accent: accent) {
+                    react(track.favorite == true ? .unlike : .like)
+                    game.toggleFavorite(track)
+                }.id(track.id)
             }
         }.frame(height: vinylStyle ? 76 : nil).frame(minHeight: 64)
     }
@@ -247,7 +253,8 @@ import AVFoundation
                     Group {
                         if vinylStyle {
                             OfflineVinylArtwork(track: track, size: size, accent: accent,
-                                opened: vinylMotion && player.artworkPlaying, spinning: slot == 0 && player.artworkPlaying && vinylMotion && scenePhase == .active && !library && !queue && !lyrics && !settings)
+                                opened: vinylMotion && player.artworkPlaying, spinning: slot == 0 && player.artworkPlaying && vinylMotion && scenePhase == .active && !library && !queue && !lyrics && !settings,
+                                event: slot == 0 ? coverEvent : OfflineCoverEvent())
                         } else {
                             SongArtwork(track: track, size: size, cornerRadius: 0, compactScrolling: true, offlineIcon: true)
                                 .overlay { SpectrumCoverBorder(accent: accent, paused: true).opacity(max(0, 1 - distance * 1.25)) }
@@ -274,11 +281,11 @@ import AVFoundation
                 })
     }
     private var seek: some View {
-        OfflinePlayerSeek(clock: player.clock, duration: player.duration, samples: player.samples, accent: accent, seek: player.seek, expanded: $wave, codec: vinylStyle ? player.track.map { URL(fileURLWithPath: $0.filename).pathExtension.uppercased() } : nil)
+        OfflinePlayerSeek(clock: player.clock, duration: player.duration, samples: player.samples, accent: accent, seek: { time in player.seek(time); react(.seek) }, expanded: $wave, codec: vinylStyle ? player.track.map { URL(fileURLWithPath: $0.filename).pathExtension.uppercased() } : nil)
     }
     private var transport: some View {
         HStack(spacing: 4) {
-            Button { player.toggleShuffle(); shuffleTrigger += 1 } label: {
+            Button { player.toggleShuffle(); shuffleTrigger += 1; react(.shuffle) } label: {
                 OfflineArrowIcon(shuffle: true, trigger: shuffleTrigger, accent: accent, active: player.queue.shuffle)
                     .foregroundStyle(player.queue.shuffle ? accent : .secondary).frame(width: 44, height: 52)
             }.accessibilityLabel(L10n.text("Offline shuffle"))
@@ -286,7 +293,7 @@ import AVFoundation
                 OfflineSkipIcon(forward: false, trigger: prevTrigger).frame(width: 54, height: 52).background { if !vinylStyle { SpectrumSlant(left: 0.09, right: 0.09).fill(SpectrumStyle.surface) } }
             }.accessibilityLabel(L10n.text("Previous"))
             Spacer(minLength: 0)
-            Button { player.toggle() } label: {
+            Button { player.toggle(); react(player.artworkPlaying ? .play : .pause) } label: {
                 ZStack {
                     if vinylStyle { Rectangle().fill(accent) } else { SpectrumSlant(left: 0.15, right: 0.15).fill(accent) }
                     OfflineGlyph(player.artworkPlaying ? "pause.fill" : "play.fill", size: 29).foregroundStyle(SpectrumStyle.ink(accent))
@@ -299,7 +306,7 @@ import AVFoundation
             Button { skip(1) } label: {
                 OfflineSkipIcon(forward: true, trigger: nextTrigger).frame(width: 54, height: 52).background { if !vinylStyle { SpectrumSlant(left: 0.09, right: 0.09).fill(SpectrumStyle.surface) } }
             }.accessibilityLabel(L10n.text("Next"))
-            Button { player.cycleRepeat(); repeatTrigger += 1 } label: {
+            Button { player.cycleRepeat(); repeatTrigger += 1; react(.repeatMode) } label: {
                 OfflineArrowIcon(shuffle: false, trigger: repeatTrigger, accent: accent, active: player.queue.repeatMode != .off)
                     .foregroundStyle(player.queue.repeatMode == .off ? .secondary : accent)
                     .overlay(alignment: .bottomTrailing) { if player.queue.repeatMode == .one { Text("1").font(.caption2.bold()).foregroundStyle(accent) } }
@@ -307,9 +314,10 @@ import AVFoundation
             }.accessibilityLabel(L10n.text("Offline repeat"))
         }.buttonStyle(OfflineArtworkPressStyle()).frame(maxWidth: .infinity)
     }
-    private func skip(_ direction: Int) { lastDirection = direction; player.skip(direction); if direction > 0 { nextTrigger += 1 } else { prevTrigger += 1 } }
+    private func skip(_ direction: Int) { coverEvent = OfflineCoverEvent(); lastDirection = direction; player.skip(direction); if direction > 0 { nextTrigger += 1 } else { prevTrigger += 1 } }
     private func showLibrary(_ add: Bool) { addOnly = add; withAnimation(reduced ? nil : .easeOut(duration: 0.38)) { library = true } }
     private func hideLibrary() { withAnimation(reduced ? nil : .easeInOut(duration: 0.24)) { library = false; if addOnly { queue = true; addOnly = false } } }
-    private func hideSettings() { withAnimation(motion) { settings = false } }
+    private func hideSettings() { withAnimation(motion) { settings = false }; react(.theme) }
+    private func react(_ kind: OfflineCoverEvent.Kind) { coverEvent = OfflineCoverEvent(kind: kind, serial: coverEvent.serial + 1) }
     private func hideQueue() { withAnimation(reduced ? nil : .easeInOut(duration: 0.24)) { queue = false } }
 }

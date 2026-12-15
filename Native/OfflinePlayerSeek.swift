@@ -42,7 +42,7 @@ struct OfflinePlayerSeek: View {
                                 Rectangle().fill(accent).frame(width: 1).offset(x: min(width - 1, x))
                             }
                         }.frame(height: 70)
-                            .transition(.opacity.combined(with: .scale(scale: 0.07, anchor: codec != nil ? .center : .bottom)))
+                            .transition(.opacity.combined(with: .modifier(active: OfflineWaveFold(amount: 0.045, centered: codec != nil), identity: OfflineWaveFold(amount: 1, centered: codec != nil))))
                     } else {
                         ZStack(alignment: .leading) {
                             Rectangle().fill(.white.opacity(0.22)).frame(height: 3)
@@ -106,6 +106,13 @@ struct OfflinePlayerSeek: View {
         let n = Int(max(0, seconds))
         return "\(n / 60):\(String(format: "%02d", n % 60))"
     }
+}
+
+private struct OfflineWaveFold: AnimatableModifier {
+    var amount: CGFloat
+    let centered: Bool
+    var animatableData: CGFloat { get { amount } set { amount = newValue } }
+    func body(content: Content) -> some View { content.scaleEffect(x: 1, y: amount, anchor: centered ? .center : .bottom) }
 }
 
 /// A whole static vector layer; progress only changes the clipping rectangle,

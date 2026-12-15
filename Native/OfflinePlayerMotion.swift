@@ -157,32 +157,57 @@ struct OfflineChangingArtwork: View {
     let track: SavedTrack?
     let size: CGFloat
     @Environment(\.accessibilityReduceMotion) private var reduced
+    @State private var shown: SavedTrack?
+    @State private var initialized = false
     var body: some View {
+        let presented = initialized ? shown : track
         ZStack {
-            if let track = track {
-                SongArtwork(track: track, size: size, cornerRadius: 0, compactScrolling: true, offlineIcon: true)
-                    .id(track.id)
-                    .transition(.opacity.combined(with: .scale(scale: 0.96)))
+            if let presented = presented {
+                SongArtwork(track: presented, size: size, cornerRadius: 0, compactScrolling: true, offlineIcon: true)
+                    .id(presented.id)
+                    .transition(.opacity.combined(with: .scale(scale: 0.97)))
             } else {
                 Rectangle().fill(SpectrumStyle.surface)
                 OfflineGlyph("music.note", size: 17)
             }
         }.frame(width: size, height: size)
-            .animation(reduced ? nil : .easeInOut(duration: 0.32), value: track?.id)
             .accessibilityHidden(true)
+            .task(id: track?.id) {
+                if !initialized { shown = track; initialized = true; return }
+                if let track = track, let url = SongLibrary.displayCoverURL(track), CoverCache.shared.cached(url) == nil {
+                    let worker = Task.detached(priority: .utility) { CoverCache.shared.image(url) }
+                    _ = await withTaskCancellationHandler(operation: { await worker.value }, onCancel: { worker.cancel() })
+                }
+                guard !Task.isCancelled else { return }
+                withAnimation(reduced ? nil : .easeInOut(duration: 0.34)) { shown = track }
+            }
     }
 }
 
 /// The rotating layer is isolated from the cover, static grooves and the
 /// playback clock. TimelineView stops ticking when hidden or paused.
+struct OfflineCoverEvent: Equatable {
+    enum Kind: Equatable { case none, tap, play, pause, like, unlike, shuffle, repeatMode, seek, wave, theme, queue }
+    var kind: Kind = .none
+    var serial = 0
+}
+
 struct OfflineVinylArtwork: View {
     let track: SavedTrack
     let size: CGFloat
     let accent: Color
     let opened: Bool
     let spinning: Bool
+    var event = OfflineCoverEvent()
     @Environment(\.accessibilityReduceMotion) private var reduced
-    @GestureState private var pressed = false
+    @State private var tapCount = 0
+    @State private var lastTap = 0
+    @State private var scale: CGFloat = 1
+    @State private var shift: CGSize = .zero
+    @State private var ringOpacity = 0.0
+    @State private var ringScale: CGFloat = 1
+    @State private var shinePosition: CGFloat = -1.4
+    @State private var shineOpacity = 0.0
     private var motion: Animation? { reduced ? nil : .timingCurve(0.16, 1, 0.3, 1, duration: 0.62) }
 
     var body: some View {
@@ -192,15 +217,55 @@ struct OfflineVinylArtwork: View {
                 .offset(x: opened ? size * 0.27 : 0)
                 .accessibilityHidden(true)
             SongArtwork(track: track, size: size, cornerRadius: 0, compactScrolling: true, offlineIcon: true)
+                .overlay {
+                    LinearGradient(colors: [.clear, .white.opacity(0.18), .clear], startPoint: .leading, endPoint: .trailing)
+                        .frame(width: size * 0.45).rotationEffect(.degrees(18))
+                        .offset(x: size * shinePosition).opacity(shineOpacity)
+                        .frame(width: size, height: size).clipped()
+                        .allowsHitTesting(false)
+                }
                 .overlay { Rectangle().strokeBorder(.white.opacity(0.20), lineWidth: 1) }
-                .scaleEffect(pressed ? 0.98 : 1)
+                .overlay { Rectangle().strokeBorder(accent, lineWidth: 1.5).scaleEffect(ringScale).opacity(ringOpacity).allowsHitTesting(false) }
+                .scaleEffect(scale).offset(shift)
                 .offset(x: opened ? -size * 0.18 : 0)
-                .animation(reduced ? nil : .spring(response: 0.28, dampingFraction: 0.75), value: pressed)
-                .simultaneousGesture(DragGesture(minimumDistance: 0).updating($pressed) { value, state, _ in
-                    state = !reduced && abs(value.translation.width) < 8 && abs(value.translation.height) < 8
-                })
+                .onTapGesture { if !reduced { tapCount += 1 } }
         }.frame(width: size, height: size)
             .animation(motion, value: opened)
+            .task(id: "\(event.serial)-\(tapCount)-\(event.kind)") {
+                let kind = tapCount != lastTap ? OfflineCoverEvent.Kind.tap : event.kind
+                lastTap = tapCount
+                await react(kind)
+            }
+    }
+
+    @MainActor private func react(_ kind: OfflineCoverEvent.Kind) async {
+        guard !reduced, kind != .none else {
+            scale = 1; shift = .zero; ringOpacity = 0; shineOpacity = 0; return
+        }
+        let highlight = kind == .like || kind == .repeatMode || kind == .theme
+        let glint = kind == .tap || kind == .theme
+        withAnimation(.easeOut(duration: 0.12)) {
+            scale = kind == .like ? 0.976 : (kind == .play ? 0.985 : 0.99)
+            shift = kind == .shuffle ? CGSize(width: -4, height: 0) : (kind == .wave ? CGSize(width: 0, height: -3) : .zero)
+            if highlight { ringOpacity = 0.86; ringScale = 1 }
+        }
+        if glint {
+            shinePosition = -1.4; shineOpacity = 1
+            withAnimation(.easeOut(duration: 0.56)) { shinePosition = 1.4 }
+        }
+        try? await Task.sleep(nanoseconds: 120_000_000)
+        guard !Task.isCancelled else { return }
+        withAnimation(.spring(response: 0.34, dampingFraction: 0.74)) {
+            scale = kind == .like ? 1.026 : 1
+            shift = .zero
+        }
+        withAnimation(.easeOut(duration: 0.40)) { ringOpacity = 0; ringScale = 1.045 }
+        try? await Task.sleep(nanoseconds: 180_000_000)
+        guard !Task.isCancelled else { return }
+        withAnimation(.easeOut(duration: 0.22)) { scale = 1 }
+        try? await Task.sleep(nanoseconds: 280_000_000)
+        guard !Task.isCancelled else { return }
+        shineOpacity = 0
     }
 }
 
@@ -317,7 +382,7 @@ struct OfflineVinylThumbnail: View {
             }.frame(width: size * 0.88, height: size * 0.88)
                 .offset(x: opened ? size * 0.27 : 0)
             OfflineChangingArtwork(track: track, size: size).offset(x: opened ? -size * 0.12 : 0)
-        }.frame(width: size + 6, height: size)
+        }.frame(width: size + 16, height: size)
             .animation(reduced ? nil : .easeInOut(duration: 0.35), value: opened)
             .animation(reduced ? nil : .easeInOut(duration: 0.45), value: accent)
     }
