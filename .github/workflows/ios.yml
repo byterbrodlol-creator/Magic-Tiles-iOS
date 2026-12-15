@@ -296,7 +296,7 @@ jobs:
           if [[ "$GITHUB_REF" == "refs/heads/codex/telegram-api-test-only" && "$GITHUB_EVENT_NAME" == "push" ]]; then
             /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier com.byterbrod.magictiles.telegramtest" Payload/MagicTiles.app/Info.plist
             /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName Magic Tiles TG Test" Payload/MagicTiles.app/Info.plist
-            /usr/libexec/PlistBuddy -c "Set :CFBundleVersion 130" Payload/MagicTiles.app/Info.plist
+            /usr/libexec/PlistBuddy -c "Set :CFBundleVersion 131" Payload/MagicTiles.app/Info.plist
           fi
           zip -qry Magic-Tiles-0.42.38.ipa Payload
           unzip -t Magic-Tiles-0.42.38.ipa

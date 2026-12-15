@@ -7,7 +7,7 @@ import TDLibFramework
 #endif
 
 enum TelegramMusicError: LocalizedError {
-    case unavailable, invalidCredentials, notReady, invalidBot, invalidReply, timeout, protectedAudio, tooLarge, server(Int)
+    case unavailable, invalidCredentials, notReady, invalidBot, invalidReply, timeout, protectedAudio, tooLarge, invalidPhone, server(Int, String?)
     var errorDescription: String? {
         switch self {
         case .unavailable: return "Telegram is not included in this build."
@@ -18,7 +18,9 @@ enum TelegramMusicError: LocalizedError {
         case .timeout: return "Telegram did not respond in time."
         case .protectedAudio: return "Telegram does not allow saving this message."
         case .tooLarge: return "Audio exceeds the 100 MB download limit."
-        case .server(let code): return "Telegram error (\(code))."
+        case .invalidPhone: return "Telegram invalid international number."
+        case .server(let code, let identifier):
+            return identifier.map { "Telegram error (\(code)): \($0)" } ?? "Telegram error (\(code))."
         }
     }
 }
@@ -201,7 +203,7 @@ private enum TelegramCredentialStore {
               let client, TelegramMusicResults.int(json["@client_id"]) == Int64(client) else { return }
         if let token = json["@extra"] as? String, let continuation = pending.removeValue(forKey: token) {
             if TelegramMusicResults.type(json) == "error" {
-                continuation.resume(throwing: TelegramMusicError.server(Int(TelegramMusicResults.int(json["code"]) ?? 0)))
+                continuation.resume(throwing: TelegramMusicError.server(Int(TelegramMusicResults.int(json["code"]) ?? 0), TelegramLoginInput.errorIdentifier(json["message"] as? String)))
             } else { continuation.resume(returning: json) }
             return
         }
@@ -289,7 +291,11 @@ private enum TelegramCredentialStore {
         guard !text.isEmpty, !busy else { return }
         let payload: JSON
         switch phase {
-        case .phone: payload = ["@type":"setAuthenticationPhoneNumber", "phone_number":text]
+        case .phone:
+            guard let number = TelegramLoginInput.phone(text) else {
+                error = TelegramMusicError.invalidPhone.localizedDescription; return
+            }
+            payload = ["@type":"setAuthenticationPhoneNumber", "phone_number":number]
         case .code: payload = ["@type":"checkAuthenticationCode", "code":text]
         case .password: payload = ["@type":"checkAuthenticationPassword", "password":value]
         default: return

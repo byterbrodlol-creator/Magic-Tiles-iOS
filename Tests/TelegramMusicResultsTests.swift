@@ -48,6 +48,11 @@ import Foundation
         precondition(TelegramConnectionProgress.overall(login:1,joined:false,verified:false) == 1.0/3.0)
         precondition(TelegramConnectionProgress.overall(login:1,joined:true,verified:false) == 2.0/3.0)
         precondition(TelegramConnectionProgress.overall(login:1,joined:true,verified:true) == 1)
-        print("Telegram music parser and connection progress fixtures passed")
+        precondition(TelegramLoginInput.phone("+1 (202) 555-0100") == "+12025550100")
+        precondition(TelegramLoginInput.phone("1234567890") == nil)
+        precondition(TelegramLoginInput.phone("+1abc2025550100") == nil)
+        precondition(TelegramLoginInput.errorIdentifier("API_ID_INVALID") == "API_ID_INVALID")
+        precondition(TelegramLoginInput.errorIdentifier("private account detail") == nil)
+        print("Telegram music parser, connection progress and login fixtures passed")
     }
 }

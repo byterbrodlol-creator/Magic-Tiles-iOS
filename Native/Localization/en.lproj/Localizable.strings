@@ -1511,3 +1511,4 @@
 "Archive source options" = "Archive recording options";
 "Archive playback unavailable" = "Could not play this Archive recording";
 "Telegram test build warning" = "Experimental build · Telegram public test API. Login may be rejected. Not for distribution.";
+"Telegram invalid international number." = "Enter a phone number with its international country code.";

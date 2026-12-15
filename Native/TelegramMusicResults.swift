@@ -151,3 +151,31 @@ extension TelegramMusicResults {
         return ["search","send me","send a","choose","select","welcome","find a song","find music"].contains(where:{value.contains($0)}) || !choices(message).isEmpty
     }
 }
+
+enum TelegramLoginInput {
+    static func phone(_ value: String) -> String? {
+        let text = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard text.hasPrefix("+") else { return nil }
+        var digits = ""
+        for character in text.dropFirst() {
+            if character.isASCII, character.isNumber { digits.append(character) }
+            else if !" ()-".contains(character) { return nil }
+        }
+        guard (7...15).contains(digits.count), digits.first != "0" else { return nil }
+        return "+" + digits
+    }
+
+    // Only known protocol identifiers are surfaced; raw text may contain PII.
+    static func errorIdentifier(_ value: String?) -> String? {
+        guard let value else { return nil }
+        let allowed: Set<String> = [
+            "API_ID_INVALID", "API_ID_PUBLISHED_FLOOD", "PHONE_NUMBER_INVALID",
+            "PHONE_NUMBER_BANNED", "PHONE_NUMBER_FLOOD", "PHONE_PASSWORD_FLOOD",
+            "PHONE_NUMBER_APP_SIGNUP_FORBIDDEN", "SMS_CODE_CREATE_FAILED",
+            "PHONE_CODE_INVALID", "PHONE_CODE_EXPIRED", "PHONE_PASSWORD_PROTECTED",
+            "PASSWORD_HASH_INVALID", "UPDATE_APP_TO_LOGIN", "AUTH_RESTART",
+            "SEND_CODE_UNAVAILABLE"
+        ]
+        return allowed.contains(value) ? value : nil
+    }
+}
