@@ -2,6 +2,8 @@ import SwiftUI
 
 enum OfflinePlayerPalette {
     static let background = Color(red: 20.0 / 255, green: 21.0 / 255, blue: 25.0 / 255)
+    static let text = Color(red: 244.0 / 255, green: 244.0 / 255, blue: 241.0 / 255)
+    static let muted = Color(red: 166.0 / 255, green: 168.0 / 255, blue: 173.0 / 255)
     static let surface = Color(red: 27.0 / 255, green: 29.0 / 255, blue: 33.0 / 255)
 }
 
@@ -11,15 +13,15 @@ struct OfflineGlyph: View {
     var size: CGFloat = 24
     init(_ name: String, size: CGFloat = 24) { self.name = name; self.size = size }
     var body: some View {
-        let filled = ["play.fill", "pause.fill", "heart.fill", "ellipsis", "forward.end.fill"].contains(name)
+        let filled = ["play.fill", "pause.fill", "heart.fill", "ellipsis", "forward.end.fill", "vinyl.skip.triangle", "vinyl.skip.bar"].contains(name)
         return Group {
             if name == "shuffle" || name == "repeat" {
                 ZStack {
-                    OfflineArrowShape(shuffle: name == "shuffle", second: false).stroke(style: StrokeStyle(lineWidth: 1.8, lineCap: .round, lineJoin: .round))
-                    OfflineArrowShape(shuffle: name == "shuffle", second: true).stroke(style: StrokeStyle(lineWidth: 1.8, lineCap: .round, lineJoin: .round))
+                    OfflineArrowShape(shuffle: name == "shuffle", second: false).stroke(style: StrokeStyle(lineWidth: 1.8, lineCap: .square, lineJoin: .miter))
+                    OfflineArrowShape(shuffle: name == "shuffle", second: true).stroke(style: StrokeStyle(lineWidth: 1.8, lineCap: .square, lineJoin: .miter))
                 }
             } else if filled { OfflineGlyphShape(name: name).fill() }
-            else { OfflineGlyphShape(name: name).stroke(style: StrokeStyle(lineWidth: 1.8, lineCap: .round, lineJoin: .round)) }
+            else { OfflineGlyphShape(name: name).stroke(style: StrokeStyle(lineWidth: 1.8, lineCap: .square, lineJoin: .miter)) }
         }.frame(width: size, height: size).accessibilityHidden(true)
     }
 }
@@ -32,28 +34,26 @@ private struct OfflineGlyphShape: Shape {
         func move(_ x: CGFloat, _ y: CGFloat) { p.move(to: pt(x,y)) }
         func line(_ x: CGFloat, _ y: CGFloat) { p.addLine(to: pt(x,y)) }
         func rect(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat) { p.addRect(CGRect(x: pt(x,y).x, y: pt(x,y).y, width: w * r.width / 24, height: h * r.height / 24)) }
-        func circle(_ x: CGFloat, _ y: CGFloat, _ d: CGFloat) { p.addEllipse(in: CGRect(x: pt(x-d/2,y-d/2).x, y: pt(x-d/2,y-d/2).y, width: d*r.width/24, height: d*r.height/24)) }
         switch name {
-        case "play.fill": move(6,3); line(21,12); line(6,21); p.closeSubpath()
+        case "play.fill": move(5,3); line(22,12); line(5,21); p.closeSubpath()
         case "pause.fill": rect(5,4,5,16); rect(14,4,5,16)
-        case "forward.end.fill": move(3,5); line(16,12); line(3,19); p.closeSubpath(); rect(18,5,3,14)
+        case "forward.end.fill", "vinyl.skip.triangle":
+            move(3,5); line(16,12); line(3,19); p.closeSubpath()
+            if name == "forward.end.fill" { rect(17.7,3.7,2.6,16.6) }
+        case "vinyl.skip.bar": rect(17.7,3.7,2.6,16.6)
         case "heart", "heart.fill":
-            move(12,21)
-            p.addCurve(to: pt(2.5,8), control1: pt(9,18), control2: pt(2.5,13))
-            p.addCurve(to: pt(12,7), control1: pt(2.5,2), control2: pt(9,1.5))
-            p.addCurve(to: pt(21.5,8), control1: pt(15,1.5), control2: pt(21.5,2))
-            p.addCurve(to: pt(12,21), control1: pt(21.5,13), control2: pt(15,18)); p.closeSubpath()
+            move(12,21); line(3,12); line(3,6); line(7,3); line(12,7); line(17,3); line(21,6); line(21,12); p.closeSubpath()
         case "chevron.left": move(15,4); line(7,12); line(15,20)
         case "chevron.down": move(4,8); line(12,16); line(20,8)
         case "xmark": move(5,5); line(19,19); move(19,5); line(5,19)
-        case "plus", "plus.circle": move(5,12); line(19,12); move(12,5); line(12,19)
-        case "ellipsis": circle(5,12,3); circle(12,12,3); circle(19,12,3)
+        case "plus", "plus.circle": move(12,3); line(12,21); move(3,12); line(21,12)
+        case "ellipsis": rect(3,10,4,4); rect(10,10,4,4); rect(17,10,4,4)
         case "checkmark": move(4,12); line(9,17); line(20,6)
-        case "line.3.horizontal": move(5,7); line(19,7); move(5,12); line(19,12); move(5,17); line(19,17)
-        case "list.bullet": for y in [CGFloat(5),12,19] { move(3,y); line(4,y); move(8,y); line(21,y) }
-        case "music.note.list": move(3,6); line(12,6); move(3,11); line(10,11); move(3,16); line(8,16); move(17,17); line(17,4); line(21,6); circle(14,18,5)
-        case "arrow.up.left.and.arrow.down.right": move(4,10); line(4,4); line(10,4); move(4,4); line(10,10); move(20,14); line(20,20); line(14,20); move(20,20); line(14,14)
-        default: move(10,18); line(10,4); line(20,2); line(20,15); circle(7,19,5); circle(17,16,5)
+        case "line.3.horizontal": for y in [CGFloat(6),12,18] { move(4,y); line(20,y) }
+        case "list.bullet": for y in [CGFloat(5),12,19] { move(3,y); line(5,y); move(9,y); line(21,y) }
+        case "music.note.list": move(3,4); line(21,4); move(3,9); line(16,9); move(3,14); line(12,14); move(3,19); line(9,19); move(16,19); line(16,9); line(22,7); line(22,16); move(13,19); line(16,16); line(19,19); line(16,22); p.closeSubpath()
+        case "arrow.up.left.and.arrow.down.right": move(3,10); line(3,3); line(10,3); move(14,3); line(21,3); line(21,10); move(21,14); line(21,21); line(14,21); move(10,21); line(3,21); line(3,14); move(3,3); line(9,9); move(21,21); line(15,15)
+        default: move(8,18); line(8,4); line(20,2); line(20,15); move(5,18); line(8,15); line(11,18); line(8,21); p.closeSubpath(); move(17,15); line(20,12); line(23,15); line(20,18); p.closeSubpath()
         }
         return p
     }
@@ -95,9 +95,9 @@ struct OfflinePlayerSettings: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text(L10n.text("Settings")).font(.system(size: 26, weight: .bold))
+                Text(L10n.text("Appearance")).font(.system(size: 26, weight: .bold))
                 Spacer()
-                Button(action: close) { OfflineGlyph("xmark", size: 20).frame(width: 44, height: 44) }.buttonStyle(.plain).accessibilityLabel(L10n.text("Close"))
+                Button(action: close) { OfflineGlyph("chevron.down", size: 22).frame(width: 44, height: 44).contentShape(Rectangle()) }.buttonStyle(.plain).accessibilityLabel(L10n.text("Close"))
             }
             Rectangle().fill(.white.opacity(0.14)).frame(height: 1)
             ScrollView(showsIndicators: false) {
@@ -128,7 +128,7 @@ struct OfflinePlayerSettings: View {
                     }
                 }
             }
-        }.padding(16).background(OfflinePlayerPalette.surface)
+        }.padding(16).background(vinylStyle ? OfflinePlayerPalette.surface : SpectrumStyle.surface)
             .overlay(alignment: .top) { Rectangle().fill(accent).frame(height: 2) }
     }
     private func switchRow(_ title: String, value: Binding<Bool>) -> some View {
@@ -136,9 +136,10 @@ struct OfflinePlayerSettings: View {
             HStack {
                 Text(L10n.text(title)).font(.subheadline.bold())
                 Spacer()
-                ZStack(alignment: value.wrappedValue ? .trailing : .leading) {
-                    Capsule().fill(value.wrappedValue ? accent : .white.opacity(0.18))
-                    Circle().fill(value.wrappedValue ? OfflinePlayerPalette.background : .white).frame(width: 18, height: 18).padding(3)
+                ZStack(alignment: .leading) {
+                    Rectangle().fill(value.wrappedValue ? accent : .white.opacity(0.18))
+                    Rectangle().fill(value.wrappedValue ? OfflinePlayerPalette.background : .white).frame(width: 16, height: 16)
+                        .offset(x: value.wrappedValue ? 22 : 4)
                 }.frame(width: 42, height: 24).animation(reduced ? nil : .easeOut(duration: 0.25), value: value.wrappedValue)
             }.frame(minHeight: 52).contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityValue(Text(L10n.text(value.wrappedValue ? "On" : "Off")))

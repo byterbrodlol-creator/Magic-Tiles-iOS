@@ -13,6 +13,7 @@ struct OfflinePlayerSeek: View {
     @State private var preview: Double?
     @GestureState private var touching = false
     @State private var peaks: [CGFloat] = []
+    private var waveformVisible: Bool { expanded && !peaks.isEmpty }
     private var time: Double { preview ?? clock.time }
     private var progress: CGFloat { duration.isFinite && duration > 0 ? CGFloat(min(1, max(0, time / duration))) : 0 }
     private var motion: Animation? { reduced ? nil : .timingCurve(0.16, 1, 0.3, 1, duration: 0.34) }
@@ -26,14 +27,14 @@ struct OfflinePlayerSeek: View {
                     Text(Self.format(time) + " / " + Self.format(duration))
                         .font(.system(size: 12, weight: .medium, design: .monospaced))
                         .foregroundStyle(.secondary)
-                }.padding(.bottom, 6)
+                }.frame(height: 24)
             }
             GeometryReader { geo in
-                let pad: CGFloat = expanded ? 0 : 6
+                let pad: CGFloat = waveformVisible ? 0 : 6
                 let width = max(1, geo.size.width - pad * 2)
                 let x = width * progress
                 ZStack {
-                    if expanded {
+                    if waveformVisible {
                         ZStack(alignment: .leading) {
                             OfflineWaveformGraphic(peaks: peaks, centered: codec != nil, tint: .white.opacity(0.26)).equatable()
                             OfflineWaveformGraphic(peaks: peaks, centered: codec != nil, tint: accent).equatable()
@@ -71,7 +72,7 @@ struct OfflinePlayerSeek: View {
                             }
                             preview = nil; axis = nil
                         })
-            }.frame(height: expanded ? 78 : 44)
+            }.frame(height: 70)
             if codec == nil || codec?.isEmpty == true {
                 HStack {
                     Text(Self.format(time)); Spacer(); Text(Self.format(duration))
@@ -91,7 +92,7 @@ struct OfflinePlayerSeek: View {
     }
 
     private func updatePeaks() {
-        let count = 96
+        let count = 104
         guard !samples.isEmpty else { peaks = []; return }
         peaks = (0..<count).map { index in
             let start = min(samples.count - 1, index * samples.count / count)

@@ -1478,3 +1478,6 @@
 "Search music" = "Search music";
 "API ID" = "API ID";
 "API hash" = "API hash";
+"FLAC" = "FLAC";
+"Offline play next" = "Play next";
+"Offline empty queue" = "Queue is empty";

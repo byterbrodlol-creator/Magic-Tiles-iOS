@@ -77,6 +77,11 @@ struct OfflineQueue {
         guard order.contains(id), id != current, !upcoming.contains(id) else { return }
         upcoming.append(id)
     }
+    mutating func playNext(_ id: UUID) {
+        guard order.contains(id), id != current else { return }
+        upcoming.removeAll { $0 == id }
+        upcoming.insert(id, at: 0)
+    }
     mutating func remove(_ id: UUID) { upcoming.removeAll { $0 == id } }
     mutating func shuffleUpcoming() {
         guard upcoming.count > 1 else { return }

@@ -1478,3 +1478,6 @@
 "Search music" = "Поиск музыки";
 "API ID" = "API ID";
 "API hash" = "API hash";
+"FLAC" = "FLAC";
+"Offline play next" = "Играть следующим";
+"Offline empty queue" = "Очередь пуста";

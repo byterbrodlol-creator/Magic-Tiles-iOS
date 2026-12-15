@@ -23,31 +23,32 @@ import UniformTypeIdentifiers
         let matches = LibrarySelection.tracks(in: source, playlists: game.playlists, query: query,
             filter: filter == 1 ? "Favorites" : "All", sort: "Recent", playlistFilter: filter == 2 ? playlist : nil)
         let valid = Set(matches.map(\.id))
-        return source.filter { valid.contains($0.id) }
+        return source.filter { valid.contains($0.id) && (filter != 3 || URL(fileURLWithPath: $0.filename).pathExtension.lowercased() == "flac") }
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Button(action: close) {
-                HStack(spacing: 6) { OfflineGlyph("chevron.left", size: 18); Text(L10n.text("Offline back to player")).font(.subheadline.bold()) }.frame(minHeight: 44)
-            }.buttonStyle(.plain).padding(.horizontal, 16)
-            HStack {
+            HStack(spacing: 8) {
+                Button(action: close) {
+                    OfflineGlyph("chevron.left", size: 22).frame(width: 44, height: 44).contentShape(Rectangle())
+                }.buttonStyle(.plain).accessibilityLabel(L10n.text("Offline back to player"))
                 Text(L10n.text(addOnly ? "Offline add to queue" : "MUSIC LIBRARY"))
-                    .font(vinylStyle ? .system(size: 30, weight: .bold) : .system(size: 30, weight: .heavy).italic()).lineLimit(1).minimumScaleFactor(0.65)
+                    .font(vinylStyle ? .system(size: 26, weight: .bold) : .system(size: 26, weight: .heavy).italic())
+                    .lineLimit(1).minimumScaleFactor(0.65)
                 Spacer(minLength: 4)
                 if !addOnly {
                     Button { telegramPresented = true } label: {
-                        TelegramVectorIcon(glyph:.plane,size:20).foregroundStyle(accent)
-                            .frame(width:44,height:44).background(SpectrumStyle.surface)
+                        TelegramVectorIcon(glyph: .plane, size: 20).foregroundStyle(accent)
+                            .frame(width: 44, height: 44).background(SpectrumStyle.surface)
                     }.buttonStyle(OfflineArtworkPressStyle()).accessibilityLabel(L10n.text("Telegram music"))
                 }
-            }.padding(.horizontal, 16)
+            }.padding(.horizontal, 12)
             TextField(L10n.text("Search songs or artists"), text: $query)
                 .padding(12).background(SpectrumStyle.surface).padding(.horizontal, 16)
             HStack(spacing: 6) {
-                ForEach(0..<3, id: \.self) { i in
+                ForEach(0..<4, id: \.self) { i in
                     Button { filter = i; playlist = nil } label: {
-                        Text(L10n.text(["All", "Favorites", "Playlists"][i])).font(.caption.bold()).lineLimit(1).minimumScaleFactor(0.7)
+                        Text(L10n.text(["All", "Favorites", "Playlists", "FLAC"][i])).font(.caption.bold()).lineLimit(1).minimumScaleFactor(0.7)
                             .foregroundStyle(filter == i ? SpectrumStyle.ink(accent) : .white)
                             .frame(maxWidth: .infinity, minHeight: 44)
                             .background(filter == i ? accent : OfflinePlayerPalette.surface)
@@ -63,50 +64,43 @@ import UniformTypeIdentifiers
                 }.padding(.horizontal, 16)
             }
             ScrollView {
+                let visible = tracks
                 LazyVStack(spacing: 0) {
-                    ForEach(tracks) { track in
-                        OfflineTrackRow(track: track, current: track.id == player.queue.current, accent: accent, vinylOpen: vinyl && player.artworkPlaying && track.id == player.queue.current,
+                    if visible.isEmpty {
+                        Text(L10n.text("No results")).font(.subheadline)
+                            .foregroundStyle(OfflinePlayerPalette.muted).padding(.vertical, 16)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    ForEach(Array(visible.enumerated()), id: \.element.id) { index, track in
+                        OfflineTrackRow(track: track, number: index + 1,
+                            current: track.id == player.queue.current, accent: accent,
+                            vinylOpen: vinyl && player.artworkPlaying && track.id == player.queue.current,
                             select: {
                                 if addOnly { player.enqueue(track.id) }
-                                else if track.id == player.queue.current { player.toggle() }
-                                else { player.select(track.id, source: tracks.map(\.id)) }
+                                else if track.id != player.queue.current {
+                                    player.select(track.id, source: visible.map(\.id), autoplay: player.artworkPlaying)
+                                }
                             },
-                            trailing: { if addOnly { player.enqueue(track.id) } else { game.toggleFavorite(track) } },
-                            trailingIcon: addOnly ? "plus.circle" : (track.favorite == true ? "heart.fill" : "heart"),
-                            trailingLabel: addOnly ? "Offline add to queue" : (track.favorite == true ? "Remove from favorites" : "Add to favorites"),
-                            favorite: track.favorite == true && !addOnly)
-                        .onDrag {
-                            dragged = track.id
-                            return NSItemProvider(object: track.id.uuidString as NSString)
-                        }
+                            trailing: { player.enqueue(track.id) },
+                            trailingIcon: "plus", trailingLabel: "Offline add to queue",
+                            grip: {
+                                dragged = track.id
+                                return NSItemProvider(object: track.id.uuidString as NSString)
+                            },
+                            playNext: addOnly ? nil : { player.playNext(track.id) },
+                            toggleFavorite: addOnly ? nil : { game.toggleFavorite(track) })
                         .onDrop(of: [.plainText], delegate: OfflineReorderDrop(target: track.id, dragged: $dragged, move: { id, target in
-                            let visible = OfflineQueue.moving(tracks.map(\.id), id: id, before: target)
+                            let moved = OfflineQueue.moving(visible.map(\.id), id: id, before: target)
                             withAnimation(reduced ? nil : .easeOut(duration: 0.18)) {
-                                player.reorder(OfflineQueue.replacingVisible(player.queue.order, with: visible))
+                                player.reorder(OfflineQueue.replacingVisible(player.queue.order, with: moved))
                             }
                         }))
                     }
                 }.padding(.horizontal, 16)
             }
             if let current = player.track {
-                HStack(spacing: 8) {
-                    Button(action: close) {
-                        HStack(spacing: 8) {
-                            OfflineVinylThumbnail(track: current, size: 44, accent: accent, opened: vinyl && player.artworkPlaying)
-                            VStack(alignment: .leading) {
-                                Text(current.displayTitle).font(.subheadline.bold()).lineLimit(1)
-                                Text(L10n.artist(current)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                            }
-                            Spacer(minLength: 0)
-                        }
-                    }.buttonStyle(.plain)
-                    Button { player.toggle() } label: {
-                        OfflineGlyph(player.artworkPlaying ? "pause.fill" : "play.fill", size: 23).frame(width: 44, height: 44)
-                    }.buttonStyle(.plain).accessibilityLabel(L10n.text(player.artworkPlaying ? "Pause" : "Play"))
-                    Button { player.skip(1) } label: {
-                        OfflineGlyph("forward.end.fill", size: 23).frame(width: 44, height: 44)
-                    }.buttonStyle(.plain).accessibilityLabel(L10n.text("Next"))
-                }.padding(8).background(SpectrumStyle.surface).padding(.horizontal, 8)
+                OfflinePanelMini(track: current, player: player, accent: accent, vinyl: vinyl,
+                    vinylStyle: vinylStyle, artworkAction: close).padding(.horizontal, 16)
             }
         }.padding(.top, 8).background(vinylStyle ? OfflinePlayerPalette.background : SpectrumStyle.base).foregroundStyle(.white)
             .fullScreenCover(isPresented:$telegramPresented) {
@@ -134,13 +128,11 @@ import UniformTypeIdentifiers
             }
             if let track = player.track {
                 Text(L10n.text("Playing now")).font(.caption2.bold()).foregroundStyle(.secondary)
-                HStack {
-                    OfflineVinylThumbnail(track: track, size: 44, accent: accent, opened: vinyl && player.artworkPlaying)
-                    Text(track.displayTitle).font(.subheadline.bold()).lineLimit(1)
-                }
+                OfflinePanelMini(track: track, player: player, accent: accent, vinyl: vinyl,
+                    vinylStyle: vinylStyle, artworkAction: close)
             }
             HStack {
-                Text(L10n.text("Next")).font(.caption.bold()).foregroundStyle(.secondary)
+                Text(L10n.text("Next") + " / " + String(player.queue.upcoming.count)).font(.caption.monospaced().bold()).foregroundStyle(.secondary)
                 Spacer()
                 Button {
                     withAnimation(reduced ? nil : .easeInOut(duration: 0.32)) { player.shuffleUpcoming() }
@@ -151,12 +143,18 @@ import UniformTypeIdentifiers
             }
             ScrollView {
                 LazyVStack(spacing: 0) {
-                    ForEach(player.queue.upcoming, id: \.self) { id in
+                    if player.queue.upcoming.isEmpty {
+                        Text(L10n.text("Offline empty queue")).font(.subheadline).foregroundStyle(OfflinePlayerPalette.muted)
+                            .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 12)
+                    }
+                    ForEach(Array(player.queue.upcoming.enumerated()), id: \.element) { index, id in
                         if let track = player.track(id) {
-                            OfflineTrackRow(track: track, current: false, accent: accent,
+                            OfflineTrackRow(track: track, number: index + 1, current: false, accent: accent,
                                 select: { player.select(id) }, trailing: { player.removeUpcoming(id) },
-                                trailingIcon: "xmark", trailingLabel: "Remove", favorite: false)
-                                .onDrag { dragged = id; return NSItemProvider(object: id.uuidString as NSString) }
+                                trailingIcon: "xmark", trailingLabel: "Remove", grip: {
+                                    dragged = id
+                                    return NSItemProvider(object: id.uuidString as NSString)
+                                })
                                 .onDrop(of: [.plainText], delegate: OfflineReorderDrop(target: id, dragged: $dragged, move: { source, target in
                                     withAnimation(reduced ? nil : .easeOut(duration: 0.18)) { player.moveUpcoming(source, before: target) }
                                 }))
@@ -174,8 +172,56 @@ import UniformTypeIdentifiers
     }
 }
 
+/// The library, queue and lyrics share the same controls and real playback.
+@MainActor struct OfflinePanelMini: View {
+    let track: SavedTrack
+    @ObservedObject var player: OfflinePlayback
+    let accent: Color
+    let vinyl: Bool
+    let vinylStyle: Bool
+    let artworkAction: () -> Void
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Button(action: artworkAction) {
+                HStack(spacing: 7) {
+                    OfflineVinylThumbnail(track: track, size: 37, accent: accent, opened: vinyl && player.artworkPlaying)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(track.displayTitle).font(.system(size: 13, weight: .bold)).lineLimit(1)
+                        Text(L10n.artist(track)).font(.system(size: 11)).lineLimit(1).foregroundStyle(OfflinePlayerPalette.muted)
+                    }.frame(maxWidth: .infinity, alignment: .leading)
+                }.frame(minHeight: 44).contentShape(Rectangle())
+            }.buttonStyle(.plain)
+            Button { player.toggle() } label: {
+                OfflineGlyph(player.artworkPlaying ? "pause.fill" : "play.fill", size: 23)
+                    .frame(width: 44, height: 44).contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityLabel(L10n.text(player.artworkPlaying ? "Pause" : "Play"))
+            Button { player.skip(1) } label: {
+                OfflineGlyph("forward.end.fill", size: 23).frame(width: 44, height: 44).contentShape(Rectangle())
+            }.buttonStyle(.plain).accessibilityLabel(L10n.text("Next"))
+        }.padding(6).background(vinylStyle ? OfflinePlayerPalette.surface : SpectrumStyle.surface)
+         .overlay(alignment: .top) {
+            OfflineMiniProgress(clock: player.clock, duration: player.duration, accent: accent)
+         }
+    }
+}
+
+private struct OfflineMiniProgress: View {
+    @ObservedObject var clock: OfflinePlaybackClock
+    let duration: Double
+    let accent: Color
+
+    var body: some View {
+        GeometryReader { geo in
+            let progress = duration > 0 ? min(1, max(0, clock.time / duration)) : 0
+            Rectangle().fill(accent).frame(width: geo.size.width * CGFloat(progress))
+        }.frame(height: 2).allowsHitTesting(false).accessibilityHidden(true)
+    }
+}
+
 private struct OfflineTrackRow: View {
     let track: SavedTrack
+    let number: Int
     let current: Bool
     let accent: Color
     var vinylOpen = false
@@ -183,25 +229,44 @@ private struct OfflineTrackRow: View {
     var trailing: () -> Void
     let trailingIcon: String
     let trailingLabel: String
-    let favorite: Bool
+    let grip: () -> NSItemProvider
+    var playNext: (() -> Void)? = nil
+    var toggleFavorite: (() -> Void)? = nil
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 4) {
+            Text(number, format: .number).font(.system(size: 10, weight: .medium, design: .monospaced))
+                .foregroundStyle(OfflinePlayerPalette.muted).frame(minWidth: 18, alignment: .leading)
             Button(action: select) {
-                HStack(spacing: 10) {
-                    OfflineVinylThumbnail(track: track, size: 42, accent: accent, opened: vinylOpen)
-                        .padding(3)
+                HStack(spacing: 6) {
+                    OfflineVinylThumbnail(track: track, size: 37, accent: accent, opened: vinylOpen)
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(track.displayTitle).font(.subheadline.weight(.semibold)).foregroundStyle(current ? accent : .white).lineLimit(1)
-                        Text(L10n.artist(track) + " · " + URL(fileURLWithPath: track.filename).pathExtension.uppercased() + " · " + track.timeLabel).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        Text(track.displayTitle).font(.system(size: 13, weight: .bold))
+                            .foregroundStyle(current ? accent : OfflinePlayerPalette.text).lineLimit(1)
+                        Text(L10n.artist(track) + " · " + URL(fileURLWithPath: track.filename).pathExtension.uppercased() + " · " + track.timeLabel)
+                            .font(.system(size: 11)).foregroundStyle(OfflinePlayerPalette.muted).lineLimit(1)
                     }.frame(maxWidth: .infinity, alignment: .leading)
-                }.contentShape(Rectangle())
-            }.buttonStyle(OfflineArtworkPressStyle())
-            OfflineGlyph("line.3.horizontal", size: 18).foregroundStyle(.secondary).frame(width: 28, height: 44).accessibilityHidden(true)
+                }.frame(minHeight: 44).contentShape(Rectangle())
+            }.buttonStyle(.plain)
+             .contextMenu {
+                if let playNext { Button(L10n.text("Offline play next"), action: playNext) }
+                if let toggleFavorite {
+                    Button(L10n.text(track.favorite == true ? "Remove from favorites" : "Add to favorites"), action: toggleFavorite)
+                }
+             }
+            OfflineGlyph("line.3.horizontal", size: 18).foregroundStyle(OfflinePlayerPalette.muted)
+                .frame(width: 44, height: 44).contentShape(Rectangle())
+                .onDrag(grip).accessibilityHidden(true)
             Button(action: trailing) {
-                OfflineGlyph(trailingIcon, size: 19).foregroundStyle(favorite ? accent : .secondary).frame(width: 44, height: 44)
+                OfflineGlyph(trailingIcon, size: 19).frame(width: 44, height: 44).contentShape(Rectangle())
             }.buttonStyle(.plain).accessibilityLabel(L10n.text(trailingLabel))
-        }.frame(height: 65)
-         .overlay(alignment: .bottom) { Rectangle().fill(.white.opacity(0.08)).frame(height: 1) }
+            if let playNext {
+                Button(action: playNext) {
+                    OfflineGlyph("forward.end.fill", size: 19).frame(width: 44, height: 44).contentShape(Rectangle())
+                }.buttonStyle(.plain).accessibilityLabel(L10n.text("Offline play next"))
+            }
+        }.frame(height: 57)
+         .background(current ? accent.opacity(0.09) : .clear)
+         .overlay(alignment: .bottom) { Rectangle().fill(.white.opacity(0.13)).frame(height: 1) }
          .contentShape(Rectangle())
     }
 }

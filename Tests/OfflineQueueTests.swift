@@ -41,6 +41,14 @@ import Foundation
         preview.shuffleUpcoming()
         let advertised = preview.nextPreview
         precondition(preview.advance(automatic: false, randomIndex: { _ in 0 }) == advertised)
+        preview.select(a, from: [a,b,c,d])
+        preview.playNext(c)
+        precondition(preview.nextPreview == c)
+        precondition(preview.upcoming == [c,b,d])
+        preview.playNext(a)
+        preview.playNext(UUID())
+        precondition(preview.upcoming == [c,b,d] && preview.current == a)
+        precondition(preview.advance(automatic: false, randomIndex: { _ in 0 }) == c)
         print("Offline queue tests passed")
     }
 }

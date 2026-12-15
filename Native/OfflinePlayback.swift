@@ -65,6 +65,7 @@ final class OfflinePlaybackClock: ObservableObject {
     }
     func moveUpcoming(_ id: UUID, before target: UUID) { queue.moveUpcoming(id, before: target) }
     func enqueue(_ id: UUID) { queue.append(id) }
+    func playNext(_ id: UUID) { queue.playNext(id) }
     func removeUpcoming(_ id: UUID) { queue.remove(id) }
     func toggleShuffle() { queue.shuffle.toggle(); if queue.shuffle { queue.shuffleUpcoming() } }
     func shuffleUpcoming() { queue.shuffleUpcoming() }
@@ -141,9 +142,9 @@ final class OfflinePlaybackClock: ObservableObject {
         analysisTask = Task { [weak self] in
             let worker = Task.detached(priority: .utility) { () -> ([Float], Color)? in
                 guard !Task.isCancelled else { return nil }
+                let palette = ThemeStyle.coverPalette(cover)
                 let waveform = (try? AudioWaveform.samples(url, key: key)) ?? []
                 guard !Task.isCancelled else { return nil }
-                let palette = ThemeStyle.coverPalette(cover)
                 return (waveform, palette.accent)
             }
             let result = await withTaskCancellationHandler(operation: { await worker.value }, onCancel: { worker.cancel() })

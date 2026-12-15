@@ -537,10 +537,10 @@ struct ContentView: View {
             VStack(alignment:.leading,spacing:5){
                 Text(L10n.text(subtitle)).font(.caption2.bold()).tracking(1.5).foregroundStyle(.secondary)
                 if title == "RHYTHM" {
-                    OfflineModeTitle(title:L10n.text(title),accent:spectrumAccent,enabled:!game.loading && !game.playing && !navigation.multiplayerOpen) { offlinePlayerPresented = true }
+                    OfflineModeTitle(title:L10n.text(title),accent:spectrumAccent,enabled:!offlinePlayerPresented && !game.loading && !game.playing && !navigation.multiplayerOpen) { offlinePlayerPresented = true }
                 } else { Text(L10n.text(title)).font(.system(size:32,weight:.heavy)).italic().lineLimit(2) }
             }
-            Spacer(minLength:8);trailing()
+            if title != "RHYTHM" { Spacer(minLength:8) };trailing()
         }
     }
     private var spectrumTrackNumber:String{
