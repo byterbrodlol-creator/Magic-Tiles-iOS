@@ -42,7 +42,7 @@ private struct OfflineGlyphShape: Shape {
             if name == "forward.end.fill" { rect(17.7,3.7,2.6,16.6) }
         case "vinyl.skip.bar": rect(17.7,3.7,2.6,16.6)
         case "heart", "heart.fill":
-            move(12,21); line(3,12); line(3,6); line(7,3); line(12,7); line(17,3); line(21,6); line(21,12); p.closeSubpath()
+            move(12,21); line(3,12); line(3,6); line(7,3); line(12,7); line(17,3); line(21,6); line(21,13); p.closeSubpath()
         case "chevron.left": move(15,4); line(7,12); line(15,20)
         case "chevron.down": move(4,8); line(12,16); line(20,8)
         case "xmark": move(5,5); line(19,19); move(19,5); line(5,19)
@@ -62,28 +62,35 @@ private struct OfflineGlyphShape: Shape {
 struct OfflineArrowShape: Shape {
     let shuffle: Bool
     let second: Bool
+    var part: Int? = nil
     func path(in r: CGRect) -> Path {
         var p = Path()
         func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: r.minX + x * r.width / 24, y: r.minY + y * r.height / 24) }
         func move(_ x: CGFloat, _ y: CGFloat) { p.move(to: pt(x,y)) }
         func line(_ x: CGFloat, _ y: CGFloat) { p.addLine(to: pt(x,y)) }
-        if shuffle {
-            let y: CGFloat = second ? 19 : 5, end = 24-y
-            move(2,y); line(5,y)
-            p.addCurve(to: pt(19,end), control1: pt(11,y), control2: pt(13,end))
-            line(22,end); move(18,end-4); line(22,end); line(18,end+4)
-        } else if second {
-            move(21,13); line(21,14); p.addQuadCurve(to: pt(17,18), control: pt(21,18)); line(3,18)
-            move(7,14); line(3,18); line(7,22)
-        } else {
-            move(3,11); line(3,10); p.addQuadCurve(to: pt(7,6), control: pt(3,6)); line(21,6)
-            move(17,2); line(21,6); line(17,10)
+        let x: CGFloat = shuffle ? 22 : (second ? 3 : 21)
+        let y: CGFloat = shuffle != second ? 19 : 5
+        if part == nil || part == 0 {
+            if shuffle {
+                let start = 24 - y
+                move(2,start); line(5,start)
+                p.addCurve(to: pt(19,y), control1: pt(11,start), control2: pt(13,y))
+                line(x,y)
+            } else if second {
+                move(21,14); line(21,16); p.addQuadCurve(to: pt(18,19), control: pt(21,19)); line(x,y)
+            } else {
+                move(3,10); line(3,8); p.addQuadCurve(to: pt(6,5), control: pt(3,5)); line(x,y)
+            }
         }
+        let tip = x + (x == 3 ? 4 : -4)
+        if part == nil || part == 1 { move(x,y); line(tip,y-4) }
+        if part == nil || part == 2 { move(x,y); line(tip,y+4) }
         return p
     }
 }
 
 struct OfflinePlayerSettings: View {
+    @AppStorage("offline.wordMode") private var wordMode = false
     @Binding var theme: String
     @Binding var vinylStyle: Bool
     @Binding var vinylMotion: Bool
@@ -92,44 +99,146 @@ struct OfflinePlayerSettings: View {
     let setSleep: (Int) -> Void
     let close: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduced
+    var embedded = false
+    var openTelegram: () -> Void = {}
+    @AppStorage("MT.startupMode") private var startup = "game"
+    @AppStorage("MT.volume") private var volume = 1.0
+    @AppStorage("MT.vibration") private var vibration = 1.0
+    @State private var page = "root"
+    private var title: String {
+        switch page {
+        case "appearance": return "Appearance"
+        case "lyrics": return "Lyrics"
+        case "timer": return "Offline sleep timer"
+        case "audio": return "Audio & haptics"
+        case "launch": return "Startup"
+        case "performance": return "Performance"
+        case "help": return "Help"
+        default: return "Settings"
+        }
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text(L10n.text("Appearance")).font(.system(size: 26, weight: .bold))
-                Spacer()
-                Button(action: close) { OfflineGlyph("chevron.down", size: 22).frame(width: 44, height: 44).contentShape(Rectangle()) }.buttonStyle(.plain).accessibilityLabel(L10n.text("Close"))
-            }
-            Rectangle().fill(.white.opacity(0.14)).frame(height: 1)
-            ScrollView(showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 0) {
-                    switchRow("Offline vinyl style", value: $vinylStyle)
-                    switchRow("Offline vinyl animations", value: $vinylMotion)
-                    Text(L10n.text("Theme")).font(.caption.bold()).foregroundStyle(.secondary).padding(.top, 18)
-                    ForEach(ThemeStyle.builtInThemes + ThemeStyle.savedThemes.map(\.key), id: \.self) { key in
-                        Button { theme = key } label: {
-                            HStack {
-                                Rectangle().fill(ThemeStyle.accent(key)).frame(width: 14, height: 14)
-                                Text(key.hasPrefix("Custom:") ? ThemeStyle.title(key) : L10n.text(ThemeStyle.title(key)))
-                                Spacer()
-                                if theme == key { OfflineGlyph("checkmark", size: 19).foregroundStyle(accent) }
-                            }.frame(minHeight: 48).contentShape(Rectangle())
-                        }.buttonStyle(.plain)
-                        Rectangle().fill(.white.opacity(0.10)).frame(height: 1)
+        ScrollView(showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 12) {
+                    if page != "root" || !embedded {
+                        Button {
+                            if page == "root" { close() } else { navigate("root") }
+                        } label: {
+                            V19SettingsMark(name: "back").stroke(accent, lineWidth: 1.8)
+                                .frame(width: 20, height: 20).frame(width: 44, height: 44)
+                                .background(SpectrumStyle.surface).contentShape(Rectangle())
+                        }.accessibilityLabel(L10n.text("Back"))
                     }
-                    Text(L10n.text("Offline sleep timer")).font(.caption.bold()).foregroundStyle(.secondary).padding(.top, 18)
-                    ForEach([0,5,15,30,60], id: \.self) { minutes in
-                        Button { setSleep(minutes) } label: {
-                            HStack {
-                                Text(minutes == 0 ? L10n.text("Offline timer off") : L10n.format("Offline minutes %lld", Int64(minutes)))
-                                Spacer()
-                                if sleepMinutes == minutes { OfflineGlyph("checkmark", size: 19).foregroundStyle(accent) }
-                            }.frame(minHeight: 44).contentShape(Rectangle())
-                        }.buttonStyle(.plain)
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text("MAGIC TILES / SPECTRUM").font(.system(size: 11, weight: .bold)).tracking(1.5).foregroundStyle(.secondary)
+                        Text(L10n.text(title).uppercased()).font(.system(size: page == "root" ? 32 : 26, weight: .heavy).italic())
+                            .tracking(-0.6).lineLimit(1).minimumScaleFactor(0.65)
                     }
+                    Spacer(minLength: 0)
+                }.padding(.bottom, 8)
+                Group {
+                    if page == "root" { categories } else { detail }
+                }.id(page).transition(reduced ? .identity : .opacity.combined(with: .offset(x: 12)))
+            }.padding(16).buttonStyle(.plain)
+        }.background(SpectrumStyle.base)
+    }
+
+    private func navigate(_ destination: String) {
+        withAnimation(reduced ? nil : .timingCurve(0.16, 1, 0.3, 1, duration: 0.28)) { page = destination }
+    }
+    private func heading(_ key: String) -> some View {
+        Text(L10n.text(key).uppercased()).font(.system(size: 11, weight: .bold))
+            .tracking(1.3).foregroundStyle(.secondary).padding(.top, 8)
+    }
+    @ViewBuilder private var categories: some View {
+        Group {
+            heading("Personalize")
+            category("appearance", "Appearance", "Player style and themes")
+            category("lyrics", "Lyrics", "Sync to word timestamps")
+            heading("Playback")
+            category("timer", "Offline sleep timer", sleepMinutes == 0 ? L10n.text("Off") : L10n.format("Offline minutes %lld", Int64(sleepMinutes)), localized: true)
+            category("audio", "Audio & haptics", "Volume")
+        }
+        Group {
+            heading("System")
+            category("launch", "Startup", startup == "music" ? "Open music player" : "Open game menu")
+            category("performance", "Performance", "Animation and motion")
+            category("telegram", "Telegram", "Connect music source")
+            category("help", "Help", "Controls and mode switching")
+        }
+    }
+
+    private func category(_ key: String, _ label: String, _ description: String, localized: Bool = false) -> some View {
+        Button {
+            if key == "telegram" { openTelegram() } else { navigate(key) }
+        } label: {
+            HStack(spacing: 12) {
+                Rectangle().fill(accent).frame(width: 2, height: 34)
+                V19SettingsMark(name: key).stroke(accent, lineWidth: 1.8).frame(width: 24, height: 24).frame(width: 30)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(L10n.text(label)).font(.system(size: 15, weight: .semibold))
+                    Text(localized ? description : L10n.text(description)).font(.system(size: 11)).foregroundStyle(.secondary)
+                }.multilineTextAlignment(.leading)
+                Spacer(minLength: 0)
+                V19SettingsMark(name: "right").stroke(.secondary, lineWidth: 1.6).frame(width: 18, height: 18)
+            }.padding(.horizontal, 12).frame(minHeight: 58).background(SpectrumStyle.surface).contentShape(Rectangle())
+        }
+    }
+
+    @ViewBuilder private var detail: some View {
+        switch page {
+        case "appearance":
+            switchRow("Offline vinyl style", value: $vinylStyle)
+            switchRow("Offline vinyl animations", value: $vinylMotion)
+            heading("Theme")
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 3), spacing: 10) {
+                ForEach(ThemeStyle.builtInThemes + ThemeStyle.savedThemes.map(\.key), id: \.self) { key in
+                    themeButton(key)
                 }
             }
-        }.padding(16).background(vinylStyle ? OfflinePlayerPalette.surface : SpectrumStyle.surface)
-            .overlay(alignment: .top) { Rectangle().fill(accent).frame(height: 2) }
+        case "launch":
+            switchRow("Open music player at launch", value: Binding(get: { startup == "music" }, set: { startup = $0 ? "music" : "game" }))
+        case "audio":
+            heading("Volume")
+            SpectrumValueSlider(value: $volume, bounds: 0...1, accent: accent, label: L10n.text("Volume"))
+            heading("Vibration")
+            SpectrumValueSlider(value: $vibration, bounds: 0...1, accent: accent, label: L10n.text("Vibration"))
+        case "lyrics": switchRow("Sync to word timestamps", value: $wordMode)
+        case "performance": switchRow("Offline vinyl animations", value: $vinylMotion)
+        case "timer":
+            ForEach([0,5,15,30,60], id: \.self) { minutes in
+                Button { setSleep(minutes) } label: {
+                    HStack {
+                        Text(minutes == 0 ? L10n.text("Offline timer off") : L10n.format("Offline minutes %lld", Int64(minutes)))
+                        Spacer()
+                        if sleepMinutes == minutes { OfflineGlyph("checkmark", size: 19) }
+                    }.padding(.horizontal, 12).frame(minHeight: 44)
+                        .foregroundStyle(sleepMinutes == minutes ? SpectrumStyle.ink(accent) : Color.white)
+                        .background(sleepMinutes == minutes ? accent : SpectrumStyle.surface)
+                }
+            }
+        default:
+            Text(L10n.text("Hold Play to switch modes")).font(.headline)
+            Text(L10n.text("Swipe up or down on the timeline to change its style")).font(.subheadline)
+        }
+    }
+
+    private func themeButton(_ key: String) -> some View {
+        let color = ThemeStyle.accent(key)
+        return Button { theme = key } label: {
+            VStack(alignment: .leading, spacing: 7) {
+                LinearGradient(colors: [color.opacity(0.65), SpectrumStyle.base], startPoint: .topLeading, endPoint: .bottomTrailing)
+                    .frame(height: 70).overlay { Rectangle().fill(color).frame(width: 44, height: 50) }
+                HStack(spacing: 2) {
+                    Text(key.hasPrefix("Custom:") ? ThemeStyle.title(key) : L10n.text(ThemeStyle.title(key)))
+                        .font(.system(size: 10, weight: .bold)).lineLimit(1).minimumScaleFactor(0.7)
+                    Spacer(minLength: 0)
+                    if theme == key { OfflineGlyph("checkmark", size: 14).foregroundStyle(accent) }
+                }.padding(.horizontal, 6).frame(minHeight: 28)
+            }.padding(3).background(SpectrumStyle.surface).overlay { Rectangle().strokeBorder(theme == key ? accent : Color.clear, lineWidth: 2) }
+        }
     }
     private func switchRow(_ title: String, value: Binding<Bool>) -> some View {
         Button { value.wrappedValue.toggle() } label: {
@@ -138,10 +247,145 @@ struct OfflinePlayerSettings: View {
                 Spacer()
                 ZStack(alignment: .leading) {
                     Rectangle().fill(value.wrappedValue ? accent : .white.opacity(0.18))
-                    Rectangle().fill(value.wrappedValue ? OfflinePlayerPalette.background : .white).frame(width: 16, height: 16)
-                        .offset(x: value.wrappedValue ? 22 : 4)
-                }.frame(width: 42, height: 24).animation(reduced ? nil : .easeOut(duration: 0.25), value: value.wrappedValue)
+                    Rectangle().fill(value.wrappedValue ? OfflinePlayerPalette.background : .white).frame(width: 15, height: 15)
+                        .offset(x: value.wrappedValue ? 22 : 3)
+                }.frame(width: 42, height: 23).animation(reduced ? nil : .timingCurve(0.16, 0.76, 0.25, 1, duration: 0.26), value: value.wrappedValue)
             }.frame(minHeight: 52).contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityValue(Text(L10n.text(value.wrappedValue ? "On" : "Off")))
+    }
+}
+
+private struct V19SettingsMark: Shape {
+    let name: String
+    func path(in rect: CGRect) -> Path {
+        var p = Path()
+        func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+            CGPoint(x: rect.minX + x * rect.width / 24, y: rect.minY + y * rect.height / 24)
+        }
+        switch name {
+        case "telegram":
+            p.move(to: point(2, 10))
+            p.addLine(to: point(22, 3))
+            p.addLine(to: point(17, 21))
+            p.addLine(to: point(10, 15))
+            p.addLine(to: point(6, 19))
+            p.addLine(to: point(7, 12))
+            p.closeSubpath()
+            p.move(to: point(7, 12))
+            p.addLine(to: point(22, 3))
+            p.move(to: point(10, 15))
+            p.addLine(to: point(22, 3))
+        case "launch":
+            p.move(to: point(3, 4))
+            p.addLine(to: point(21, 4))
+            p.addLine(to: point(21, 20))
+            p.addLine(to: point(3, 20))
+            p.closeSubpath()
+            p.move(to: point(9, 8))
+            p.addLine(to: point(16, 12))
+            p.addLine(to: point(9, 16))
+            p.closeSubpath()
+        case "appearance":
+            p.move(to: point(3, 5))
+            p.addLine(to: point(8, 2))
+            p.addLine(to: point(16, 2))
+            p.addLine(to: point(22, 8))
+            p.addLine(to: point(22, 13))
+            p.addLine(to: point(17, 16))
+            p.addLine(to: point(13, 16))
+            p.addLine(to: point(11, 21))
+            p.addLine(to: point(6, 21))
+            p.addLine(to: point(2, 16))
+            p.addLine(to: point(2, 9))
+            p.closeSubpath()
+            p.move(to: point(7, 7))
+            p.addLine(to: point(8, 7))
+            p.move(to: point(13, 6))
+            p.addLine(to: point(14, 6))
+            p.move(to: point(17, 10))
+            p.addLine(to: point(18, 10))
+            p.move(to: point(6, 13))
+            p.addLine(to: point(7, 13))
+        case "lyrics":
+            p.move(to: point(3, 3))
+            p.addLine(to: point(9, 3))
+            p.addLine(to: point(9, 9))
+            p.addLine(to: point(5, 9))
+            p.addLine(to: point(3, 12))
+            p.move(to: point(13, 3))
+            p.addLine(to: point(19, 3))
+            p.addLine(to: point(19, 9))
+            p.addLine(to: point(15, 9))
+            p.addLine(to: point(13, 12))
+            p.move(to: point(3, 16))
+            p.addLine(to: point(21, 16))
+            p.move(to: point(3, 21))
+            p.addLine(to: point(17, 21))
+        case "audio":
+            p.move(to: point(3, 9))
+            p.addLine(to: point(7, 9))
+            p.addLine(to: point(13, 4))
+            p.addLine(to: point(13, 20))
+            p.addLine(to: point(7, 15))
+            p.addLine(to: point(3, 15))
+            p.closeSubpath()
+            p.move(to: point(16, 8))
+            p.addLine(to: point(19, 12))
+            p.addLine(to: point(16, 16))
+            p.move(to: point(19, 4))
+            p.addLine(to: point(23, 12))
+            p.addLine(to: point(19, 20))
+        case "performance":
+            p.move(to: point(3, 20))
+            p.addLine(to: point(3, 10))
+            p.addLine(to: point(8, 4))
+            p.addLine(to: point(16, 4))
+            p.addLine(to: point(21, 10))
+            p.addLine(to: point(21, 20))
+            p.closeSubpath()
+            p.move(to: point(12, 13))
+            p.addLine(to: point(17, 8))
+            p.move(to: point(6, 12))
+            p.addLine(to: point(7, 12))
+            p.move(to: point(12, 7))
+            p.addLine(to: point(12, 8))
+            p.move(to: point(17, 16))
+            p.addLine(to: point(18, 16))
+        case "timer":
+            p.move(to: point(8, 2))
+            p.addLine(to: point(16, 2))
+            p.move(to: point(12, 2))
+            p.addLine(to: point(12, 5))
+            p.move(to: point(12, 5))
+            p.addLine(to: point(20, 9))
+            p.addLine(to: point(20, 19))
+            p.addLine(to: point(12, 22))
+            p.addLine(to: point(4, 18))
+            p.addLine(to: point(4, 9))
+            p.closeSubpath()
+            p.move(to: point(12, 8))
+            p.addLine(to: point(12, 14))
+            p.addLine(to: point(16, 16))
+        case "help":
+            p.move(to: point(4, 5))
+            p.addLine(to: point(8, 2))
+            p.addLine(to: point(16, 2))
+            p.addLine(to: point(20, 6))
+            p.addLine(to: point(20, 10))
+            p.addLine(to: point(12, 15))
+            p.addLine(to: point(12, 19))
+            p.move(to: point(12, 21))
+            p.addLine(to: point(13, 21))
+        case "right":
+            p.move(to: point(9, 4))
+            p.addLine(to: point(17, 12))
+            p.addLine(to: point(9, 20))
+        case "back":
+            p.move(to: point(15, 4))
+            p.addLine(to: point(7, 12))
+            p.addLine(to: point(15, 20))
+        default: break
+        }
+        return p
     }
 }

@@ -1,0 +1,37 @@
+name: Spectrum player visual capture
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'Native/Offline*.swift'
+      - 'Native/AudioWaveform.swift'
+      - 'Native/AppLifecycle.swift'
+      - 'Native/Spectrum*.swift'
+      - 'Native/MultiplayerViews.swift'
+      - 'Native/ThemeStyle.swift'
+      - 'Tests/SpectrumVisualFixture.swift'
+      - 'Tests/SpectrumCaptureChecks.py'
+      - 'Scripts/spectrum-visual-capture.sh'
+      - '.github/workflows/spectrum-visual-qa.yml'
+concurrency:
+  group: spectrum-visual-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  native-fixture:
+    runs-on: macos-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate screenshot classifier
+        run: python3 Tests/SpectrumCaptureChecks.py
+      - name: Capture native simulator fixtures
+        run: bash Scripts/spectrum-visual-capture.sh
+      - uses: actions/upload-artifact@v4
+        if: ${{ always() }}
+        with:
+          name: spectrum-native-visuals
+          path: ${{ runner.temp }}/spectrum-visual/captures/
+          if-no-files-found: ignore

@@ -51,6 +51,8 @@ import UIKit
         }
     }
 
+    func setVolume(_ volume: Float) { player?.volume = volume }
+
     func play(volume: Float) { player?.volume = volume; player?.play() }
     func pause() { player?.pause() }
     func seek(_ seconds: Double) { player?.seek(to: CMTime(seconds: seconds, preferredTimescale: 600)) }

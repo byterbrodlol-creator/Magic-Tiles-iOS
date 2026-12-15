@@ -57,6 +57,7 @@ import UIKit
 
     var body: some View {
         GeometryReader { geo in
+            ScrollViewReader { reader in
             ScrollView {
                 VStack(alignment:.leading,spacing:0) {
                     header.padding(.bottom,22)
@@ -87,6 +88,16 @@ import UIKit
                     }
                 }.padding(16).frame(minHeight:geo.size.height,alignment:.topLeading)
             }.scrollDismissesKeyboard(.interactively)
+                .onChange(of: session.tracks.isEmpty) { empty in
+                    guard !empty else { return }
+                    Task { @MainActor in
+                        await Task.yield()
+                        withAnimation(reduced ? nil : .easeInOut(duration: 0.22)) {
+                            reader.scrollTo("telegram-returned-audio", anchor: .top)
+                        }
+                    }
+                }
+            }
         }.background(SpectrumStyle.base.ignoresSafeArea())
             .foregroundStyle(Color(red:0.96,green:0.957,blue:0.929))
             .preferredColorScheme(.dark)
@@ -373,20 +384,8 @@ import UIKit
                 if session.busy { ProgressView().tint(tone) }
             }.padding(.vertical,6)
             LazyVStack(alignment:.leading,spacing:0) {
-                ForEach(session.inlineItems.filter { session.selectedInlineItem == nil || session.tracks.isEmpty || $0 != session.selectedInlineItem }) { item in
-                    Button { session.selectInline(item) } label: {
-                        HStack(spacing:10) {
-                            TelegramVectorIcon(glyph:.record,size:30).foregroundStyle(tone.opacity(0.7))
-                                .frame(width:46,height:46).background(SpectrumStyle.surface)
-                            VStack(alignment:.leading,spacing:4) {
-                                Text(item.title).font(.subheadline.bold()).lineLimit(2)
-                                Text(item.detail).font(.caption).foregroundStyle(.secondary).lineLimit(3)
-                            }
-                            Spacer(minLength:0)
-                            TelegramVectorIcon(glyph:.arrow,size:19)
-                        }.frame(minHeight:66).contentShape(Rectangle())
-                    }.buttonStyle(.plain).disabled(importing || session.busy)
-                    Divider().overlay(Color.white.opacity(0.08))
+                if !session.tracks.isEmpty {
+                    Color.clear.frame(height: 1).id("telegram-returned-audio").accessibilityHidden(true)
                 }
                 ForEach(session.tracks) { track in
                     HStack(spacing:10) {
@@ -409,6 +408,21 @@ import UIKit
                             TelegramVectorIcon(glyph:.play,size:19).frame(width:44,height:44)
                         }.accessibilityLabel(L10n.text("Play"))
                     }.frame(minHeight:66).buttonStyle(.plain).disabled(importing || session.busy)
+                    Divider().overlay(Color.white.opacity(0.08))
+                }
+                ForEach(session.inlineItems.filter { session.selectedInlineItem == nil || session.tracks.isEmpty || $0 != session.selectedInlineItem }) { item in
+                    Button { session.selectInline(item) } label: {
+                        HStack(spacing:10) {
+                            TelegramVectorIcon(glyph:.record,size:30).foregroundStyle(tone.opacity(0.7))
+                                .frame(width:46,height:46).background(SpectrumStyle.surface)
+                            VStack(alignment:.leading,spacing:4) {
+                                Text(item.title).font(.subheadline.bold()).lineLimit(2)
+                                Text(item.detail).font(.caption).foregroundStyle(.secondary).lineLimit(3)
+                            }
+                            Spacer(minLength:0)
+                            TelegramVectorIcon(glyph:.arrow,size:19)
+                        }.frame(minHeight:66).contentShape(Rectangle())
+                    }.buttonStyle(.plain).disabled(importing || session.busy)
                     Divider().overlay(Color.white.opacity(0.08))
                 }
                 ForEach(session.choices) { choice in

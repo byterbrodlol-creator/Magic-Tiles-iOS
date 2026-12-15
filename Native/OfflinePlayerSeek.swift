@@ -3,163 +3,172 @@ import SwiftUI
 struct OfflinePlayerSeek: View {
     @ObservedObject var clock: OfflinePlaybackClock
     let duration: Double
-    let samples: [Float]
+    let peaks: [CGFloat]
     let accent: Color
     var seek: (Double) -> Void
     @Binding var expanded: Bool
     var codec: String? = nil
+    var vinyl = false
+    var expectsSamples = false
     @Environment(\.accessibilityReduceMotion) private var reduced
-    @State private var axis: Bool?
+    @State private var gesture: SeekAxis?
     @State private var preview: Double?
     @GestureState private var touching = false
-    @State private var peaks: [CGFloat] = []
-    private var waveformVisible: Bool { expanded && !peaks.isEmpty }
+
+    private enum SeekAxis {
+        case vertical
+        case horizontal(pad: CGFloat, width: CGFloat)
+    }
+
+    private var waveformVisible: Bool { expanded && (expectsSamples || !peaks.isEmpty) }
     private var time: Double { preview ?? clock.time }
-    private var progress: CGFloat { duration.isFinite && duration > 0 ? CGFloat(min(1, max(0, time / duration))) : 0 }
-    private var motion: Animation? { reduced ? nil : .timingCurve(0.16, 1, 0.3, 1, duration: 0.34) }
+    private var canSeek: Bool { duration.isFinite && duration > 0 }
+    private var progress: CGFloat { canSeek && time.isFinite ? CGFloat(min(1, max(0, time / duration))) : 0 }
+    private var motion: Animation? { reduced ? nil : .timingCurve(0.16, 1, 0.3, 1, duration: 0.32) }
 
     var body: some View {
         VStack(spacing: 0) {
-            if let codec = codec, !codec.isEmpty {
-                HStack {
-                    OfflineCodecBadge(codec: codec)
-                    Spacer()
-                    Text(Self.format(time) + " / " + Self.format(duration))
-                        .font(.system(size: 12, weight: .medium, design: .monospaced))
-                        .foregroundStyle(.secondary)
-                }.frame(height: 24)
-            }
+            HStack {
+                if let codec, !codec.isEmpty { OfflineCodecBadge(codec: codec, tint: accent) }
+                Spacer()
+                (Text(Self.format(time)).foregroundColor(accent) + Text(" / " + Self.format(duration)))
+                    .font(.system(size: 12, weight: .semibold, design: .monospaced))
+                    .monospacedDigit().foregroundStyle(.secondary)
+                    .lineLimit(1).minimumScaleFactor(0.8)
+            }.frame(height: 24)
             GeometryReader { geo in
-                let pad: CGFloat = waveformVisible ? 0 : 6
+                let pad: CGFloat = waveformVisible ? 0 : OfflineSeekGeometry.railPadding
                 let width = max(1, geo.size.width - pad * 2)
-                let x = width * progress
-                ZStack {
-                    if waveformVisible {
-                        ZStack(alignment: .leading) {
-                            OfflineWaveformGraphic(peaks: peaks, centered: codec != nil, tint: .white.opacity(0.26)).equatable()
-                            OfflineWaveformGraphic(peaks: peaks, centered: codec != nil, tint: accent).equatable()
-                                .mask(alignment: .leading) { Rectangle().frame(width: x) }
-                            if codec != nil {
-                                Rectangle().fill(accent).frame(width: 1).offset(x: min(width - 1, x))
-                            }
-                        }.frame(height: 70)
-                            .transition(.opacity.combined(with: .modifier(active: OfflineWaveFold(amount: 0.045, centered: codec != nil), identity: OfflineWaveFold(amount: 1, centered: codec != nil))))
-                    } else {
-                        ZStack(alignment: .leading) {
-                            Rectangle().fill(.white.opacity(0.22)).frame(height: 3)
-                            Rectangle().fill(accent).frame(width: x, height: 3)
-                            Circle().fill(.white).frame(width: 12, height: 12).offset(x: x - 6)
-                        }.frame(height: 24).padding(.horizontal, pad)
-                            .transition(.opacity.combined(with: .scale(scale: 0.96)))
-                    }
-                }.frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .animation(preview != nil || reduced ? nil : .linear(duration: 0.1), value: progress)
+                OfflineSeekGraphic(peaks: peaks, centered: vinyl, tint: accent,
+                                   progress: progress, morph: waveformVisible ? 1 : 0)
+                    .animation(reduced ? nil : OfflineAccentMotion.transition, value: accent)
                     .contentShape(Rectangle())
-                    .gesture(DragGesture(minimumDistance: 0, coordinateSpace: .local)
-                        .updating($touching) { _, state, _ in state = true }
-                        .onChanged { value in
-                            let dx = value.translation.width, dy = value.translation.height
-                            if axis == nil, max(abs(dx), abs(dy)) > 7 { axis = abs(dy) > abs(dx) }
-                            if axis == true {
-                                if dy < -18 && !expanded && !samples.isEmpty { withAnimation(motion) { expanded = true } }
-                                if dy > 18 && expanded { withAnimation(motion) { expanded = false } }
-                            } else if axis == false, duration > 0 {
-                                preview = duration * Double(min(1, max(0, (value.location.x - pad) / width)))
+                    .highPriorityGesture(
+                        DragGesture(minimumDistance: 7, coordinateSpace: .local)
+                            .updating($touching) { _, active, _ in active = true }
+                            .onChanged { value in
+                                if gesture == nil {
+                                    gesture = abs(value.translation.height) > abs(value.translation.width)
+                                        ? .vertical : .horizontal(pad: pad, width: width)
+                                }
+                                if case .horizontal(let startPad, let startWidth) = gesture, canSeek {
+                                    preview = seekTime(value.location.x, pad: startPad, width: startWidth)
+                                }
                             }
-                        }.onEnded { value in
-                            if axis != true, duration > 0 {
-                                seek(duration * Double(min(1, max(0, (value.location.x - pad) / width))))
-                            }
-                            preview = nil; axis = nil
-                        })
-            }.frame(height: 70)
-            if codec == nil || codec?.isEmpty == true {
-                HStack {
-                    Text(Self.format(time)); Spacer(); Text(Self.format(duration))
-                }.font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
-            }
+                            .onEnded { value in
+                                switch gesture {
+                                case .vertical:
+                                    if value.translation.height < -18 { expanded = true }
+                                    if value.translation.height > 18 { expanded = false }
+                                case .horizontal(let startPad, let startWidth):
+                                    if canSeek { seek(seekTime(value.location.x, pad: startPad, width: startWidth)) }
+                                case nil: break
+                                }
+                                resetGesture()
+                            })
+                    .gesture(SpatialTapGesture().onEnded { value in
+                        if canSeek { seek(seekTime(value.location.x, pad: pad, width: width)) }
+                    })
+            }.frame(height: waveformVisible ? 64 : 40)
+                .animation(motion, value: waveformVisible)
         }
-        .onAppear { updatePeaks() }
-        .onChange(of: samples) { _ in updatePeaks() }
-        .onChange(of: touching) { value in if !value { preview = nil; axis = nil } }
+        .onChange(of: touching) { if !$0 { resetGesture() } }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(L10n.text("Offline seek"))
         .accessibilityValue(Self.format(time))
-        .accessibilityAdjustableAction { direction in seek(clock.time + (direction == .increment ? 5 : -5)) }
-        .accessibilityAction(named: Text(L10n.text("Offline waveform"))) {
-            if !samples.isEmpty { withAnimation(motion) { expanded.toggle() } }
+        .accessibilityAdjustableAction { direction in
+            guard canSeek else { return }
+            seek(min(duration, max(0, clock.time + (direction == .increment ? 5 : -5))))
         }
+        .accessibilityAction(named: Text(L10n.text("Offline waveform"))) { expanded.toggle() }
     }
 
-    private func updatePeaks() {
-        let count = 104
-        guard !samples.isEmpty else { peaks = []; return }
-        peaks = (0..<count).map { index in
-            let start = min(samples.count - 1, index * samples.count / count)
-            let end = min(samples.count, max(start + 1, (index + 1) * samples.count / count))
-            let peak = samples[start..<end].max() ?? 0
-            return CGFloat(pow(Double(max(0, min(1, peak))), 1.35))
-        }
+    private func seekTime(_ x: CGFloat, pad: CGFloat, width: CGFloat) -> Double {
+        duration * OfflineSeekGeometry.fraction(x, pad: pad, width: width)
     }
+
+    private func resetGesture() { preview = nil; gesture = nil }
 
     static func format(_ seconds: Double) -> String {
         guard seconds.isFinite else { return "00:00" }
-        let n = Int(max(0, seconds))
+        let n = Int(min(max(0, seconds), Double(Int32.max)))
         return String(format: "%02d:%02d", n / 60, n % 60)
     }
 }
 
-private struct OfflineWaveFold: AnimatableModifier {
-    var amount: CGFloat
-    let centered: Bool
-    var animatableData: CGFloat { get { amount } set { amount = newValue } }
-    func body(content: Content) -> some View { content.scaleEffect(x: 1, y: amount, anchor: centered ? .center : .bottom) }
-}
-
-/// A whole static vector layer; progress only changes the clipping rectangle,
-/// not the waveform's sampling or individual bars.
-private struct OfflineWaveformGraphic: View, Equatable {
+/// One geometry throughout: touching bars form the rail at zero and separate
+/// into real peaks as the gesture expands it. Playback updates only this view.
+private struct OfflineSeekGraphic: View, Animatable {
     let peaks: [CGFloat]
     let centered: Bool
-    let tint: Color
+    let progress: CGFloat
+    var morph: CGFloat
+    var channels: OfflineAccentMotion.Channels
+
+    init(peaks: [CGFloat], centered: Bool, tint: Color, progress: CGFloat, morph: CGFloat) {
+        self.peaks = peaks
+        self.centered = centered
+        self.progress = progress
+        self.morph = morph
+        channels = OfflineAccentMotion.components(tint)
+    }
+
+    var animatableData: AnimatablePair<CGFloat, OfflineAccentMotion.Channels> {
+        get { AnimatablePair(morph, channels) }
+        set { morph = newValue.first; channels = newValue.second }
+    }
+
     var body: some View {
         Canvas { context, size in
-            guard !peaks.isEmpty else {
-                context.fill(Path(CGRect(x: 0, y: size.height / 2, width: size.width, height: 2)), with: .color(tint))
-                return
-            }
-            let step = size.width / CGFloat(peaks.count)
+            let tint = OfflineAccentMotion.color(channels)
+            let amount = peaks.isEmpty ? 0 : min(1, max(0, morph))
+            let pad = OfflineSeekGeometry.railPadding * (1 - amount)
+            let width = max(1, size.width - pad * 2)
+            let x = pad + width * progress
+            let midpoint = size.height / 2
+            let barCount = max(1, peaks.count)
+            let step = width / CGFloat(barCount)
+            let gap = min(1.4, step * 0.55) * amount
             var path = Path()
-            for (index, peak) in peaks.enumerated() {
-                let height = max(3, peak * (size.height - 4))
-                path.addRect(CGRect(x: CGFloat(index) * step, y: centered ? (size.height - height) / 2 : size.height - height,
-                                    width: max(0.75, step - 1.4), height: height))
+            if amount == 0 {
+                path.addRect(CGRect(x: pad, y: midpoint - 1.5, width: width, height: 3))
+            } else {
+                for (index, peak) in peaks.enumerated() {
+                    let (y, h) = OfflineSeekGeometry.barYAndHeight(peak: peak, height: size.height, morph: amount, centered: centered)
+                    path.addRect(CGRect(x: pad + CGFloat(index) * step, y: y, width: step - gap, height: h))
+                }
             }
-            context.fill(path, with: .color(tint))
-        }.allowsHitTesting(false)
+            context.fill(path, with: .color(.white.opacity(0.24)))
+            var filled = context
+            filled.clip(to: Path(CGRect(x: 0, y: 0, width: max(0, x), height: size.height)))
+            filled.fill(path, with: .color(tint))
+            if amount < 1 {
+                let dot = CGRect(x: x - 6, y: midpoint - 6, width: 12, height: 12)
+                context.fill(Path(ellipseIn: dot), with: .color(.white.opacity(Double(1 - amount))))
+            }
+            if centered && amount > 0 && progress > 0 {
+                let cursor = CGRect(x: min(size.width - 1, x), y: 0, width: 1, height: size.height)
+                context.fill(Path(cursor), with: .color(tint.opacity(Double(amount))))
+            }
+        }
     }
 }
 
 private struct OfflineCodecBadge: View {
     let codec: String
+    let tint: Color
     @Environment(\.accessibilityReduceMotion) private var reduced
-    private var tint: Color {
-        switch codec {
-        case "FLAC": return Color(red: 0.51, green: 0.84, blue: 0.96)
-        case "WAV": return Color(red: 0.72, green: 0.72, blue: 0.92)
-        case "AAC", "M4A": return Color(red: 0.87, green: 0.73, blue: 0.47)
-        case "ALAC": return Color(red: 0.55, green: 0.85, blue: 0.78)
-        default: return Color(red: 0.77, green: 0.78, blue: 0.80)
-        }
-    }
+
     var body: some View {
         ZStack {
             Text(codec).font(.system(size: 11, weight: .heavy, design: .monospaced))
-                .foregroundStyle(.black)
+                .foregroundStyle(SpectrumStyle.ink(tint))
+                .lineLimit(1).minimumScaleFactor(0.7)
                 .id(codec)
-                .transition(.asymmetric(insertion: .offset(x: -64), removal: .offset(x: 64)))
-        }.frame(width: CGFloat(max(3, min(8, codec.count))) * 8 + 22, height: 24)
+                .transition(reduced ? .identity : .asymmetric(insertion: .offset(x: -74), removal: .offset(x: 74)))
+        }.frame(width: 58, height: 24)
             .background(tint).clipped()
+            .animation(reduced ? nil : OfflineAccentMotion.transition, value: tint)
             .animation(reduced ? nil : .timingCurve(0.16, 1, 0.3, 1, duration: 0.36), value: codec)
             .accessibilityLabel(codec)
     }

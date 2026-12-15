@@ -16,7 +16,7 @@ final class OfflinePlaybackClock: ObservableObject {
     @Published private(set) var artworkPlaying = false
     @Published private(set) var loading = false
     @Published private(set) var duration: Double = 0
-    @Published private(set) var samples: [Float] = []
+    @Published private(set) var seekPeaks: [CGFloat] = []
     @Published private(set) var adaptiveAccent: Color?
     @Published private(set) var error: String?
     @Published private(set) var sleepMinutes = 0
@@ -32,6 +32,7 @@ final class OfflinePlaybackClock: ObservableObject {
     private var foreground = true
     private var ownsAudioSession = false
     private var loadTask: Task<Void, Never>?
+    private var accentTask: Task<Void, Never>?
     private var analysisTask: Task<Void, Never>?
     private var request = UUID()
     private var pendingAutoplay = false
@@ -110,7 +111,7 @@ final class OfflinePlaybackClock: ObservableObject {
         playback.player = nil
         stopClock()
         artworkPlaying = autoplay
-        playing = false; error = nil; samples = []
+        playing = false; error = nil; seekPeaks = []
         clock.time = 0
         guard let track = track(id), let url = game?.audioURL(for: id) else {
             duration = 0; loading = false; artworkPlaying = false; error = "Offline audio unavailable"; nowPlaying.deactivate(); return
@@ -147,18 +148,20 @@ final class OfflinePlaybackClock: ObservableObject {
             if shouldPlay { self.resume() }
         }
         let cover = SongLibrary.displayCoverURL(track)
+        loadAccent {
+            return ThemeStyle.coverPalette(cover).accent
+        }
         let key = track.fingerprint
         analysisTask = Task { [weak self] in
-            let worker = Task.detached(priority: .utility) { () -> ([Float], Color)? in
+            let worker = Task.detached(priority: .utility) { () -> [CGFloat]? in
                 guard !Task.isCancelled else { return nil }
-                let palette = ThemeStyle.coverPalette(cover)
                 let waveform = (try? AudioWaveform.samples(url, key: key)) ?? []
                 guard !Task.isCancelled else { return nil }
-                return (waveform, palette.accent)
+                return OfflineSeekGeometry.downsample(waveform)
             }
             let result = await withTaskCancellationHandler(operation: { await worker.value }, onCancel: { worker.cancel() })
             guard let self = self, !Task.isCancelled, self.request == token, let result = result else { return }
-            self.samples = result.0; self.adaptiveAccent = result.1
+            self.seekPeaks = result
         }
     }
 
@@ -170,9 +173,8 @@ final class OfflinePlaybackClock: ObservableObject {
         playback.player = nil
         leaveArchive()
         duration = recording.duration ?? 0
-        samples = []
+        seekPeaks = []
         clock.time = 0
-        adaptiveAccent = nil
         error = nil
         loading = true
         var item = SavedTrack(id: UUID(), title: recording.title, filename: recording.filename,
@@ -180,6 +182,10 @@ final class OfflinePlaybackClock: ObservableObject {
         item.metadata = TrackMetadata(title: recording.title, artist: recording.artist, album: recording.album)
         archiveSong = item
         archiveRecording = recording
+        loadAccent {
+            guard let data = await InternetArchiveTransfer.cover(recording.release), !Task.isCancelled else { return nil }
+            return ThemeStyle.coverPalette(data: data).accent
+        }
         archivePlayback.open(source) { [weak self] event in
             guard let self, self.archiveRecording?.id == recording.id else { return }
             self.handleArchive(event, recording: recording)
@@ -251,11 +257,23 @@ final class OfflinePlaybackClock: ObservableObject {
         clock.time = 0
     }
 
+    private func loadAccent(_ resolve: @escaping @Sendable () async -> Color?) {
+        let token = request
+        accentTask = Task { [weak self] in
+            let worker = Task.detached(priority: .utility) { await resolve() }
+            let accent = await withTaskCancellationHandler(operation: { await worker.value }, onCancel: { worker.cancel() })
+            guard let self, !Task.isCancelled, self.request == token else { return }
+            self.adaptiveAccent = accent
+        }
+    }
+
     private func cancelLoad() {
         request = UUID()
         pendingAutoplay = false
         loadTask?.cancel(); loadTask = nil
         analysisTask?.cancel(); analysisTask = nil
+        accentTask?.cancel(); accentTask = nil
+        adaptiveAccent = nil
     }
     func clearError() { error = nil }
     func toggle() { artworkPlaying ? pause() : resume() }
@@ -281,6 +299,12 @@ final class OfflinePlaybackClock: ObservableObject {
             startClock()
         } catch { self.artworkPlaying = false; self.error = "Offline playback failed" }
     }
+    func setVolume(_ value: Double) {
+        let volume = Float(max(0, min(1, value)))
+        playback.player?.volume = volume
+        archivePlayback.setVolume(volume)
+    }
+
     func pause() {
         artworkPlaying = false
         pendingAutoplay = false
@@ -300,8 +324,8 @@ final class OfflinePlaybackClock: ObservableObject {
     func stop() {
         cancelLoad(); pause(); leaveArchive()
         playback.player?.stop(); playback.player = nil
-        loading = false; duration = 0; clock.time = 0; samples = []
-        adaptiveAccent = nil; setSleep(0)
+        loading = false; duration = 0; clock.time = 0; seekPeaks = []
+        setSleep(0)
         nowPlaying.deactivate()
         if ownsAudioSession {
             ownsAudioSession = false

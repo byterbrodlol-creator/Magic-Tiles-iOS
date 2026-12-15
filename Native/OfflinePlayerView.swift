@@ -7,6 +7,14 @@ import AVFoundation
     @ObservedObject var game: Game
     @StateObject private var player = OfflinePlayback()
     var close: () -> Void
+    var embeddedTab: Binding<Int>? = nil
+    var gameplayAudioActive = false
+    var reportAccent: ((Color) -> Void)? = nil
+    @State private var telegram = false
+    private var activeTab: Int { embeddedTab?.wrappedValue ?? 1 }
+    private var libraryVisible: Bool { library || activeTab == 0 }
+    private var settingsVisible: Bool { settings || activeTab == 2 }
+    @AppStorage("MT.volume") private var playbackVolume = 1.0
     @AppStorage("MT.theme") private var theme = "Classic"
     @AppStorage("MT.customThemeRevision") private var themeRevision = 0
     @Environment(\.accessibilityReduceMotion) private var reduced
@@ -24,6 +32,8 @@ import AVFoundation
     @GestureState private var coverGestureActive = false
     @State private var coverDrag: CGFloat = 0
     @State private var coverPageWidth: CGFloat = 1
+    @State private var coverSettlement: Task<Void, Never>?
+    @State private var pendingCoverDirection: Int?
     @State private var nextTrigger = 0
     @State private var prevTrigger = 0
     @State private var shuffleTrigger = 0
@@ -37,25 +47,19 @@ import AVFoundation
     var body: some View {
         GeometryReader { geo in
             ZStack {
-                VStack(spacing: 0) {
-                    vinylNavigation
+                ScrollView(showsIndicators: false) {
                     let width = min(geo.size.width, 540)
-                    let stageHeight = min(316, max(210, width - 80))
-                    if geo.size.height >= stageHeight + 375 {
-                        playerSurface(width: width, stageHeight: stageHeight)
-                        ScrollView(showsIndicators: false) {
-                            lyricsCard.padding(.horizontal, 16).padding(.bottom, 16)
-                        }.frame(maxWidth: 540).frame(maxWidth: .infinity)
-                    } else {
-                        ScrollView(showsIndicators: false) {
-                            playerSurface(width: width, stageHeight: stageHeight)
-                            lyricsCard.padding(.horizontal, 16).padding(.bottom, 16).frame(maxWidth: 540)
-                        }
+                    VStack(spacing: 0) {
+                        if embeddedTab == nil { vinylNavigation } else { Color.clear.frame(height: 12) }
+                        playerSurface(width: width, stageHeight: max(210, min(296, width * 0.72)))
+                        lyricsCard.padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 20)
                     }
+                    .frame(width: width)
+                    .frame(maxWidth: .infinity)
                 }.zIndex(0)
-                 .allowsHitTesting(!library && !queue && !lyrics && !settings)
-                 .accessibilityHidden(library || queue || lyrics || settings)
-                if library {
+                 .allowsHitTesting(!libraryVisible && !queue && !lyrics && !settingsVisible)
+                 .accessibilityHidden(libraryVisible || queue || lyrics || settingsVisible)
+                if libraryVisible {
                     OfflinePlayerLibrary(game: game, player: player, accent: accent, addOnly: addOnly, vinyl: vinylStyle && vinylMotion, vinylStyle: vinylStyle, close: hideLibrary)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .background(playerBackground)
@@ -82,27 +86,42 @@ import AVFoundation
                         .transition(reduced ? .identity : .opacity.combined(with: .offset(y: 12))).zIndex(20)
                 }
                 if queue {
-                    Color.black.opacity(0.55).ignoresSafeArea().onTapGesture { hideQueue() }.zIndex(30)
+                    Color.black.opacity(0.55).onTapGesture { hideQueue() }.zIndex(30)
                     VStack {
                         Spacer(minLength: 0)
                         OfflineQueuePanel(player: player, accent: accent, vinyl: vinylStyle && vinylMotion, vinylStyle: vinylStyle, close: hideQueue, add: { withAnimation(motion) { queue = false; addOnly = true; library = true } })
                             .frame(height: min(geo.size.height, max(320, geo.size.height * 0.70)))
                     }.transition(reduced ? .identity : .move(edge: .bottom)).zIndex(31)
                 }
-                if settings {
-                    Color.black.opacity(0.55).ignoresSafeArea().onTapGesture { hideSettings() }.zIndex(40)
-                    VStack {
-                        Spacer(minLength: 0)
-                        OfflinePlayerSettings(theme: $theme, vinylStyle: $vinylStyle, vinylMotion: $vinylMotion,
-                            accent: accent, sleepMinutes: player.sleepMinutes, setSleep: player.setSleep, close: hideSettings)
-                            .frame(height: min(geo.size.height, max(320, geo.size.height * 0.76)))
-                    }.transition(reduced ? .identity : .move(edge: .bottom)).zIndex(41)
+                if settingsVisible {
+                    OfflinePlayerSettings(theme: $theme, vinylStyle: $vinylStyle, vinylMotion: $vinylMotion,
+                        accent: accent, sleepMinutes: player.sleepMinutes, setSleep: player.setSleep, close: hideSettings,
+                        embedded: embeddedTab != nil, openTelegram: { telegram = true })
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(SpectrumStyle.base)
+                        .transition(reduced ? .identity : .opacity.combined(with: .offset(x: 12))).zIndex(41)
                 }
             }
         }.background(playerBackground.ignoresSafeArea()).foregroundStyle(OfflinePlayerPalette.text)
             .preferredColorScheme(.dark)
-            .onAppear { player.attach(game) }
-            .onDisappear { player.stop() }
+            .onAppear { player.attach(game); reportAccent?(accent) }
+            .onChange(of: playbackVolume) { player.setVolume($0) }
+            .onChange(of: accent) { reportAccent?($0) }
+            .onChange(of: gameplayAudioActive) { active in if active { player.pause() } }
+            .onChange(of: activeTab) { _ in
+                cancelCoverSettlement()
+                queue = false; lyrics = false; library = false; addOnly = false; settings = false
+            }
+            .fullScreenCover(isPresented: $telegram) {
+                TelegramMusicView(game: game, player: player, accent: accent, onPlay: {
+                    telegram = false
+                    hideSettings()
+                })
+            }
+#if SPECTRUM_VISUAL_CAPTURE
+            .task { await driveVisualFixture() }
+#endif
+            .onDisappear { cancelCoverSettlement(); player.stop() }
             .onChange(of: game.library.map(\.id)) { _ in player.reconcile() }
             .onChange(of: scenePhase) { phase in player.setForeground(phase == .active) }
             .onChange(of: wave) { _ in react(.wave) }
@@ -117,6 +136,42 @@ import AVFoundation
             } message: { Text(L10n.text(player.error ?? "Offline playback failed")) }
     }
 
+#if SPECTRUM_VISUAL_CAPTURE
+    private func driveVisualFixture() async {
+        let scenario = ProcessInfo.processInfo.environment["SPECTRUM_QA_CASE"]
+        try? await Task.sleep(nanoseconds: 750_000_000)
+        guard !Task.isCancelled else { return }
+        if scenario == "queue" {
+            queue = true
+        } else if scenario == "rail" {
+            wave = false
+        } else if scenario == "motion" {
+            player.resume()
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            guard !Task.isCancelled else { return }
+            shuffleTrigger += 1; player.toggleShuffle()
+            repeatTrigger += 1; player.cycleRepeat()
+            withAnimation(motion) { coverDrag = -0.12 * coverPageWidth }
+            try? await Task.sleep(nanoseconds: 120_000_000)
+            guard !Task.isCancelled else { return }
+            withAnimation(motion) { coverDrag = 0 }
+            withAnimation(motion) { wave = false }
+            try? await Task.sleep(nanoseconds: 420_000_000)
+            guard !Task.isCancelled else { return }
+            withAnimation(motion) { skip(1); wave = true }
+            repeatTrigger += 1; player.cycleRepeat()
+        }
+        for _ in 0..<100 {
+            if Task.isCancelled { return }
+            if coverSettlement == nil && player.duration > 0 && !player.seekPeaks.isEmpty { break }
+            try? await Task.sleep(nanoseconds: 100_000_000)
+        }
+        let state = "mode=\(scenario ?? "none") wave=\(wave) queue=\(queue) peaks=\(player.seekPeaks.count) duration=\(player.duration)\n"
+        let destination = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Documents/spectrum-visual-state.txt")
+        try? state.write(to: destination, atomically: true, encoding: .utf8)
+    }
+#endif
+
     private var playerBackground: Color { vinylStyle ? OfflinePlayerPalette.background : SpectrumStyle.base }
 
     private func playerSurface(width: CGFloat, stageHeight: CGFloat) -> some View {
@@ -126,6 +181,9 @@ import AVFoundation
             metadata.padding(.horizontal, 16)
             seek.padding(.horizontal, 16)
             transport(width: width - 32).frame(height: 66).padding(.horizontal, 16)
+            if embeddedTab != nil {
+                queueShortcut
+            } else {
             HStack(spacing: 0) {
                 artworkAction("Library", track: player.track) { showLibrary(false) }
                 divider
@@ -140,7 +198,30 @@ import AVFoundation
             .overlay(alignment: .top) { Rectangle().fill(.white.opacity(0.13)).frame(height: 1) }
             .overlay(alignment: .bottom) { Rectangle().fill(.white.opacity(0.13)).frame(height: 1) }
             .padding(.horizontal, 16)
+            }
         }.frame(width: width).frame(maxWidth: .infinity)
+    }
+
+    private var queueShortcut: some View {
+        Button {
+            react(.queue)
+            withAnimation(reduced ? nil : .timingCurve(0.16, 1, 0.3, 1, duration: 0.36)) { queue = true }
+        } label: {
+            HStack(spacing: 10) {
+                OfflineChangingArtwork(track: player.track(player.queue.nextPreview), size: 35)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(L10n.text("Offline queue")).font(.system(size: 14, weight: .bold))
+                    Text(L10n.text("Next track")).font(.system(size: 11)).foregroundStyle(OfflinePlayerPalette.muted)
+                }
+                Spacer(minLength: 0)
+                Text(String(player.queue.upcoming.count)).font(.system(size: 12, design: .monospaced))
+                    .foregroundStyle(OfflinePlayerPalette.muted)
+                OfflineGlyph("chevron.left", size: 18).rotationEffect(.degrees(180))
+            }.padding(.horizontal, 2).frame(minHeight: 54).contentShape(Rectangle())
+        }.buttonStyle(OfflineArtworkPressStyle())
+            .overlay(alignment: .top) { Rectangle().fill(.white.opacity(0.13)).frame(height: 1) }
+            .overlay(alignment: .bottom) { Rectangle().fill(.white.opacity(0.13)).frame(height: 1) }
+            .padding(.horizontal, 16).padding(.top, 4)
     }
 
     private var divider: some View { Rectangle().fill(.white.opacity(0.13)).frame(width: 1, height: 56) }
@@ -154,18 +235,18 @@ import AVFoundation
 
     private var settingsMenu: some View {
         Button { withAnimation(reduced ? nil : .timingCurve(0.16, 1, 0.3, 1, duration: 0.36)) { settings = true } } label: {
-            OfflineGlyph("ellipsis", size: 27).frame(width: 48, height: 56)
+            OfflineGlyph("ellipsis", size: 27).frame(width: 48, height: 58)
                 .contentShape(Rectangle())
-        }.buttonStyle(OfflineArtworkPressStyle()).accessibilityLabel(L10n.text("Settings"))
+        }.buttonStyle(OfflineArtworkPressStyle()).frame(width: 48).layoutPriority(1).accessibilityLabel(L10n.text("Settings"))
     }
 
     private var vinylNavigation: some View {
         HStack {
-            Button { player.stop(); close() } label: {
-                OfflineGlyph("chevron.left", size: 21).frame(width: 44, height: 44)
+            Button { close() } label: {
+                OfflineGlyph("chevron.left", size: 21).frame(width: 44, height: 44).contentShape(Rectangle())
             }.buttonStyle(.plain).accessibilityLabel(L10n.text("Offline back to game"))
             Spacer()
-        }.padding(.horizontal, 12)
+        }.padding(.horizontal, 16)
     }
 
     private var trackIndicator: some View {
@@ -174,10 +255,12 @@ import AVFoundation
         let destinationID = coverDrag < 0 ? player.queue.nextPreview : player.queue.previousPreview
         let destination = destinationID.flatMap { ids.firstIndex(of: $0) } ?? current ?? 0
         let fraction = min(1, abs(coverDrag) / max(1, coverPageWidth))
-        let index = CGFloat(current ?? 0) + CGFloat(destination - (current ?? 0)) * fraction
         return HStack(spacing: 9) {
-            OfflineTrackStrip(count: ids.count, index: current == nil ? nil : index, accent: accent)
-                .animation(coverDrag == 0 ? motion : nil, value: current)
+            OfflineTrackStrip(count: ids.count,
+                weights: OfflineTrackWeights(current: current, destination: destination, fraction: Double(fraction)),
+                accent: accent)
+                .animation(motion, value: current)
+                .animation(reduced ? nil : OfflineAccentMotion.transition, value: accent)
                 .frame(height: 4)
             Text("\(current.map { $0 + 1 } ?? 0)/\(ids.count)")
                 .font(.system(size: 11, weight: .semibold, design: .monospaced))
@@ -196,7 +279,7 @@ import AVFoundation
                     Text(count, format: .number).font(.system(size: 10, weight: .medium, design: .monospaced))
                         .foregroundStyle(OfflinePlayerPalette.muted).lineLimit(1)
                 }
-            }.padding(.horizontal, 8).frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
+            }.padding(.horizontal, 8).frame(minWidth: 0, maxWidth: .infinity, minHeight: 58, alignment: .leading)
              .contentShape(Rectangle())
         }.buttonStyle(OfflineArtworkPressStyle())
     }
@@ -205,7 +288,7 @@ import AVFoundation
         HStack(spacing: 8) {
             VStack(alignment: .leading, spacing: 0) {
                 OfflineMarqueeTitle(text: player.track?.displayTitle ?? L10n.text("Offline empty library"),
-                    vinyl: vinylStyle, running: !reduced && scenePhase == .active && !library && !queue && !lyrics && !settings)
+                    vinyl: vinylStyle, running: !reduced && scenePhase == .active && !libraryVisible && !queue && !lyrics && !settingsVisible)
                     .frame(height: 39)
                 Text(player.track.map { L10n.artist($0) } ?? "")
                     .font(.system(size: 15)).foregroundStyle(OfflinePlayerPalette.muted).lineLimit(1)
@@ -224,12 +307,12 @@ import AVFoundation
                     game.toggleFavorite(track)
                 }.id(track.id)
             } else { Color.clear.frame(width: 44, height: 44) }
-        }.frame(height: 76)
+        }.frame(height: 70)
             .overlay(alignment: .bottom) { Rectangle().fill(.white.opacity(0.13)).frame(height: 1) }
     }
     private func covers(width: CGFloat, height: CGFloat? = nil) -> some View {
-        let size = max(1, min(275, min(width * 0.70, (height ?? 316) - 20)))
-        let step = width * 1.04
+        let size = max(1, min(286, width * 0.71))
+        let step = width * (vinylStyle ? 1.04 : 0.77)
         let currentID = player.archiveSong?.id ?? player.queue.current
         let ids = player.archiveSong.map { [$0.id] } ??
             OfflineQueue.unique([player.queue.previousPreview, player.queue.current, player.queue.nextPreview].compactMap { $0 })
@@ -237,49 +320,58 @@ import AVFoundation
             ForEach(ids, id: \.self) { id in
                 if let track = (player.archiveSong?.id == id ? player.archiveSong : player.track(id)) {
                     let both = id == player.queue.previousPreview && id == player.queue.nextPreview
-                    let slot: CGFloat = id == currentID ? 0 : (both ? (coverDrag == 0 ? CGFloat(lastDirection) : (coverDrag < 0 ? 1 : -1)) : (id == player.queue.previousPreview ? -1 : 1))
+                    let slot: CGFloat = id == currentID ? 0 : (both ? (coverDrag == 0 ? CGFloat(-lastDirection) : (coverDrag < 0 ? 1 : -1)) : (id == player.queue.previousPreview ? -1 : 1))
                     let distance = abs(slot + coverDrag / max(1, step))
                     Group {
                         if vinylStyle {
                             OfflineVinylArtwork(track: track, size: size, accent: accent,
-                                opened: vinylMotion && player.artworkPlaying, spinning: slot == 0 && player.artworkPlaying && vinylMotion && scenePhase == .active && !library && !queue && !lyrics && !settings,
+                                opened: vinylMotion && player.artworkPlaying, spinning: slot == 0 && player.artworkPlaying && vinylMotion && scenePhase == .active && !libraryVisible && !queue && !lyrics && !settingsVisible,
                                 event: slot == 0 ? coverEvent : OfflineCoverEvent(), remoteArtwork: player.archiveRecording?.release.artwork)
                         } else {
                             Group {
                                 if let cover = player.archiveRecording?.release.artwork { ArchiveRemoteArtwork(url: cover, size: size) }
                                 else { SongArtwork(track: track, size: size, cornerRadius: 0, compactScrolling: true, offlineIcon: true) }
                             }
-                                .overlay { SpectrumCoverBorder(accent: accent, paused: true).opacity(max(0, 1 - distance * 1.25)) }
+                                .overlay { if slot == 0 { SpectrumCoverBorder(accent: accent, paused: true) } }
                         }
                     }
-                        .scaleEffect(vinylStyle ? 1 : 1 - min(1.6, distance) * 0.095)
-                        .opacity(vinylStyle ? 1 : max(0, 1 - distance * 0.43))
+                        .scaleEffect(vinylStyle ? 1 : 1 - min(1, distance) * 0.06)
+                        .opacity(vinylStyle ? 1 : max(0, 1 - min(1, distance) * 0.28))
                         .offset(x: slot * step + coverDrag)
                         .zIndex(Double(2 - distance)).transition(.identity)
                 }
             }
         }.frame(width: width, height: height ?? (size + 22))
-            .background { RadialGradient(colors: [accent.opacity(0.10), playerBackground], center: .center, startRadius: 0, endRadius: width * 0.72)
+            .background { RadialGradient(colors: [accent.opacity(0.13), playerBackground], center: UnitPoint(x: 0.5, y: 0.32), startRadius: 0, endRadius: width * 0.72)
                 .animation(reduced ? nil : .easeInOut(duration: 0.50), value: accent) }
             .onAppear { coverPageWidth = step }
-            .onChange(of: step) { coverPageWidth = $0 }
-            .onChange(of: coverGestureActive) { active in if !active && coverDrag != 0 { coverDrag = 0 } }
+            .onChange(of: step) { coverPageWidth = $0; cancelCoverSettlement() }
+            .onChange(of: coverGestureActive) { active in
+                if !active && coverDrag != 0 && coverSettlement == nil { withAnimation(motion) { coverDrag = 0 } }
+            }
             .animation(motion, value: currentID)
-            .animation(coverDrag == 0 ? motion : nil, value: coverDrag)
             .clipped().contentShape(Rectangle())
             .simultaneousGesture(DragGesture(minimumDistance: 12)
                 .updating($coverGestureActive) { _, active, _ in active = true }
-                .onChanged { v in if player.archiveRecording == nil && abs(v.translation.width) > abs(v.translation.height) { coverDrag = min(step, max(-step, v.translation.width)) } }
+                .onChanged { v in
+                    guard coverSettlement == nil, player.archiveRecording == nil,
+                          abs(v.translation.width) > abs(v.translation.height) else { return }
+                    let next = v.translation.width < 0 ? player.queue.nextPreview : player.queue.previousPreview
+                    let limit = next == nil ? min(step, 18) : step
+                    coverDrag = min(limit, max(-limit, v.translation.width))
+                }
                 .onEnded { v in
-                    if player.archiveRecording == nil, abs(v.translation.width) > abs(v.translation.height),
-                       abs(v.translation.width) > 45 || (abs(v.translation.width) > 18 && abs(v.predictedEndTranslation.width) > 85) {
-                        skip(v.translation.width < 0 ? 1 : -1)
-                    }
-                    coverDrag = 0
+                    guard coverSettlement == nil else { return }
+                    let x = abs(v.translation.width)
+                    let committed = coverDrag != 0 && player.archiveRecording == nil &&
+                        x > abs(v.translation.height) &&
+                        (x > 45 || (x > 18 && abs(v.predictedEndTranslation.width) > 85))
+                    if committed { skip(v.translation.width < 0 ? 1 : -1) }
+                    else { withAnimation(motion) { coverDrag = 0 } }
                 })
     }
     private var seek: some View {
-        OfflinePlayerSeek(clock: player.clock, duration: player.duration, samples: player.samples, accent: accent, seek: { time in player.seek(time); react(.seek) }, expanded: $wave, codec: player.track.map { URL(fileURLWithPath: $0.filename).pathExtension.uppercased() })
+        OfflinePlayerSeek(clock: player.clock, duration: player.duration, peaks: player.seekPeaks, accent: accent, seek: { time in player.seek(time); react(.seek) }, expanded: $wave, codec: player.track.map { URL(fileURLWithPath: $0.filename).pathExtension.uppercased() }, vinyl: vinylStyle, expectsSamples: player.track != nil && player.archiveRecording == nil)
     }
     private func transport(width: CGFloat) -> some View {
         let compact = width < 312
@@ -288,38 +380,84 @@ import AVFoundation
         return HStack(spacing: compact ? 0 : 4) {
             Button { player.toggleShuffle(); shuffleTrigger += 1; react(.shuffle) } label: {
                 OfflineArrowIcon(shuffle: true, trigger: shuffleTrigger, accent: accent, active: player.queue.shuffle)
-                    .foregroundStyle(player.queue.shuffle ? accent : .secondary).frame(width: outer, height: 52)
+                    .frame(width: outer, height: 52).contentShape(Rectangle())
             }.accessibilityLabel(L10n.text("Offline shuffle")).disabled(player.archiveRecording != nil)
             Button { skip(-1) } label: {
-                OfflineSkipIcon(forward: false, trigger: prevTrigger).frame(width: skipWidth, height: 52).background { if !vinylStyle { SpectrumSlant(left: 0.09, right: 0.09).fill(SpectrumStyle.surface) } }
+                OfflineSkipIcon(forward: false, trigger: prevTrigger).frame(width: skipWidth, height: 52).contentShape(Rectangle())
             }.accessibilityLabel(L10n.text("Previous"))
             Spacer(minLength: 0)
             Button { player.toggle(); react(player.artworkPlaying ? .play : .pause) } label: {
                 ZStack {
                     if vinylStyle { Rectangle().fill(accent) } else { SpectrumSlant(left: 0.15, right: 0.15).fill(accent) }
-                    OfflineGlyph(player.artworkPlaying ? "pause.fill" : "play.fill", size: 29).foregroundStyle(SpectrumStyle.ink(accent))
-                        .id(player.artworkPlaying).transition(.scale(scale: 0.85).combined(with: .opacity))
+                    OfflinePlayMorph(playing: player.artworkPlaying, size: 29).foregroundStyle(SpectrumStyle.ink(accent))
                 }.frame(width: 82, height: 54)
-                    .animation(reduced ? nil : .spring(response: 0.27, dampingFraction: 0.73), value: player.artworkPlaying)
-                    .animation(reduced ? nil : .easeInOut(duration: 0.45), value: accent)
+                    .animation(reduced ? nil : OfflineAccentMotion.transition, value: accent)
             }.disabled(player.track == nil).accessibilityLabel(L10n.text(player.artworkPlaying ? "Pause" : "Play"))
             Spacer(minLength: 0)
             Button { skip(1) } label: {
-                OfflineSkipIcon(forward: true, trigger: nextTrigger).frame(width: skipWidth, height: 52).background { if !vinylStyle { SpectrumSlant(left: 0.09, right: 0.09).fill(SpectrumStyle.surface) } }
+                OfflineSkipIcon(forward: true, trigger: nextTrigger).frame(width: skipWidth, height: 52).contentShape(Rectangle())
             }.accessibilityLabel(L10n.text("Next"))
             Button { player.cycleRepeat(); repeatTrigger += 1; react(.repeatMode) } label: {
-                OfflineArrowIcon(shuffle: false, trigger: repeatTrigger, accent: accent, active: player.queue.repeatMode != .off)
-                    .foregroundStyle(player.queue.repeatMode == .off ? .secondary : accent)
-                    .overlay(alignment: .bottomTrailing) { if player.queue.repeatMode == .one { Text("1").font(.caption2.bold()).foregroundStyle(accent) } }
-                    .frame(width: outer, height: 52)
+                OfflineArrowIcon(shuffle: false, trigger: repeatTrigger, accent: accent, active: player.queue.repeatMode != .off,
+                                 repeatOne: player.queue.repeatMode == .one)
+                    .frame(width: outer, height: 52).contentShape(Rectangle())
             }.accessibilityLabel(L10n.text("Offline repeat")).disabled(player.archiveRecording != nil)
-        }.buttonStyle(OfflineArtworkPressStyle()).frame(maxWidth: .infinity)
+        }.buttonStyle(.plain).frame(maxWidth: .infinity)
     }
-    private func skip(_ direction: Int) { coverEvent = OfflineCoverEvent(); lastDirection = direction; player.skip(direction); if direction > 0 { nextTrigger += 1 } else { prevTrigger += 1 } }
+    private func skip(_ direction: Int) {
+        if direction > 0 { nextTrigger += 1 } else { prevTrigger += 1 }
+        guard coverSettlement == nil else { pendingCoverDirection = direction; return }
+        let source = player.queue.current
+        let destination = direction > 0 ? player.queue.nextPreview : player.queue.previousPreview
+        guard !reduced, player.archiveRecording == nil, let source,
+              let destination, destination != source, coverPageWidth > 1 else {
+            withAnimation(motion) { coverDrag = 0; commitSkip(direction) }
+            return
+        }
+        let page = coverPageWidth
+        let progress = min(1, abs(coverDrag) / page)
+        let seconds = max(0.12, 0.29 * (1 - Double(progress)))
+        // Keep the source title and artwork paired until the incoming cover is
+        // centered. Then recycle the slots and publish the new track together.
+        withAnimation(.timingCurve(0.16, 1, 0.3, 1, duration: seconds)) {
+            coverDrag = -CGFloat(direction) * page
+        }
+        coverSettlement = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+            guard !Task.isCancelled else { return }
+            var transaction = Transaction(animation: nil)
+            transaction.disablesAnimations = true
+            withTransaction(transaction) {
+                if player.queue.current == source && player.archiveRecording == nil,
+                   (direction > 0 ? player.queue.nextPreview : player.queue.previousPreview) == destination {
+                    commitSkip(direction)
+                }
+                coverDrag = 0
+            }
+            coverSettlement = nil
+            if let pending = pendingCoverDirection {
+                pendingCoverDirection = nil
+                skip(pending)
+            }
+        }
+    }
+
+    private func commitSkip(_ direction: Int) {
+        coverEvent = OfflineCoverEvent()
+        lastDirection = direction
+        player.skip(direction)
+    }
+
+    private func cancelCoverSettlement() {
+        coverSettlement?.cancel()
+        coverSettlement = nil
+        pendingCoverDirection = nil
+        coverDrag = 0
+    }
     private func showLibrary(_ add: Bool) { addOnly = add; withAnimation(reduced ? nil : .easeOut(duration: 0.38)) { library = true } }
-    private func hideLibrary() { withAnimation(reduced ? nil : .easeInOut(duration: 0.24)) { library = false; if addOnly { queue = true; addOnly = false } } }
+    private func hideLibrary() { withAnimation(reduced ? nil : .easeInOut(duration: 0.24)) { library = false; embeddedTab?.wrappedValue = 1; if addOnly { queue = true; addOnly = false } } }
     private func hideLyrics() { withAnimation(reduced ? nil : .easeInOut(duration: 0.24)) { lyrics = false } }
-    private func hideSettings() { withAnimation(reduced ? nil : .easeInOut(duration: 0.24)) { settings = false }; react(.theme) }
+    private func hideSettings() { withAnimation(reduced ? nil : .easeInOut(duration: 0.24)) { settings = false; embeddedTab?.wrappedValue = 1 }; react(.theme) }
     private func react(_ kind: OfflineCoverEvent.Kind) { coverEvent = OfflineCoverEvent(kind: kind, serial: coverEvent.serial + 1) }
     private func hideQueue() { withAnimation(reduced ? nil : .easeInOut(duration: 0.24)) { queue = false } }
 }

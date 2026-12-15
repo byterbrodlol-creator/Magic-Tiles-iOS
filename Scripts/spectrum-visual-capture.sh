@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+root="$RUNNER_TEMP/spectrum-visual"
+app="$root/SpectrumVisual.app"
+mkdir -p "$app" "$root/objects" "$root/captures"
+sdk=$(xcrun --sdk iphonesimulator --show-sdk-path)
+target="$(uname -m)-apple-ios16.0-simulator"
+for source in PhononCore/src/*.cpp; do
+  xcrun --sdk iphonesimulator clang++ -O2 -std=c++17 -target "$target" -isysroot "$sdk" -I PhononCore/include -c "$source" -o "$root/objects/$(basename "$source" .cpp).o"
+done
+sources=()
+while IFS= read -r source; do
+  if [[ "$source" != Native/MagicTiles.swift ]]; then sources+=("$source"); fi
+done < Scripts/ios-swift-sources.txt
+xcrun --sdk iphonesimulator swiftc -swift-version 5 -D SPECTRUM_VISUAL_CAPTURE -parse-as-library -Onone -module-name MagicTiles -target "$target" -sdk "$sdk" -I PhononCore/include -Xlinker -lc++ "${sources[@]}" Tests/SpectrumVisualFixture.swift "$root"/objects/*.o -o "$app/SpectrumVisual"
+cp -R Native/Localization/*.lproj "$app/"
+python3 - "$app" <<'PY'
+import math, pathlib, plistlib, struct, sys, wave
+app = pathlib.Path(sys.argv[1])
+data = dict(CFBundleExecutable='SpectrumVisual', CFBundleIdentifier='com.byterbrod.spectrum.visual',
+            CFBundleName='Spectrum Visual QA', CFBundlePackageType='APPL', CFBundleShortVersionString='1',
+            CFBundleVersion='1', CFBundleSupportedPlatforms=['iPhoneSimulator'], MinimumOSVersion='16.0',
+            UIDeviceFamily=[1,2], UILaunchScreen={})
+(app/'Info.plist').write_bytes(plistlib.dumps(data))
+for track in range(3):
+    with wave.open(str(app/f'fixture-{track}.wav'),'wb') as output:
+        rate = 22050
+        output.setparams((1,2,rate,0,'NONE','not compressed'))
+        samples = []
+        for index in range(rate*15):
+            t = index / rate
+            beat = (t * (1.7 + track*.13)) % 1
+            level = (0.15 + 0.7 * math.sin(t*.5)**2) * math.exp(-beat*4)
+            wave_value = math.sin(2*math.pi*(220+track*65)*t)
+            samples.append(round(25000*level*wave_value))
+        output.writeframes(struct.pack('<'+'h'*len(samples), *samples))
+PY
+codesign --force --sign - "$app"
+
+device=$(xcrun simctl list devices booted available -j | python3 -c 'import json,sys;d=json.load(sys.stdin); print(next((v["udid"] for key, all in d["devices"].items() if ".iOS-" in key for v in all if v.get("isAvailable") and "iPhone" in v["name"]), ""))')
+if [[ -z "$device" ]]; then
+  device=$(xcrun simctl list devices available -j | python3 -c 'import json,sys;d=json.load(sys.stdin); print(next(v["udid"] for key, all in sorted(d["devices"].items(), reverse=True) if ".iOS-" in key for v in all if v.get("isAvailable") and "iPhone" in v["name"]))')
+  xcrun simctl boot "$device"
+fi
+xcrun simctl bootstatus "$device" -b
+xcrun simctl status_bar "$device" override --time '9:41' --dataNetwork wifi --wifiMode active --wifiBars 3 --cellularMode active --cellularBars 4 --batteryState discharging --batteryLevel 100
+id=com.byterbrod.spectrum.visual
+xcrun simctl install "$device" "$app"
+container=$(xcrun simctl get_app_container "$device" "$id" data)
+marker="$container/Documents/spectrum-visual-state.txt"
+mkdir -p "$(dirname "$marker")"
+for mode in vinyl spectrum rail queue library settings motion; do
+  xcrun simctl terminate "$device" "$id" 2>/dev/null || true
+  rm -f "$marker"
+  if [[ "$mode" == motion ]]; then
+    xcrun simctl io "$device" recordVideo --codec=h264 "$root/captures/motion.mp4" &
+    recorder=$!
+    sleep 1
+  fi
+  SIMCTL_CHILD_SPECTRUM_QA_CASE="$mode" xcrun simctl launch "$device" "$id"
+  for attempt in {1..60}; do
+    [[ ! -s "$marker" ]] || break
+    sleep 1
+  done
+  if [[ -s "$marker" ]]; then tee "$root/captures/$mode.txt" < "$marker"; fi
+  # State marker precedes the final SwiftUI transaction. Wait for its animation.
+  sleep 1
+  xcrun simctl io "$device" screenshot "$root/captures/$mode.png"
+  if [[ "$mode" == motion ]]; then
+    kill -INT "$recorder"
+    wait "$recorder" || true
+    test -s "$root/captures/motion.mp4"
+  fi
+  test -s "$root/captures/$mode.png"
+  test -s "$marker"
+  grep -Eq 'peaks=[1-9][0-9]*' "$marker"
+  if [[ "$mode" == rail ]]; then
+    grep -Fq 'wave=false' "$marker"
+  else
+    grep -Fq 'wave=true' "$marker"
+  fi
+  if [[ "$mode" == queue ]]; then grep -Fq 'queue=true' "$marker"; fi
+done
+
+python3 Tests/SpectrumCaptureChecks.py "$root/captures"

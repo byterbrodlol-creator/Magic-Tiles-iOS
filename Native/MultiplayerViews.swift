@@ -157,7 +157,7 @@ struct MultiplayerLobby: View {
             }
         }else{lobbyScroll}
     }
-    var body:some View{
+    private var observedLobby:some View{
         lobbySurface
         .background{
             ZStack{
@@ -178,6 +178,10 @@ struct MultiplayerLobby: View {
         .onChange(of:matchResultsKey){key in if key==nil{returnedResultsKey=nil}}
         .onChange(of:client.active){active in if !active{resetCopy()}}
         .onDisappear{resetCopy();connectTask?.cancel();entryPending=false;createPending=false}
+    }
+
+    private var lobbyPresentations:some View{
+        observedLobby
         .fullScreenCover(item:$visiting){member in VisitorProfileView(accounts:accounts,member:member,social:social,onSocialInvite:inviteFriend)}
         .sheet(isPresented:Binding(get:{songPicker && !spectrum},set:{songPicker=$0}),onDismiss:{
             if pendingTrack != nil {sharing=true}
@@ -191,6 +195,10 @@ struct MultiplayerLobby: View {
                 pendingTrack=track.id;songPicker=false
             }
         }
+    }
+
+    var body:some View{
+        lobbyPresentations
         .confirmationDialog("Share your track with this private room?",isPresented:$sharing,titleVisibility:.visible) {
             Button("Share and prepare"){
                 if let track=game.library.first(where:{$0.id==pendingTrack}){

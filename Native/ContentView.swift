@@ -96,7 +96,20 @@ struct ContentView: View {
             navigation.settingsSheet = false
         } else { firstExperiencePresented = true }
     }
-    @State private var offlinePlayerPresented = false
+    @AppStorage("MT.startupMode") private var startupMode = "game"
+    @State private var musicMode = false
+    @State private var musicTab = 1
+    @State private var musicDockAccent: Color?
+    @State private var startupModeApplied = false
+    private var allowsModeSwitch: Bool {
+        !game.loading && !game.playing && !navigation.multiplayerOpen && !spectrumPreview &&
+        !profileSheet && !firstExperiencePresented && navigation.statsTrack == nil
+    }
+    private func applyStartupMode() {
+        guard firstExperienceCompleted, !firstExperiencePresented, !startupModeApplied else { return }
+        startupModeApplied = true
+        musicMode = startupMode == "music"
+    }
     @StateObject private var soloGame = Game()
     @StateObject private var onlineGame = Game()
     @StateObject private var multiplayer = MultiplayerClient()
@@ -341,7 +354,7 @@ struct ContentView: View {
         }
     }
 
-    var body: some View {
+    private var gameModeScene: some View {
         ZStack {
             if !game.playing && !navigation.multiplayerOpen && spectrumEnabled {
                 SpectrumStyle.base.ignoresSafeArea().allowsHitTesting(false).accessibilityHidden(true)
@@ -361,6 +374,19 @@ struct ContentView: View {
                 GameplayScreen(game:game,multiplayer:multiplayer,spectrumEnabled:spectrumEnabled,theme:theme)
                     .frame(maxWidth:UIDevice.current.userInterfaceIdiom == .pad ? 650:.infinity)
             } else { menu.frame(maxWidth:UIDevice.current.userInterfaceIdiom == .pad ? 850:.infinity) }
+        }
+    }
+
+    var body: some View {
+        SpectrumModeHost(
+            musicMode: $musicMode, gameTab: $navigation.spectrumTab, musicTab: $musicTab,
+            accent: musicMode ? musicDockAccent ?? spectrumAccent : spectrumAccent, canSwitch: allowsModeSwitch,
+            showDock: spectrumEnabled && !game.playing && !navigation.multiplayerOpen
+        ) {
+            gameModeScene
+        } musicScene: {
+            OfflinePlayerView(game: soloGame, close: { musicMode = false }, embeddedTab: $musicTab,
+                gameplayAudioActive: soloGame.playing || onlineGame.playing, reportAccent: { musicDockAccent = $0 })
         }
         .onPreferenceChange(AvatarAnchorKey.self){if !profileSheet && !$0.isEmpty && profileAnchor != $0{profileAnchor=$0}}
         .accessibilityHidden(profileSheet || (spectrumEnabled && navigation.statsTrack != nil))
@@ -412,9 +438,6 @@ struct ContentView: View {
         .preferredColorScheme(.dark)
         .tint(menuAccent)
         .background(FrameClock(running: game.playing && !game.failed && ((!game.paused && !game.waitingForStart) || game.resumeRemaining>0), tick: { game.tick() }).frame(width: 0, height: 0).allowsHitTesting(false))
-        .fullScreenCover(isPresented: $offlinePlayerPresented) {
-            OfflinePlayerView(game: soloGame) { offlinePlayerPresented = false }
-        }
         .sheet(isPresented: $navigation.importing) {
             SongDocumentPicker(onPick: { urls in
                 game.loadMany(urls)
@@ -435,11 +458,12 @@ struct ContentView: View {
             }
         }
         .task {
-            guard !firstExperienceCompleted else { return }
+            guard !firstExperienceCompleted else { applyStartupMode(); return }
             if FirstExperienceState.shouldPresent(completed:firstExperienceCompleted,hasLibrary:!soloGame.library.isEmpty,signedIn:accounts.signedIn) {
                 firstExperiencePresented=true
-            } else { firstExperienceCompleted=true }
+            } else { firstExperienceCompleted=true; applyStartupMode() }
         }
+        .onChange(of:firstExperiencePresented){visible in if !visible{applyStartupMode()}}
         .sheet(isPresented:Binding(get:{navigation.statsSheet && !spectrumEnabled},set:{navigation.statsSheet=$0})){StatsScreen(game:game)}
         .fullScreenCover(isPresented:Binding(get:{navigation.statsSheet && spectrumEnabled},set:{navigation.statsSheet=$0})){StatsScreen(game:game)}
         .sheet(item:Binding<SavedTrack?>(get:{spectrumEnabled ? nil:navigation.statsTrack},set:{navigation.statsTrack=$0})){track in TrackResultsScreen(game:game,trackID:track.id)}
@@ -465,7 +489,8 @@ struct ContentView: View {
             social.bind(value);navigation.socialPage=nil;navigation.pendingFriendInvite=nil
             if value==nil && multiplayer.active {multiplayer.leave()}
         }
-        .onChange(of:game.playing){playing in if playing{navigation.socialPage=nil;social.banner=nil;artworkExpanded=false;resetSpectrumPreview()}}
+        .onChange(of:game.playing){playing in if playing{musicMode=false;navigation.socialPage=nil;social.banner=nil;artworkExpanded=false;resetSpectrumPreview()}}
+        .onChange(of:navigation.multiplayerOpen){open in if open{musicMode=false}}
         .onChange(of:game.loading){loading in
             if !loading && game.selectedTrackID==nil && artworkExpanded{toggleArtwork(false)}
             if !loading && game.chartPlayable{spectrumSweepRevision += 1}
@@ -520,10 +545,7 @@ struct ContentView: View {
                     GameSettings(game:game,embedded:true,openFirstExperience:replayFirstExperience)
                 }
             }.frame(maxWidth:.infinity,maxHeight:.infinity)
-            SpectrumSegments(labels:["Profile","Play","Settings"],icons:["person.crop.circle","gamecontroller","slider.horizontal.3"],selected:navigation.spectrumTab,accent:spectrumAccent,height:62){index in
-                guard !spectrumPreview else{return}
-                navigation.spectrumTab=index
-            }.padding(.horizontal,8).padding(.vertical,2).background(SpectrumStyle.base)
+
         }
         .overlay{
             if spectrumPreview {
@@ -536,11 +558,10 @@ struct ContentView: View {
         HStack{
             VStack(alignment:.leading,spacing:5){
                 Text(L10n.text(subtitle)).font(.caption2.bold()).tracking(1.5).foregroundStyle(.secondary)
-                if title == "RHYTHM" {
-                    OfflineModeTitle(title:L10n.text(title),accent:spectrumAccent,enabled:!offlinePlayerPresented && !game.loading && !game.playing && !navigation.multiplayerOpen) { offlinePlayerPresented = true }
-                } else { Text(L10n.text(title)).font(.system(size:32,weight:.heavy)).italic().lineLimit(2) }
+                Text(L10n.text(title)).font(.system(size:32,weight:.heavy)).italic().lineLimit(2)
             }
-            if title != "RHYTHM" { Spacer(minLength:8) };trailing()
+            Spacer(minLength:8)
+            trailing()
         }
     }
     private var spectrumTrackNumber:String{

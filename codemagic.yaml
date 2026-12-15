@@ -152,6 +152,10 @@ workflows:
           /tmp/song-library-fixture-tests
           swiftc -O Native/OfflineQueue.swift Tests/OfflineQueueTests.swift -o /tmp/offline-queue-tests
           /tmp/offline-queue-tests
+          swiftc -O Native/OnlineTransferState.swift Tests/OnlineTransferStateTests.swift -o /tmp/online-transfer-state-tests
+          /tmp/online-transfer-state-tests
+          swiftc -O Native/OfflineSeekGeometry.swift Tests/OfflineSeekGeometryTests.swift -o /tmp/offline-seek-geometry-tests
+          /tmp/offline-seek-geometry-tests
           swiftc Native/TelegramMusicResults.swift Tests/TelegramMusicResultsTests.swift -o /tmp/telegram-results
           /tmp/telegram-results
           swiftc -O Native/OnlineMusicCatalog.swift Tests/OnlineMusicCatalogTests.swift -o /tmp/online-music-tests
@@ -260,8 +264,8 @@ workflows:
             </dict>
           </dict></array>
           <key>LSSupportsOpeningDocumentsInPlace</key><true/>
-          <key>CFBundleVersion</key><string>136</string>
-          <key>CFBundleShortVersionString</key><string>0.42.43</string>
+          <key>CFBundleVersion</key><string>137</string>
+          <key>CFBundleShortVersionString</key><string>0.42.44</string>
           <key>NSSpeechRecognitionUsageDescription</key><string>Recognize lyrics from your imported audio locally when you request it.</string>
           <key>MinimumOSVersion</key><string>16.0</string>
           <key>LSRequiresIPhoneOS</key><true/>
@@ -279,13 +283,13 @@ workflows:
           fi
           python3 Scripts/configure-telegram-app.py Payload/MagicTiles.app/Info.plist
           plutil -lint Payload/MagicTiles.app/Info.plist
-          zip -qry Magic-Tiles-0.42.43.ipa Payload
-          unzip -t Magic-Tiles-0.42.43.ipa
-          python3 Scripts/check-ios-localization.py --ipa Magic-Tiles-0.42.43.ipa
-          du -h Magic-Tiles-0.42.43.ipa
+          zip -qry Magic-Tiles-0.42.44.ipa Payload
+          unzip -t Magic-Tiles-0.42.44.ipa
+          python3 Scripts/check-ios-localization.py --ipa Magic-Tiles-0.42.44.ipa
+          du -h Magic-Tiles-0.42.44.ipa
           du -sh Payload/MagicTiles.app
     artifacts:
-      - Magic-Tiles-0.42.43.ipa
+      - Magic-Tiles-0.42.44.ipa
       - .codemagic-work/phonon3-artifact/validation.json
       - .codemagic-work/phonon3-artifact/compiled-sha256.txt
       - .codemagic-work/phonon3-artifact/compiled-size-kib.txt

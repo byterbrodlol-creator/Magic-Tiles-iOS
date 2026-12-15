@@ -1,30 +1,91 @@
 import SwiftUI
 import UIKit
 
-/// A single drawing layer, including the interpolated selection during a swipe.
+/// A common interpolation for native fills and Canvas layers. Keeping the blend
+/// inside each graphic avoids invalidating the entire player during theme swaps.
+enum OfflineAccentMotion {
+    typealias Channels = AnimatablePair<CGFloat, AnimatablePair<CGFloat, CGFloat>>
+    static let transition = Animation.easeInOut(duration: 0.50)
+
+    static func components(_ color: Color) -> Channels {
+        let value = UIColor(color).resolvedColor(with: UITraitCollection(userInterfaceStyle: .dark))
+        var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0
+        _ = value.getRed(&red, green: &green, blue: &blue, alpha: nil)
+        return Channels(red, AnimatablePair(green, blue))
+    }
+
+    static func color(_ channels: Channels) -> Color {
+        func byte(_ value: CGFloat) -> Double { Double(min(1, max(0, value))) }
+        return Color(red: byte(channels.first), green: byte(channels.second.first), blue: byte(channels.second.second))
+    }
+}
+
+/// Sparse weights retain the actual endpoints when a skip crosses nonadjacent
+/// tracks, or when another skip interrupts a partially completed transition.
+struct OfflineTrackWeights: VectorArithmetic {
+    var values: [Int: Double] = [:]
+
+    static var zero: Self { Self() }
+    static func + (lhs: Self, rhs: Self) -> Self {
+        Self(values: lhs.values.merging(rhs.values, uniquingKeysWith: +))
+    }
+    static func - (lhs: Self, rhs: Self) -> Self {
+        lhs + Self(values: rhs.values.mapValues { -$0 })
+    }
+    mutating func scale(by rhs: Double) { values = values.mapValues { $0 * rhs } }
+    var magnitudeSquared: Double { values.values.reduce(0) { $0 + $1 * $1 } }
+
+    init(values: [Int: Double] = [:]) { self.values = values }
+
+    init(current: Int?, destination: Int, fraction: Double) {
+        guard let current else { return }
+        let progress = min(1, max(0, fraction))
+        if destination == current { values = [current: 1] }
+        else { values = [current: 1 - progress, destination: progress] }
+    }
+}
+
+/// A single drawing layer; width and tint morph from the same animated weights.
 struct OfflineTrackStrip: View, Animatable {
     let count: Int
-    var index: CGFloat?
-    let accent: Color
+    var weights: OfflineTrackWeights
+    var channels: OfflineAccentMotion.Channels
 
-    var animatableData: CGFloat {
-        get { index ?? -1 }
-        set { if index != nil { index = max(0, newValue) } }
+    init(count: Int, weights: OfflineTrackWeights, accent: Color) {
+        self.count = count
+        self.weights = weights
+        channels = OfflineAccentMotion.components(accent)
+    }
+
+    var animatableData: AnimatablePair<OfflineTrackWeights, OfflineAccentMotion.Channels> {
+        get { AnimatablePair(weights, channels) }
+        set { weights = newValue.first; channels = newValue.second }
     }
 
     var body: some View {
         Canvas { context, size in
-            guard count > 0 else { return }
-            let step = size.width / CGFloat(count)
-            let width = step - min(4, step * 0.25)
-            var slots = Path()
+            guard count > 0, size.width > 0 else { return }
+            let gap = min(3, size.width / CGFloat(count) * 0.2)
+            let available = size.width - gap * CGFloat(count - 1)
+            let extra: CGFloat = count == 1 ? 0 : min(26, available * 0.23)
+            let valid = weights.values.filter { (0..<count).contains($0.key) && $0.value > 0 }
+            let total = max(1, valid.values.reduce(0, +))
+            let expansion = valid.values.reduce(0, +) / total
+            let base = (available - extra * CGFloat(expansion)) / CGFloat(count)
+            var x: CGFloat = 0
+            var inactive = Path()
+            var overlays: [(CGRect, Double)] = []
             for n in 0..<count {
-                slots.addRect(CGRect(x: CGFloat(n) * step, y: 0, width: width, height: size.height))
+                let weight = (valid[n] ?? 0) / total
+                let width = base + extra * CGFloat(weight)
+                let rect = CGRect(x: x, y: 0, width: width, height: size.height)
+                inactive.addRect(rect)
+                if weight > 0 { overlays.append((rect, weight)) }
+                x += width + gap
             }
-            context.fill(slots, with: .color(.white.opacity(0.16)))
-            if let index {
-                let x = min(CGFloat(count - 1), max(0, index)) * step
-                context.fill(Path(CGRect(x: x, y: 0, width: width, height: size.height)), with: .color(accent))
+            context.fill(inactive, with: .color(.white.opacity(0.16)))
+            for (rect, weight) in overlays {
+                context.fill(Path(rect), with: .color(OfflineAccentMotion.color(channels).opacity(weight)))
             }
         }.accessibilityHidden(true)
     }
@@ -41,6 +102,10 @@ struct OfflineMarqueeTitle: UIViewRepresentable {
     func updateUIView(_ uiView: MarqueeView, context: Context) {
         uiView.configure(text: text, vinyl: vinyl, running: running)
     }
+    func sizeThatFits(_ proposal: ProposedViewSize, uiView: MarqueeView, context: Context) -> CGSize? {
+        CGSize(width: proposal.width ?? 0, height: proposal.height ?? 39)
+    }
+
     static func dismantleUIView(_ uiView: MarqueeView, coordinator: ()) { uiView.stop() }
 
     final class MarqueeView: UIView {

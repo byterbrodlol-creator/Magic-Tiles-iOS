@@ -9,14 +9,13 @@ import SwiftUI
     var openTelegram: (() -> Void)?
     var archivePlayback: (ArchiveRecording) -> Void
     var archiveImport: (ArchiveRecording, URL, String?, Data?, OnlineImportPlacement) async throws -> Void
+    var embedded: Bool = false
     @State private var pendingArchive: ArchiveRecording?
-    @State private var lastArchive: ArchiveRecording?
-    @State private var lastPlacement: OnlineImportPlacement = .library
     @Environment(\.scenePhase) private var scenePhase
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            archiveTransferStatus
+            transferStatus
             if let openTelegram {
                 Button(action: openTelegram) {
                     HStack(spacing: 8) {
@@ -37,7 +36,7 @@ import SwiftUI
                 }
             }
         }.foregroundStyle(OfflinePlayerPalette.text)
-            .onDisappear { model.close() }
+            .onDisappear { if embedded { model.stopAudio() } else { model.close() } }
             .onChange(of: scenePhase) { phase in if phase != .active { model.stopAudio() } }
             .confirmationDialog(L10n.text("Online import"), isPresented: Binding(get: { pendingArchive != nil }, set: { if !$0 { pendingArchive = nil } }), titleVisibility: .visible, presenting: pendingArchive) { track in
                 Button(L10n.text("Online confirm import")) { startArchive(track, placement: .library) }
@@ -47,30 +46,44 @@ import SwiftUI
             } message: { _ in Text(L10n.text("Online import permission")) }
     }
 
-    private var archiveTransferStatus: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            if model.archiveDownloading {
-                HStack {
-                    if let progress = model.archiveProgress { ProgressView(value: progress).tint(accent) }
-                    else { ProgressView().tint(accent) }
-                    Text(L10n.text("Online downloading")).font(.caption)
-                    Spacer(minLength: 2)
-                    Button(L10n.text("Cancel"), action: model.cancelArchiveDownload).frame(minHeight: 44)
+    @ViewBuilder private var transferStatus: some View {
+        if let item = model.transfer {
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(item.source.title).font(.subheadline.bold()).lineLimit(1)
+                    switch item.phase {
+                    case .transferring:
+                        Text(L10n.text("Downloading")).font(.caption)
+                        if let value = item.progress {
+                            ProgressView(value: value).tint(accent)
+                        } else {
+                            ProgressView().tint(accent)
+                        }
+                    case .importing:
+                        Text(L10n.text("Online downloading")).font(.caption)
+                    case .completed: Text(L10n.text("Online track imported")).font(.caption)
+                    case .failed: Text(L10n.text("Online import failed")).font(.caption)
+                    case .cancelled: Text(L10n.text("Online download cancelled")).font(.caption)
+                    }
+                }.frame(maxWidth: .infinity, alignment: .leading)
+                if item.phase == .transferring {
+                    Button(L10n.text("Cancel"), action: model.cancelDownload).frame(minHeight: 44)
+                } else if item.phase == .failed || item.phase == .cancelled {
+                    Button(L10n.text("Archive retry")) {
+                        if case .archive(let recording) = item.source { startArchive(recording, placement: item.placement) }
+                    }.frame(minHeight: 44)
                 }
-            } else if let track = lastArchive, model.archiveFailedDownload == track.id {
-                Button(L10n.text("Archive retry"), action: { startArchive(track, placement: lastPlacement) })
-                    .frame(minHeight: 44).foregroundStyle(accent)
-            }
+            }.tint(accent).padding(.horizontal, 8).frame(minHeight: 56)
+                .background(OfflinePlayerPalette.surface)
         }
     }
 
     private func startArchive(_ track: ArchiveRecording, placement: OnlineImportPlacement) {
         pendingArchive = nil
-        lastArchive = track
-        lastPlacement = placement
-        model.downloadArchive(track) { url, lrc, cover in try await archiveImport(track, url, lrc, cover, placement) }
+        model.startDownload(.archive(track), placement: placement) { [archiveImport] url, lrc, cover in
+            try await archiveImport(track, url, lrc, cover, placement)
+        }
     }
-
 
 }
 
