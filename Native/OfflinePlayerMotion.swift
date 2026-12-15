@@ -5,6 +5,7 @@ struct OfflineModeTitle: View {
     let title: String
     let accent: Color
     let enabled: Bool
+    var presented = false
     var open: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduced
     @State private var fraction: CGFloat = 0
@@ -27,6 +28,7 @@ struct OfflineModeTitle: View {
             .contentShape(Rectangle())
             .onLongPressGesture(minimumDuration: 0.65, maximumDistance: 32, perform: finishHold, onPressingChanged: pressing)
             .onChange(of: enabled) { value in if !value { reset() } }
+            .onChange(of: presented) { value in if !value { reset() } }
             .onDisappear { reset() }
             .accessibilityAddTraits(.isButton)
             .accessibilityHint(L10n.text("Offline hold title"))

@@ -137,7 +137,7 @@ import AVFoundation
 
     private func vinylPlayer(width: CGFloat, height: CGFloat) -> some View {
         VStack(spacing: 8) {
-            trackIndicator.padding(.horizontal, 16)
+            trackIndicator(stageWidth: width).padding(.horizontal, 16)
             covers(width: width, height: min(width * 0.82, max(168, height - 365)))
             playerControls
         }.frame(maxWidth: 560).frame(maxWidth: .infinity)
@@ -187,7 +187,7 @@ import AVFoundation
         }.padding(.horizontal, 12)
     }
 
-    private var trackIndicator: some View {
+    private func trackIndicator(stageWidth: CGFloat) -> some View {
         let ids = player.queue.order
         let count = ids.count
         let index = player.queue.current.flatMap { ids.firstIndex(of: $0) }
@@ -198,7 +198,7 @@ import AVFoundation
                 let step = geo.size.width / CGFloat(max(1, count))
                 let gap = min(4, step * 0.25)
                 let segment = max(0, step - gap)
-                let fraction = min(1, abs(coverDrag) / max(1, geo.size.width + 90))
+                let fraction = min(1, abs(coverDrag) / max(1, stageWidth * 1.04))
                 let position = CGFloat(index ?? 0) + CGFloat(destination - (index ?? 0)) * fraction
                 ZStack(alignment: .leading) {
                     Canvas { context, size in
@@ -235,7 +235,7 @@ import AVFoundation
     private var metadata: some View {
         HStack {
             VStack(alignment: .leading, spacing: 4) {
-                OfflineMarqueeTitle(title: player.track?.displayTitle ?? L10n.text("Offline empty library"), italic: !vinylStyle, reduced: reduced)
+                OfflineMarqueeTitle(title: player.track?.displayTitle ?? L10n.text("Offline empty library"), italic: !vinylStyle, reduced: reduced || scenePhase != .active || library || queue || lyrics || settings)
                     .frame(height: 39)
                     .accessibilityLabel(Text(player.track?.displayTitle ?? L10n.text("Offline empty library")))
                 Text(player.track.map { L10n.artist($0) } ?? " ").font(.subheadline).foregroundStyle(.secondary).lineLimit(1).frame(height: 20, alignment: .leading)
