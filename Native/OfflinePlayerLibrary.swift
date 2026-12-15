@@ -16,7 +16,6 @@ private enum OfflineLibraryTab: String, CaseIterable {
     var vinyl = false
     var vinylStyle = false
     var close: () -> Void
-    @State private var telegramPresented = false
     @State private var online = false
     @State private var telegramSource = false
     @State private var onlineQuery = ""
@@ -119,9 +118,7 @@ private enum OfflineLibraryTab: String, CaseIterable {
                     vinylStyle: vinylStyle, artworkAction: close).padding(.horizontal, 16)
             }
         }.padding(.top, 8).background(vinylStyle ? OfflinePlayerPalette.background : SpectrumStyle.base).foregroundStyle(.white)
-            .onDisappear {
-                if !telegramPresented { catalog.close() }
-            }
+            .onDisappear { catalog.close() }
             .sheet(item: $playlistTrack) { track in AddSongPlaylist(game: game, track: track) }
             .confirmationDialog(L10n.text("Delete song?"), isPresented: Binding(
                 get: { deleteTrack != nil }, set: { if !$0 { deleteTrack = nil } }
@@ -140,9 +137,7 @@ private enum OfflineLibraryTab: String, CaseIterable {
             )) {
                 Button(L10n.text("OK"), role: .cancel) { deleteError = "" }
             } message: { Text(L10n.notice(deleteError)) }
-            .fullScreenCover(isPresented: $telegramPresented) {
-                TelegramMusicView(game: game, player: player, accent: accent, onPlay: { close() }, initialQuery: onlineQuery)
-            }
+
     }
 
     private var playlistCollections: some View {
@@ -190,29 +185,25 @@ private enum OfflineLibraryTab: String, CaseIterable {
                 providerButton(.record, title: "Archive filter", subtitle: "Open music catalog",
                     selected: !telegramSource) { telegramSource = false }
                 if !addOnly {
-                    providerButton(.plane, title: "Telegram", subtitle: "Telegram sign-in required",
+                    providerButton(.plane, title: "Telegram", subtitle: "Telegram online catalog",
                         selected: telegramSource) { catalog.stopAudio(); telegramSource = true }
                 }
             }
-            HStack(spacing: 6) {
-                TextField(L10n.text("Search track, artist or album"), text: $onlineQuery)
-                    .padding(12).background(SpectrumStyle.surface)
-                    .submitLabel(.search).onSubmit(performOnlineSearch)
-                Button(action: performOnlineSearch) {
-                    TelegramVectorIcon(glyph: .search, size: 20).frame(width: 44, height: 44)
-                        .foregroundStyle(SpectrumStyle.ink(accent)).background(accent)
-                        .contentShape(Rectangle())
-                }.buttonStyle(OfflineArtworkPressStyle()).accessibilityLabel(L10n.text("Search"))
-            }
             if telegramSource {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text(L10n.text("Telegram sign-in required")).font(.subheadline.bold())
-                    Text(L10n.text("Connect music source")).font(.caption).foregroundStyle(.secondary)
-                    Button(L10n.text("Online Telegram optional"), action: performOnlineSearch)
-                        .frame(minHeight: 44).tint(accent)
-                }.frame(maxWidth: .infinity, alignment: .leading).padding(12).background(SpectrumStyle.surface)
-                Spacer(minLength: 0)
+                TelegramMusicView(game: game, player: player, accent: accent, onPlay: close,
+                    embeddedQuery: $onlineQuery)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
+                HStack(spacing: 6) {
+                    TextField(L10n.text("Search track, artist or album"), text: $onlineQuery)
+                        .padding(12).background(SpectrumStyle.surface)
+                        .submitLabel(.search).onSubmit(performOnlineSearch)
+                    Button(action: performOnlineSearch) {
+                        TelegramVectorIcon(glyph: .search, size: 20).frame(width: 44, height: 44)
+                            .foregroundStyle(SpectrumStyle.ink(accent)).background(accent)
+                            .contentShape(Rectangle())
+                    }.buttonStyle(OfflineArtworkPressStyle()).accessibilityLabel(L10n.text("Search"))
+                }
                 archiveResults
             }
         }.padding(.horizontal, 16)
@@ -288,7 +279,6 @@ private enum OfflineLibraryTab: String, CaseIterable {
     }
 
     private func performOnlineSearch() {
-        if telegramSource { catalog.stopAudio(); telegramPresented = true; return }
         catalog.query = onlineQuery
         catalog.search()
     }

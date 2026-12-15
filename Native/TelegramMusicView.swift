@@ -7,7 +7,11 @@ import UIKit
     @ObservedObject var player: OfflinePlayback
     let accent: Color
     var onPlay: () -> Void
-    var initialQuery = ""
+    // The catalog belongs to the Online tab; a settings modal only manages
+    // authentication and access.
+    var embeddedQuery: Binding<String>? = nil
+    private var embedded: Bool { embeddedQuery != nil }
+    private var searchQuery: Binding<String> { embeddedQuery ?? $query }
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
     @Environment(\.accessibilityReduceMotion) private var reduced
@@ -33,7 +37,7 @@ import UIKit
     @FocusState private var passwordFocused: Bool
     private var tone:Color { SpectrumStyle.accent(accent) }
     private var accessConfirmed:Bool { showAccess && session.phase == .ready && session.access == .open }
-    private var catalogOpen:Bool { showCatalog && accessConfirmed }
+    private var catalogOpen:Bool { embedded && showCatalog && accessConfirmed }
     private var authorized:Bool { session.phase == .ready }
     private var codeRequested:Bool { session.phase == .code || session.phase == .password || authorized }
     private var loginProgress:Double {
@@ -60,7 +64,7 @@ import UIKit
             ScrollViewReader { reader in
             ScrollView {
                 VStack(alignment:.leading,spacing:0) {
-                    header.padding(.bottom,22)
+                    if !embedded { header.padding(.bottom,22) }
                     if catalogOpen {
                         catalogue
                     } else {
@@ -86,7 +90,8 @@ import UIKit
                         Spacer(minLength:16)
                         footer
                     }
-                }.padding(16).frame(minHeight:geo.size.height,alignment:.topLeading)
+                }.padding(embedded ? 0 : 16)
+                    .frame(minHeight: embedded ? 0 : geo.size.height, alignment: .topLeading)
             }.scrollDismissesKeyboard(.interactively)
                 .onChange(of: session.tracks.isEmpty) { empty in
                     guard !empty else { return }
@@ -98,12 +103,13 @@ import UIKit
                     }
                 }
             }
-        }.background(SpectrumStyle.base.ignoresSafeArea())
+        }.background {
+            if !embedded { SpectrumStyle.base.ignoresSafeArea() }
+        }
             .foregroundStyle(Color(red:0.96,green:0.957,blue:0.929))
             .preferredColorScheme(.dark)
             .interactiveDismissDisabled(importing || session.busy)
             .onAppear {
-                if query.isEmpty { query = String(initialQuery.prefix(160)) }
                 session.restore()
                 if session.phase == .ready { showAccess=true;showCatalog=session.access == .open;session.prepareAccess() }
                 if session.phase == .code && phone.isEmpty { phone=session.loginPhone }
@@ -126,7 +132,10 @@ import UIKit
                 }
             }
             .onChange(of:session.access) { access in
-                if access == .open { sweep+=1 } else { showCatalog=false }
+                if access == .open {
+                    sweep += 1
+                    if embedded { showCatalog = true }
+                } else { showCatalog=false }
             }
             .alert(L10n.text("Save Telegram audio"),isPresented:Binding(get:{selected != nil},set:{if !$0 {selected=nil}})) {
                 Button(L10n.text("Cancel"),role:.cancel) { selected=nil }
@@ -307,7 +316,7 @@ import UIKit
                 case .open:
                     TelegramActionButton(title:"Telegram open music",accent:tone,busy:false,sweep:sweep) {
                         session.applyMusicChatSettings(mute:muteMusicChats,archive:archiveMusicChats)
-                        showCatalog=true
+                        if embedded { showCatalog = true } else { dismiss() }
                     }
                 case .required:
                     TelegramActionButton(title:session.accessGate == nil ? "Telegram retry check":"Telegram subscribe action",accent:tone,busy:session.busy,sweep:sweep) {
@@ -362,21 +371,14 @@ import UIKit
         case .password:session.submit(password)
         case .ready:
             code="";password="";showAccess=true;session.prepareAccess()
-        case .unavailable,.unsupported:dismiss()
+        case .unavailable,.unsupported:if !embedded { dismiss() }
         default:break
         }
     }
 
     private var catalogue:some View {
         VStack(alignment:.leading,spacing:12) {
-            Text(L10n.text("Search music")).font(.system(size:32,weight:.heavy)).italic()
-            HStack(spacing:8) {
-                TelegramVectorIcon(glyph:.search,size:18).foregroundStyle(.secondary)
-                TextField(L10n.text("Search songs or artists"),text:$query).submitLabel(.search).onSubmit(performSearch)
-                Button(action:performSearch) { TelegramVectorIcon(glyph:.arrow).frame(width:44,height:48) }
-                    .buttonStyle(.plain).disabled(importing || session.busy || query.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
-                    .accessibilityLabel(L10n.text("Search music"))
-            }.padding(.leading,12).background(SpectrumStyle.surface)
+            searchField
             HStack {
                 Text("DEEZLOAD").font(.system(size:10,weight:.heavy)).tracking(1).foregroundStyle(tone)
                 Text(L10n.text("Telegram online catalog")).font(.caption2).foregroundStyle(.secondary)
@@ -425,7 +427,7 @@ import UIKit
                     }.buttonStyle(.plain).disabled(importing || session.busy)
                     Divider().overlay(Color.white.opacity(0.08))
                 }
-                ForEach(session.choices) { choice in
+                ForEach(visibleChoices) { choice in
                     Button { session.choose(choice) } label: {
                         HStack {
                             TelegramVectorIcon(glyph:.note).foregroundStyle(tone)
@@ -444,9 +446,32 @@ import UIKit
                 .frame(minHeight:44).disabled(importing || session.busy)
         }
     }
+    private var searchField: some View {
+        HStack(spacing: 6) {
+            TextField(L10n.text("Search track, artist or album"), text: searchQuery)
+                .padding(12).background(SpectrumStyle.surface)
+                .submitLabel(.search).onSubmit(performSearch)
+            Button(action: performSearch) {
+                TelegramVectorIcon(glyph: .search, size: 20).frame(width: 44, height: 44)
+                    .foregroundStyle(SpectrumStyle.ink(tone)).background(tone)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(OfflineArtworkPressStyle())
+            .disabled(importing || session.busy || searchQuery.wrappedValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            .accessibilityLabel(L10n.text("Search music"))
+        }
+    }
+
+    private var visibleChoices: [TelegramMusicChoice] {
+        session.choices.filter { choice in
+            let label = choice.label.trimmingCharacters(in: .whitespacesAndNewlines)
+            return !["❌", "✖", "✖️", "×"].contains(label)
+        }
+    }
+
     private func performSearch() {
         guard !importing,!session.busy else { return }
-        localError=nil;notice=nil;session.searchInline(query)
+        localError=nil;notice=nil;session.searchInline(searchQuery.wrappedValue)
     }
     private func confirm(_ track:TelegramMusicTrack,play:Bool) {
         localError=nil;notice=nil;playAfterImport=play;selected=track
@@ -460,7 +485,7 @@ import UIKit
                 let url=try await session.download(track)
                 let id=try await game.importExternalAudio(url,title:track.title,artist:track.artist,fallbackCover:session.inlineCover)
                 player.reconcile()
-                if play { player.select(id);dismiss();onPlay() }
+                if play { player.select(id); if !embedded { dismiss() }; onPlay() }
                 else { notice=L10n.text("Saved to music library") }
             } catch { localError=(error as? TelegramMusicError)?.localizedDescription ?? "Audio import failed." }
         }
