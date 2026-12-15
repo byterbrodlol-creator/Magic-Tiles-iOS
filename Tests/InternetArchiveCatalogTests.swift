@@ -43,7 +43,7 @@ import Foundation
         let query = InternetArchiveCatalog.searchURL("abc *) OR (\"*:*\")", page: 2)!
         let params = URLComponents(url: query, resolvingAgainstBaseURL: false)!.queryItems!
         let q = params.first(where: { $0.name == "q" })!.value!
-        precondition(!q.contains("*:*") && q.contains("creator:(") && q.contains("album:("))
+        precondition(!q.contains("*:*") && q.contains("creator:(") && q.contains("album:(") && q.contains("collection:netlabels") && q.contains("subject:news"))
         precondition(params.filter { $0.name == "fl[]" }.count == 3 && params.contains(where: { $0.name == "page" && $0.value == "2" }))
         let candidates = [
             InternetArchiveLyrics.Match(trackName: "Space (Live)", artistName: "Synth Artist", albumName: nil, duration: 185, syncedLyrics: "[00:01]wrong"),

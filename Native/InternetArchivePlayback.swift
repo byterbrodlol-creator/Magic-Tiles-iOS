@@ -1,5 +1,6 @@
 import SwiftUI
 import AVFoundation
+import UIKit
 
 /// AVPlayer is used only for the remote recording. The same OfflinePlayback
 /// owns exposed transport, audio session, now-playing and the throttled UI clock.
@@ -76,13 +77,23 @@ import AVFoundation
 struct ArchiveRemoteArtwork: View {
     let url: URL?
     let size: CGFloat
+    @State private var depictedURL: URL?
+    @State private var image: UIImage?
+
     var body: some View {
-        AsyncImage(url: url) { phase in
-            if let image = phase.image { image.resizable().scaledToFill() }
+        Group {
+            if depictedURL == url, let image { Image(uiImage: image).resizable().scaledToFill() }
             else {
                 Rectangle().fill(SpectrumStyle.surface)
                     .overlay { OfflineGlyph("music.note", size: min(size * 0.45, 28)) }
             }
         }.frame(width: size, height: size).clipped().accessibilityHidden(true)
+         .task(id: url) {
+             guard let url else { image = nil; depictedURL = nil; return }
+             let bytes = await ArchiveCoverCache.shared.image(url)
+             guard !Task.isCancelled else { return }
+             image = bytes.flatMap { UIImage(data: $0) }
+             depictedURL = url
+         }
     }
 }

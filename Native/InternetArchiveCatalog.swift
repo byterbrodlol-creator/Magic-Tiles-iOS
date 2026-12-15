@@ -89,8 +89,8 @@ actor InternetArchiveCatalog {
                 .map { "\($0):(\"\(token)\")" }.joined(separator: " OR ")
             return "(\(clause))"
         }.joined(separator: " AND ")
-        let scope = "(collection:netlabels OR collection:musopen OR collection:etree OR subject:music)"
-        let exclusions = "NOT (collection:audio_bookspoetry OR subject:podcast OR subject:audiobook OR subject:spoken-word)"
+        let scope = "(collection:netlabels OR collection:musopen OR collection:etree OR (collection:opensource_audio AND subject:music AND licenseurl:*))"
+        let exclusions = "NOT (collection:audio_bookspoetry OR collection:radio OR subject:podcast OR subject:audiobook OR subject:spoken-word OR subject:news)"
         var query = URLComponents(url: base.appendingPathComponent("advancedsearch.php"), resolvingAgainstBaseURL: false)
         query?.queryItems = [
             .init(name: "q", value: "mediatype:audio AND \(scope) AND \(exclusions) AND (\(fields))"),

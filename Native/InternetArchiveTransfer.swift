@@ -69,11 +69,42 @@ enum InternetArchiveTransfer {
         }
     }
 
-    static func cover(_ release: ArchiveRelease) async -> Data? {
-        guard let (data, response) = try? await URLSession.shared.data(for: URLRequest(url: release.artwork, timeoutInterval: 12)),
+    static func cover(_ release: ArchiveRelease) async -> Data? { await ArchiveCoverCache.shared.image(release.artwork) }
+
+    fileprivate static func fetchCover(_ url: URL) async -> Data? {
+        guard approved(url),
+              let (data, response) = try? await URLSession.shared.data(for: URLRequest(url: url, timeoutInterval: 12)),
               let http = response as? HTTPURLResponse, http.statusCode == 200,
               http.url.map(approved) == true, http.mimeType?.hasPrefix("image/") == true,
               data.count <= 3 * 1024 * 1024 else { return nil }
-        return data
+        return CoverCache.jpeg(data)
+    }
+}
+
+/// A small in-memory thumbnail cache reused by source rows, Vinyl and import.
+actor ArchiveCoverCache {
+    static let shared = ArchiveCoverCache()
+    private var images: [URL: Data] = [:]
+    private var order: [URL] = []
+    private var pending: [URL: Task<Data?, Never>] = [:]
+
+    func image(_ url: URL) async -> Data? {
+        if let hit = images[url] { touch(url); return hit }
+        if let loading = pending[url] { return await loading.value }
+        let task = Task.detached(priority: .utility) { await InternetArchiveTransfer.fetchCover(url) }
+        pending[url] = task
+        let image = await task.value
+        pending[url] = nil
+        if let image, image.count <= 256 * 1024 {
+            images[url] = image
+            touch(url)
+            if order.count > 24 { images.removeValue(forKey: order.removeFirst()) }
+        }
+        return image
+    }
+
+    private func touch(_ url: URL) {
+        order.removeAll { $0 == url }
+        order.append(url)
     }
 }
