@@ -6,6 +6,7 @@ import SwiftUI
     @ObservedObject var player: OfflinePlayback
     let accent: Color
     var onPlay: () -> Void
+    var initialQuery = ""
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduced
     @State private var apiID = ""
@@ -84,6 +85,7 @@ import SwiftUI
             .preferredColorScheme(.dark)
             .interactiveDismissDisabled(importing || session.busy)
             .onAppear {
+                if query.isEmpty { query = String(initialQuery.prefix(160)) }
                 session.restore()
                 if session.phase == .ready { showAccess=true;showCatalog=session.access == .open;session.prepareAccess() }
                 if session.phase == .code && phone.isEmpty { phone=session.loginPhone }

@@ -6,6 +6,8 @@ import UniformTypeIdentifiers
 import Combine
 import CryptoKit
 
+enum ExternalAudioImportError: Error { case invalidAudio }
+
 final class Game: NSObject, ObservableObject {
     let frameUpdates=GameFrameUpdates()
     private var audioClock=AudioClock()
@@ -728,7 +730,7 @@ final class Game: NSObject, ObservableObject {
     @MainActor func importExternalAudio(_ source: URL, title: String, artist: String) async throws -> UUID {
         let ext = source.pathExtension.lowercased()
         guard ["mp3","m4a","flac","wav","aac","aiff","caf","mp4","ogg","opus"].contains(ext) else {
-            throw TelegramMusicError.invalidReply
+            throw ExternalAudioImportError.invalidAudio
         }
         let id = UUID(), filename = id.uuidString + "." + ext
         let folder = try Self.trackFolder()
@@ -739,7 +741,7 @@ final class Game: NSObject, ObservableObject {
                 try FileManager.default.copyItem(at: source, to: audio)
                 let fingerprint = try SongLibrary.fingerprint(audio)
                 let duration = try AVAudioPlayer(contentsOf: audio).duration
-                guard duration.isFinite, duration > 0 else { throw TelegramMusicError.invalidReply }
+                guard duration.isFinite, duration > 0 else { throw ExternalAudioImportError.invalidAudio }
                 let metadata = TrackMetadata.read(audio, cover: cover)
                 var item = SavedTrack(id:id,title:title,filename:filename,fingerprint:fingerprint,duration:duration)
                 item.metadata = metadata

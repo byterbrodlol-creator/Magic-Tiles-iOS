@@ -10,6 +10,8 @@ import UniformTypeIdentifiers
     var vinylStyle = false
     var close: () -> Void
     @State private var telegramPresented = false
+    @State private var online = false
+    @StateObject private var catalog = OnlineMusicModel()
     @State private var query = ""
     @State private var filter = 0
     @State private var playlist: UUID?
@@ -36,15 +38,42 @@ import UniformTypeIdentifiers
                     .font(vinylStyle ? .system(size: 26, weight: .bold) : .system(size: 26, weight: .heavy).italic())
                     .lineLimit(1).minimumScaleFactor(0.65)
                 Spacer(minLength: 4)
-                if !addOnly {
-                    Button { telegramPresented = true } label: {
-                        TelegramVectorIcon(glyph: .plane, size: 20).foregroundStyle(accent)
-                            .frame(width: 44, height: 44).background(SpectrumStyle.surface)
-                    }.buttonStyle(OfflineArtworkPressStyle()).accessibilityLabel(L10n.text("Telegram music"))
-                }
+                Button {
+                    if online { catalog.stopAudio() }
+                    online.toggle()
+                } label: {
+                    Text(L10n.text(online ? "Online return to library" : "Online music"))
+                        .font(.system(size: 12, weight: .bold)).lineLimit(1).minimumScaleFactor(0.7)
+                        .padding(.horizontal, 10).frame(minHeight: 44)
+                        .foregroundStyle(online ? SpectrumStyle.ink(accent) : accent)
+                        .background(online ? accent : OfflinePlayerPalette.surface)
+                }.buttonStyle(OfflineArtworkPressStyle())
             }.padding(.horizontal, 12)
-            TextField(L10n.text("Search songs or artists"), text: $query)
-                .padding(12).background(SpectrumStyle.surface).padding(.horizontal, 16)
+            HStack(spacing: 8) {
+                TextField(L10n.text("Search songs or artists"), text: $query)
+                    .padding(12).background(SpectrumStyle.surface)
+                    .submitLabel(.search).onSubmit { if online { searchCatalog() } }
+                if online {
+                    Button(action: searchCatalog) {
+                        TelegramVectorIcon(glyph: .search, size: 20).frame(width: 44, height: 44)
+                            .foregroundStyle(SpectrumStyle.ink(accent)).background(accent)
+                            .contentShape(Rectangle())
+                    }.buttonStyle(OfflineArtworkPressStyle()).accessibilityLabel(L10n.text("Search"))
+                }
+            }.padding(.horizontal, 16)
+            if online {
+                OnlineMusicView(accent: accent, model: catalog, searchText: query, pauseLocal: { player.pause() },
+                    importTrack: { url, title, artist, placement in
+                        let id = try await game.importExternalAudio(url, title: title, artist: artist)
+                        player.reconcile()
+                        if placement == .next { player.playNext(id) }
+                        else if addOnly || placement == .queue { player.enqueue(id) }
+                        return id
+                    }, openTelegram: addOnly ? nil : {
+                        catalog.stopAudio()
+                        telegramPresented = true
+                    }).padding(.horizontal, 16)
+            } else {
             HStack(spacing: 6) {
                 ForEach(0..<4, id: \.self) { i in
                     Button { filter = i; playlist = nil } label: {
@@ -102,10 +131,16 @@ import UniformTypeIdentifiers
                 OfflinePanelMini(track: current, player: player, accent: accent, vinyl: vinyl,
                     vinylStyle: vinylStyle, artworkAction: close).padding(.horizontal, 16)
             }
+            }
         }.padding(.top, 8).background(vinylStyle ? OfflinePlayerPalette.background : SpectrumStyle.base).foregroundStyle(.white)
             .fullScreenCover(isPresented:$telegramPresented) {
-                TelegramMusicView(game:game,player:player,accent:accent,onPlay:{ close() })
+                TelegramMusicView(game: game, player: player, accent: accent, onPlay: { close() }, initialQuery: query)
             }
+    }
+
+    private func searchCatalog() {
+        catalog.query = query
+        catalog.search()
     }
 }
 

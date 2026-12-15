@@ -102,6 +102,10 @@ Native/OfflinePlayerLyrics.swift
 Native/OfflinePlayerView.swift
 Native/OfflinePlayerLayout.swift
 Native/OfflineNowPlaying.swift
+Native/OnlineMusicCatalog.swift
+Native/OnlineMusicDownload.swift
+Native/OnlineMusicModel.swift
+Native/OnlineMusicView.swift
 Native/TelegramMusicResults.swift
 Native/TelegramMusicSession.swift
 Native/TelegramMusicVisuals.swift
