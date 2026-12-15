@@ -49,6 +49,12 @@ struct OfflineQueue {
         if upcoming.isEmpty {
             guard !automatic || repeatMode == .all else { return nil }
             upcoming = order.filter { $0 != old }
+            // Keep the advertised first item; randomize only the remaining cycle.
+            if shuffle, upcoming.count > 2 {
+                let first = upcoming.removeFirst()
+                upcoming.shuffle()
+                upcoming.insert(first, at: 0)
+            }
             if upcoming.isEmpty { return repeatMode == .all ? old : nil }
         }
         let index = shuffle ? min(upcoming.count - 1, max(0, randomIndex(upcoming.count))) : 0

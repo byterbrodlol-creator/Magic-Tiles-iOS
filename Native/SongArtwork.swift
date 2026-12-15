@@ -40,6 +40,7 @@ struct SongArtwork:View {
     let size:CGFloat
     var cornerRadius:CGFloat=12
     var compactScrolling=false
+    var offlineIcon=false
     @AppStorage("MT.theme") private var theme="Classic"
     @Environment(\.accessibilityReduceMotion) private var reduced
     @State private var displayed:UIImage?
@@ -51,7 +52,8 @@ struct SongArtwork:View {
         let image=(loadedPath==path ? displayed:nil) ?? url.flatMap{CoverCache.shared.cached($0)}
         ZStack {
             RoundedRectangle(cornerRadius:cornerRadius).fill(LinearGradient(colors:[ThemeStyle.accent(theme).opacity(0.48),ThemeStyle.card(theme)],startPoint:.topLeading,endPoint:.bottomTrailing))
-            Image(systemName:"music.note").font(.system(size:22,weight:.semibold)).foregroundStyle(.white).opacity(image==nil ? 1:0)
+            if offlineIcon { OfflineGlyph("music.note", size: 22).foregroundStyle(.white).opacity(image == nil ? 1 : 0) }
+            else { Image(systemName:"music.note").font(.system(size:22,weight:.semibold)).foregroundStyle(.white).opacity(image==nil ? 1:0) }
             if let image=image{
                 Image(uiImage:image).resizable().scaledToFill()
                     .transition(.opacity.combined(with:.scale(scale:0.97)))
