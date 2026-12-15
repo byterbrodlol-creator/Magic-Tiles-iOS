@@ -34,6 +34,13 @@ import Foundation
         let remaining = shuffled.upcoming
         shuffled.shuffleUpcoming()
         precondition(shuffled.upcoming == remaining)
+        var preview = OfflineQueue()
+        preview.reconcile([a,b,c,d])
+        preview.select(a, from: [a,b,c,d])
+        preview.shuffle = true
+        preview.shuffleUpcoming()
+        let advertised = preview.nextPreview
+        precondition(preview.advance(automatic: false, randomIndex: { _ in 0 }) == advertised)
         print("Offline queue tests passed")
     }
 }

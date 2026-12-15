@@ -236,7 +236,7 @@ private struct OfflineVinylDisc: View {
 /// Core Animation owns the rotation. No per-frame SwiftUI state or clock.
 private struct OfflineVinylRotor: UIViewRepresentable {
     let spinning: Bool
-    func makeUIView(context: Context) -> RotorView { RotorView() }
+    func makeUIView(context: Context) -> RotorView { RotorView(frame: .zero) }
     func updateUIView(_ uiView: RotorView, context: Context) { uiView.setSpinning(spinning) }
     static func dismantleUIView(_ uiView: RotorView, coordinator: ()) { uiView.setSpinning(false, immediate: true) }
 
@@ -252,7 +252,6 @@ private struct OfflineVinylRotor: UIViewRepresentable {
             layer.addSublayer(marker)
             marker.fillColor = UIColor.black.withAlphaComponent(0.48).cgColor
         }
-        convenience init() { self.init(frame: .zero) }
         required init?(coder: NSCoder) { return nil }
         override func layoutSubviews() {
             super.layoutSubviews()
