@@ -101,6 +101,7 @@ struct OfflineArrowIcon: View {
     let accent: Color
     @Environment(\.accessibilityReduceMotion) private var reduced
     @State private var phase: CGFloat = 0
+    @State private var arrowScale: CGFloat = 1
     var body: some View {
         ZStack {
             Image(systemName: shuffle ? "shuffle" : "repeat").font(.system(size: 22, weight: .medium))
@@ -111,11 +112,13 @@ struct OfflineArrowIcon: View {
                     .stroke(accent, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
                     .frame(width: 23, height: 21)
             }
-        }.frame(width: 30, height: 30)
-         .onChange(of: trigger) { _ in
-             guard !reduced else { return }
+        }.frame(width: 30, height: 30).scaleEffect(arrowScale)
+         .task(id: trigger) {
+             guard trigger > 0, !reduced else { return }
              phase = 0
+             arrowScale = 0.78
              withAnimation(.easeInOut(duration: 0.58)) { phase = 1 }
+             withAnimation(.spring(response: 0.32, dampingFraction: 0.55)) { arrowScale = 1 }
          }
     }
 }
@@ -191,5 +194,129 @@ private struct OfflineHeartParticles: View, Animatable {
                 context.fill(path, with: .color((i % 4 == 0 ? Color.white : accent).opacity(Double(1 - phase))))
             }
         }
+    }
+}
+
+
+/// Stable square cover with a native crossfade on track identity changes.
+struct OfflineChangingArtwork: View {
+    let track: SavedTrack?
+    let size: CGFloat
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    var body: some View {
+        ZStack {
+            if let track = track {
+                SongArtwork(track: track, size: size, cornerRadius: 0, compactScrolling: true)
+                    .id(track.id)
+                    .transition(.opacity.combined(with: .scale(scale: 0.96)))
+            } else {
+                Rectangle().fill(SpectrumStyle.surface)
+                Image(systemName: "music.note").font(.caption)
+            }
+        }.frame(width: size, height: size)
+            .animation(reduced ? nil : .easeInOut(duration: 0.32), value: track?.id)
+            .accessibilityHidden(true)
+    }
+}
+
+/// The rotating layer is isolated from the cover, static grooves and the
+/// playback clock. TimelineView stops ticking when hidden or paused.
+struct OfflineVinylArtwork: View {
+    let track: SavedTrack
+    let size: CGFloat
+    let accent: Color
+    let opened: Bool
+    let spinning: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @State private var pressed = false
+    private var motion: Animation? { reduced ? nil : .timingCurve(0.16, 1, 0.3, 1, duration: 0.62) }
+
+    var body: some View {
+        ZStack {
+            OfflineVinylDisc(accent: accent, spinning: spinning && opened && !reduced)
+                .frame(width: size * 0.87, height: size * 0.87)
+                .offset(x: opened ? size * 0.27 : 0)
+                .accessibilityHidden(true)
+            SongArtwork(track: track, size: size, cornerRadius: 0)
+                .overlay { Rectangle().strokeBorder(.white.opacity(0.20), lineWidth: 1) }
+                .scaleEffect(pressed ? 0.98 : 1)
+                .offset(x: opened ? -size * 0.18 : 0)
+                .onTapGesture {
+                    guard !reduced else { return }
+                    pressed = true
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.75)) { pressed = false }
+                }
+        }.frame(width: size, height: size)
+            .animation(motion, value: opened)
+    }
+}
+
+private struct OfflineVinylDisc: View {
+    let accent: Color
+    let spinning: Bool
+    @State private var angle: Double = 0
+    @State private var start: Date = .now
+
+    var body: some View {
+        GeometryReader { geo in
+            let d = min(geo.size.width, geo.size.height)
+            ZStack {
+                Circle().fill(Color(red: 0.045, green: 0.05, blue: 0.065))
+                Canvas { context, bounds in
+                    let diameter = min(bounds.width, bounds.height)
+                    for i in 0..<18 {
+                        let radius = diameter * (0.20 + CGFloat(i) * 0.016)
+                        let rect = CGRect(x: bounds.width / 2 - radius, y: bounds.height / 2 - radius, width: radius * 2, height: radius * 2)
+                        context.stroke(Path(ellipseIn: rect), with: .color(.white.opacity(i % 3 == 0 ? 0.12 : 0.055)), lineWidth: 0.7)
+                    }
+                }
+                TimelineView(.animation(minimumInterval: 1.0 / 60.0, paused: !spinning)) { context in
+                    ZStack {
+                        Circle().fill(accent)
+                        Circle().strokeBorder(.black.opacity(0.28), lineWidth: 1).padding(5)
+                        Capsule().fill(.black.opacity(0.42)).frame(width: d * 0.14, height: 2).offset(y: -d * 0.10)
+                        Circle().fill(Color.black).frame(width: d * 0.025, height: d * 0.025)
+                    }.frame(width: d * 0.35, height: d * 0.35)
+                        .rotationEffect(.degrees(angle + (spinning ? context.date.timeIntervalSince(start) * 200 : 0)))
+                        .animation(.easeInOut(duration: 0.6), value: accent)
+                }
+                Circle().fill(AngularGradient(colors: [.clear, .white.opacity(0.16), .clear, .clear, .white.opacity(0.09), .clear], center: .center))
+                Circle().strokeBorder(.white.opacity(0.10), lineWidth: 1)
+            }
+        }.onChange(of: spinning) { nowSpinning in
+            let now = Date()
+            if nowSpinning { start = now }
+            else { angle = (angle + now.timeIntervalSince(start) * 200).truncatingRemainder(dividingBy: 360) }
+        }.onAppear { start = Date() }
+    }
+}
+
+/// Small artwork uses the same playback state without an extra rotating clock.
+struct OfflineVinylThumbnail: View {
+    let track: SavedTrack
+    let size: CGFloat
+    let accent: Color
+    let opened: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    var body: some View {
+        ZStack {
+            ZStack {
+                Circle().fill(Color.black)
+                Circle().strokeBorder(.white.opacity(0.17), lineWidth: 1)
+                Circle().fill(accent).frame(width: size * 0.23, height: size * 0.23)
+            }.frame(width: size * 0.88, height: size * 0.88)
+                .offset(x: opened ? size * 0.27 : 0)
+            OfflineChangingArtwork(track: track, size: size).offset(x: opened ? -size * 0.12 : 0)
+        }.frame(width: size + 6, height: size)
+            .animation(reduced ? nil : .easeInOut(duration: 0.35), value: opened)
+            .animation(reduced ? nil : .easeInOut(duration: 0.45), value: accent)
+    }
+}
+
+struct OfflineArtworkPressStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.scaleEffect(configuration.isPressed && !reduced ? 0.97 : 1, anchor: .leading)
+            .animation(reduced ? nil : .easeOut(duration: 0.20), value: configuration.isPressed)
     }
 }

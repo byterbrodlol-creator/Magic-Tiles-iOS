@@ -72,6 +72,12 @@ struct OfflineQueue {
         upcoming.append(id)
     }
     mutating func remove(_ id: UUID) { upcoming.removeAll { $0 == id } }
+    mutating func shuffleUpcoming() {
+        guard upcoming.count > 1 else { return }
+        let old = upcoming
+        upcoming.shuffle()
+        if upcoming == old { upcoming.append(upcoming.removeFirst()) }
+    }
     mutating func moveUpcoming(_ id: UUID, before target: UUID) {
         upcoming = Self.moving(upcoming, id: id, before: target)
     }

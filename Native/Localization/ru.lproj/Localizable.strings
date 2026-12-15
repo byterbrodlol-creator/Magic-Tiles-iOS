@@ -1432,3 +1432,6 @@
 "Spotify web player" = "Открыть веб-плеер";
 "Spotify retry" = "Перезагрузить";
 "Spotify experimental web failure" = "Не удалось загрузить веб-плеер. Spotify может не поддерживать встроенный браузер.";
+"Offline vinyl style" = "Виниловый плеер";
+"Offline vinyl animations" = "Анимации винила";
+"Offline shuffle queue" = "Перемешать очередь";

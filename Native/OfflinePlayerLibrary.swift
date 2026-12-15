@@ -6,6 +6,7 @@ import UniformTypeIdentifiers
     @ObservedObject var player: OfflinePlayback
     let accent: Color
     var addOnly = false
+    var vinyl = false
     var close: () -> Void
     @State private var query = ""
     @State private var filter = 0
@@ -63,10 +64,11 @@ import UniformTypeIdentifiers
             ScrollView {
                 LazyVStack(spacing: 0) {
                     ForEach(tracks) { track in
-                        OfflineTrackRow(track: track, current: track.id == player.queue.current, accent: accent,
+                        OfflineTrackRow(track: track, current: track.id == player.queue.current, accent: accent, vinylOpen: vinyl && player.artworkPlaying && track.id == player.queue.current,
                             select: {
                                 if addOnly { player.enqueue(track.id) }
-                                else { player.select(track.id, source: tracks.map(\.id)); close() }
+                                else if track.id == player.queue.current { player.toggle() }
+                                else { player.select(track.id, source: tracks.map(\.id)) }
                             },
                             trailing: { if addOnly { player.enqueue(track.id) } else { game.toggleFavorite(track) } },
                             trailingIcon: addOnly ? "plus.circle" : (track.favorite == true ? "heart.fill" : "heart"),
@@ -90,7 +92,7 @@ import UniformTypeIdentifiers
                 HStack(spacing: 8) {
                     Button(action: close) {
                         HStack(spacing: 8) {
-                            SongArtwork(track: current, size: 44, cornerRadius: 0, compactScrolling: true)
+                            OfflineVinylThumbnail(track: current, size: 44, accent: accent, opened: vinyl && player.artworkPlaying)
                             VStack(alignment: .leading) {
                                 Text(current.displayTitle).font(.subheadline.bold()).lineLimit(1)
                                 Text(L10n.artist(current)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
@@ -116,6 +118,7 @@ import UniformTypeIdentifiers
 @MainActor struct OfflineQueuePanel: View {
     @ObservedObject var player: OfflinePlayback
     let accent: Color
+    var vinyl = false
     var close: () -> Void
     var add: () -> Void
     @State private var dragged: UUID?
@@ -131,16 +134,26 @@ import UniformTypeIdentifiers
             if let track = player.track {
                 Text(L10n.text("Playing now")).font(.caption2.bold()).foregroundStyle(.secondary)
                 HStack {
-                    SongArtwork(track: track, size: 44, cornerRadius: 0)
+                    OfflineVinylThumbnail(track: track, size: 44, accent: accent, opened: vinyl && player.artworkPlaying)
                     Text(track.displayTitle).font(.subheadline.bold()).lineLimit(1)
                 }
+            }
+            HStack {
+                Text(L10n.text("Next")).font(.caption.bold()).foregroundStyle(.secondary)
+                Spacer()
+                Button {
+                    withAnimation(reduced ? nil : .easeInOut(duration: 0.32)) { player.shuffleUpcoming() }
+                } label: {
+                    Label(L10n.text("Offline shuffle queue"), systemImage: "shuffle").font(.caption.bold()).foregroundStyle(accent)
+                        .frame(minHeight: 44)
+                }.buttonStyle(.plain).disabled(player.queue.upcoming.count < 2)
             }
             ScrollView {
                 LazyVStack(spacing: 0) {
                     ForEach(player.queue.upcoming, id: \.self) { id in
                         if let track = player.track(id) {
                             OfflineTrackRow(track: track, current: false, accent: accent,
-                                select: { player.select(id); close() }, trailing: { player.removeUpcoming(id) },
+                                select: { player.select(id) }, trailing: { player.removeUpcoming(id) },
                                 trailingIcon: "xmark", trailingLabel: "Remove", favorite: false)
                                 .modifier(SpectrumLibraryScrollMotion())
                                 .onDrag { dragged = id; return NSItemProvider(object: id.uuidString as NSString) }
@@ -165,6 +178,7 @@ private struct OfflineTrackRow: View {
     let track: SavedTrack
     let current: Bool
     let accent: Color
+    var vinylOpen = false
     var select: () -> Void
     var trailing: () -> Void
     let trailingIcon: String
@@ -174,14 +188,14 @@ private struct OfflineTrackRow: View {
         HStack(spacing: 8) {
             Button(action: select) {
                 HStack(spacing: 10) {
-                    SongArtwork(track: track, size: 42, cornerRadius: 0, compactScrolling: true)
+                    OfflineVinylThumbnail(track: track, size: 42, accent: accent, opened: vinylOpen)
                         .padding(3).overlay { if current { SpectrumCoverBorder(accent: accent, paused: true) } }
                     VStack(alignment: .leading, spacing: 4) {
                         Text(track.displayTitle).font(.subheadline.weight(.semibold)).foregroundStyle(current ? accent : .white).lineLimit(1)
                         Text(L10n.artist(track) + " · " + track.timeLabel).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                     }.frame(maxWidth: .infinity, alignment: .leading)
                 }.contentShape(Rectangle())
-            }.buttonStyle(.plain)
+            }.buttonStyle(OfflineArtworkPressStyle())
             Image(systemName: "line.3.horizontal").foregroundStyle(.secondary).frame(width: 28, height: 44).accessibilityHidden(true)
             Button(action: trailing) {
                 Image(systemName: trailingIcon).font(.system(size: 19)).foregroundStyle(favorite ? accent : .secondary).frame(width: 44, height: 44)

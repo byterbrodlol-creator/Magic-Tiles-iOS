@@ -7,6 +7,7 @@ struct OfflinePlayerSeek: View {
     let accent: Color
     var seek: (Double) -> Void
     @Binding var expanded: Bool
+    var codec: String? = nil
     @Environment(\.accessibilityReduceMotion) private var reduced
     @State private var axis: Bool? // true = vertical; false = horizontal
     private let barCount = 80
@@ -23,6 +24,13 @@ struct OfflinePlayerSeek: View {
     private var motion: Animation? { reduced ? nil : .timingCurve(0.19, 1, 0.3, 1, duration: 0.46) }
     var body: some View {
         VStack(spacing: 0) {
+            if let codec = codec, !codec.isEmpty {
+                HStack {
+                    OfflineCodecBadge(codec: codec)
+                    Spacer()
+                    Text(Self.format(clock.time) + " / " + Self.format(duration)).font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
+                }.padding(.bottom, 5)
+            }
             GeometryReader { geo in
                 ZStack(alignment: .bottomLeading) {
                     ZStack(alignment: .leading) {
@@ -62,9 +70,11 @@ struct OfflinePlayerSeek: View {
                             axis = nil
                         })
             }.frame(height: expanded ? 96 : 44)
-            HStack {
-                Text(Self.format(clock.time)); Spacer(); Text(Self.format(duration))
-            }.font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
+            if codec == nil || codec?.isEmpty == true {
+                HStack {
+                    Text(Self.format(clock.time)); Spacer(); Text(Self.format(duration))
+                }.font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
+            }
         }.accessibilityElement(children: .ignore)
          .accessibilityLabel(L10n.text("Offline seek"))
          .accessibilityValue(Self.format(clock.time))
@@ -79,5 +89,31 @@ struct OfflinePlayerSeek: View {
         guard seconds.isFinite else { return "0:00" }
         let n = Int(max(0, seconds))
         return "\(n / 60):\(String(format: "%02d", n % 60))"
+    }
+}
+
+
+private struct OfflineCodecBadge: View {
+    let codec: String
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    private var tint: Color {
+        switch codec {
+        case "FLAC": return Color(red: 0.51, green: 0.84, blue: 0.96)
+        case "WAV": return Color(red: 0.72, green: 0.72, blue: 0.92)
+        case "AAC", "M4A": return Color(red: 0.87, green: 0.73, blue: 0.47)
+        case "ALAC": return Color(red: 0.55, green: 0.85, blue: 0.78)
+        default: return Color(red: 0.77, green: 0.78, blue: 0.80)
+        }
+    }
+    var body: some View {
+        ZStack {
+            Text(codec).font(.system(size: 11, weight: .heavy, design: .monospaced))
+                .foregroundStyle(.black)
+                .id(codec)
+                .transition(.asymmetric(insertion: .offset(x: -64), removal: .offset(x: 64)))
+        }.frame(width: CGFloat(max(3, min(8, codec.count))) * 8 + 22, height: 24)
+            .background(tint).clipped()
+            .animation(reduced ? nil : .timingCurve(0.16, 1, 0.3, 1, duration: 0.36), value: codec)
+            .accessibilityLabel(codec)
     }
 }
