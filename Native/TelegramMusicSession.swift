@@ -1,0 +1,377 @@
+import Foundation
+import Combine
+import Security
+import UIKit
+#if canImport(TDLibFramework)
+import TDLibFramework
+#endif
+
+enum TelegramMusicError: LocalizedError {
+    case unavailable, invalidCredentials, notReady, invalidBot, invalidReply, timeout, protectedAudio, tooLarge, server(Int)
+    var errorDescription: String? {
+        switch self {
+        case .unavailable: return "Telegram is not included in this build."
+        case .invalidCredentials: return "Enter a valid Telegram API ID and hash."
+        case .notReady: return "Connect Telegram first."
+        case .invalidBot: return "The selected account is not a public Telegram bot."
+        case .invalidReply: return "Telegram did not return a usable audio file."
+        case .timeout: return "Telegram did not respond in time."
+        case .protectedAudio: return "Telegram does not allow saving this message."
+        case .tooLarge: return "Audio exceeds the 100 MB download limit."
+        case .server(let code): return "Telegram error (\(code))."
+        }
+    }
+}
+
+private struct TelegramCredentials: Codable {
+    let apiID: Int32
+    let apiHash: String
+    let encryptionKey: Data
+}
+
+// An independent keychain item; nothing is sent to our game server or written
+// to UserDefaults. The database is encrypted by TDLib with a random local key.
+private enum TelegramCredentialStore {
+    static let service = "com.byterbrod.magictiles.telegram.music"
+    static var query: [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword,
+         kSecAttrService as String: service, kSecAttrAccount as String: "local-session"]
+    }
+    static func load() -> TelegramCredentials? {
+        var q = query
+        q[kSecReturnData as String] = true
+        q[kSecMatchLimit as String] = kSecMatchLimitOne
+        var item: CFTypeRef?
+        guard SecItemCopyMatching(q as CFDictionary, &item) == errSecSuccess,
+              let data = item as? Data else { return nil }
+        return try? JSONDecoder().decode(TelegramCredentials.self, from: data)
+    }
+    static func save(_ value: TelegramCredentials) throws {
+        let data = try JSONEncoder().encode(value)
+        let update = [kSecValueData as String: data]
+        let status = SecItemUpdate(query as CFDictionary, update as CFDictionary)
+        if status == errSecSuccess { return }
+        guard status == errSecItemNotFound else { throw NSError(domain: NSOSStatusErrorDomain, code: Int(status)) }
+        var q = query
+        q[kSecValueData as String] = data
+        q[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
+        let result = SecItemAdd(q as CFDictionary, nil)
+        guard result == errSecSuccess else { throw NSError(domain: NSOSStatusErrorDomain, code: Int(result)) }
+    }
+    static func remove() { SecItemDelete(query as CFDictionary) }
+}
+
+@MainActor final class TelegramMusicSession: ObservableObject {
+    static let shared = TelegramMusicSession()
+    enum Phase: Equatable { case setup, starting, phone, code, password, ready, unsupported, closing, unavailable }
+    #if canImport(TDLibFramework)
+    @Published private(set) var phase: Phase = .setup
+    #else
+    @Published private(set) var phase: Phase = .unavailable
+    #endif
+    @Published private(set) var tracks: [TelegramMusicTrack] = []
+    @Published private(set) var choices: [TelegramMusicChoice] = []
+    @Published private(set) var note = ""
+    @Published private(set) var busy = false
+    @Published private(set) var error: String?
+    @Published private(set) var downloadProgress: Double?
+    @Published private(set) var activeBot = ""
+    private typealias JSON = [String: Any]
+    private var credentials: TelegramCredentials?
+    private var client: Int32?
+    private var reader: Task<Void, Never>?
+    private var pending: [String: CheckedContinuation<JSON, Error>] = [:]
+    private var chatID: Int64?
+    private var senderID: Int64?
+    private var baseline: Int64 = 0
+    private var seen = Set<Int64>()
+    private var generation = UUID()
+    private var waiting: Task<Void, Never>?
+    private var downloading: Int32?
+    private var logoutRequested = false
+    private static let maxBytes: Int64 = 100 * 1024 * 1024
+
+    private init() {}
+    var hasStoredCredentials: Bool { TelegramCredentialStore.load() != nil }
+
+    func restore() {
+        guard phase == .setup, let saved = TelegramCredentialStore.load() else { return }
+        credentials = saved
+        begin()
+    }
+    func configure(id: String, hash: String) {
+        guard phase == .setup else { return }
+        guard let apiID = Int32(id.trimmingCharacters(in: .whitespacesAndNewlines)), apiID > 0,
+              hash.range(of: "^[0-9a-fA-F]{32}$", options: .regularExpression) != nil else {
+            error = TelegramMusicError.invalidCredentials.localizedDescription; return
+        }
+        do {
+            var bytes = Data(count: 32)
+            let result = bytes.withUnsafeMutableBytes { raw -> OSStatus in
+                guard let address = raw.baseAddress else { return errSecParam }
+                return SecRandomCopyBytes(kSecRandomDefault, raw.count, address)
+            }
+            guard result == errSecSuccess else { throw NSError(domain: NSOSStatusErrorDomain, code: Int(result)) }
+            let value = TelegramCredentials(apiID: apiID, apiHash: hash, encryptionKey: bytes)
+            try TelegramCredentialStore.save(value)
+            credentials = value
+            begin()
+        } catch { self.error = "Unable to initialize the local Telegram session." }
+    }
+    private func begin() {
+        #if canImport(TDLibFramework)
+        guard client == nil, credentials != nil else { return }
+        error = nil; phase = .starting
+        _ = #"{"@type":"setLogVerbosityLevel","new_verbosity_level":0}"#.withCString { td_execute($0) }
+        client = td_create_client_id()
+        // TDLib has one global receive queue. Keep exactly one reader, copy its
+        // ephemeral C string before the next receive, then deliver on main.
+        if reader == nil {
+            reader = Task.detached(priority: .utility) { [weak self] in
+                while !Task.isCancelled {
+                    if let response = td_receive(0.5) {
+                        let raw = String(cString: response)
+                        await self?.receive(raw)
+                    }
+                }
+            }
+        }
+        run(["@type": "getAuthorizationState"])
+        #else
+        phase = .unavailable
+        #endif
+    }
+    private func run(_ value: JSON) {
+        Task { do { _ = try await request(value) } catch { report(error) } }
+    }
+    private func send(_ value: JSON, to client: Int32) throws {
+        #if canImport(TDLibFramework)
+        let data = try JSONSerialization.data(withJSONObject: value)
+        guard let string = String(data: data, encoding: .utf8) else { throw TelegramMusicError.invalidReply }
+        string.withCString { td_send(client, $0) }
+        #else
+        throw TelegramMusicError.unavailable
+        #endif
+    }
+    private func request(_ value: JSON, timeout: UInt64 = 35) async throws -> JSON {
+        guard let client else { throw TelegramMusicError.notReady }
+        let token = UUID().uuidString
+        var payload = value; payload["@extra"] = token
+        return try await withCheckedThrowingContinuation { continuation in
+            pending[token] = continuation
+            do { try send(payload, to: client) }
+            catch { pending.removeValue(forKey: token)?.resume(throwing: error); return }
+            Task { [weak self] in
+                try? await Task.sleep(nanoseconds: timeout * 1_000_000_000)
+                self?.pending.removeValue(forKey: token)?.resume(throwing: TelegramMusicError.timeout)
+            }
+        }
+    }
+    private func receive(_ raw: String) {
+        guard let data = raw.data(using: .utf8),
+              let json = (try? JSONSerialization.jsonObject(with: data)) as? JSON,
+              let client, TelegramMusicResults.int(json["@client_id"]) == Int64(client) else { return }
+        if let token = json["@extra"] as? String, let continuation = pending.removeValue(forKey: token) {
+            if TelegramMusicResults.type(json) == "error" {
+                continuation.resume(throwing: TelegramMusicError.server(Int(TelegramMusicResults.int(json["code"]) ?? 0)))
+            } else { continuation.resume(returning: json) }
+            return
+        }
+        switch TelegramMusicResults.type(json) {
+        case "updateAuthorizationState":
+            if let state = json["authorization_state"] as? JSON { authorization(state) }
+        case "updateNewMessage":
+            if let message = json["message"] as? JSON { accept(message) }
+        case "updateMessageEdited", "updateMessageContent":
+            guard let chatID, let id = TelegramMusicResults.int(json["message_id"]),
+                  TelegramMusicResults.int(json["chat_id"]) == chatID, seen.contains(id) else { return }
+            let current = generation
+            Task {
+                if let message = try? await request(["@type":"getMessage", "chat_id":chatID, "message_id":id]),
+                   current == generation { accept(message) }
+            }
+        case "updateFile":
+            guard let file = json["file"] as? JSON, let downloading,
+                  TelegramMusicResults.int(file["id"]) == Int64(downloading),
+                  let local = file["local"] as? JSON else { return }
+            let expected = max(TelegramMusicResults.int(file["expected_size"]) ?? 0, TelegramMusicResults.int(file["size"]) ?? 0)
+            let received = TelegramMusicResults.int(local["downloaded_size"]) ?? 0
+            if expected > Self.maxBytes || received > Self.maxBytes {
+                run(["@type":"cancelDownloadFile", "file_id":downloading, "only_if_pending":false])
+            } else if expected > 0 {
+                downloadProgress = min(1, Double(received) / Double(expected))
+            }
+        default: break
+        }
+    }
+    private func sessionDirectory() throws -> URL {
+        let root = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+        var folder = root.appendingPathComponent("TelegramMusicSession", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true,
+                                               attributes: [.protectionKey: FileProtectionType.completeUntilFirstUserAuthentication])
+        var values = URLResourceValues(); values.isExcludedFromBackup = true
+        try folder.setResourceValues(values)
+        return folder
+    }
+    private func authorization(_ state: JSON) {
+        switch TelegramMusicResults.type(state) {
+        case "authorizationStateWaitTdlibParameters":
+            guard let credentials else { phase = .setup; return }
+            do {
+                let folder = try sessionDirectory()
+                run(["@type":"setTdlibParameters", "use_test_dc":false,
+                     "database_directory":folder.appendingPathComponent("db").path,
+                     "files_directory":folder.appendingPathComponent("files").path,
+                     "database_encryption_key":credentials.encryptionKey.base64EncodedString(),
+                     "use_file_database":true, "use_chat_info_database":false,
+                     "use_message_database":false, "use_secret_chats":false,
+                     "api_id":credentials.apiID, "api_hash":credentials.apiHash,
+                     "system_language_code":"en", "device_model":"iPhone",
+                     "system_version":UIDevice.current.systemVersion,
+                     "application_version":Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0"])
+            } catch { report(error) }
+        case "authorizationStateWaitPhoneNumber": phase = .phone
+        case "authorizationStateWaitCode": phase = .code
+        case "authorizationStateWaitPassword": phase = .password
+        case "authorizationStateReady": phase = .ready; error = nil
+        case "authorizationStateLoggingOut", "authorizationStateClosing": phase = .closing
+        case "authorizationStateClosed":
+            client = nil
+            let all = pending.values; pending = [:]
+            for continuation in all { continuation.resume(throwing: TelegramMusicError.notReady) }
+            clearSearch()
+            if logoutRequested {
+                TelegramCredentialStore.remove(); credentials = nil
+                if let folder = try? sessionDirectory() { try? FileManager.default.removeItem(at: folder) }
+            }
+            logoutRequested = false; phase = .setup
+        default: phase = .unsupported
+        }
+    }
+    func submit(_ value: String) {
+        let text = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, !busy else { return }
+        let payload: JSON
+        switch phase {
+        case .phone: payload = ["@type":"setAuthenticationPhoneNumber", "phone_number":text]
+        case .code: payload = ["@type":"checkAuthenticationCode", "code":text]
+        case .password: payload = ["@type":"checkAuthenticationPassword", "password":value]
+        default: return
+        }
+        error = nil; busy = true
+        Task { defer { busy = false }; do { _ = try await request(payload) } catch { report(error) } }
+    }
+    func disconnect() {
+        guard client != nil, phase != .closing, downloading == nil, !busy else { return }
+        clearSearch(); error = nil; logoutRequested = true
+        let oldPhase = phase; phase = .closing
+        Task {
+            do {
+                _ = try await request(["@type":oldPhase == .ready ? "logOut" : "close"])
+            } catch {
+                logoutRequested = false; phase = oldPhase; report(error)
+            }
+        }
+    }
+    private func report(_ value: Error) {
+        // Never expose arbitrary TDLib error text; it may contain private data.
+        error = (value as? TelegramMusicError)?.localizedDescription ?? "Telegram operation failed."
+    }
+    private func clearSearch() {
+        waiting?.cancel(); waiting = nil; generation = UUID()
+        chatID = nil; senderID = nil; baseline = 0; seen.removeAll()
+        tracks = []; choices = []; note = ""; activeBot = ""; busy = false
+    }
+    private func armWait(_ current: UUID) {
+        waiting?.cancel()
+        waiting = Task {
+            try? await Task.sleep(nanoseconds: 20_000_000_000)
+            guard !Task.isCancelled, current == generation else { return }
+            busy = false
+            if tracks.isEmpty && choices.isEmpty && note.isEmpty { error = TelegramMusicError.timeout.localizedDescription }
+        }
+    }
+    func search(bot: String, query: String) {
+        let username = bot.trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn:"@")))
+        let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard phase == .ready, !busy, downloading == nil,
+              username.range(of:"^[A-Za-z0-9_]{5,32}$",options:.regularExpression) != nil,
+              !text.isEmpty, text.utf8.count <= 400 else { return }
+        clearSearch(); busy = true; error = nil
+        let current = generation
+        Task {
+            do {
+                let chat = try await request(["@type":"searchPublicChat","username":username])
+                guard current == generation, let cid = TelegramMusicResults.int(chat["id"]),
+                      let type = chat["type"] as? JSON, TelegramMusicResults.type(type) == "chatTypePrivate",
+                      let uid = TelegramMusicResults.int(type["user_id"]) else { throw TelegramMusicError.invalidBot }
+                let user = try await request(["@type":"getUser","user_id":uid])
+                guard current == generation, TelegramMusicResults.type(user["type"] as? JSON) == "userTypeBot" else {
+                    throw TelegramMusicError.invalidBot
+                }
+                chatID = cid; senderID = uid; activeBot = username
+                baseline = TelegramMusicResults.int((chat["last_message"] as? JSON)?["id"]) ?? 0
+                _ = try await request(["@type":"sendMessage","chat_id":cid,
+                    "input_message_content":["@type":"inputMessageText",
+                        "text":["@type":"formattedText","text":text,"entities":[]]]])
+                if current == generation && busy { armWait(current) }
+            } catch {
+                guard current == generation else { return }
+                busy = false; report(error)
+            }
+        }
+    }
+    private func accept(_ message: JSON) {
+        guard let chatID, let senderID,
+              TelegramMusicResults.accepts(message, chatID:chatID, senderID:senderID, after:baseline),
+              let mid = TelegramMusicResults.int(message["id"]) else { return }
+        seen.insert(mid)
+        tracks.removeAll { $0.messageID == mid }
+        if let track = TelegramMusicResults.track(message) { tracks.insert(track, at:0) }
+        choices.removeAll { $0.messageID == mid }
+        choices.insert(contentsOf: TelegramMusicResults.choices(message), at:0)
+        if let text = TelegramMusicResults.text(message) { note = text }
+        if tracks.count > 100 { tracks = Array(tracks.prefix(100)) }
+        if choices.count > 100 { choices = Array(choices.prefix(100)) }
+        if !tracks.isEmpty || !choices.isEmpty {
+            busy = false; waiting?.cancel(); waiting = nil
+        }
+    }
+    func choose(_ choice: TelegramMusicChoice) {
+        guard phase == .ready, !busy, downloading == nil, choices.contains(choice), chatID == choice.chatID else { return }
+        busy = true; error = nil; choices = []
+        let current = generation
+        Task {
+            do {
+                let reply = try await request(["@type":"getCallbackQueryAnswer","chat_id":choice.chatID,"message_id":choice.messageID,
+                    "payload":["@type":"callbackQueryPayloadData","data":choice.data]])
+                guard current == generation else { return }
+                if let message = reply["text"] as? String, !message.isEmpty { note = String(message.prefix(600)) }
+                if busy { armWait(current) }
+            } catch { if current == generation { busy = false; report(error) } }
+        }
+    }
+    func download(_ track: TelegramMusicTrack) async throws -> URL {
+        guard phase == .ready, !busy, downloading == nil, tracks.contains(track), chatID == track.chatID else {
+            throw TelegramMusicError.notReady
+        }
+        guard track.size > 0, track.size <= Self.maxBytes else { throw TelegramMusicError.tooLarge }
+        downloading = track.fileID; downloadProgress = 0; error = nil
+        defer { downloading = nil; downloadProgress = nil }
+        let properties = try await request(["@type":"getMessageProperties","chat_id":track.chatID,"message_id":track.messageID])
+        guard properties["can_be_saved"] as? Bool == true,
+              properties["has_protected_content_by_other_user"] as? Bool != true else { throw TelegramMusicError.protectedAudio }
+        let file = try await request(["@type":"downloadFile","file_id":track.fileID,"priority":16,"offset":0,"limit":0,"synchronous":true],timeout:180)
+        guard let local = file["local"] as? JSON, local["is_downloading_completed"] as? Bool == true,
+              let path = local["path"] as? String, !path.isEmpty else { throw TelegramMusicError.invalidReply }
+        let url = URL(fileURLWithPath:path).resolvingSymlinksInPath()
+        let folder = try sessionDirectory().resolvingSymlinksInPath()
+        guard url.path.hasPrefix(folder.path + "/"),
+              let size = try url.resourceValues(forKeys:[.fileSizeKey]).fileSize,
+              size > 0, Int64(size) <= Self.maxBytes else { throw TelegramMusicError.invalidReply }
+        return url
+    }
+    func cancelDownload() {
+        if let downloading { run(["@type":"cancelDownloadFile","file_id":downloading,"only_if_pending":false]) }
+    }
+}

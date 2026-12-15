@@ -8,9 +8,10 @@ standard="Magic-Tiles-$version.ipa"
 spotify="Magic-Tiles-Spotify-$version.ipa"
 test -s "$standard"
 SDK=$(xcrun --sdk iphoneos --show-sdk-path)
+source Scripts/telegram-build-flags.sh
 swift_sources=()
 while IFS= read -r source; do swift_sources+=("$source"); done < Scripts/ios-swift-sources.txt
-xcrun --sdk iphoneos swiftc -swift-version 5 -D PHONON_PREVIEW -D SPOTIFY_EDITION -parse-as-library -O -module-name MagicTiles -target arm64-apple-ios16.0 -sdk "$SDK" -I PhononCore/include -Xlinker -lc++ "${swift_sources[@]}" "$RUNNER_TEMP"/phonon-ios/*.o -o "$app/MagicTiles"
+xcrun --sdk iphoneos swiftc -swift-version 5 -D PHONON_PREVIEW -D SPOTIFY_EDITION -parse-as-library -O -module-name MagicTiles -target arm64-apple-ios16.0 -sdk "$SDK" -I PhononCore/include -Xlinker -lc++ "${telegram_swift_flags[@]}" "${swift_sources[@]}" "$RUNNER_TEMP"/phonon-ios/*.o -o "$app/MagicTiles"
 /usr/libexec/PlistBuddy -c 'Set :CFBundleIdentifier com.byterbrod.magictiles.spotifyedition' "$plist"
 /usr/libexec/PlistBuddy -c 'Set :CFBundleDisplayName Magic Tiles Spotify' "$plist"
 /usr/libexec/PlistBuddy -c 'Add :SpotifyLibraryApproved bool false' "$plist"

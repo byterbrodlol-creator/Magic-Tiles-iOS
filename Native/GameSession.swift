@@ -723,6 +723,47 @@ final class Game: NSObject, ObservableObject {
         return chartService.prepared(track.fingerprint)?.maps[mode.rawValue]
     }
 
+    // External music imports do not generate a chart or change the current
+    // gameplay selection. File validation and hashing are off the UI thread.
+    @MainActor func importExternalAudio(_ source: URL, title: String, artist: String) async throws -> UUID {
+        let ext = source.pathExtension.lowercased()
+        guard ["mp3","m4a","flac","wav","aac","aiff","caf","mp4","ogg","opus"].contains(ext) else {
+            throw TelegramMusicError.invalidReply
+        }
+        let id = UUID(), filename = id.uuidString + "." + ext
+        let folder = try Self.trackFolder()
+        let audio = folder.appendingPathComponent(filename)
+        let cover = folder.appendingPathComponent(id.uuidString + ".jpg")
+        let track = try await Task.detached(priority: .utility) { () throws -> SavedTrack in
+            do {
+                try FileManager.default.copyItem(at: source, to: audio)
+                let fingerprint = try SongLibrary.fingerprint(audio)
+                let duration = try AVAudioPlayer(contentsOf: audio).duration
+                guard duration.isFinite, duration > 0 else { throw TelegramMusicError.invalidReply }
+                let metadata = TrackMetadata.read(audio, cover: cover)
+                var item = SavedTrack(id:id,title:title,filename:filename,fingerprint:fingerprint,duration:duration)
+                item.metadata = metadata
+                if metadata.artist == nil && !artist.isEmpty { item.userArtist = artist }
+                item.addedAt = Date()
+                return item
+            } catch {
+                try? FileManager.default.removeItem(at: audio)
+                try? FileManager.default.removeItem(at: cover)
+                throw error
+            }
+        }.value
+        if Task.isCancelled {
+            try? FileManager.default.removeItem(at: audio); try? FileManager.default.removeItem(at: cover)
+            throw CancellationError()
+        }
+        if let existing = songLibrary.duplicate(fingerprint: track.fingerprint) {
+            try? FileManager.default.removeItem(at: audio); try? FileManager.default.removeItem(at: cover)
+            return existing.id
+        }
+        library.insert(track,at:0); persistLibrary()
+        return id
+    }
+
     @MainActor func saveMultiplayerSong(_ item: MPMaterial) async throws {
         guard !library.contains(where:{$0.fingerprint==item.song.audio.sha}) else { return }
         let id=UUID(), filename=id.uuidString+"."+item.song.ext

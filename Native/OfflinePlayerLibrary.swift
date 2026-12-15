@@ -7,6 +7,7 @@ import UniformTypeIdentifiers
     let accent: Color
     var addOnly = false
     var close: () -> Void
+    @State private var telegramPresented = false
     @State private var query = ""
     @State private var filter = 0
     @State private var playlist: UUID?
@@ -35,6 +36,11 @@ import UniformTypeIdentifiers
                 Text(L10n.text(addOnly ? "Offline add to queue" : "MUSIC LIBRARY"))
                     .font(.system(size: 30, weight: .heavy)).italic().lineLimit(1).minimumScaleFactor(0.65)
                 Spacer(minLength: 4)
+                if !addOnly {
+                    Button { telegramPresented = true } label: {
+                        Image(systemName: "paperplane.fill").foregroundStyle(accent).frame(width: 44, height: 44).background(SpectrumStyle.surface)
+                    }.buttonStyle(.plain).accessibilityLabel(L10n.text("Telegram music"))
+                }
                 #if SPOTIFY_EDITION
                 if !addOnly {
                     Button { spotifyPresented = true } label: {
@@ -107,6 +113,9 @@ import UniformTypeIdentifiers
                 }.padding(8).background(SpectrumStyle.surface).padding(.horizontal, 8)
             }
         }.padding(.top, 8).background(SpectrumStyle.base).foregroundStyle(.white)
+            .sheet(isPresented: $telegramPresented) {
+                TelegramMusicView(game: game, player: player, accent: accent, onPlay: { close() })
+            }
             #if SPOTIFY_EDITION
             .sheet(isPresented: $spotifyPresented) { SpotifyLibraryView(beforeOpeningSpotify: { player.pause() }) }
             #endif

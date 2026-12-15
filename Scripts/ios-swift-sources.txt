@@ -103,3 +103,6 @@ Native/OfflineNowPlaying.swift
 Native/SpotifyLibraryAccess.swift
 Native/SpotifyLibraryView.swift
 Native/SpotifyWebPlayerView.swift
+Native/TelegramMusicResults.swift
+Native/TelegramMusicSession.swift
+Native/TelegramMusicView.swift
