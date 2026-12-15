@@ -24,6 +24,8 @@ import AVFoundation
     @GestureState private var coverGestureActive = false
     @State private var coverDrag: CGFloat = 0
     @State private var coverPageWidth: CGFloat = 1
+    @State private var coverSettlement: Task<Void, Never>?
+    @State private var pendingCoverDirection: Int?
     @State private var nextTrigger = 0
     @State private var prevTrigger = 0
     @State private var shuffleTrigger = 0
@@ -99,7 +101,7 @@ import AVFoundation
 #if SPECTRUM_VISUAL_CAPTURE
             .task { await driveVisualFixture() }
 #endif
-            .onDisappear { player.stop() }
+            .onDisappear { cancelCoverSettlement(); player.stop() }
             .onChange(of: game.library.map(\.id)) { _ in player.reconcile() }
             .onChange(of: scenePhase) { phase in player.setForeground(phase == .active) }
             .onChange(of: wave) { _ in react(.wave) }
@@ -289,30 +291,29 @@ import AVFoundation
             .background { RadialGradient(colors: [accent.opacity(0.10), playerBackground], center: .center, startRadius: 0, endRadius: width * 0.72)
                 .animation(reduced ? nil : .easeInOut(duration: 0.50), value: accent) }
             .onAppear { coverPageWidth = step }
-            .onChange(of: step) { coverPageWidth = $0; coverDrag = 0 }
+            .onChange(of: step) { coverPageWidth = $0; cancelCoverSettlement() }
             .onChange(of: coverGestureActive) { active in
-                if !active && coverDrag != 0 { withAnimation(motion) { coverDrag = 0 } }
+                if !active && coverDrag != 0 && coverSettlement == nil { withAnimation(motion) { coverDrag = 0 } }
             }
             .animation(motion, value: currentID)
             .clipped().contentShape(Rectangle())
             .simultaneousGesture(DragGesture(minimumDistance: 12)
                 .updating($coverGestureActive) { _, active, _ in active = true }
                 .onChanged { v in
-                    guard player.archiveRecording == nil,
+                    guard coverSettlement == nil, player.archiveRecording == nil,
                           abs(v.translation.width) > abs(v.translation.height) else { return }
                     let next = v.translation.width < 0 ? player.queue.nextPreview : player.queue.previousPreview
                     let limit = next == nil ? min(step, 18) : step
                     coverDrag = min(limit, max(-limit, v.translation.width))
                 }
                 .onEnded { v in
+                    guard coverSettlement == nil else { return }
                     let x = abs(v.translation.width)
                     let committed = coverDrag != 0 && player.archiveRecording == nil &&
                         x > abs(v.translation.height) &&
                         (x > 45 || (x > 18 && abs(v.predictedEndTranslation.width) > 85))
-                    withAnimation(motion) {
-                        if committed { skip(v.translation.width < 0 ? 1 : -1) }
-                        coverDrag = 0
-                    }
+                    if committed { skip(v.translation.width < 0 ? 1 : -1) }
+                    else { withAnimation(motion) { coverDrag = 0 } }
                 })
     }
     private var seek: some View {
@@ -349,7 +350,56 @@ import AVFoundation
             }.accessibilityLabel(L10n.text("Offline repeat")).disabled(player.archiveRecording != nil)
         }.buttonStyle(.plain).frame(maxWidth: .infinity)
     }
-    private func skip(_ direction: Int) { coverEvent = OfflineCoverEvent(); lastDirection = direction; player.skip(direction); if direction > 0 { nextTrigger += 1 } else { prevTrigger += 1 } }
+    private func skip(_ direction: Int) {
+        if direction > 0 { nextTrigger += 1 } else { prevTrigger += 1 }
+        guard coverSettlement == nil else { pendingCoverDirection = direction; return }
+        let source = player.queue.current
+        let destination = direction > 0 ? player.queue.nextPreview : player.queue.previousPreview
+        guard !reduced, player.archiveRecording == nil, let source,
+              let destination, destination != source, coverPageWidth > 1 else {
+            withAnimation(motion) { coverDrag = 0; commitSkip(direction) }
+            return
+        }
+        let page = coverPageWidth
+        let progress = min(1, abs(coverDrag) / page)
+        let seconds = max(0.12, 0.29 * (1 - Double(progress)))
+        // Keep the source title and artwork paired until the incoming cover is
+        // centered. Then recycle the slots and publish the new track together.
+        withAnimation(.timingCurve(0.16, 1, 0.3, 1, duration: seconds)) {
+            coverDrag = -CGFloat(direction) * page
+        }
+        coverSettlement = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+            guard !Task.isCancelled else { return }
+            var transaction = Transaction(animation: nil)
+            transaction.disablesAnimations = true
+            withTransaction(transaction) {
+                if player.queue.current == source && player.archiveRecording == nil,
+                   (direction > 0 ? player.queue.nextPreview : player.queue.previousPreview) == destination {
+                    commitSkip(direction)
+                }
+                coverDrag = 0
+            }
+            coverSettlement = nil
+            if let pending = pendingCoverDirection {
+                pendingCoverDirection = nil
+                skip(pending)
+            }
+        }
+    }
+
+    private func commitSkip(_ direction: Int) {
+        coverEvent = OfflineCoverEvent()
+        lastDirection = direction
+        player.skip(direction)
+    }
+
+    private func cancelCoverSettlement() {
+        coverSettlement?.cancel()
+        coverSettlement = nil
+        pendingCoverDirection = nil
+        coverDrag = 0
+    }
     private func showLibrary(_ add: Bool) { addOnly = add; withAnimation(reduced ? nil : .easeOut(duration: 0.38)) { library = true } }
     private func hideLibrary() { withAnimation(reduced ? nil : .easeInOut(duration: 0.24)) { library = false; if addOnly { queue = true; addOnly = false } } }
     private func hideLyrics() { withAnimation(reduced ? nil : .easeInOut(duration: 0.24)) { lyrics = false } }

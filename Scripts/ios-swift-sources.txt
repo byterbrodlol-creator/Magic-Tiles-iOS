@@ -94,6 +94,7 @@ Native/FirstExperienceGuide.swift
 Native/OfflineQueue.swift
 Native/AudioWaveform.swift
 Native/OfflinePlayback.swift
+Native/OfflineSeekGeometry.swift
 Native/OfflinePlayerSeek.swift
 Native/OfflinePlayerMotion.swift
 Native/OfflineModeTitle.swift

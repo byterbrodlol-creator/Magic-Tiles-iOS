@@ -32,13 +32,13 @@ struct OfflinePlayerSeek: View {
             HStack {
                 if let codec, !codec.isEmpty { OfflineCodecBadge(codec: codec, tint: accent) }
                 Spacer()
-                Text(Self.format(time) + " / " + Self.format(duration))
+                (Text(Self.format(time)).foregroundColor(accent) + Text(" / " + Self.format(duration)))
                     .font(.system(size: 12, weight: .semibold, design: .monospaced))
                     .monospacedDigit().foregroundStyle(.secondary)
                     .lineLimit(1).minimumScaleFactor(0.8)
             }.frame(height: 24)
             GeometryReader { geo in
-                let pad: CGFloat = waveformVisible ? 0 : 6
+                let pad: CGFloat = waveformVisible ? 0 : OfflineSeekGeometry.railPadding
                 let width = max(1, geo.size.width - pad * 2)
                 OfflineSeekGraphic(peaks: peaks, centered: vinyl, tint: accent,
                                    progress: progress, morph: waveformVisible ? 1 : 0)
@@ -87,21 +87,12 @@ struct OfflinePlayerSeek: View {
     }
 
     private func seekTime(_ x: CGFloat, pad: CGFloat, width: CGFloat) -> Double {
-        duration * Double(min(1, max(0, (x - pad) / width)))
+        duration * OfflineSeekGeometry.fraction(x, pad: pad, width: width)
     }
 
     private func resetGesture() { preview = nil; gesture = nil }
 
-    private func updatePeaks() {
-        let count = min(104, samples.count)
-        guard count > 0 else { peaks = []; return }
-        peaks = (0..<count).map { index in
-            let start = index * samples.count / count
-            let end = (index + 1) * samples.count / count
-            let peak = samples[start..<end].lazy.filter(\.isFinite).max() ?? 0
-            return CGFloat(pow(Double(max(0, min(1, peak))), 1.35))
-        }
-    }
+    private func updatePeaks() { peaks = OfflineSeekGeometry.downsample(samples) }
 
     static func format(_ seconds: Double) -> String {
         guard seconds.isFinite else { return "00:00" }
@@ -136,7 +127,7 @@ private struct OfflineSeekGraphic: View, Animatable {
         Canvas { context, size in
             let tint = OfflineAccentMotion.color(channels)
             let amount = peaks.isEmpty ? 0 : min(1, max(0, morph))
-            let pad = 6 * (1 - amount)
+            let pad = OfflineSeekGeometry.railPadding * (1 - amount)
             let width = max(1, size.width - pad * 2)
             let x = pad + width * progress
             let midpoint = size.height / 2
@@ -148,10 +139,7 @@ private struct OfflineSeekGraphic: View, Animatable {
                 path.addRect(CGRect(x: pad, y: midpoint - 1.5, width: width, height: 3))
             } else {
                 for (index, peak) in peaks.enumerated() {
-                    let peakHeight = max(3, peak * (size.height - 4))
-                    let nominalY = centered ? (size.height - peakHeight) / 2 : size.height - peakHeight
-                    let y = (midpoint - 1.5) * (1 - amount) + nominalY * amount
-                    let h = 3 * (1 - amount) + peakHeight * amount
+                    let (y, h) = OfflineSeekGeometry.barYAndHeight(peak: peak, height: size.height, morph: amount, centered: centered)
                     path.addRect(CGRect(x: pad + CGFloat(index) * step, y: y, width: step - gap, height: h))
                 }
             }
@@ -183,7 +171,7 @@ private struct OfflineCodecBadge: View {
                 .lineLimit(1).minimumScaleFactor(0.7)
                 .id(codec)
                 .transition(reduced ? .identity : .asymmetric(insertion: .offset(x: -74), removal: .offset(x: 74)))
-        }.frame(width: 74, height: 24)
+        }.frame(width: 58, height: 24)
             .background(tint).clipped()
             .animation(reduced ? nil : OfflineAccentMotion.transition, value: tint)
             .animation(reduced ? nil : .timingCurve(0.16, 1, 0.3, 1, duration: 0.36), value: codec)
