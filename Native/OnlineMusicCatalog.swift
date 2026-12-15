@@ -142,7 +142,7 @@ enum OnlineMusicCatalog {
 
     static func audioURL(_ track: OnlineMusicTrack, download: Bool) -> URL? {
         guard track.source == .audius, validID(track.remoteID),
-              download ? track.canDownload : track.canStream else { return nil }
+              (download ? track.canDownload : track.canStream) else { return nil }
         return audius.appendingPathComponent("tracks").appendingPathComponent(track.remoteID)
             .appendingPathComponent(download ? "download" : "stream")
     }

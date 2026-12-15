@@ -103,4 +103,5 @@ Native/OfflinePlayerView.swift
 Native/OfflineNowPlaying.swift
 Native/OnlineMusicCatalog.swift
 Native/OnlineMusicDownload.swift
+Native/OnlineMusicModel.swift
 Native/OnlineMusicView.swift
