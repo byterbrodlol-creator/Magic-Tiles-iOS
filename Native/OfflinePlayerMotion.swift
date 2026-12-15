@@ -8,9 +8,14 @@ struct OfflineModeTitle: View {
     var open: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduced
     @State private var fraction: CGFloat = 0
+    @State private var committed = false
+    @State private var opening = false
+    @State private var cancelTask: Task<Void, Never>?
+    @State private var openTask: Task<Void, Never>?
 
     var body: some View {
         Text(title).font(.system(size: 32, weight: .heavy)).italic().lineLimit(2)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
             .overlay(alignment: .leading) {
                 GeometryReader { geo in
                     Text(title).font(.system(size: 32, weight: .heavy)).italic()
@@ -18,22 +23,51 @@ struct OfflineModeTitle: View {
                         .frame(width: geo.size.width, height: geo.size.height, alignment: .leading)
                         .mask(alignment: .leading) { Rectangle().frame(width: geo.size.width * fraction) }
                 }.allowsHitTesting(false).accessibilityHidden(true)
-            }.frame(minHeight: 44, alignment: .leading)
+            }
             .contentShape(Rectangle())
-            .onLongPressGesture(minimumDuration: 0.65, maximumDistance: 18, perform: {
-                guard enabled else { return }
-                fraction = 0
-                if GamePreferences.vibration > 0 { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
-                open()
-            }, onPressingChanged: { pressed in
-                guard enabled else { return }
-                withAnimation(reduced ? nil : (pressed ? .linear(duration: 0.65) : .easeOut(duration: 0.18))) {
-                    fraction = pressed ? 1 : 0
-                }
-            })
+            .onLongPressGesture(minimumDuration: 0.65, maximumDistance: 32, perform: finishHold, onPressingChanged: pressing)
+            .onChange(of: enabled) { value in if !value { reset() } }
+            .onDisappear { reset() }
             .accessibilityAddTraits(.isButton)
             .accessibilityHint(L10n.text("Offline hold title"))
-            .accessibilityAction { if enabled { open() } }
+            .accessibilityAction { if enabled && !opening { open() } }
+    }
+
+    private func pressing(_ pressed: Bool) {
+        guard enabled, !opening else { return }
+        cancelTask?.cancel()
+        if pressed {
+            committed = false
+            withAnimation(reduced ? nil : .linear(duration: 0.65)) { fraction = 1 }
+        } else {
+            // SwiftUI may send release immediately before the successful callback.
+            // Delay the rollback so completion always wins over cancellation.
+            cancelTask = Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 45_000_000)
+                guard !Task.isCancelled, !committed else { return }
+                withAnimation(reduced ? nil : .easeOut(duration: 0.18)) { fraction = 0 }
+            }
+        }
+    }
+
+    private func finishHold() {
+        guard enabled, !opening else { return }
+        cancelTask?.cancel()
+        committed = true
+        opening = true
+        fraction = 1
+        openTask = Task { @MainActor in
+            // Render the completed fill before presenting the new screen.
+            if !reduced { try? await Task.sleep(nanoseconds: 80_000_000) }
+            guard !Task.isCancelled, enabled else { return }
+            if GamePreferences.vibration > 0 { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
+            open()
+        }
+    }
+
+    private func reset() {
+        cancelTask?.cancel(); openTask?.cancel()
+        opening = false; committed = false; fraction = 0
     }
 }
 
@@ -47,11 +81,11 @@ struct OfflineSkipIcon: View {
 
     var body: some View {
         HStack(spacing: 3) {
-            OfflineGlyph("play.fill", size: 18)
+            OfflineGlyph("skip.triangle", size: 23)
                 .offset(x: triangle).opacity(opacity)
-            Rectangle().frame(width: 3, height: 18).offset(x: bar)
+            Rectangle().frame(width: 3, height: 19).offset(x: bar)
         }.scaleEffect(x: forward ? 1 : -1, y: 1)
-            .frame(width: 36, height: 36)
+            .frame(width: 40, height: 36)
             .clipped()
             .task(id: trigger) {
                 guard trigger > 0, !reduced else { return }
@@ -79,10 +113,10 @@ struct OfflineArrowIcon: View {
     var body: some View {
         ZStack {
             OfflineArrowShape(shuffle: shuffle, second: false)
-                .stroke(style: StrokeStyle(lineWidth: 1.8, lineCap: .round, lineJoin: .round)).scaleEffect(first)
+                .stroke(style: StrokeStyle(lineWidth: 2.0, lineCap: .square, lineJoin: .miter)).scaleEffect(first)
             OfflineArrowShape(shuffle: shuffle, second: true)
-                .stroke(style: StrokeStyle(lineWidth: 1.8, lineCap: .round, lineJoin: .round)).scaleEffect(second)
-        }.frame(width: 23, height: 21)
+                .stroke(style: StrokeStyle(lineWidth: 2.0, lineCap: .square, lineJoin: .miter)).scaleEffect(second)
+        }.frame(width: 29, height: 27)
             .task(id: trigger) {
                 guard trigger > 0, !reduced else { return }
                 first = 0.76; second = 0.76
@@ -119,7 +153,7 @@ struct OfflineHeart: View {
             if GamePreferences.vibration > 0 { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
         } label: {
             ZStack {
-                OfflineGlyph(liked ? "heart.fill" : "heart", size: 26)
+                SpectrumIcon(symbol: liked ? "heart.fill" : "heart", size: 29)
                     .foregroundStyle(liked ? accent : .white).scaleEffect(scale)
                 OfflineHeartParticles(phase: phase, accent: accent).frame(width: 100, height: 100).allowsHitTesting(false)
             }.frame(width: 44, height: 44).contentShape(Rectangle())
