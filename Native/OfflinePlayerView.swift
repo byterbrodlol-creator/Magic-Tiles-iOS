@@ -170,7 +170,7 @@ import AVFoundation
 
     private var trackIndicator: some View {
         let ids = player.queue.order
-        let current = player.queue.current.flatMap { ids.firstIndex(of: $0) }
+        let current = player.archiveRecording == nil ? player.queue.current.flatMap { ids.firstIndex(of: $0) } : nil
         let destinationID = coverDrag < 0 ? player.queue.nextPreview : player.queue.previousPreview
         let destination = destinationID.flatMap { ids.firstIndex(of: $0) } ?? current ?? 0
         let fraction = min(1, abs(coverDrag) / max(1, coverPageWidth))
@@ -211,7 +211,14 @@ import AVFoundation
                     .font(.system(size: 15)).foregroundStyle(OfflinePlayerPalette.muted).lineLimit(1)
                     .frame(height: 21, alignment: .leading)
             }.frame(maxWidth: .infinity, alignment: .leading)
-            if let track = player.track {
+            if let archive = player.archiveRecording {
+                Menu {
+                    Button(L10n.text("Archive return to local")) { player.returnToLocal() }
+                    Link(L10n.text("Online open source"), destination: archive.release.page)
+                    if let license = archive.license { Link(L10n.text("Archive license"), destination: license) }
+                } label: { OfflineGlyph("ellipsis", size: 23).frame(width: 44, height: 44) }
+                    .accessibilityLabel(L10n.text("Archive source options"))
+            } else if let track = player.track {
                 OfflineHeart(liked: track.favorite == true, accent: accent) {
                     react(track.favorite == true ? .unlike : .like)
                     game.toggleFavorite(track)
@@ -223,20 +230,25 @@ import AVFoundation
     private func covers(width: CGFloat, height: CGFloat? = nil) -> some View {
         let size = max(1, min(275, min(width * 0.70, (height ?? 316) - 20)))
         let step = width * 1.04
-        let ids = OfflineQueue.unique([player.queue.previousPreview, player.queue.current, player.queue.nextPreview].compactMap { $0 })
+        let currentID = player.archiveSong?.id ?? player.queue.current
+        let ids = player.archiveSong.map { [$0.id] } ??
+            OfflineQueue.unique([player.queue.previousPreview, player.queue.current, player.queue.nextPreview].compactMap { $0 })
         return ZStack {
             ForEach(ids, id: \.self) { id in
-                if let track = player.track(id) {
+                if let track = (player.archiveSong?.id == id ? player.archiveSong : player.track(id)) {
                     let both = id == player.queue.previousPreview && id == player.queue.nextPreview
-                    let slot: CGFloat = id == player.queue.current ? 0 : (both ? (coverDrag == 0 ? CGFloat(lastDirection) : (coverDrag < 0 ? 1 : -1)) : (id == player.queue.previousPreview ? -1 : 1))
+                    let slot: CGFloat = id == currentID ? 0 : (both ? (coverDrag == 0 ? CGFloat(lastDirection) : (coverDrag < 0 ? 1 : -1)) : (id == player.queue.previousPreview ? -1 : 1))
                     let distance = abs(slot + coverDrag / max(1, step))
                     Group {
                         if vinylStyle {
                             OfflineVinylArtwork(track: track, size: size, accent: accent,
                                 opened: vinylMotion && player.artworkPlaying, spinning: slot == 0 && player.artworkPlaying && vinylMotion && scenePhase == .active && !library && !queue && !lyrics && !settings,
-                                event: slot == 0 ? coverEvent : OfflineCoverEvent())
+                                event: slot == 0 ? coverEvent : OfflineCoverEvent(), remoteArtwork: player.archiveRecording?.release.artwork)
                         } else {
-                            SongArtwork(track: track, size: size, cornerRadius: 0, compactScrolling: true, offlineIcon: true)
+                            Group {
+                                if let cover = player.archiveRecording?.release.artwork { ArchiveRemoteArtwork(url: cover, size: size) }
+                                else { SongArtwork(track: track, size: size, cornerRadius: 0, compactScrolling: true, offlineIcon: true) }
+                            }
                                 .overlay { SpectrumCoverBorder(accent: accent, paused: true).opacity(max(0, 1 - distance * 1.25)) }
                         }
                     }
@@ -252,14 +264,14 @@ import AVFoundation
             .onAppear { coverPageWidth = step }
             .onChange(of: step) { coverPageWidth = $0 }
             .onChange(of: coverGestureActive) { active in if !active && coverDrag != 0 { coverDrag = 0 } }
-            .animation(motion, value: player.queue.current)
+            .animation(motion, value: currentID)
             .animation(coverDrag == 0 ? motion : nil, value: coverDrag)
             .clipped().contentShape(Rectangle())
             .simultaneousGesture(DragGesture(minimumDistance: 12)
                 .updating($coverGestureActive) { _, active, _ in active = true }
-                .onChanged { v in if abs(v.translation.width) > abs(v.translation.height) { coverDrag = min(step, max(-step, v.translation.width)) } }
+                .onChanged { v in if player.archiveRecording == nil && abs(v.translation.width) > abs(v.translation.height) { coverDrag = min(step, max(-step, v.translation.width)) } }
                 .onEnded { v in
-                    if abs(v.translation.width) > abs(v.translation.height),
+                    if player.archiveRecording == nil, abs(v.translation.width) > abs(v.translation.height),
                        abs(v.translation.width) > 45 || (abs(v.translation.width) > 18 && abs(v.predictedEndTranslation.width) > 85) {
                         skip(v.translation.width < 0 ? 1 : -1)
                     }
@@ -277,7 +289,7 @@ import AVFoundation
             Button { player.toggleShuffle(); shuffleTrigger += 1; react(.shuffle) } label: {
                 OfflineArrowIcon(shuffle: true, trigger: shuffleTrigger, accent: accent, active: player.queue.shuffle)
                     .foregroundStyle(player.queue.shuffle ? accent : .secondary).frame(width: outer, height: 52)
-            }.accessibilityLabel(L10n.text("Offline shuffle"))
+            }.accessibilityLabel(L10n.text("Offline shuffle")).disabled(player.archiveRecording != nil)
             Button { skip(-1) } label: {
                 OfflineSkipIcon(forward: false, trigger: prevTrigger).frame(width: skipWidth, height: 52).background { if !vinylStyle { SpectrumSlant(left: 0.09, right: 0.09).fill(SpectrumStyle.surface) } }
             }.accessibilityLabel(L10n.text("Previous"))
@@ -300,7 +312,7 @@ import AVFoundation
                     .foregroundStyle(player.queue.repeatMode == .off ? .secondary : accent)
                     .overlay(alignment: .bottomTrailing) { if player.queue.repeatMode == .one { Text("1").font(.caption2.bold()).foregroundStyle(accent) } }
                     .frame(width: outer, height: 52)
-            }.accessibilityLabel(L10n.text("Offline repeat"))
+            }.accessibilityLabel(L10n.text("Offline repeat")).disabled(player.archiveRecording != nil)
         }.buttonStyle(OfflineArtworkPressStyle()).frame(maxWidth: .infinity)
     }
     private func skip(_ direction: Int) { coverEvent = OfflineCoverEvent(); lastDirection = direction; player.skip(direction); if direction > 0 { nextTrigger += 1 } else { prevTrigger += 1 } }

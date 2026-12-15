@@ -156,6 +156,8 @@ workflows:
           /tmp/telegram-results
           swiftc -O Native/OnlineMusicCatalog.swift Tests/OnlineMusicCatalogTests.swift -o /tmp/online-music-tests
           /tmp/online-music-tests
+          swiftc -O Native/InternetArchiveCatalog.swift Native/InternetArchiveLyrics.swift Tests/InternetArchiveCatalogTests.swift -o /tmp/internet-archive-tests
+          /tmp/internet-archive-tests
       - name: Prepare local validation artifacts
         script: |
           set -euo pipefail
@@ -258,8 +260,8 @@ workflows:
             </dict>
           </dict></array>
           <key>LSSupportsOpeningDocumentsInPlace</key><true/>
-          <key>CFBundleVersion</key><string>128</string>
-          <key>CFBundleShortVersionString</key><string>0.42.37</string>
+          <key>CFBundleVersion</key><string>129</string>
+          <key>CFBundleShortVersionString</key><string>0.42.38</string>
           <key>NSSpeechRecognitionUsageDescription</key><string>Recognize lyrics from your imported audio locally when you request it.</string>
           <key>MinimumOSVersion</key><string>16.0</string>
           <key>LSRequiresIPhoneOS</key><true/>
@@ -276,13 +278,13 @@ workflows:
             /usr/libexec/PlistBuddy -c "Add :MultiplayerServer string $MULTIPLAYER_SERVER" Payload/MagicTiles.app/Info.plist
           fi
           plutil -lint Payload/MagicTiles.app/Info.plist
-          zip -qry Magic-Tiles-0.42.37.ipa Payload
-          unzip -t Magic-Tiles-0.42.37.ipa
-          python3 Scripts/check-ios-localization.py --ipa Magic-Tiles-0.42.37.ipa
-          du -h Magic-Tiles-0.42.37.ipa
+          zip -qry Magic-Tiles-0.42.38.ipa Payload
+          unzip -t Magic-Tiles-0.42.38.ipa
+          python3 Scripts/check-ios-localization.py --ipa Magic-Tiles-0.42.38.ipa
+          du -h Magic-Tiles-0.42.38.ipa
           du -sh Payload/MagicTiles.app
     artifacts:
-      - Magic-Tiles-0.42.37.ipa
+      - Magic-Tiles-0.42.38.ipa
       - .codemagic-work/phonon3-artifact/validation.json
       - .codemagic-work/phonon3-artifact/compiled-sha256.txt
       - .codemagic-work/phonon3-artifact/compiled-size-kib.txt

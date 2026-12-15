@@ -1500,3 +1500,13 @@
 "Online return to library" = "Local music";
 "Online open JioSaavn" = "Open JioSaavn";
 "Online Telegram optional" = "Telegram (optional)";
+"Archive filter" = "Archive";
+"Archive retry" = "Retry";
+"Archive no compatible files" = "No public compatible audio files";
+"Archive more results" = "More Archive results";
+"Archive license" = "Recording license";
+"Archive streaming only" = "Listening only";
+"Archive permission unverified" = "License not verified";
+"Archive return to local" = "Back to local music";
+"Archive source options" = "Archive recording options";
+"Archive playback unavailable" = "Could not play this Archive recording";

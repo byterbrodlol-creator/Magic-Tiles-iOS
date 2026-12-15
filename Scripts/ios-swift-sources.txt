@@ -106,6 +106,12 @@ Native/OnlineMusicCatalog.swift
 Native/OnlineMusicDownload.swift
 Native/OnlineMusicModel.swift
 Native/OnlineMusicView.swift
+Native/ArchiveSourceCredit.swift
+Native/InternetArchiveCatalog.swift
+Native/InternetArchiveLyrics.swift
+Native/InternetArchivePlayback.swift
+Native/InternetArchiveResults.swift
+Native/InternetArchiveTransfer.swift
 Native/TelegramMusicResults.swift
 Native/TelegramMusicSession.swift
 Native/TelegramMusicVisuals.swift

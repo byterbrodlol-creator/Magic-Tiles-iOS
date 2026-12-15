@@ -21,6 +21,10 @@ final class OfflinePlaybackClock: ObservableObject {
     @Published private(set) var error: String?
     @Published private(set) var sleepMinutes = 0
     let clock = OfflinePlaybackClock()
+    @Published private(set) var archiveRecording: ArchiveRecording?
+    @Published private(set) var archiveSong: SavedTrack?
+    private let archivePlayback = InternetArchivePlayback()
+    private var archiveLyrics: Task<Void, Never>?
 
     private weak var game: Game?
     private let playback = GamePlayback()
@@ -35,7 +39,7 @@ final class OfflinePlaybackClock: ObservableObject {
     private var sleepTask: Task<Void, Never>?
     private static let orderKey = "MT.offlinePlayer.order"
 
-    var track: SavedTrack? { track(queue.current) }
+    var track: SavedTrack? { archiveSong ?? track(queue.current) }
     func track(_ id: UUID?) -> SavedTrack? {
         guard let id = id else { return nil }
         return game?.library.first { $0.id == id }
@@ -73,6 +77,7 @@ final class OfflinePlaybackClock: ObservableObject {
 
     func select(_ id: UUID, source: [UUID]? = nil, autoplay: Bool = true) {
         guard track(id) != nil else { return }
+        leaveArchive()
         if queue.current == id && source == nil && playback.player != nil {
             if autoplay { resume() }
             return
@@ -83,6 +88,10 @@ final class OfflinePlaybackClock: ObservableObject {
     }
 
     func skip(_ direction: Int, automatic: Bool = false) {
+        if archiveRecording != nil {
+            if !automatic, let id = queue.current { let play = artworkPlaying; leaveArchive(); load(id, autoplay: play) }
+            return
+        }
         let wasPlaying = playing || pendingAutoplay || automatic
         let old = queue.current
         guard let id = direction > 0 ? queue.advance(automatic: automatic, randomIndex: { _ in 0 }) : queue.previous() else {
@@ -153,6 +162,92 @@ final class OfflinePlaybackClock: ObservableObject {
         }
     }
 
+    func openArchive(_ recording: ArchiveRecording) {
+        guard recording.canStream, let source = recording.media else { return }
+        cancelLoad()
+        stopClock()
+        playback.player?.stop()
+        playback.player = nil
+        leaveArchive()
+        duration = recording.duration ?? 0
+        samples = []
+        clock.time = 0
+        adaptiveAccent = nil
+        error = nil
+        loading = true
+        var item = SavedTrack(id: UUID(), title: recording.title, filename: recording.filename,
+                              fingerprint: recording.id, duration: duration)
+        item.metadata = TrackMetadata(title: recording.title, artist: recording.artist, album: recording.album)
+        archiveSong = item
+        archiveRecording = recording
+        archivePlayback.open(source) { [weak self] event in
+            guard let self, self.archiveRecording?.id == recording.id else { return }
+            self.handleArchive(event, recording: recording)
+        }
+        startArchiveAudio()
+    }
+
+    private func startArchiveAudio() {
+        do {
+            try AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
+            try AVAudioSession.sharedInstance().setActive(true)
+            ownsAudioSession = true
+            archivePlayback.play(volume: Float(min(1, max(0, GamePreferences.volume))))
+            playing = true; artworkPlaying = true; error = nil
+            nowPlaying.activate(player: self)
+            publishNowPlaying()
+            startClock()
+        } catch { loading = false; error = "Offline playback failed" }
+    }
+
+    private func handleArchive(_ event: InternetArchivePlayback.Event, recording: ArchiveRecording) {
+        switch event {
+        case .ready(let realDuration):
+            loading = false
+            if let realDuration { duration = realDuration }
+            let length = duration
+            publishNowPlaying()
+            archiveLyrics?.cancel()
+            archiveLyrics = Task { [weak self] in
+                let lrc = await InternetArchiveLyrics.shared.lookup(recording, audioDuration: length)
+                guard let self, !Task.isCancelled, self.archiveRecording?.id == recording.id,
+                      let lrc, var song = self.archiveSong else { return }
+                song.userLyrics = lrc
+                self.archiveSong = song
+            }
+        case .ended:
+            pause()
+            clock.time = duration
+            publishNowPlaying()
+        case .failed:
+            pause()
+            loading = false
+            error = "Archive playback unavailable"
+        }
+    }
+
+    func returnToLocal() {
+        let resume = artworkPlaying
+        leaveArchive()
+        if let id = queue.current { load(id, autoplay: resume) }
+        else { stop() }
+    }
+
+    private func leaveArchive() {
+        guard archiveRecording != nil else { return }
+        archiveLyrics?.cancel()
+        archiveLyrics = nil
+        archivePlayback.close()
+        stopClock()
+        archiveRecording = nil
+        archiveSong = nil
+        artworkPlaying = false
+        playing = false
+        loading = false
+        duration = 0
+        clock.time = 0
+    }
+
     private func cancelLoad() {
         request = UUID()
         pendingAutoplay = false
@@ -162,6 +257,12 @@ final class OfflinePlaybackClock: ObservableObject {
     func clearError() { error = nil }
     func toggle() { artworkPlaying ? pause() : resume() }
     func resume() {
+        if let current = archiveRecording {
+            if archivePlayback.hasFailed { openArchive(current); return }
+            if duration > 0 && clock.time >= duration - 0.1 { archivePlayback.seek(0); clock.time = 0 }
+            startArchiveAudio()
+            return
+        }
         if loading { pendingAutoplay = true; artworkPlaying = true; return }
         guard let audio = playback.player else { return }
         do {
@@ -181,19 +282,20 @@ final class OfflinePlaybackClock: ObservableObject {
         artworkPlaying = false
         pendingAutoplay = false
         playback.player?.pause()
-        if let audio = playback.player { clock.time = audio.currentTime }
+        if archiveRecording != nil { archivePlayback.pause(); clock.time = archivePlayback.time }
+        else if let audio = playback.player { clock.time = audio.currentTime }
         playing = false; stopClock()
         publishNowPlaying()
     }
     func seek(_ value: Double) {
         guard value.isFinite else { return }
         let time = max(0, min(duration, value))
-        playback.player?.currentTime = time
+        if archiveRecording != nil { archivePlayback.seek(time) } else { playback.player?.currentTime = time }
         clock.time = time
         publishNowPlaying()
     }
     func stop() {
-        cancelLoad(); pause()
+        cancelLoad(); pause(); leaveArchive()
         playback.player?.stop(); playback.player = nil
         loading = false; duration = 0; clock.time = 0; samples = []
         adaptiveAccent = nil; setSleep(0)
@@ -206,12 +308,13 @@ final class OfflinePlaybackClock: ObservableObject {
     /// Keep audio alive during locking/backgrounding. Only the UI clock sleeps.
     func setForeground(_ value: Bool) {
         foreground = value
-        if let audio = playback.player { clock.time = audio.currentTime }
+        if archiveRecording != nil { clock.time = archivePlayback.time }
+        else if let audio = playback.player { clock.time = audio.currentTime }
         if value && playing { startClock() } else { stopClock() }
         publishNowPlaying()
     }
     private func publishNowPlaying() {
-        nowPlaying.update(track: track, duration: duration, time: playback.player?.currentTime ?? clock.time, playing: playing)
+        nowPlaying.update(track: track, duration: duration, time: archiveRecording != nil ? clock.time : (playback.player?.currentTime ?? clock.time), playing: playing)
     }
     func setSleep(_ minutes: Int) {
         sleepTask?.cancel(); sleepTask = nil; sleepMinutes = max(0, min(60, minutes))
@@ -228,12 +331,13 @@ final class OfflinePlaybackClock: ObservableObject {
         guard foreground else { return }
         timer = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in
             Task { @MainActor in
-                guard let self = self, self.playing, let audio = self.playback.player else { return }
-                self.clock.time = audio.currentTime
+                guard let self, self.playing else { return }
+                if self.archiveRecording != nil { self.clock.time = self.archivePlayback.time }
+                else if let audio = self.playback.player { self.clock.time = audio.currentTime }
             }
         }
         if let timer = timer { RunLoop.main.add(timer, forMode: .common) }
     }
     private func stopClock() { timer?.invalidate(); timer = nil }
-    deinit { timer?.invalidate(); loadTask?.cancel(); analysisTask?.cancel(); sleepTask?.cancel() }
+    deinit { timer?.invalidate(); loadTask?.cancel(); analysisTask?.cancel(); sleepTask?.cancel(); archiveLyrics?.cancel() }
 }

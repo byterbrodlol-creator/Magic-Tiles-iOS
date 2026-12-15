@@ -1,0 +1,88 @@
+import SwiftUI
+import AVFoundation
+
+/// AVPlayer is used only for the remote recording. The same OfflinePlayback
+/// owns exposed transport, audio session, now-playing and the throttled UI clock.
+@MainActor final class InternetArchivePlayback {
+    enum Event { case ready(Double?), ended, failed }
+    private var player: AVPlayer?
+    private var observation: NSKeyValueObservation?
+    private var ending: NSObjectProtocol?
+    private var failing: NSObjectProtocol?
+    private var generation = UUID()
+    private(set) var hasFailed = false
+
+    var time: Double {
+        let value = player?.currentTime().seconds ?? 0
+        return value.isFinite ? max(0, value) : 0
+    }
+
+    func open(_ url: URL, event: @escaping (Event) -> Void) {
+        close()
+        let current = generation
+        let item = AVPlayerItem(url: url)
+        let player = AVPlayer(playerItem: item)
+        self.player = player
+        observation = item.observe(\.status, options: [.initial, .new]) { [weak self] item, _ in
+            Task { @MainActor in
+                guard let self, self.generation == current else { return }
+                if item.status == .readyToPlay {
+                    let duration = item.duration.seconds
+                    event(.ready(duration.isFinite && duration > 0 ? duration : nil))
+                } else if item.status == .failed {
+                    self.hasFailed = true
+                    event(.failed)
+                }
+            }
+        }
+        ending = NotificationCenter.default.addObserver(forName: .AVPlayerItemDidPlayToEndTime, object: item, queue: .main) { [weak self] _ in
+            Task { @MainActor in
+                guard self?.generation == current else { return }
+                event(.ended)
+            }
+        }
+        failing = NotificationCenter.default.addObserver(forName: .AVPlayerItemFailedToPlayToEndTime, object: item, queue: .main) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, self.generation == current else { return }
+                self.hasFailed = true
+                event(.failed)
+            }
+        }
+    }
+
+    func play(volume: Float) { player?.volume = volume; player?.play() }
+    func pause() { player?.pause() }
+    func seek(_ seconds: Double) { player?.seek(to: CMTime(seconds: seconds, preferredTimescale: 600)) }
+
+    func close() {
+        generation = UUID()
+        player?.pause()
+        player = nil
+        observation?.invalidate()
+        observation = nil
+        if let ending { NotificationCenter.default.removeObserver(ending) }
+        if let failing { NotificationCenter.default.removeObserver(failing) }
+        ending = nil
+        failing = nil
+        hasFailed = false
+    }
+
+    deinit {
+        if let ending { NotificationCenter.default.removeObserver(ending) }
+        if let failing { NotificationCenter.default.removeObserver(failing) }
+    }
+}
+
+struct ArchiveRemoteArtwork: View {
+    let url: URL?
+    let size: CGFloat
+    var body: some View {
+        AsyncImage(url: url) { phase in
+            if let image = phase.image { image.resizable().scaledToFill() }
+            else {
+                Rectangle().fill(SpectrumStyle.surface)
+                    .overlay { OfflineGlyph("music.note", size: min(size * 0.45, 28)) }
+            }
+        }.frame(width: size, height: size).clipped().accessibilityHidden(true)
+    }
+}

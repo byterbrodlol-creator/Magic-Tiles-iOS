@@ -1500,3 +1500,13 @@
 "Online return to library" = "Локальная музыка";
 "Online open JioSaavn" = "Открыть JioSaavn";
 "Online Telegram optional" = "Telegram (необязательно)";
+"Archive filter" = "Архив";
+"Archive retry" = "Повторить";
+"Archive no compatible files" = "Нет доступных совместимых аудиофайлов";
+"Archive more results" = "Больше результатов из Архива";
+"Archive license" = "Лицензия записи";
+"Archive streaming only" = "Только прослушивание";
+"Archive permission unverified" = "Лицензия не подтверждена";
+"Archive return to local" = "К локальной музыке";
+"Archive source options" = "Настройки записи из Архива";
+"Archive playback unavailable" = "Не удалось воспроизвести запись из Архива";

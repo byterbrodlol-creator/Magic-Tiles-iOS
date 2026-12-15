@@ -72,6 +72,17 @@ import UniformTypeIdentifiers
                     }, openTelegram: addOnly ? nil : {
                         catalog.stopAudio()
                         telegramPresented = true
+                    }, archivePlayback: { track in
+                        player.openArchive(track)
+                        close()
+                    }, archiveImport: { track, url, lrc, cover, placement in
+                        guard track.canImport, let license = track.license else { throw ArchiveError.unavailable }
+                        let credit = ArchiveSourceCredit(details: track.release.page, license: license, album: track.album)
+                        let id = try await game.importExternalAudio(url, title: track.title, artist: track.artist,
+                            archive: credit, fallbackCover: cover, synchronizedLyrics: lrc)
+                        player.reconcile()
+                        if placement == .next { player.playNext(id) }
+                        else if addOnly || placement == .queue { player.enqueue(id) }
                     }).padding(.horizontal, 16)
             } else {
             HStack(spacing: 6) {
@@ -284,6 +295,10 @@ private struct OfflineTrackRow: View {
             }.buttonStyle(.plain)
              .contextMenu {
                 if let playNext { Button(L10n.text("Offline play next"), action: playNext) }
+                if let credit = track.archiveCredit {
+                    Link(L10n.text("Online open source"), destination: credit.details)
+                    Link(L10n.text("Archive license"), destination: credit.license)
+                }
                 if let toggleFavorite {
                     Button(L10n.text(track.favorite == true ? "Remove from favorites" : "Add to favorites"), action: toggleFavorite)
                 }

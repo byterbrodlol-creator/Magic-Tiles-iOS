@@ -727,9 +727,11 @@ final class Game: NSObject, ObservableObject {
 
     // External music imports do not generate a chart or change the current
     // gameplay selection. File validation and hashing are off the UI thread.
-    @MainActor func importExternalAudio(_ source: URL, title: String, artist: String) async throws -> UUID {
+    @MainActor func importExternalAudio(_ source: URL, title: String, artist: String,
+                                        archive: ArchiveSourceCredit? = nil, fallbackCover: Data? = nil,
+                                        synchronizedLyrics: String? = nil) async throws -> UUID {
         let ext = source.pathExtension.lowercased()
-        guard ["mp3","m4a","flac","wav","aac","aiff","caf","mp4","ogg","opus"].contains(ext) else {
+        guard ["mp3","m4a","flac","wav","aac","aiff","aif","caf","mp4","ogg","opus"].contains(ext) else {
             throw ExternalAudioImportError.invalidAudio
         }
         let id = UUID(), filename = id.uuidString + "." + ext
@@ -742,9 +744,18 @@ final class Game: NSObject, ObservableObject {
                 let fingerprint = try SongLibrary.fingerprint(audio)
                 let duration = try AVAudioPlayer(contentsOf: audio).duration
                 guard duration.isFinite, duration > 0 else { throw ExternalAudioImportError.invalidAudio }
-                let metadata = TrackMetadata.read(audio, cover: cover)
+                var metadata = TrackMetadata.read(audio, cover: cover)
+                if let archive {
+                    if metadata.album == nil { metadata.album = archive.album }
+                    if !metadata.artwork, let fallbackCover, let jpeg = CoverCache.jpeg(fallbackCover) {
+                        try jpeg.write(to: cover, options: .atomic)
+                        metadata.artwork = true
+                    }
+                    if metadata.lyrics?.isEmpty != false, let synchronizedLyrics { metadata.lyrics = synchronizedLyrics }
+                }
                 var item = SavedTrack(id:id,title:title,filename:filename,fingerprint:fingerprint,duration:duration)
                 item.metadata = metadata
+                item.archiveCredit = archive
                 if metadata.artist == nil && !artist.isEmpty { item.userArtist = artist }
                 item.addedAt = Date()
                 return item

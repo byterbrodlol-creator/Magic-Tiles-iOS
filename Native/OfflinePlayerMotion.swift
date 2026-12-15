@@ -240,6 +240,7 @@ struct OfflineVinylArtwork: View {
     let opened: Bool
     let spinning: Bool
     var event = OfflineCoverEvent()
+    var remoteArtwork: URL? = nil
     @Environment(\.accessibilityReduceMotion) private var reduced
     @State private var tapCount = 0
     @State private var lastTap = 0
@@ -257,7 +258,10 @@ struct OfflineVinylArtwork: View {
                 .frame(width: size * 0.87, height: size * 0.87)
                 .offset(x: opened ? size * 0.27 : 0)
                 .accessibilityHidden(true)
-            SongArtwork(track: track, size: size, cornerRadius: 0, compactScrolling: true, offlineIcon: true)
+            Group {
+                if let remoteArtwork { ArchiveRemoteArtwork(url: remoteArtwork, size: size) }
+                else { SongArtwork(track: track, size: size, cornerRadius: 0, compactScrolling: true, offlineIcon: true) }
+            }
                 .overlay {
                     LinearGradient(colors: [.clear, .white.opacity(0.18), .clear], startPoint: .leading, endPoint: .trailing)
                         .frame(width: size * 0.45).rotationEffect(.degrees(18))
