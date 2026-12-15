@@ -1525,3 +1525,5 @@
 "Telegram chat settings applied" = "Music chat settings applied.";
 "No matching inline results." = "No matching tracks found.";
 "Telegram could not send the selected result." = "Telegram could not send the selected result.";
+"Telegram waiting for audio" = "Waiting for the selected audio…";
+"Telegram selected audio timeout" = "The bot has not delivered matching audio yet. Try again.";

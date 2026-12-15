@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 @MainActor struct TelegramMusicView: View {
     @ObservedObject private var session = TelegramMusicSession.shared
@@ -372,7 +373,7 @@ import SwiftUI
                 if session.busy { ProgressView().tint(tone) }
             }.padding(.vertical,6)
             LazyVStack(alignment:.leading,spacing:0) {
-                ForEach(session.inlineItems) { item in
+                ForEach(session.inlineItems.filter { session.selectedInlineItem == nil || session.tracks.isEmpty || $0 != session.selectedInlineItem }) { item in
                     Button { session.selectInline(item) } label: {
                         HStack(spacing:10) {
                             TelegramVectorIcon(glyph:.record,size:30).foregroundStyle(tone.opacity(0.7))
@@ -389,8 +390,11 @@ import SwiftUI
                 }
                 ForEach(session.tracks) { track in
                     HStack(spacing:10) {
-                        TelegramVectorIcon(glyph:.record,size:32).foregroundStyle(tone.opacity(0.7))
-                            .frame(width:46,height:46).background(SpectrumStyle.surface)
+                        Group {
+                            if let data = session.inlineCover, let image = UIImage(data:data) {
+                                Image(uiImage:image).resizable().scaledToFill()
+                            } else { TelegramVectorIcon(glyph:.record,size:32).foregroundStyle(tone.opacity(0.7)) }
+                        }.frame(width:46,height:46).background(SpectrumStyle.surface).clipped()
                         VStack(alignment:.leading,spacing:4) {
                             Text(track.title).font(.subheadline.bold()).lineLimit(2)
                             Text((track.artist.isEmpty ? L10n.text("Unknown artist"):track.artist) + " · " +
@@ -417,7 +421,7 @@ import SwiftUI
                         }.padding(12).frame(minHeight:44).background(SpectrumStyle.surface)
                     }.buttonStyle(.plain).disabled(importing || session.busy).padding(.bottom,4)
                 }
-                if !session.note.isEmpty { Text(session.note).font(.caption).foregroundStyle(.secondary).textSelection(.enabled).padding(.top,12) }
+                if !session.note.isEmpty { Text(L10n.text(session.note)).font(.caption).foregroundStyle(.secondary).textSelection(.enabled).padding(.top,12) }
             }
             if session.inlineItems.isEmpty && session.tracks.isEmpty && session.choices.isEmpty && session.note.isEmpty && !session.busy {
                 Text(L10n.text("Telegram search hint")).font(.caption).foregroundStyle(.secondary)
@@ -440,7 +444,7 @@ import SwiftUI
             defer { importing=false }
             do {
                 let url=try await session.download(track)
-                let id=try await game.importExternalAudio(url,title:track.title,artist:track.artist)
+                let id=try await game.importExternalAudio(url,title:track.title,artist:track.artist,fallbackCover:session.inlineCover)
                 player.reconcile()
                 if play { player.select(id);dismiss();onPlay() }
                 else { notice=L10n.text("Saved to music library") }

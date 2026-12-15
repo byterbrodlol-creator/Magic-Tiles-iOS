@@ -81,6 +81,15 @@ import Foundation
         precondition(inline.first?.detail.contains("Album:") == true)
         precondition(inline.last?.detail == "Fixture artist")
         precondition(TelegramMusicResults.inlineItems(["@type":"error","code":400]).isEmpty)
-        print("Telegram music parser, inline results and connection progress fixtures passed")
+        let selection = TelegramInlineMusicItem(queryID:1,resultID:"track",title:"Test SONG",detail:"Artist: Test artist\nAlbum: Fixture")
+        precondition(TelegramMusicResults.matches(TelegramMusicResults.track(message)!,selection:selection))
+        let other = TelegramInlineMusicItem(queryID:1,resultID:"other",title:"Test song",detail:"Artist: Wrong artist")
+        precondition(!TelegramMusicResults.matches(TelegramMusicResults.track(message)!,selection:other))
+        precondition(TelegramMusicResults.metadataValue("🎧 Track: Test song\n👤 Artist: Test artist",key:"Track") == "Test song")
+        var photo = message
+        photo["content"] = ["@type":"messagePhoto","caption":["text":"🎧 Track: Test song\n👤 Artist: Test artist"],"photo":["sizes":[["photo":["id":77,"size":1000]]]]]
+        precondition(TelegramMusicResults.photoCover(photo,selection:selection) == 77)
+        precondition(TelegramMusicResults.photoCover(photo,selection:other) == nil)
+        print("Telegram music parser, inline results, cover correlation and connection progress fixtures passed")
     }
 }

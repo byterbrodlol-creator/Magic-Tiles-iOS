@@ -745,12 +745,12 @@ final class Game: NSObject, ObservableObject {
                 let duration = try AVAudioPlayer(contentsOf: audio).duration
                 guard duration.isFinite, duration > 0 else { throw ExternalAudioImportError.invalidAudio }
                 var metadata = TrackMetadata.read(audio, cover: cover)
+                if !metadata.artwork, let fallbackCover, let jpeg = CoverCache.jpeg(fallbackCover) {
+                    try jpeg.write(to: cover, options: .atomic)
+                    metadata.artwork = true
+                }
                 if let archive {
                     if metadata.album == nil { metadata.album = archive.album }
-                    if !metadata.artwork, let fallbackCover, let jpeg = CoverCache.jpeg(fallbackCover) {
-                        try jpeg.write(to: cover, options: .atomic)
-                        metadata.artwork = true
-                    }
                     if metadata.lyrics?.isEmpty != false, let synchronizedLyrics { metadata.lyrics = synchronizedLyrics }
                 }
                 var item = SavedTrack(id:id,title:title,filename:filename,fingerprint:fingerprint,duration:duration)

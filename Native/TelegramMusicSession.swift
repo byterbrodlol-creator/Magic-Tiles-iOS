@@ -74,6 +74,8 @@ private enum TelegramCredentialStore {
     @Published private(set) var tracks: [TelegramMusicTrack] = []
     @Published private(set) var choices: [TelegramMusicChoice] = []
     @Published private(set) var inlineItems: [TelegramInlineMusicItem] = []
+    @Published private(set) var selectedInlineItem: TelegramInlineMusicItem?
+    @Published private(set) var inlineCover: Data?
     @Published private(set) var note = ""
     @Published private(set) var busy = false
     @Published private(set) var error: String?
@@ -104,6 +106,9 @@ private enum TelegramCredentialStore {
     private var inlineMode = false
     private var awaitingInlineReply = false
     private var pendingInlineMessageID: Int64?
+    private var inlineHistory: Task<Void, Never>?
+    private var inlineCoverTask: Task<Void, Never>?
+    private var coverFileID: Int32?
     private var waiting: Task<Void, Never>?
     private var downloading: Int32?
     private var logoutRequested = false
@@ -230,7 +235,8 @@ private enum TelegramCredentialStore {
             }
         case "updateMessageEdited", "updateMessageContent", "updateMessageReplyMarkup":
             guard let chatID, let id = TelegramMusicResults.int(json["message_id"]),
-                  TelegramMusicResults.int(json["chat_id"]) == chatID, seen.contains(id) else { return }
+                  TelegramMusicResults.int(json["chat_id"]) == chatID,
+                  seen.contains(id) || (inlineMode && awaitingInlineReply && id > baseline) else { return }
             let current = generation
             Task {
                 if let message = try? await request(["@type":"getMessage", "chat_id":chatID, "message_id":id]),
@@ -340,6 +346,8 @@ private enum TelegramCredentialStore {
         chatID = nil; senderID = nil; baseline = 0; seen.removeAll()
         tracks = []; choices = []; inlineItems = []; note = ""; activeBot = ""; busy = false
         inlineMode = false; awaitingInlineReply = false; pendingInlineMessageID = nil
+        inlineHistory?.cancel(); inlineHistory = nil; inlineCoverTask?.cancel(); inlineCoverTask = nil
+        selectedInlineItem = nil; inlineCover = nil; coverFileID = nil
     }
     private func armWait(_ current: UUID) {
         waiting?.cancel()
@@ -387,7 +395,10 @@ private enum TelegramCredentialStore {
         }
     }
     private func accept(_ message: JSON) {
-        guard !inlineMode || awaitingInlineReply else { return }
+        if inlineMode {
+            acceptInlineReply(message)
+            return
+        }
         guard let chatID, let senderID,
               TelegramMusicResults.accepts(message, chatID:chatID, senderID:senderID, after:baseline),
               let mid = TelegramMusicResults.int(message["id"]) else { return }
@@ -467,7 +478,11 @@ private enum TelegramCredentialStore {
     func selectInline(_ item: TelegramInlineMusicItem) {
         guard phase == .ready, access == .open, inlineMode, !busy, downloading == nil,
               inlineItems.contains(item), let cid = chatID else { return }
-        busy = true; error = nil; note = ""; tracks = []; choices = []
+        inlineHistory?.cancel(); inlineCoverTask?.cancel(); waiting?.cancel()
+        generation = UUID()
+        selectedInlineItem = item; inlineCover = nil; coverFileID = nil
+        pendingInlineMessageID = nil
+        busy = true; error = nil; note = "Telegram waiting for audio"; tracks = []; choices = []
         awaitingInlineReply = true
         let current = generation
         Task {
@@ -483,7 +498,7 @@ private enum TelegramCredentialStore {
                 } else {
                     acceptSelectedInlineAudio(message)
                 }
-                if busy { armWait(current) }
+                if awaitingInlineReply { monitorInlineHistory(current, chatID:cid) }
             } catch {
                 if generation == current { awaitingInlineReply = false; pendingInlineMessageID = nil; busy = false; report(error) }
             }
@@ -496,7 +511,82 @@ private enum TelegramCredentialStore {
               let track = TelegramMusicResults.track(message) else { return }
         tracks.removeAll { $0.messageID == track.messageID }
         tracks.insert(track, at:0)
-        pendingInlineMessageID = nil; busy = false; waiting?.cancel(); waiting = nil
+        pendingInlineMessageID = nil; busy = false; error = nil; note = ""
+        if let cover = TelegramMusicResults.audioCover(message) { fetchInlineCover(cover, messageID:track.messageID, chatID:cid) }
+    }
+
+
+    private func acceptInlineReply(_ message: JSON) {
+        guard awaitingInlineReply, let selection = selectedInlineItem, let cid = chatID, let uid = senderID,
+              TelegramMusicResults.accepts(message,chatID:cid,senderID:uid,after:baseline),
+              let mid = TelegramMusicResults.int(message["id"]) else { return }
+        seen.insert(mid)
+        if TelegramMusicResults.requiresSubscription(message) {
+            if let gate = TelegramMusicResults.gate(message) { accessGate = gate; gateURL = gate.url }
+            awaitingInlineReply = false; busy = false; access = .required
+            inlineHistory?.cancel(); note = TelegramMusicResults.text(message) ?? ""
+            return
+        }
+        if let track = TelegramMusicResults.track(message), TelegramMusicResults.matches(track,selection:selection) {
+            if !tracks.contains(where:{$0.fileID == track.fileID}) { tracks = [track] }
+            busy = false; error = nil; note = ""
+            if let cover = TelegramMusicResults.audioCover(message) { fetchInlineCover(cover,messageID:mid,chatID:cid) }
+        } else if let cover = TelegramMusicResults.photoCover(message,selection:selection) {
+            fetchInlineCover(cover,messageID:mid,chatID:cid)
+        }
+    }
+
+    private func monitorInlineHistory(_ current: UUID, chatID cid: Int64) {
+        inlineHistory?.cancel()
+        inlineHistory = Task {
+            let deadline = Date().addingTimeInterval(120)
+            var foundAt: Date?
+            while !Task.isCancelled, generation == current, awaitingInlineReply, phase == .ready, Date() < deadline {
+                do {
+                    let result = try await request(["@type":"getChatHistory","chat_id":cid,
+                        "from_message_id":0,"offset":0,"limit":40,"only_local":false],timeout:12)
+                    guard !Task.isCancelled, generation == current, awaitingInlineReply else { return }
+                    let messages = (result["messages"] as? [JSON] ?? []).sorted {
+                        (TelegramMusicResults.int($0["id"]) ?? 0) < (TelegramMusicResults.int($1["id"]) ?? 0)
+                    }
+                    for message in messages { acceptInlineReply(message) }
+                } catch { /* Live updates remain active even if history is temporarily unavailable. */ }
+                guard !Task.isCancelled, generation == current, awaitingInlineReply else { return }
+                if !tracks.isEmpty {
+                    if foundAt == nil { foundAt = Date() }
+                    if inlineCover != nil || Date().timeIntervalSince(foundAt ?? Date()) > 15 { break }
+                }
+                try? await Task.sleep(nanoseconds:3_000_000_000)
+            }
+            guard !Task.isCancelled, generation == current, awaitingInlineReply else { return }
+            awaitingInlineReply = false; pendingInlineMessageID = nil; busy = false
+            if tracks.isEmpty { note = ""; error = "Telegram selected audio timeout" }
+        }
+    }
+
+    private func fetchInlineCover(_ id: Int32, messageID: Int64, chatID cid: Int64) {
+        guard coverFileID != id, inlineCover == nil else { return }
+        inlineCoverTask?.cancel(); coverFileID = id
+        let current = generation
+        inlineCoverTask = Task {
+            do {
+                let properties = try await request(["@type":"getMessageProperties","chat_id":cid,"message_id":messageID])
+                guard !Task.isCancelled, generation == current, properties["can_be_saved"] as? Bool == true,
+                      properties["has_protected_content_by_other_user"] as? Bool != true else { return }
+                let file = try await request(["@type":"downloadFile","file_id":id,"priority":8,"offset":0,"limit":0,"synchronous":true],timeout:20)
+                guard !Task.isCancelled, generation == current,
+                      let local = file["local"] as? JSON, local["is_downloading_completed"] as? Bool == true,
+                      let path = local["path"] as? String, !path.isEmpty else { return }
+                let url = URL(fileURLWithPath:path).resolvingSymlinksInPath()
+                let root = try sessionDirectory().resolvingSymlinksInPath()
+                guard url.path.hasPrefix(root.path + "/"),
+                      let size = try url.resourceValues(forKeys:[.fileSizeKey]).fileSize,
+                      size > 0, size <= 4 * 1024 * 1024 else { return }
+                let data = try Data(contentsOf:url)
+                guard UIImage(data:data) != nil else { return }
+                inlineCover = data
+            } catch { /* Artwork is optional. */ }
+        }
     }
 
     func prepareAccess(force: Bool = false) {

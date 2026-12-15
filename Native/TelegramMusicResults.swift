@@ -226,3 +226,51 @@ extension TelegramMusicResults {
         }
     }
 }
+
+extension TelegramMusicResults {
+    static func normalized(_ value: String) -> String {
+        value.folding(options:[.caseInsensitive,.diacriticInsensitive],locale:Locale(identifier:"en_US_POSIX"))
+            .components(separatedBy:CharacterSet.alphanumerics.inverted).filter { !$0.isEmpty }.joined(separator:" ")
+    }
+    static func metadataValue(_ text: String, key: String) -> String? {
+        for line in text.split(whereSeparator:\.isNewline) {
+            guard let colon = line.firstIndex(of:":") else { continue }
+            if normalized(String(line[..<colon])) == normalized(key) {
+                let value = line[line.index(after:colon)...].trimmingCharacters(in:.whitespacesAndNewlines)
+                if !value.isEmpty { return value }
+            }
+        }
+        return nil
+    }
+    static func matches(_ track: TelegramMusicTrack, selection: TelegramInlineMusicItem) -> Bool {
+        guard normalized(track.title) == normalized(selection.title) else { return false }
+        let artist = metadataValue(selection.detail,key:"Artist")
+        guard let artist, !track.artist.isEmpty else { return true }
+        return normalized(artist) == normalized(track.artist)
+    }
+    static func photoCover(_ message: JSON, selection: TelegramInlineMusicItem) -> Int32? {
+        guard let content = message["content"] as? JSON, type(content) == "messagePhoto",
+              let caption = (content["caption"] as? JSON)?["text"] as? String,
+              let title = metadataValue(caption,key:"Track"),
+              normalized(title) == normalized(selection.title),
+              let photo = content["photo"] as? JSON, let sizes = photo["sizes"] as? [JSON] else { return nil }
+        if let artist = metadataValue(selection.detail,key:"Artist") {
+            guard let actual = metadataValue(caption,key:"Artist"), normalized(actual) == normalized(artist) else { return nil }
+        }
+        return sizes.reversed().compactMap { size -> Int32? in
+            guard let file = size["photo"] as? JSON, let raw = int(file["id"]),
+                  let id = Int32(exactly:raw), id > 0 else { return nil }
+            let bytes = max(int(file["size"]) ?? 0,int(file["expected_size"]) ?? 0)
+            return bytes > 0 && bytes <= 4 * 1024 * 1024 ? id : nil
+        }.first
+    }
+    static func audioCover(_ message: JSON) -> Int32? {
+        guard let content = message["content"] as? JSON, type(content) == "messageAudio",
+              let audio = content["audio"] as? JSON,
+              let thumbnail = audio["album_cover_thumbnail"] as? JSON,
+              let file = thumbnail["file"] as? JSON, let raw = int(file["id"]),
+              let id = Int32(exactly:raw), id > 0 else { return nil }
+        let bytes = max(int(file["size"]) ?? 0,int(file["expected_size"]) ?? 0)
+        return bytes > 0 && bytes <= 4 * 1024 * 1024 ? id : nil
+    }
+}
