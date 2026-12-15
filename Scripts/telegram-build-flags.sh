@@ -2,8 +2,8 @@
 # Source this file before Swift compilation. Pin the exact TDLib static framework
 # and verify the checksum published in the package manifest.
 telegram_swift_flags=()
-if [[ "{ENABLE_TELEGRAM_MUSIC:-0}" == 1 ]]; then
-  root="{RUNNER_TEMP:-{TMPDIR:-/tmp}}/magictiles-tdlib-1.8.71"
+if [[ "${ENABLE_TELEGRAM_MUSIC:-0}" == 1 ]]; then
+  root="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/magictiles-tdlib-1.8.71"
   archive="$root/TDLibFramework.zip"
   mkdir -p "$root"
   if [[ ! -s "$archive" ]]; then
