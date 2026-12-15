@@ -71,3 +71,83 @@ enum TelegramMusicResults {
         return String(text.prefix(600))
     }
 }
+
+struct TelegramMusicGate: Equatable {
+    let url: String
+    let label: String
+    let confirmation: TelegramMusicChoice?
+}
+
+enum TelegramChannelLink: Equatable {
+    case publicName(String)
+    case invite(String)
+    static func parse(_ raw: String) -> Self? {
+        guard let u = URLComponents(string: raw), u.scheme == "https",
+              u.host?.lowercased() == "t.me", u.user == nil, u.password == nil,
+              u.port == nil, u.query == nil, u.fragment == nil else { return nil }
+        let parts = u.path.split(separator: "/").map(String.init)
+        if parts.count == 1, let name = parts.first {
+            if name.hasPrefix("+"), name.dropFirst().range(of: "^[A-Za-z0-9_-]+$", options: .regularExpression) != nil {
+                return .invite(raw)
+            }
+            if name.range(of: "^[A-Za-z0-9_]{5,32}$", options: .regularExpression) != nil {
+                return .publicName(name)
+            }
+        }
+        if parts.count == 2, parts[0] == "joinchat",
+           parts[1].range(of: "^[A-Za-z0-9_-]+$", options: .regularExpression) != nil { return .invite(raw) }
+        return nil
+    }
+}
+
+extension TelegramMusicResults {
+    static func gate(_ message: JSON) -> TelegramMusicGate? {
+        guard let markup = message["reply_markup"] as? JSON,
+              type(markup) == "replyMarkupInlineKeyboard",
+              let rows = markup["rows"] as? [[JSON]] else { return nil }
+        for button in rows.flatMap({ $0 }) {
+            guard let label = button["text"] as? String,
+                  label.lowercased().contains("join updates channel"),
+                  let kind = button["type"] as? JSON, type(kind) == "inlineKeyboardButtonTypeUrl",
+                  let url = kind["url"] as? String, TelegramChannelLink.parse(url) != nil else { continue }
+            let check = choices(message).first { $0.label.contains("✅") || $0.label.contains("✔") || $0.label.lowercased() == "check" }
+            return TelegramMusicGate(url: url, label: label, confirmation: check)
+        }
+        return nil
+    }
+    static func requiresSubscription(_ message: JSON) -> Bool {
+        let value = text(message)?.lowercased() ?? ""
+        return gate(message) != nil || value.contains("only channel subscribers") || value.contains("join updates channel")
+    }
+    static func isMember(_ member: JSON) -> Bool {
+        guard let status = member["status"] as? JSON else { return false }
+        switch type(status) {
+        case "chatMemberStatusMember", "chatMemberStatusAdministrator": return true
+        case "chatMemberStatusCreator", "chatMemberStatusRestricted": return status["is_member"] as? Bool == true
+        default: return false
+        }
+    }
+}
+
+enum TelegramConnectionProgress {
+    static func login(codeRequested: Bool, codeCount: Int, codeLength: Int, passwordRequested: Bool,
+                      passwordCount: Int, authorized: Bool) -> Double {
+        if authorized { return 1 }
+        if passwordRequested { return 0.72 + 0.22 * min(1, Double(max(0, passwordCount)) / 8) }
+        if codeRequested { return 0.22 + 0.42 * min(1, Double(max(0, codeCount)) / Double(max(1, codeLength))) }
+        return 0
+    }
+    static func overall(login: Double, joined: Bool, verified: Bool) -> Double {
+        (min(1, max(0, login)) + (joined || verified ? 1 : 0) + (verified ? 1 : 0)) / 3
+    }
+}
+
+extension TelegramMusicResults {
+    static func providerReady(_ message:JSON) -> Bool {
+        guard !requiresSubscription(message) else { return false }
+        if track(message) != nil { return true }
+        let value = text(message)?.lowercased() ?? ""
+        if ["error","maintenance","unavailable","not subscribed","subscribe first","only subscribers","join the channel"].contains(where:{value.contains($0)}) { return false }
+        return ["search","send me","send a","choose","select","welcome","find a song","find music"].contains(where:{value.contains($0)}) || !choices(message).isEmpty
+    }
+}

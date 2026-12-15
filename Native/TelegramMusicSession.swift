@@ -76,6 +76,17 @@ private enum TelegramCredentialStore {
     @Published private(set) var error: String?
     @Published private(set) var downloadProgress: Double?
     @Published private(set) var activeBot = ""
+    enum Access: Equatable { case idle, probing, required, joined, verifying, open, failed }
+    @Published private(set) var access: Access = .idle
+    @Published private(set) var accessGate: TelegramMusicGate?
+    @Published private(set) var channelTitle = ""
+    @Published private(set) var channelJoined = false
+    @Published private(set) var codeLength = 5
+    @Published private(set) var loginPhone = ""
+    private var joinedChatID: Int64?
+    private var accessProbe = false
+    private var gateURL: String?
+    static let provider = "DeezLoadApp"
     private typealias JSON = [String: Any]
     private var credentials: TelegramCredentials?
     private var client: Int32?
@@ -182,7 +193,7 @@ private enum TelegramCredentialStore {
             if let state = json["authorization_state"] as? JSON { authorization(state) }
         case "updateNewMessage":
             if let message = json["message"] as? JSON { accept(message) }
-        case "updateMessageEdited", "updateMessageContent":
+        case "updateMessageEdited", "updateMessageContent", "updateMessageReplyMarkup":
             guard let chatID, let id = TelegramMusicResults.int(json["message_id"]),
                   TelegramMusicResults.int(json["chat_id"]) == chatID, seen.contains(id) else { return }
             let current = generation
@@ -231,15 +242,23 @@ private enum TelegramCredentialStore {
                      "application_version":Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0"])
             } catch { report(error) }
         case "authorizationStateWaitPhoneNumber": phase = .phone
-        case "authorizationStateWaitCode": phase = .code
+        case "authorizationStateWaitCode":
+            if let info = state["code_info"] as? JSON {
+                loginPhone = info["phone_number"] as? String ?? loginPhone
+                let raw = TelegramMusicResults.int((info["type"] as? JSON)?["length"])
+                if let raw, (1...12).contains(raw) { codeLength = Int(raw) }
+            }
+            phase = .code
         case "authorizationStateWaitPassword": phase = .password
-        case "authorizationStateReady": phase = .ready; error = nil
+        case "authorizationStateReady": phase = .ready; error = nil; loginPhone = ""
         case "authorizationStateLoggingOut", "authorizationStateClosing": phase = .closing
         case "authorizationStateClosed":
             client = nil
             let all = pending.values; pending = [:]
             for continuation in all { continuation.resume(throwing: TelegramMusicError.notReady) }
             clearSearch()
+            access = .idle; accessGate = nil; channelJoined = false; channelTitle = ""
+            joinedChatID = nil; gateURL = nil; accessProbe = false; loginPhone = ""; codeLength = 5
             if logoutRequested {
                 TelegramCredentialStore.remove(); credentials = nil
                 if let folder = try? sessionDirectory() { try? FileManager.default.removeItem(at: folder) }
@@ -288,7 +307,11 @@ private enum TelegramCredentialStore {
             try? await Task.sleep(nanoseconds: 20_000_000_000)
             guard !Task.isCancelled, current == generation else { return }
             busy = false
-            if tracks.isEmpty && choices.isEmpty && note.isEmpty { error = TelegramMusicError.timeout.localizedDescription }
+            if accessProbe {
+                accessProbe = false
+                access = channelJoined ? .joined : (accessGate == nil ? .failed : .required)
+                error = TelegramMusicError.timeout.localizedDescription
+            } else if tracks.isEmpty && choices.isEmpty && note.isEmpty { error = TelegramMusicError.timeout.localizedDescription }
         }
     }
     func search(bot: String, query: String) {
@@ -317,7 +340,9 @@ private enum TelegramCredentialStore {
                 if current == generation && busy { armWait(current) }
             } catch {
                 guard current == generation else { return }
-                busy = false; report(error)
+                busy = false
+                if accessProbe { accessProbe = false; access = channelJoined ? .joined : .failed }
+                report(error)
             }
         }
     }
@@ -326,6 +351,27 @@ private enum TelegramCredentialStore {
               TelegramMusicResults.accepts(message, chatID:chatID, senderID:senderID, after:baseline),
               let mid = TelegramMusicResults.int(message["id"]) else { return }
         seen.insert(mid)
+        if activeBot.caseInsensitiveCompare(Self.provider) == .orderedSame {
+            if TelegramMusicResults.requiresSubscription(message) {
+                let gate = TelegramMusicResults.gate(message)
+                if let gate {
+                    if gateURL != gate.url {
+                        channelJoined = false; joinedChatID = nil; channelTitle = ""; gateURL = gate.url
+                    }
+                    accessGate = gate
+                }
+                accessProbe = false
+                access = channelJoined ? .joined : .required
+                tracks = []; choices = []
+                note = TelegramMusicResults.text(message) ?? ""
+                busy = false; waiting?.cancel(); waiting = nil
+                return
+            }
+            if accessProbe && TelegramMusicResults.providerReady(message) {
+                accessProbe = false; access = .open
+                busy = false; waiting?.cancel(); waiting = nil
+            }
+        }
         tracks.removeAll { $0.messageID == mid }
         if let track = TelegramMusicResults.track(message) { tracks.insert(track, at:0) }
         choices.removeAll { $0.messageID == mid }
@@ -335,6 +381,75 @@ private enum TelegramCredentialStore {
         if choices.count > 100 { choices = Array(choices.prefix(100)) }
         if !tracks.isEmpty || !choices.isEmpty {
             busy = false; waiting?.cancel(); waiting = nil
+        }
+    }
+    func prepareAccess(force: Bool = false) {
+        guard phase == .ready, !busy, downloading == nil, force || access == .idle || access == .failed else { return }
+        access = channelJoined ? .verifying : .probing
+        accessProbe = true
+        search(bot: Self.provider, query: "/start")
+    }
+    private func verifyMembership(_ id: Int64) async throws -> Bool {
+        let me = try await request(["@type":"getMe"])
+        guard let uid = TelegramMusicResults.int(me["id"]) else { throw TelegramMusicError.invalidReply }
+        let member = try await request(["@type":"getChatMember","chat_id":id,
+            "member_id":["@type":"messageSenderUser","user_id":uid]])
+        return TelegramMusicResults.isMember(member)
+    }
+    func joinAccessChannel() {
+        guard phase == .ready, !busy, access == .required, let gate = accessGate,
+              let link = TelegramChannelLink.parse(gate.url) else { return }
+        busy = true; error = nil
+        Task {
+            defer { busy = false }
+            do {
+                let chat: JSON
+                switch link {
+                case .publicName(let name):
+                    chat = try await request(["@type":"searchPublicChat","username":name])
+                    guard let cid = TelegramMusicResults.int(chat["id"]),
+                          let kind = chat["type"] as? JSON, TelegramMusicResults.type(kind) == "chatTypeSupergroup",
+                          kind["is_channel"] as? Bool == true else { throw TelegramMusicError.invalidReply }
+                    if (try? await verifyMembership(cid)) != true {
+                        _ = try await request(["@type":"joinChat","chat_id":cid])
+                    }
+                case .invite(let url):
+                    let info = try await request(["@type":"checkChatInviteLink","invite_link":url])
+                    guard info["is_channel"] as? Bool == true,
+                          info["subscription_info"] == nil || info["subscription_info"] is NSNull else {
+                        throw TelegramMusicError.invalidReply
+                    }
+                    if let id = TelegramMusicResults.int(info["chat_id"]), id != 0,
+                       (try? await verifyMembership(id)) == true {
+                        chat = try await request(["@type":"getChat","chat_id":id])
+                    } else { chat = try await request(["@type":"joinChatByInviteLink","invite_link":url]) }
+                }
+                guard let id = TelegramMusicResults.int(chat["id"]),
+                      try await verifyMembership(id) else { throw TelegramMusicError.invalidReply }
+                joinedChatID = id; channelTitle = chat["title"] as? String ?? ""
+                channelJoined = true; access = .joined
+            } catch { report(error) }
+        }
+    }
+    func verifyAccessChannel() {
+        guard phase == .ready, access == .joined, !busy, let id = joinedChatID else { return }
+        access = .verifying; busy = true; error = nil
+        Task {
+            do {
+                guard try await verifyMembership(id) else {
+                    channelJoined = false; access = .required; busy = false; return
+                }
+                if let choice = accessGate?.confirmation {
+                    _ = try await request(["@type":"getCallbackQueryAnswer","chat_id":choice.chatID,"message_id":choice.messageID,
+                        "payload":["@type":"callbackQueryPayloadData","data":choice.data]])
+                }
+                busy = false
+                // A callback acknowledgement alone is not proof of bot access.
+                // Ask the verified provider again and inspect its new response.
+                prepareAccess(force: true)
+            } catch {
+                busy = false; access = .joined; report(error)
+            }
         }
     }
     func choose(_ choice: TelegramMusicChoice) {

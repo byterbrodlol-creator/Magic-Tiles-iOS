@@ -105,4 +105,5 @@ Native/SpotifyLibraryView.swift
 Native/SpotifyWebPlayerView.swift
 Native/TelegramMusicResults.swift
 Native/TelegramMusicSession.swift
+Native/TelegramMusicVisuals.swift
 Native/TelegramMusicView.swift

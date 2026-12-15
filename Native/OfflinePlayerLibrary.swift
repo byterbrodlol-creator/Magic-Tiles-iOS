@@ -39,7 +39,7 @@ import UniformTypeIdentifiers
                 Spacer(minLength: 4)
                 if !addOnly {
                     Button { telegramPresented = true } label: {
-                        Image(systemName: "paperplane.fill").foregroundStyle(accent).frame(width: 44, height: 44).background(SpectrumStyle.surface)
+                        TelegramVectorIcon(glyph:.plane,size:20).foregroundStyle(accent).frame(width: 44, height: 44).background(SpectrumStyle.surface)
                     }.buttonStyle(.plain).accessibilityLabel(L10n.text("Telegram music"))
                 }
                 #if SPOTIFY_EDITION
@@ -115,7 +115,7 @@ import UniformTypeIdentifiers
                 }.padding(8).background(SpectrumStyle.surface).padding(.horizontal, 8)
             }
         }.padding(.top, 8).background(SpectrumStyle.base).foregroundStyle(.white)
-            .sheet(isPresented: $telegramPresented) {
+            .fullScreenCover(isPresented: $telegramPresented) {
                 TelegramMusicView(game: game, player: player, accent: accent, onPlay: { close() })
             }
             #if SPOTIFY_EDITION

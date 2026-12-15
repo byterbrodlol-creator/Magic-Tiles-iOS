@@ -7,167 +7,372 @@ import SwiftUI
     let accent: Color
     var onPlay: () -> Void
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduced
     @State private var apiID = ""
     @State private var apiHash = ""
-    @State private var credential = ""
+    @State private var phone = ""
+    @State private var code = ""
+    @State private var password = ""
+    @State private var showPassword = false
+    @State private var neededPassword = false
+    @State private var showCatalog = false
+    @State private var showAccess = false
+    @State private var sweep = 0
     @State private var query = ""
-    @State private var bot = "DeezLoadApp"
     @State private var selected: TelegramMusicTrack?
     @State private var playAfterImport = false
     @State private var importing = false
     @State private var localError: String?
     @State private var notice: String?
+    @FocusState private var phoneFocused: Bool
+    @FocusState private var passwordFocused: Bool
+    private var tone:Color { SpectrumStyle.accent(accent) }
+    private var accessConfirmed:Bool { showAccess && session.phase == .ready && session.access == .open }
+    private var catalogOpen:Bool { showCatalog && accessConfirmed }
+    private var authorized:Bool { session.phase == .ready }
+    private var codeRequested:Bool { session.phase == .code || session.phase == .password || authorized }
+    private var loginProgress:Double {
+        TelegramConnectionProgress.login(codeRequested:codeRequested,codeCount:code.count,codeLength:session.codeLength,
+            passwordRequested:session.phase == .password,passwordCount:password.count,authorized:authorized)
+    }
+    private var progressValues:[Double] { [loginProgress, session.channelJoined || accessConfirmed ? 1:0,accessConfirmed ? 1:0] }
+    private var stage:Int { !showAccess ? 0:session.channelJoined || accessConfirmed ? 2:1 }
+    private var artworkGlyph:TelegramGlyph {
+        if showAccess {
+            if session.access == .open { return .check }
+            return session.channelJoined ? .verification:.channel
+        }
+        switch session.phase {
+        case .code:return .code
+        case .password:return .lock
+        case .ready:return .check
+        default:return .plane
+        }
+    }
+
     var body: some View {
-        VStack(alignment:.leading, spacing:12) {
-            HStack {
-                Text(L10n.text("Telegram music")).font(.system(size:28,weight:.heavy)).italic()
-                Spacer()
-                Button { dismiss() } label: { Image(systemName:"xmark").frame(width:44,height:44) }
-                    .buttonStyle(.plain).disabled(importing).accessibilityLabel(L10n.text("Close"))
-            }
-            if session.phase == .ready { catalogue }
-            else { authorization }
-            if session.busy { ProgressView().frame(maxWidth:.infinity) }
-            if let value = session.downloadProgress {
-                ProgressView(value:value).tint(accent)
-                Button(L10n.text("Cancel")) { session.cancelDownload() }
-            }
-            if let error = localError ?? session.error {
-                Text(L10n.notice(error)).font(.caption).foregroundStyle(.secondary)
-            }
-            if let notice { Text(notice).font(.caption).foregroundStyle(accent) }
-            Spacer(minLength:0)
-        }.padding(16).background(SpectrumStyle.base.ignoresSafeArea()).foregroundStyle(.white)
+        GeometryReader { geo in
+            ScrollView {
+                VStack(alignment:.leading,spacing:0) {
+                    header.padding(.bottom,22)
+                    if catalogOpen {
+                        catalogue
+                    } else {
+                        TelegramProgressRail(accent:tone,values:progressValues,current:stage).padding(.bottom,22)
+                        TelegramConnectionArtwork(accent:tone,progress:TelegramConnectionProgress.overall(
+                            login:loginProgress,joined:session.channelJoined,verified:accessConfirmed),glyph:artworkGlyph)
+                            .padding(.bottom,24)
+                        if showAccess && authorized { accessContent }
+                        else { authorization }
+                    }
+                    if let value = session.downloadProgress {
+                        ProgressView(value:value).tint(tone).padding(.top,12)
+                        Button(L10n.text("Cancel")) { session.cancelDownload() }.frame(minHeight:44)
+                    }
+                    if let error = localError ?? session.error {
+                        Text(L10n.notice(error)).font(.caption).foregroundStyle(Color(red:0.95,green:0.69,blue:0.61)).padding(.top,8)
+                    }
+                    if let notice { Text(notice).font(.caption).foregroundStyle(tone).padding(.top,8) }
+                    if !catalogOpen {
+                        Spacer(minLength:16)
+                        footer
+                    }
+                }.padding(16).frame(minHeight:geo.size.height,alignment:.topLeading)
+            }.scrollDismissesKeyboard(.interactively)
+        }.background(SpectrumStyle.base.ignoresSafeArea())
+            .foregroundStyle(Color(red:0.96,green:0.957,blue:0.929))
             .preferredColorScheme(.dark)
-            .interactiveDismissDisabled(importing)
-            .onAppear { session.restore() }
-            .onChange(of:session.phase) { _ in credential = "" }
-            .alert(L10n.text("Save Telegram audio"), isPresented:Binding(get:{selected != nil},set:{if !$0 {selected = nil}})) {
-                Button(L10n.text("Cancel"),role:.cancel) { selected = nil }
+            .interactiveDismissDisabled(importing || session.busy)
+            .onAppear {
+                session.restore()
+                if session.phase == .ready { showAccess=true;showCatalog=session.access == .open;session.prepareAccess() }
+                if session.phase == .code && phone.isEmpty { phone=session.loginPhone }
+            }
+            .onChange(of:session.phase) { phase in
+                if phase == .phone { phoneFocused=true }
+                if phase == .code {
+                    if phone.isEmpty { phone=session.loginPhone }
+                    phoneFocused=false
+                }
+                if phase == .password { neededPassword=true;passwordFocused=true }
+                if phase == .ready {
+                    passwordFocused=false;showPassword=false;password=""
+                    if phone.isEmpty && code.isEmpty { showAccess=true;session.prepareAccess() }
+                    sweep+=1
+                }
+                if phase == .setup || phase == .unavailable {
+                    showAccess=false;showCatalog=false;neededPassword=false
+                    phone="";code="";password=""
+                }
+            }
+            .onChange(of:session.access) { access in
+                if access == .open { sweep+=1 } else { showCatalog=false }
+            }
+            .alert(L10n.text("Save Telegram audio"),isPresented:Binding(get:{selected != nil},set:{if !$0 {selected=nil}})) {
+                Button(L10n.text("Cancel"),role:.cancel) { selected=nil }
                 Button(L10n.text("I have permission")) {
-                    if let track = selected { beginImport(track,play:playAfterImport) }
-                    selected = nil
+                    if let track=selected { beginImport(track,play:playAfterImport) }
+                    selected=nil
                 }
             } message: { Text(L10n.text("Save only audio you have permission to use.")) }
     }
-    @ViewBuilder private var authorization: some View {
+
+    private var header:some View {
+        HStack {
+            Text("MAGIC TILES / MUSIC").font(.system(size:10,weight:.heavy)).tracking(1).foregroundStyle(.secondary)
+            Spacer()
+            Button { dismiss() } label: {
+                TelegramVectorIcon(glyph:.back,size:20).frame(width:44,height:44).background(SpectrumStyle.surface)
+            }.buttonStyle(.plain).disabled(importing || session.busy).accessibilityLabel(L10n.text("Close"))
+        }
+    }
+    private func heading(_ title:String,_ detail:String) -> some View {
+        VStack(alignment:.leading,spacing:12) {
+            Text(L10n.text(title)).font(.system(size:32,weight:.heavy)).italic()
+                .fixedSize(horizontal:false,vertical:true)
+            Text(L10n.text(detail)).font(.system(size:12)).foregroundStyle(.secondary)
+                .fixedSize(horizontal:false,vertical:true)
+        }.padding(.bottom,18)
+    }
+    private func fieldLabel(_ key:String)->some View {
+        Text(L10n.text(key).uppercased()).font(.system(size:10,weight:.heavy)).tracking(0.5).foregroundStyle(.secondary)
+    }
+    private func fieldSurface<Content:View>(@ViewBuilder content:()->Content)->some View {
+        HStack(spacing:0,content:content).padding(.leading,13).frame(height:52)
+            .background(SpectrumStyle.surface)
+            .overlay(alignment:.bottom) { Rectangle().fill(Color.white.opacity(0.12)).frame(height:1) }
+    }
+    @ViewBuilder private var authorization:some View {
+        heading("Telegram connection title","Telegram connection subtitle")
         switch session.phase {
         case .setup:
-            Text(L10n.text("Telegram local session")).font(.subheadline).foregroundStyle(.secondary)
-            if let url = URL(string:"https://my.telegram.org") {
-                Link("my.telegram.org",destination:url).foregroundStyle(accent)
+            Text(L10n.text("Telegram local session")).font(.caption).foregroundStyle(.secondary).padding(.bottom,8)
+            if let url=URL(string:"https://my.telegram.org") {
+                Link("my.telegram.org",destination:url).font(.caption.bold()).foregroundStyle(tone).padding(.bottom,12)
             }
-            TextField("API ID",text:$apiID).keyboardType(.numberPad).textContentType(.none)
-                .padding(12).background(SpectrumStyle.surface)
-            SecureField("API hash",text:$apiHash).textContentType(.none)
-                .padding(12).background(SpectrumStyle.surface)
-            action(L10n.text("Connect Telegram")) {
-                session.configure(id:apiID,hash:apiHash)
-                if session.phase != .setup { apiID = ""; apiHash = "" }
-            }
-        case .phone, .code, .password:
-            let label = session.phase == .phone ? L10n.text("Phone number") :
-                session.phase == .code ? L10n.text("Telegram login code") : L10n.text("Telegram two-step password")
-            if session.phase == .password {
-                SecureField(label,text:$credential).textContentType(.password)
-                    .padding(12).background(SpectrumStyle.surface)
-            } else {
-                TextField(label,text:$credential).keyboardType(session.phase == .phone ? .phonePad : .numberPad)
-                    .textContentType(session.phase == .code ? .oneTimeCode : .telephoneNumber)
-                    .padding(12).background(SpectrumStyle.surface)
-            }
-            action(L10n.text("Continue")) { session.submit(credential); credential = "" }.disabled(session.busy)
-            Button(L10n.text("Disconnect Telegram")) { session.disconnect() }.disabled(session.busy)
-        case .unavailable:
-            Text(L10n.text("Telegram is not included in this build.")).foregroundStyle(.secondary)
-        case .unsupported:
-            Text(L10n.text("Telegram requires an additional login step.")).foregroundStyle(.secondary)
-            Button(L10n.text("Disconnect Telegram")) { session.disconnect() }
-        default:
-            ProgressView().frame(maxWidth:.infinity)
-        }
-    }
-    private var catalogue: some View {
-        VStack(alignment:.leading,spacing:10) {
-            HStack {
-                Label("Telegram",systemImage:"checkmark.circle.fill").font(.caption.bold()).foregroundStyle(accent)
-                Spacer()
-                Button(L10n.text("Disconnect Telegram")) { session.disconnect() }.font(.caption)
-                    .disabled(importing || session.busy)
-            }
-            HStack {
-                Text("@").foregroundStyle(.secondary)
-                TextField(L10n.text("Music bot"),text:$bot).textInputAutocapitalization(.never).autocorrectionDisabled()
-                Button("/start") { session.search(bot:bot,query:"/start") }
-                    .font(.caption.bold()).foregroundStyle(accent).disabled(importing || session.busy)
-            }.padding(10).background(SpectrumStyle.surface)
-            HStack {
-                Image(systemName:"magnifyingglass").foregroundStyle(.secondary)
-                TextField(L10n.text("Search songs or artists"),text:$query).submitLabel(.search)
-                    .onSubmit { performSearch() }
-                Button { performSearch() } label: { Image(systemName:"arrow.right").frame(width:44,height:40) }
-                    .disabled(importing || session.busy || query.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
-            }.padding(.leading,12).background(SpectrumStyle.surface)
-            ScrollView {
-                LazyVStack(alignment:.leading,spacing:8) {
-                    ForEach(session.tracks) { track in
-                        HStack(spacing:10) {
-                            Image(systemName:"music.note").frame(width:44,height:44).background(SpectrumStyle.surface)
-                            VStack(alignment:.leading,spacing:4) {
-                                Text(track.title).font(.subheadline.bold()).lineLimit(2)
-                                Text(track.artist.isEmpty ? L10n.text("Unknown artist") : track.artist)
-                                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                            }
-                            Spacer(minLength:0)
-                            Button { confirm(track,play:false) } label: {
-                                Image(systemName:"arrow.down.circle").frame(width:44,height:44)
-                            }.accessibilityLabel(L10n.text("Save Telegram audio"))
-                            Button { confirm(track,play:true) } label: {
-                                Image(systemName:"play.fill").frame(width:44,height:44)
-                            }.accessibilityLabel(L10n.text("Play"))
-                        }.buttonStyle(.plain).disabled(importing || session.busy)
-                        Divider()
+            fieldLabel("API ID").padding(.bottom,8)
+            fieldSurface { TextField("API ID",text:$apiID).keyboardType(.numberPad) }.padding(.bottom,16)
+            fieldLabel("API hash").padding(.bottom,8)
+            fieldSurface { SecureField("API hash",text:$apiHash).textContentType(.none) }
+        case .phone,.code,.password,.ready:
+            VStack(alignment:.leading,spacing:16) {
+                VStack(alignment:.leading,spacing:8) {
+                    fieldLabel("Phone number")
+                    fieldSurface {
+                        TextField(L10n.text("Phone number"),text:$phone)
+                            .keyboardType(.phonePad).textContentType(.telephoneNumber)
+                            .focused($phoneFocused).disabled(session.phase != .phone || session.busy)
+                        if codeRequested {
+                            TelegramVectorIcon(glyph:.check).foregroundStyle(tone).frame(width:44,height:44)
+                        }
                     }
-                    ForEach(session.choices) { choice in
-                        Button { session.choose(choice) } label: {
-                            HStack {
-                                Image(systemName:"music.note.list").foregroundStyle(accent)
-                                Text(choice.label).lineLimit(2).foregroundStyle(.white)
-                                Spacer()
-                                Image(systemName:"chevron.right").foregroundStyle(.secondary)
-                            }.padding(12).background(SpectrumStyle.surface)
-                        }.buttonStyle(.plain).disabled(importing || session.busy)
-                    }
-                    if !session.note.isEmpty { Text(session.note).font(.caption).foregroundStyle(.secondary).textSelection(.enabled) }
                 }
+                if codeRequested {
+                    VStack(alignment:.leading,spacing:8) {
+                        fieldLabel("Telegram login code")
+                        TelegramCodeCells(code:$code,length:session.codeLength,accent:tone,
+                            verified:session.phase != .code,editable:session.phase == .code && !session.busy)
+                        if session.phase == .code {
+                            Text(L10n.text("Telegram code sent hint")).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }.transition(.offset(y:-8).combined(with:.opacity))
+                }
+                if session.phase == .password || (authorized && neededPassword) {
+                    VStack(alignment:.leading,spacing:8) {
+                        fieldLabel("Telegram two-step password")
+                        fieldSurface {
+                            if authorized {
+                                Text("••••••••").foregroundStyle(.secondary)
+                                Spacer()
+                                TelegramVectorIcon(glyph:.check).foregroundStyle(tone).frame(width:44,height:44)
+                            } else {
+                                Group {
+                                    if showPassword { TextField(L10n.text("Telegram two-step password"),text:$password) }
+                                    else { SecureField(L10n.text("Telegram two-step password"),text:$password) }
+                                }.textContentType(.password).textInputAutocapitalization(.never).autocorrectionDisabled()
+                                    .focused($passwordFocused).disabled(session.busy)
+                                Button { showPassword.toggle() } label: {
+                                    TelegramVectorIcon(glyph:.eye).foregroundStyle(tone).frame(width:44,height:44)
+                                }.buttonStyle(.plain).accessibilityLabel(L10n.text("Telegram toggle password"))
+                            }
+                        }
+                    }.transition(.offset(y:-8).combined(with:.opacity))
+                }
+            }.animation(reduced ? nil:SpectrumStyle.motion(0.38),value:session.phase)
+        case .unavailable:Text(L10n.text("Telegram is not included in this build.")).font(.caption)
+        case .unsupported:Text(L10n.text("Telegram requires an additional login step.")).font(.caption)
+        default:ProgressView().frame(maxWidth:.infinity)
+        }
+    }
+
+    private var accessContent:some View {
+        VStack(alignment:.leading,spacing:12) {
+            heading(accessConfirmed ? "Telegram access ready":session.channelJoined ? "Telegram verification title":"Telegram subscription title",
+                    accessConfirmed ? "Telegram access ready detail":session.channelJoined ? "Telegram verification subtitle":"Telegram subscription subtitle")
+            if let gate=session.accessGate {
+                HStack(spacing:12) {
+                    TelegramVectorIcon(glyph:.plane,size:26).foregroundStyle(tone)
+                        .frame(width:46,height:46).background(SpectrumStyle.mix(tone,SpectrumStyle.surface,0.86))
+                    VStack(alignment:.leading,spacing:4) {
+                        Text(session.channelTitle.isEmpty ? "DeezLoad Updates":session.channelTitle).font(.subheadline.bold())
+                        Text(gate.url).font(.caption2).foregroundStyle(.secondary).lineLimit(2)
+                        Text(L10n.text(accessConfirmed ? "Telegram access ready":session.channelJoined ? "Telegram joined channel":"Telegram channel required")).font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength:0)
+                    if session.channelJoined { TelegramVectorIcon(glyph:.check).foregroundStyle(tone) }
+                }.padding(12).frame(minHeight:76).background(SpectrumStyle.surface)
+                Text(L10n.text("Telegram subscribe in app")).font(.caption).foregroundStyle(.secondary)
+            } else if accessConfirmed {
+                Text(L10n.text("Telegram access ready detail")).font(.caption).foregroundStyle(tone)
+            } else if session.access == .probing {
+                Text(L10n.text("Telegram checking provider")).font(.caption).foregroundStyle(.secondary)
+            } else {
+                Text(L10n.text("Telegram provider response unavailable")).font(.caption).foregroundStyle(.secondary)
+            }
+            if !session.note.isEmpty && session.access != .open {
+                Text(session.note).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+            }
+        }.animation(reduced ? nil:SpectrumStyle.motion(0.38),value:session.access)
+    }
+
+    private var footer:some View {
+        VStack(alignment:.leading,spacing:12) {
+            if showAccess && authorized {
+                switch session.access {
+                case .open:
+                    TelegramActionButton(title:"Telegram open music",accent:tone,busy:false,sweep:sweep) { showCatalog=true }
+                case .required:
+                    TelegramActionButton(title:session.accessGate == nil ? "Telegram retry check":"Telegram subscribe action",accent:tone,busy:session.busy,sweep:sweep) {
+                        if session.accessGate == nil { session.prepareAccess(force:true) }
+                        else { session.joinAccessChannel() }
+                    }
+                case .joined:
+                    TelegramActionButton(title:"Telegram confirm subscription",accent:tone,busy:session.busy,sweep:sweep) { session.verifyAccessChannel() }
+                case .probing,.verifying:
+                    TelegramActionButton(title:"Telegram checking provider",accent:tone,busy:true,sweep:sweep,action:{})
+                default:
+                    TelegramActionButton(title:"Telegram retry check",accent:tone,busy:session.busy,sweep:sweep) { session.prepareAccess(force:true) }
+                }
+            } else {
+                TelegramActionButton(title:authAction,accent:tone,busy:session.busy || session.phase == .starting || session.phase == .closing,
+                    sweep:sweep,disabled:authDisabled,action:submit)
+            }
+            if session.phase != .setup && session.phase != .unavailable {
+                Button(L10n.text("Disconnect Telegram")) { session.disconnect() }
+                    .font(.caption).frame(minHeight:44).disabled(session.busy || importing)
             }
         }
     }
-    private func action(_ label:String,perform:@escaping () -> Void) -> some View {
-        Button(action:perform) {
-            Text(label).font(.subheadline.bold()).frame(maxWidth:.infinity,minHeight:48)
-                .background(accent).foregroundStyle(.black)
-        }.buttonStyle(.plain)
+    private var authAction:String {
+        switch session.phase {
+        case .setup:return "Connect Telegram"
+        case .phone:return "Telegram request code"
+        case .code:return "Telegram confirm code"
+        case .password:return "Telegram sign in"
+        case .ready:return "Continue"
+        case .unsupported,.unavailable:return "Close"
+        default:return "Telegram connecting"
+        }
+    }
+    private var authDisabled:Bool {
+        switch session.phase {
+        case .setup:return apiID.isEmpty || apiHash.isEmpty
+        case .phone:return phone.filter { $0.isNumber }.count < 7
+        case .code:return code.count != session.codeLength
+        case .password:return password.isEmpty
+        default:return false
+        }
+    }
+    private func submit() {
+        switch session.phase {
+        case .setup:
+            session.configure(id:apiID,hash:apiHash)
+            if session.phase != .setup { apiID="";apiHash="" }
+        case .phone:session.submit(phone)
+        case .code:session.submit(code)
+        case .password:session.submit(password)
+        case .ready:
+            code="";password="";showAccess=true;session.prepareAccess()
+        case .unavailable,.unsupported:dismiss()
+        default:break
+        }
+    }
+
+    private var catalogue:some View {
+        VStack(alignment:.leading,spacing:12) {
+            Text(L10n.text("Search music")).font(.system(size:32,weight:.heavy)).italic()
+            HStack(spacing:8) {
+                TelegramVectorIcon(glyph:.search,size:18).foregroundStyle(.secondary)
+                TextField(L10n.text("Search songs or artists"),text:$query).submitLabel(.search).onSubmit(performSearch)
+                Button(action:performSearch) { TelegramVectorIcon(glyph:.arrow).frame(width:44,height:48) }
+                    .buttonStyle(.plain).disabled(importing || session.busy || query.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
+                    .accessibilityLabel(L10n.text("Search music"))
+            }.padding(.leading,12).background(SpectrumStyle.surface)
+            HStack {
+                Text("DEEZLOAD").font(.system(size:10,weight:.heavy)).tracking(1).foregroundStyle(tone)
+                Text(L10n.text("Telegram online catalog")).font(.caption2).foregroundStyle(.secondary)
+                Spacer()
+                if session.busy { ProgressView().tint(tone) }
+            }.padding(.vertical,6)
+            LazyVStack(alignment:.leading,spacing:0) {
+                ForEach(session.tracks) { track in
+                    HStack(spacing:10) {
+                        TelegramVectorIcon(glyph:.record,size:32).foregroundStyle(tone.opacity(0.7))
+                            .frame(width:46,height:46).background(SpectrumStyle.surface)
+                        VStack(alignment:.leading,spacing:4) {
+                            Text(track.title).font(.subheadline.bold()).lineLimit(2)
+                            Text((track.artist.isEmpty ? L10n.text("Unknown artist"):track.artist) + " · " +
+                                String(format:"%d:%02d",track.duration/60,track.duration%60))
+                                .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        }
+                        Spacer(minLength:0)
+                        Button { confirm(track,play:false) } label: {
+                            TelegramVectorIcon(glyph:.download,size:18).frame(width:44,height:44)
+                        }.accessibilityLabel(L10n.text("Save Telegram audio"))
+                        Button { confirm(track,play:true) } label: {
+                            TelegramVectorIcon(glyph:.play,size:19).frame(width:44,height:44)
+                        }.accessibilityLabel(L10n.text("Play"))
+                    }.frame(minHeight:66).buttonStyle(.plain).disabled(importing || session.busy)
+                    Divider().overlay(Color.white.opacity(0.08))
+                }
+                ForEach(session.choices) { choice in
+                    Button { session.choose(choice) } label: {
+                        HStack {
+                            TelegramVectorIcon(glyph:.note).foregroundStyle(tone)
+                            Text(choice.label).lineLimit(3)
+                            Spacer()
+                            TelegramVectorIcon(glyph:.arrow)
+                        }.padding(12).frame(minHeight:44).background(SpectrumStyle.surface)
+                    }.buttonStyle(.plain).disabled(importing || session.busy).padding(.bottom,4)
+                }
+                if !session.note.isEmpty { Text(session.note).font(.caption).foregroundStyle(.secondary).textSelection(.enabled).padding(.top,12) }
+            }
+            if session.tracks.isEmpty && session.choices.isEmpty && session.note.isEmpty && !session.busy {
+                Text(L10n.text("Telegram search hint")).font(.caption).foregroundStyle(.secondary)
+            }
+            Button(L10n.text("Disconnect Telegram")) { session.disconnect() }.font(.caption)
+                .frame(minHeight:44).disabled(importing || session.busy)
+        }
     }
     private func performSearch() {
-        guard !importing, !session.busy else { return }
-        localError = nil; notice = nil; session.search(bot:bot,query:query)
+        guard !importing,!session.busy else { return }
+        localError=nil;notice=nil;session.search(bot:TelegramMusicSession.provider,query:query)
     }
     private func confirm(_ track:TelegramMusicTrack,play:Bool) {
-        localError = nil; notice = nil; playAfterImport = play; selected = track
+        localError=nil;notice=nil;playAfterImport=play;selected=track
     }
     private func beginImport(_ track:TelegramMusicTrack,play:Bool) {
         guard !importing else { return }
-        importing = true
+        importing=true
         Task {
-            defer { importing = false }
+            defer { importing=false }
             do {
-                let url = try await session.download(track)
-                let id = try await game.importExternalAudio(url,title:track.title,artist:track.artist)
+                let url=try await session.download(track)
+                let id=try await game.importExternalAudio(url,title:track.title,artist:track.artist)
                 player.reconcile()
-                if play { player.select(id); dismiss(); onPlay() }
-                else { notice = L10n.text("Saved to music library") }
-            } catch { localError = (error as? TelegramMusicError)?.localizedDescription ?? "Audio import failed." }
+                if play { player.select(id);dismiss();onPlay() }
+                else { notice=L10n.text("Saved to music library") }
+            } catch { localError=(error as? TelegramMusicError)?.localizedDescription ?? "Audio import failed." }
         }
     }
 }
