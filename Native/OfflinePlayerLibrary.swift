@@ -12,9 +12,6 @@ import UniformTypeIdentifiers
     @State private var filter = 0
     @State private var playlist: UUID?
     @State private var dragged: UUID?
-    #if SPOTIFY_EDITION
-    @State private var spotifyPresented = false
-    #endif
     @Environment(\.accessibilityReduceMotion) private var reduced
 
     private var tracks: [SavedTrack] {
@@ -36,17 +33,6 @@ import UniformTypeIdentifiers
                 Text(L10n.text(addOnly ? "Offline add to queue" : "MUSIC LIBRARY"))
                     .font(.system(size: 30, weight: .heavy)).italic().lineLimit(1).minimumScaleFactor(0.65)
                 Spacer(minLength: 4)
-                #if SPOTIFY_EDITION
-                if !addOnly {
-                    Button { spotifyPresented = true } label: {
-                        HStack(spacing: 5) {
-                            Image(systemName: "link")
-                            Text("Spotify").font(.caption.bold())
-                        }.foregroundStyle(Color(red: 0.114, green: 0.725, blue: 0.329))
-                            .padding(.horizontal, 10).frame(minHeight: 44).background(SpectrumStyle.surface)
-                    }.buttonStyle(.plain).accessibilityLabel(L10n.text("Spotify library"))
-                }
-                #endif
             }.padding(.horizontal, 16)
             TextField(L10n.text("Search songs or artists"), text: $query)
                 .padding(12).background(SpectrumStyle.surface).padding(.horizontal, 16)
@@ -109,9 +95,6 @@ import UniformTypeIdentifiers
                 }.padding(8).background(SpectrumStyle.surface).padding(.horizontal, 8)
             }
         }.padding(.top, 8).background(SpectrumStyle.base).foregroundStyle(.white)
-            #if SPOTIFY_EDITION
-            .sheet(isPresented: $spotifyPresented) { SpotifyLibraryView(beforeOpeningSpotify: { player.pause() }) }
-            #endif
     }
 }
 

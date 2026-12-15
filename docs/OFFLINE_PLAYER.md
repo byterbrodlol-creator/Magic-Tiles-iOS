@@ -1,6 +1,6 @@
 # Spectrum offline music mode
 
-Development branch only. No version bump, release, IPA or workflow dispatch.
+Native offline player; standard edition only.
 
 - Long-press the Spectrum RHYTHM title; the title fills with the current accent. The music mode is independent of chart generation and shares saved songs, playlists, favorites and the existing theme system.
 - Playback has its own lifecycle, queue and isolated progress publisher. Audio preparation is off-main; waveform extraction reuses the studio's cached audio overview. Only the current request may publish results.
@@ -11,18 +11,15 @@ Development branch only. No version bump, release, IPA or workflow dispatch.
 - This is an initial native implementation. It deliberately pauses on leaving the player or when the app is inactive to avoid competing with gameplay. Background/lock-screen playback, crossfade, true continuous adaptive theme transition and device-level motion verification remain follow-up work. The native iOS build is not validated yet. Do not treat this branch as a release.
 - Portable queue regression test: swiftc Native/OfflineQueue.swift Tests/OfflineQueueTests.swift -o /tmp/offline-queue-tests && /tmp/offline-queue-tests
 
-## System playback and external library
+## System playback
 
 - Background audio is declared in both IPA packaging recipes; the music mode continues when locked, with its UI clock suspended while inactive. Leaving the music mode stops audio, removes remote command targets and releases its audio session. Interruptions and headphone disconnection still pause playback.
 - MediaPlayer publishes actual title, artist, duration, rate, elapsed time and a static image (up to 1600 px). iOS controls the expanded Lock Screen artwork presentation. This is not a custom lock screen or an animated artwork implementation.
-- Spotify entry is in the music library header, not gameplay. The default build opens the official Spotify library externally. A read-only adapter for saved songs and playlist listings is included but intentionally disabled: Spotify Developer Policy prohibits game integrations, even without audio downloads. Only after explicit authorization from Spotify and provisioning a registered client ID may a compliant build set SpotifyLibraryApproved and SpotifyClientID in its Info.plist. Register the exact redirect com.byterbrod.magictiles.spotify://callback. The OAuth flow uses ASWebAuthenticationSession, PKCE and state checking. No client secret, passwords, audio retrieval or gameplay integration; tokens remain in memory and are discarded on closing the sheet. No Spotify account or server configuration has been tested.
-- Background playback, lock screen, remote controls and Spotify UI still require native device/build testing. No IPA was built for this commit.
+- Background playback, lock screen and remote controls require real-device verification.
 
-## Two editions
+## Distribution
 
-One source tree, two unsigned IPAs per release: Magic-Tiles-VERSION.ipa and Magic-Tiles-Spotify-VERSION.ipa. Standard keeps com.byterbrod.magictiles. Spotify uses com.byterbrod.magictiles.spotifyedition and separate app storage (local songs and settings are not automatically shared). SPOTIFY_EDITION compiles out the Spotify integration and button from Standard. Both pipelines reuse the already built C++ and model artifacts, then compile Swift a second time and check both archives. GitHub publishes both assets under one immutable tag only after successful checks.
-
-Spotify Edition currently exposes an experimental embedded official web player (WKWebView); it does not require the Spotify app to open the website. Actual full-song streaming, Premium login, DRM support and background playback in WKWebView are unverified and may fail. This is not the Web Playback SDK or a native Spotify streaming client. The read-only OAuth integration stays disabled pending authorization and client configuration; no DRM bypass, media extraction or unauthorized API activation is included. Spotify policy applies to unofficial distribution too. Native build and real-device validation are pending; no workflow dispatch or IPA release was made for this change.
+One unsigned standard IPA per release, retaining `com.byterbrod.magictiles`. The experimental second edition and its web/OAuth integration have been removed from future builds. Historical releases remain unchanged.
 
 ## Vinyl V8 alternate appearance
 
