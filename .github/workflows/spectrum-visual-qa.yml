@@ -9,6 +9,9 @@ on:
       - 'Tests/SpectrumVisualFixture.swift'
       - 'Scripts/spectrum-visual-capture.sh'
       - '.github/workflows/spectrum-visual-qa.yml'
+concurrency:
+  group: spectrum-visual-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
