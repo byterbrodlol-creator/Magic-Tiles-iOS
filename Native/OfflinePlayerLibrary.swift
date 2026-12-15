@@ -3,7 +3,6 @@ import UniformTypeIdentifiers
 
 private enum OfflineLibraryTab: String, CaseIterable {
     case all = "All"
-    case downloads = "Offline downloads"
     case favorites = "Favorites"
     case playlists = "Playlists"
     case flac = "FLAC"
@@ -18,7 +17,9 @@ private enum OfflineLibraryTab: String, CaseIterable {
     var vinylStyle = false
     var close: () -> Void
     @State private var telegramPresented = false
-    private var online: Bool { tab == .downloads }
+    @State private var online = false
+    @State private var telegramSource = false
+    @State private var onlineQuery = ""
     @StateObject private var catalog = OnlineMusicModel()
     @State private var query = ""
     @State private var tab: OfflineLibraryTab = .all
@@ -52,43 +53,14 @@ private enum OfflineLibraryTab: String, CaseIterable {
                     .lineLimit(1).minimumScaleFactor(0.65)
                 Spacer(minLength: 4)
             }.padding(.horizontal, 12)
-            HStack(spacing: 8) {
-                TextField(L10n.text("Search songs or artists"), text: $query)
-                    .padding(12).background(vinylStyle ? OfflinePlayerPalette.surface : SpectrumStyle.surface)
-                    .submitLabel(.search).onSubmit { if online { searchCatalog() } }
-                if online {
-                    Button(action: searchCatalog) {
-                        TelegramVectorIcon(glyph: .search, size: 20).frame(width: 44, height: 44)
-                            .foregroundStyle(SpectrumStyle.ink(accent)).background(accent)
-                            .contentShape(Rectangle())
-                    }.buttonStyle(OfflineArtworkPressStyle()).accessibilityLabel(L10n.text("Search"))
-                }
-            }.padding(.horizontal, 16)
-            tabs
+            sourceTabs
             if online {
-                OnlineMusicView(accent: accent, model: catalog, searchText: query, pauseLocal: { player.pause() },
-                    importTrack: { url, title, artist, placement in
-                        let id = try await game.importExternalAudio(url, title: title, artist: artist)
-                        player.reconcile()
-                        if placement == .next { player.playNext(id) }
-                        else if addOnly || placement == .queue { player.enqueue(id) }
-                        return id
-                    }, openTelegram: addOnly ? nil : {
-                        catalog.stopAudio()
-                        telegramPresented = true
-                    }, archivePlayback: { track in
-                        player.openArchive(track)
-                        close()
-                    }, archiveImport: { track, url, lrc, cover, placement in
-                        guard track.canImport, let license = track.license else { throw ArchiveError.unavailable }
-                        let credit = ArchiveSourceCredit(details: track.release.page, license: license, album: track.album)
-                        let id = try await game.importExternalAudio(url, title: track.title, artist: track.artist,
-                            archive: credit, fallbackCover: cover, synchronizedLyrics: lrc)
-                        player.reconcile()
-                        if placement == .next { player.playNext(id) }
-                        else if addOnly || placement == .queue { player.enqueue(id) }
-                    }, embedded: true).padding(.horizontal, 16)
+                onlineSourceContent
             } else {
+                TextField(L10n.text("Search songs or artists"), text: $query)
+                    .padding(12).background(SpectrumStyle.surface)
+                    .submitLabel(.search).padding(.horizontal, 16)
+                tabs
                 if tab == .playlists && playlist == nil {
                     playlistCollections
                 } else {
@@ -141,10 +113,10 @@ private enum OfflineLibraryTab: String, CaseIterable {
                     }.padding(.horizontal, 16)
                 }
                 }
-                if let current = player.track {
-                    OfflinePanelMini(track: current, player: player, accent: accent, vinyl: vinyl,
-                        vinylStyle: vinylStyle, artworkAction: close).padding(.horizontal, 16)
-                }
+            }
+            if let current = player.track {
+                OfflinePanelMini(track: current, player: player, accent: accent, vinyl: vinyl,
+                    vinylStyle: vinylStyle, artworkAction: close).padding(.horizontal, 16)
             }
         }.padding(.top, 8).background(vinylStyle ? OfflinePlayerPalette.background : SpectrumStyle.base).foregroundStyle(.white)
             .onDisappear {
@@ -169,7 +141,7 @@ private enum OfflineLibraryTab: String, CaseIterable {
                 Button(L10n.text("OK"), role: .cancel) { deleteError = "" }
             } message: { Text(L10n.notice(deleteError)) }
             .fullScreenCover(isPresented: $telegramPresented) {
-                TelegramMusicView(game: game, player: player, accent: accent, onPlay: { close() }, initialQuery: query)
+                TelegramMusicView(game: game, player: player, accent: accent, onPlay: { close() }, initialQuery: onlineQuery)
             }
     }
 
@@ -202,6 +174,90 @@ private enum OfflineLibraryTab: String, CaseIterable {
         }
     }
 
+    private var sourceTabs: some View {
+        SpectrumSegments(labels: ["Music library", "Online"], icons: [], selected: online ? 1 : 0,
+                         accent: accent, height: 44) { index in
+            if index == 0 { catalog.stopAudio() }
+            online = index == 1
+        }.padding(.horizontal, 16)
+    }
+
+    private var onlineSourceContent: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(L10n.text("Music source").uppercased())
+                .font(.system(size: 10, weight: .heavy)).tracking(1.3).foregroundStyle(.secondary)
+            HStack(spacing: 6) {
+                providerButton(.record, title: "Archive filter", subtitle: "Open music catalog",
+                    selected: !telegramSource) { telegramSource = false }
+                if !addOnly {
+                    providerButton(.plane, title: "Telegram", subtitle: "Telegram sign-in required",
+                        selected: telegramSource) { catalog.stopAudio(); telegramSource = true }
+                }
+            }
+            HStack(spacing: 6) {
+                TextField(L10n.text("Search track, artist or album"), text: $onlineQuery)
+                    .padding(12).background(SpectrumStyle.surface)
+                    .submitLabel(.search).onSubmit(performOnlineSearch)
+                Button(action: performOnlineSearch) {
+                    TelegramVectorIcon(glyph: .search, size: 20).frame(width: 44, height: 44)
+                        .foregroundStyle(SpectrumStyle.ink(accent)).background(accent)
+                        .contentShape(Rectangle())
+                }.buttonStyle(OfflineArtworkPressStyle()).accessibilityLabel(L10n.text("Search"))
+            }
+            if telegramSource {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(L10n.text("Telegram sign-in required")).font(.subheadline.bold())
+                    Text(L10n.text("Connect music source")).font(.caption).foregroundStyle(.secondary)
+                    Button(L10n.text("Online Telegram optional"), action: performOnlineSearch)
+                        .frame(minHeight: 44).tint(accent)
+                }.frame(maxWidth: .infinity, alignment: .leading).padding(12).background(SpectrumStyle.surface)
+                Spacer(minLength: 0)
+            } else {
+                archiveResults
+            }
+        }.padding(.horizontal, 16)
+    }
+
+    private func providerButton(_ glyph: TelegramGlyph, title: String, subtitle: String,
+                                selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 7) {
+                TelegramVectorIcon(glyph: glyph, size: 20)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(L10n.text(title)).font(.system(size: 13, weight: .bold)).lineLimit(1)
+                    Text(L10n.text(subtitle)).font(.system(size: 10)).lineLimit(1).minimumScaleFactor(0.65)
+                }
+                Spacer(minLength: 0)
+            }.padding(.horizontal, 8).frame(maxWidth: .infinity, minHeight: 55)
+                .foregroundStyle(selected ? accent : .white)
+                .background(selected ? accent.opacity(0.15) : SpectrumStyle.surface)
+                .contentShape(Rectangle())
+        }.buttonStyle(OfflineArtworkPressStyle())
+            .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private var archiveResults: some View {
+        OnlineMusicView(accent: accent, model: catalog, searchText: onlineQuery, pauseLocal: { player.pause() },
+            importTrack: { url, title, artist, placement in
+                let id = try await game.importExternalAudio(url, title: title, artist: artist)
+                player.reconcile()
+                if placement == .next { player.playNext(id) }
+                else if addOnly || placement == .queue { player.enqueue(id) }
+                return id
+            }, openTelegram: nil, archivePlayback: { track in
+                player.openArchive(track)
+                close()
+            }, archiveImport: { track, url, lrc, cover, placement in
+                guard track.canImport, let license = track.license else { throw ArchiveError.unavailable }
+                let credit = ArchiveSourceCredit(details: track.release.page, license: license, album: track.album)
+                let id = try await game.importExternalAudio(url, title: track.title, artist: track.artist,
+                    archive: credit, fallbackCover: cover, synchronizedLyrics: lrc)
+                player.reconcile()
+                if placement == .next { player.playNext(id) }
+                else if addOnly || placement == .queue { player.enqueue(id) }
+            }, embedded: true)
+    }
+
     private var tabs: some View {
         ScrollViewReader { proxy in
             ScrollView(.horizontal, showsIndicators: false) {
@@ -231,8 +287,9 @@ private enum OfflineLibraryTab: String, CaseIterable {
         }
     }
 
-    private func searchCatalog() {
-        catalog.query = query
+    private func performOnlineSearch() {
+        if telegramSource { catalog.stopAudio(); telegramPresented = true; return }
+        catalog.query = onlineQuery
         catalog.search()
     }
 }
