@@ -5,6 +5,8 @@ on:
     branches: [main]
     paths:
       - 'Native/Offline*.swift'
+      - 'Native/AudioWaveform.swift'
+      - 'Native/SpectrumLibrary.swift'
       - 'Native/ThemeStyle.swift'
       - 'Tests/SpectrumVisualFixture.swift'
       - 'Scripts/spectrum-visual-capture.sh'

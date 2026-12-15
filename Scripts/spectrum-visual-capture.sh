@@ -73,6 +73,10 @@ for mode in vinyl spectrum rail queue motion; do
   test -s "$root/captures/$mode.png"
   test -s "$marker"
   grep -Eq 'peaks=[1-9][0-9]*' "$marker"
-  if [[ "$mode" == rail ]]; then grep -Fq 'wave=false' "$marker"; fi
+  if [[ "$mode" == rail ]]; then
+    grep -Fq 'wave=false' "$marker"
+  else
+    grep -Fq 'wave=true' "$marker"
+  fi
   if [[ "$mode" == queue ]]; then grep -Fq 'queue=true' "$marker"; fi
 done
