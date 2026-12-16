@@ -5,7 +5,7 @@ extension CloudProgress {
         let amount = Double(bytes) / 1_000_000
         let formatted = String(format:"%.1f",amount)
         let size = total.map { " / " + String(format:"%.1f",Double($0) / 1_000_000) } ?? ""
-        return L10n.text(phase.rawValue) + " · " + formatted + size + " MB"
+        return L10n.text(phase.rawValue) + " · " + formatted + size + " " + L10n.text("MB")
     }
 }
 

@@ -291,6 +291,8 @@ struct ContentView: View {
     }
     private var game: Game { onlineGame.playing ? onlineGame:soloGame }
     @State private var playlistFilter:UUID?
+    @State private var sourceFilter = CloudLibraryFilter.all
+    @StateObject private var songs = CloudLibraryProjection()
     private var spectrumStatisticsOverlay:some View{
         GeometryReader{safe in
             let insets=safe.safeAreaInsets
@@ -509,11 +511,14 @@ struct ContentView: View {
         }
         .modifier(AppLifecycle(game:game,soloGame:soloGame,onlineGame:onlineGame,multiplayer:multiplayer,accounts:accounts,social:social))
     }
-    var filteredTracks: [SavedTrack] {
-        LibrarySelection.tracks(in: game.library, playlists: game.playlists, query: query,
-                                filter: filter, sort: sort, playlistFilter: playlistFilter)
+    private var songQuery: CloudSongQuery {
+        .init(revision:game.songLibrary.revision,scope:sourceFilter,search:query,filter:filter,sort:sort,playlist:playlistFilter)
     }
-    @ViewBuilder var menu: some View { if spectrumEnabled{spectrumMenu}else{libraryMenu} }
+    var filteredTracks: [SavedTrack] { songs.rows }
+    var menu: some View {
+        Group { if spectrumEnabled { spectrumMenu } else { libraryMenu } }
+            .task(id:songQuery) { await songs.update(songQuery,game:game) }
+    }
 
 
     private var spectrumMenu:some View {
@@ -686,6 +691,7 @@ struct ContentView: View {
             HStack{
                 Text("TRACKLIST").font(.title2.weight(.heavy)).italic()
                 Spacer()
+                CloudFilterMenu(scope:$sourceFilter,accent:spectrumAccent)
                 Menu{
                     Picker("Sort",selection:$sort){
                         ForEach(["Recent","Title","Artist","Best","BPM","Duration"],id:\.self){Text($0).tag($0)}
@@ -1023,6 +1029,7 @@ struct ContentView: View {
                     HStack {
                         Text("Library").font(.title2.bold())
                         Spacer()
+                        CloudFilterMenu(scope:$sourceFilter,accent:menuAccent)
                         Menu {
                             Picker("Sort",selection:$sort) {
                                 ForEach(["Recent","Title","Artist","Best","BPM","Duration"],id:\.self) { Text($0).tag($0) }

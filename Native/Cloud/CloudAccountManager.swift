@@ -38,6 +38,7 @@ struct CloudLog: Codable, Identifiable {
     func attach(_ game: Game) {
         if self.game !== game {
             self.game = game
+            CloudPins.shared.attach(game)
             recount()
         }
         checkAutomatic()

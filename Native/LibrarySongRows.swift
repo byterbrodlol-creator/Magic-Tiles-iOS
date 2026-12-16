@@ -141,7 +141,7 @@ struct LibrarySongRow:View {
             VStack(alignment:.leading,spacing:4){
                 Text(track.displayTitle).font(.system(size:14,weight:.semibold)).lineLimit(1).foregroundStyle(.white).frame(height:20,alignment:.leading)
                 Text(L10n.artist(track)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                HStack(spacing:5){Text(track.timeLabel);if let bpm=track.bpm{Text(L10n.format("· %lld BPM", Int64(Int(bpm.rounded()))))};if track.completions>0{Image(systemName:"checkmark.seal.fill").foregroundStyle(ThemeStyle.complete)}}
+                HStack(spacing:5){Text(track.sourceLabel+track.timeLabel);if let bpm=track.bpm{Text(L10n.format("· %lld BPM", Int64(Int(bpm.rounded()))))};if track.completions>0{Image(systemName:"checkmark.seal.fill").foregroundStyle(ThemeStyle.complete)}}
                     .font(.caption2).foregroundStyle(.secondary)
                 Text(L10n.format("Best %lld", Int64(track.best))).font(.caption2.bold()).foregroundStyle(ThemeStyle.medal)
             }.frame(maxWidth:.infinity,alignment:.leading).layoutPriority(1)
@@ -303,7 +303,7 @@ struct SpectrumSongRow:View {
                     VStack(alignment:.leading,spacing:4){
                         Text(track.displayTitle).font(.system(size:14,weight:.semibold)).lineLimit(1)
                             .foregroundStyle(selected ? accent:.white)
-                        Text(L10n.artist(track)+" · "+track.timeLabel).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        Text(track.sourceLabel+L10n.artist(track)+" · "+track.timeLabel).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                         HStack(spacing:5){
                             if let bpm=track.bpm{Text(L10n.format("%lld BPM", Int64(Int(bpm.rounded()))))}
                             Text(L10n.format("Best %lld", Int64(track.best)))

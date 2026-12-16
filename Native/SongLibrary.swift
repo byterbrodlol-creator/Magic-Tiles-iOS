@@ -5,8 +5,9 @@ import Foundation
 final class SongLibrary {
     private static let libraryKey="MagicTiles.SavedTracks.v1"
     private static let playlistKey="MT.playlists"
-    var tracks:[SavedTrack]
-    var playlists:[SongPlaylist]
+    private(set) var revision: UInt64 = 0
+    var tracks:[SavedTrack] { didSet { revision &+= 1 } }
+    var playlists:[SongPlaylist] { didSet { revision &+= 1 } }
 
     private let saveTracks:([SavedTrack])->Void
     private let savePlaylists:([SongPlaylist])->Void

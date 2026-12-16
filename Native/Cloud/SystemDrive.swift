@@ -78,7 +78,7 @@ struct SystemDrive: CloudMusicProvider {
     }
 
     func upload(_ url: URL, name: String) async throws {
-        guard account.enabled, account.backup, name.safeLeaf, let folder = account.folders.first else { throw CloudError.permission }
+        guard account.enabled, (account.backup || account.sync), name.safeLeaf, let folder = account.folders.first else { throw CloudError.permission }
         try Self.access(folder,path:folder.path + "/" + name,writing:true) { destination in
             let manager = FileManager.default
             let tmp = destination.deletingLastPathComponent().appendingPathComponent("." + UUID().uuidString)

@@ -249,6 +249,27 @@ final class Game: NSObject, ObservableObject {
     private var sessionHost:Double?
     private var lastXPInputHost:Double = -.infinity
     private var customMaps = CustomMapStore()
+    var cloudMaps: [String:EditableMap] { customMaps.maps }
+    @MainActor func applyCloudRestore(_ plan: CloudRestorePlan) {
+        let snapshot = plan.state
+        if plan.replace || !snapshot.tracks.contains(where: { $0.id == selectedTrackID && $0.fingerprint == currentFingerprint }) {
+            player?.stop();player=nil;file=nil;cloudPreparation.committed(nil);cloudPreparation.clearRetry()
+            selectedTrackID=nil;ThemeStyle.adaptivePalette=nil;lyricTicker=nil;notes=[];chartService.maps=[:]
+            chartReports=[];detectedBPM=nil;detectedAttacks=0;duration=0;best=0;customActive=false
+            title="Choose your song";status="Cloud restored"
+        }
+        chartService.clearCache()
+        library=snapshot.tracks;playlists=snapshot.playlists
+        songLibrary.persist();songLibrary.persistPlaylists()
+        if let maps=snapshot.maps {
+            customMaps=CustomMapStore(maps:maps)
+            DispatchQueue.global(qos:.utility).async { LocalProgressStore.write(maps,key:"MT.customMaps") }
+        }
+        if let records=snapshot.history {
+            history=records
+            DispatchQueue.global(qos:.utility).async { LocalProgressStore.write(records,key:"MT.history") }
+        }
+    }
     private let cloudSync=ProgressCloudSync()
     static func decode<T:Decodable>(_ key:String,fallback:T)->T {
         LocalProgressStore.read(key,fallback:fallback)

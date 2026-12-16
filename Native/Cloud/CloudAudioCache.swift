@@ -163,6 +163,10 @@ actor CloudAudioCache {
         for index in received[key] ?? [] { try? disk.removeItem(at:part(key,index)) }
         received[key] = []
     }
+    func pinnedKeys() -> Set<String> {
+        let names = (try? disk.contentsOfDirectory(atPath:root.path)) ?? []
+        return Set(names.filter { disk.fileExists(atPath:marker($0).path) })
+    }
     func pinned(_ track: CloudTrack) -> Bool { disk.fileExists(atPath:marker(track.key).path) }
     func pin(_ track: CloudTrack, enabled: Bool) throws {
         if enabled {

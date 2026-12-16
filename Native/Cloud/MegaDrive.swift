@@ -113,7 +113,7 @@ struct MegaDrive: CloudMusicProvider {
     }
     func upload(_ url: URL, name: String) async throws {
         let auth = try await CloudAuthManager.shared.credentials(account)
-        guard account.backup, auth.write, name.safeLeaf else { throw CloudError.permission }
+        guard (account.backup || account.sync), auth.write, name.safeLeaf else { throw CloudError.permission }
         let drive = try await MegaSessions.shared.drive(account)
         let stop = MegaTransferCancellation()
         let success: Bool = await withTaskCancellationHandler(operation: {

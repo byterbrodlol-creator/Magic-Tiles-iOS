@@ -149,7 +149,7 @@ struct RESTDrive: CloudMusicProvider {
 
     func upload(_ url: URL, name: String) async throws {
         let auth = try await CloudAuthManager.shared.credentials(account)
-        guard account.backup, auth.write, name.safeLeaf else { throw CloudError.permission }
+        guard (account.backup || account.sync), auth.write, name.safeLeaf else { throw CloudError.permission }
         let size = try url.resourceValues(forKeys:[.fileSizeKey]).fileSize ?? 0
         var upload: URLRequest
         switch account.kind {

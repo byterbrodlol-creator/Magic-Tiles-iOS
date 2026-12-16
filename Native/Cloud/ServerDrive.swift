@@ -42,7 +42,7 @@ struct ServerDrive: CloudMusicProvider {
     private func request(_ path: String, method: String = "GET", query: [String:String] = [:],
                          payload: String = CloudHash.hex("")) async throws -> URLRequest {
         let auth = try await CloudAuthManager.shared.credentials(account)
-        if method == "PUT" && (!auth.write || !account.backup) { throw CloudError.permission }
+        if method == "PUT" && (!auth.write || !(account.backup || account.sync)) { throw CloudError.permission }
         let url = try account.endpoint()
         let components = path.split(separator:"/",omittingEmptySubsequences:false).map(String.init)
         guard components.allSatisfy({ $0.isEmpty || $0.safeLeaf }) else { throw CloudError.address }

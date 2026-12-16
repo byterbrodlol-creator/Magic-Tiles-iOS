@@ -70,7 +70,7 @@ struct GameSettings:View {
     private var spectrumInk:Color{SpectrumStyle.accent(menuAccent)}
     private var themeKeys:[String]{ThemeStyle.builtInThemes+ThemeStyle.savedThemes.map(\.key)}
     private var engineSummary:String{game.chartEngine.title}
-    private var cloudSummary:String{cloud ? "Sync enabled":"Sync disabled"}
+    private var cloudSummary:String{"Cloud menu summary"}
 
     var body:some View {
         NavigationStack {
@@ -105,7 +105,7 @@ struct GameSettings:View {
                         SettingsCategoryLabel(symbol:"speedometer",title:"Performance",detail:fps==0 ? "Automatic frame rate":L10n.format("%lld FPS", Int64(fps)),tint:menuAccent)
                     }
                     NavigationLink { cloudSettings } label: {
-                        SettingsCategoryLabel(symbol:"icloud",title:"iCloud",detail:cloudSummary,tint:menuAccent)
+                        SettingsCategoryLabel(symbol:"icloud",title:"CLOUD",detail:cloudSummary,tint:menuAccent)
                     }
                 }
                 Section(L10n.text("onboard.help")) {
@@ -180,7 +180,7 @@ struct GameSettings:View {
                 spectrumSection("SYSTEM")
                 languagePicker.padding(12).background(SpectrumStyle.surface).experienceTip("language")
                 spectrumDestination("speedometer","Performance",fps==0 ? "Automatic frame rate":L10n.format("%lld FPS", Int64(fps))){performanceSettings}.experienceTip("performance")
-                spectrumDestination("icloud","iCloud",cloudSummary){cloudSettings}.experienceTip("cloud")
+                spectrumDestination("icloud","CLOUD",cloudSummary){cloudSettings}.experienceTip("cloud")
                 spectrumSection("onboard.help")
                 spectrumDestination("questionmark.circle","onboard.help","onboard.help.detail"){FirstExperienceHelp(accent:spectrumInk,replaySetup:openFirstExperience)}
             }.padding(16)
@@ -566,11 +566,12 @@ struct GameSettings:View {
                     .onChange(of:cloud){enabled in if enabled{game.syncProgress()}}
                 Button("Sync now"){game.syncProgress()}.disabled(!cloud)
                 Text(L10n.text(game.cloudStatus)).font(.caption)
-                Text("Requires iCloud key-value storage entitlement in the signed app. Music files stay local.")
+                Text(L10n.text("Cloud progress explanation"))
                     .font(.caption).foregroundStyle(.secondary)
             }
+            CloudSettings(game:game,accent:spectrumInk)
         }
-        .navigationTitle("iCloud")
+        .navigationTitle(L10n.text("CLOUD"))
         .navigationBarTitleDisplayMode(.inline)
     }
 }
