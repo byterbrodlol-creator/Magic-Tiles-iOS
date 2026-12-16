@@ -18,10 +18,17 @@ jobs:
     concurrency:
       group: cloud-native-${{ github.ref }}
       cancel-in-progress: true
-    runs-on: macos-15
+    runs-on: macos-latest
     timeout-minutes: 18
     steps:
       - uses: actions/checkout@v4
+      - name: Compile artwork and check local registration defaults
+        run: |
+          mkdir -p "$RUNNER_TEMP/CloudAssets"
+          bash Scripts/cloud-assets.sh "$RUNNER_TEMP/CloudAssets"
+          python3 -c 'import plistlib,sys;plistlib.dump({},open(sys.argv[1],"wb"))' "$RUNNER_TEMP/Info.plist"
+          python3 Scripts/configure-cloud-app.py "$RUNNER_TEMP/Info.plist"
+          plutil -lint "$RUNNER_TEMP/Info.plist"
       - name: Check iOS integration and optional SDK interface
         run: |
           set -euo pipefail

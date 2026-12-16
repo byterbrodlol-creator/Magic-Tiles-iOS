@@ -1,2 +1,4 @@
 "NSSpeechRecognitionUsageDescription" = "Recognize lyrics from your imported audio locally when you request it.";
 "Vion track" = "Vion track";
+"NSLocalNetworkUsageDescription" = "Read music from your selected NAS or WebDAV server.";
+"Spectrum backup" = "Spectrum backup";

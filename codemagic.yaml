@@ -215,9 +215,11 @@ workflows:
           done
           export ENABLE_TELEGRAM_MUSIC=1
           source Scripts/telegram-build-flags.sh
+          source Scripts/mega-build-flags.sh
+          bash Scripts/cloud-assets.sh Payload/MagicTiles.app
           swift_sources=()
           while IFS= read -r source; do swift_sources+=("$source"); done < Scripts/ios-swift-sources.txt
-          xcrun --sdk iphoneos swiftc -swift-version 5 -D PHONON_PREVIEW -parse-as-library -O -module-name MagicTiles -target arm64-apple-ios16.0 -sdk "$SDK" -I PhononCore/include -Xlinker -lc++ "${telegram_swift_flags[@]}" "${swift_sources[@]}" "$RUNNER_TEMP"/phonon-ios/*.o -o Payload/MagicTiles.app/MagicTiles
+          xcrun --sdk iphoneos swiftc -swift-version 5 -D PHONON_PREVIEW -parse-as-library -O -module-name MagicTiles -target arm64-apple-ios16.0 -sdk "$SDK" -I PhononCore/include -Xlinker -lc++ "${telegram_swift_flags[@]}" "${mega_swift_flags[@]}" "${swift_sources[@]}" "$RUNNER_TEMP"/phonon-ios/*.o -o Payload/MagicTiles.app/MagicTiles
           cp "$RUNNER_TEMP/SemanticLexicon.json" Payload/MagicTiles.app/SemanticLexicon.json
           cp "$RUNNER_TEMP/SemanticColors.json" Payload/MagicTiles.app/SemanticColors.json
           cp -R "$RUNNER_TEMP/phonon-bundle/nmp.mlmodelc" Payload/MagicTiles.app/PhononBasicPitch.mlmodelc
@@ -282,6 +284,7 @@ workflows:
             /usr/libexec/PlistBuddy -c "Add :MultiplayerServer string $MULTIPLAYER_SERVER" Payload/MagicTiles.app/Info.plist
           fi
           python3 Scripts/configure-telegram-app.py Payload/MagicTiles.app/Info.plist
+          python3 Scripts/configure-cloud-app.py Payload/MagicTiles.app/Info.plist
           plutil -lint Payload/MagicTiles.app/Info.plist
           zip -qry Magic-Tiles-0.43.0.ipa Payload
           unzip -t Magic-Tiles-0.43.0.ipa
