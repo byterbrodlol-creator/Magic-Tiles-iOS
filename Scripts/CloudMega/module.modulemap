@@ -1,0 +1,4 @@
+module CloudMega {
+    header "Sources/CloudMega/include/CloudMega.h"
+    export *
+}

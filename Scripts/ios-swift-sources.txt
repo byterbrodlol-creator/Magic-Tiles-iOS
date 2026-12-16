@@ -123,3 +123,9 @@ Native/TelegramMusicVisuals.swift
 Native/TelegramMusicView.swift
 Native/SpectrumModePanel.swift
 Native/SpectrumModeHost.swift
+Native/Cloud/CloudAuthManager.swift
+Native/Cloud/CloudHTTP.swift
+Native/Cloud/CloudModels.swift
+Native/Cloud/MegaDrive.swift
+Native/Cloud/ServerDrive.swift
+Native/Cloud/SystemDrive.swift
