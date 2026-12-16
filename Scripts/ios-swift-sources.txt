@@ -96,6 +96,7 @@ Native/AudioWaveform.swift
 Native/OfflinePlayback.swift
 Native/OfflineSeekGeometry.swift
 Native/OfflinePlayerSeek.swift
+Native/OfflineOpticalCoating.swift
 Native/OfflinePlayerMotion.swift
 Native/OfflineTransportMotion.swift
 Native/OfflinePlayerControls.swift

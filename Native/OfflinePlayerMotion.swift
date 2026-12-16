@@ -106,6 +106,9 @@ struct OfflineVinylArtwork: View {
     let accent: Color
     let opened: Bool
     let spinning: Bool
+    var repeatMode: OfflineQueue.RepeatMode = .off
+    var shuffle = false
+    var opticalVisible = false
     var event = OfflineCoverEvent()
     var remoteArtwork: URL? = nil
     @Environment(\.accessibilityReduceMotion) private var reduced
@@ -121,7 +124,9 @@ struct OfflineVinylArtwork: View {
 
     var body: some View {
         ZStack {
-            OfflineVinylDisc(accent: accent, spinning: spinning && opened && !reduced)
+            OfflineVinylDisc(accent: accent, spinning: spinning && opened && !reduced,
+                             repeatMode: repeatMode, shuffle: shuffle,
+                             reduced: reduced, opticalVisible: opticalVisible)
                 .frame(width: size * 0.87, height: size * 0.87)
                 .offset(x: opened ? size * 0.27 : 0)
                 .accessibilityHidden(true)
@@ -187,6 +192,10 @@ struct OfflineVinylArtwork: View {
 private struct OfflineVinylDisc: View {
     let accent: Color
     let spinning: Bool
+    let repeatMode: OfflineQueue.RepeatMode
+    let shuffle: Bool
+    let reduced: Bool
+    let opticalVisible: Bool
     var body: some View {
         ZStack {
             Circle().fill(Color(red: 0.045, green: 0.05, blue: 0.065))
@@ -208,6 +217,8 @@ private struct OfflineVinylDisc: View {
                 }.frame(width: d, height: d).position(x: geo.size.width / 2, y: geo.size.height / 2)
             }
             Circle().fill(AngularGradient(colors: [.clear, .white.opacity(0.16), .clear, .clear, .white.opacity(0.09), .clear], center: .center))
+            OfflineOpticalCoating(repeatMode: repeatMode, shuffle: shuffle,
+                                  reduced: reduced, visible: opticalVisible, border: false)
             Circle().strokeBorder(.white.opacity(0.10), lineWidth: 1)
         }
     }

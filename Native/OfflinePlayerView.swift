@@ -366,6 +366,9 @@ import AVFoundation
                         if vinylStyle {
                             OfflineVinylArtwork(track: track, size: size, accent: accent,
                                 opened: vinylMotion && player.artworkPlaying, spinning: slot == 0 && player.artworkPlaying && vinylMotion && scenePhase == .active && !libraryVisible && !queue && !lyrics && !settingsVisible,
+                                repeatMode: slot == 0 ? player.queue.repeatMode : .off,
+                                shuffle: slot == 0 && player.queue.shuffle,
+                                opticalVisible: slot == 0 && scenePhase == .active && !libraryVisible && !queue && !lyrics && !settingsVisible,
                                 event: slot == 0 ? coverEvent : OfflineCoverEvent(), remoteArtwork: player.archiveRecording?.release.artwork)
                         } else {
                             Group {
@@ -376,8 +379,15 @@ import AVFoundation
                                     // Follow the same distance as the sleeve, not its logical slot.
                                     // At commit the incoming cover is already centered and outlined.
                                     let focus = max(0, 1 - distance)
-                                    Rectangle()
-                                        .strokeBorder(accent, lineWidth: 2)
+                                    ZStack {
+                                        Rectangle().strokeBorder(accent, lineWidth: 2)
+                                        OfflineOpticalCoating(
+                                            repeatMode: slot == 0 ? player.queue.repeatMode : .off,
+                                            shuffle: slot == 0 && player.queue.shuffle,
+                                            reduced: reduced,
+                                            visible: slot == 0 && scenePhase == .active && !libraryVisible && !queue && !lyrics && !settingsVisible,
+                                            border: true)
+                                    }
                                         .padding(-3)
                                         .scaleEffect(reduced ? 1 : 0.965 + 0.035 * focus)
                                         .opacity(Double(focus * focus))

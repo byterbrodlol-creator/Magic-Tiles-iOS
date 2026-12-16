@@ -93,7 +93,7 @@ struct OfflineArrowIcon: View {
         TimelineView(.animation(paused: run == nil || reduced)) { _ in
             let sample = run?.sample(at: ProcessInfo.processInfo.systemUptime)
                 ?? .settled(active: active, one: repeatOne)
-            ZStack(alignment: .bottomTrailing) {
+            ZStack(alignment: .center) {
                 Canvas { context, size in
                     let rect = CGRect(origin: .zero, size: size)
                     let style = StrokeStyle(lineWidth: size.width * 1.8 / 24, lineCap: .square, lineJoin: .miter)
@@ -115,13 +115,18 @@ struct OfflineArrowIcon: View {
                     }
                 }
                 if !shuffle {
-                    Text("1").font(.caption2.bold()).foregroundStyle(accent)
-                        .opacity(Double(sample.one)).offset(y: 2 * (1 - sample.one))
+                    Text("1")
+                        .font(.system(size: 10, weight: .heavy, design: .monospaced))
+                        .foregroundStyle(accent)
+                        .frame(width: 12, height: 12)
+                        .background(Circle().fill(OfflinePlayerPalette.background.opacity(0.94)))
+                        .opacity(Double(sample.one))
+                        .offset(y: 1 + 2 * (1 - sample.one))
                 }
             }
             .scaleEffect(sample.scale)
         }
-        .frame(width: 29, height: 29)
+        .frame(width: 31, height: 31)
         .onChange(of: input) { next in
             if next.reduced {
                 run = nil
