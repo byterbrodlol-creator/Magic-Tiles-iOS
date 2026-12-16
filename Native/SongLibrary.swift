@@ -61,8 +61,12 @@ final class SongLibrary {
         tracks[i].userLyrics=lyrics;tracks[i].vionLyricsEdited=true
     }
     func toggleFavorite(_ id:UUID){
-        guard let i=tracks.firstIndex(where:{$0.id==id}) else{return}
-        tracks[i].favorite = !(tracks[i].favorite ?? false)
+        guard let item=track(id:id) else{return}
+        setFavorite(id, value: !(item.favorite ?? false))
+    }
+    func setFavorite(_ id: UUID, value: Bool) {
+        guard let i=tracks.firstIndex(where:{$0.id==id}), (tracks[i].favorite ?? false) != value else{return}
+        tracks[i].favorite = value
         persist()
     }
 }

@@ -105,6 +105,7 @@ Native/OfflinePlayerLyrics.swift
 Native/OfflinePlayerView.swift
 Native/OfflinePlayerLayout.swift
 Native/OfflineNowPlaying.swift
+Native/OfflineLockScreenArtwork.swift
 Native/OnlineMusicCatalog.swift
 Native/OnlineMusicDownload.swift
 Native/OnlineTransferState.swift

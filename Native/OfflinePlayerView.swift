@@ -23,6 +23,9 @@ import AVFoundation
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage("MT.offlinePlayer.vinylStyle") private var vinylStyle = true
     @AppStorage("MT.offlinePlayer.vinylMotion") private var vinylMotion = true
+    @AppStorage("MT.offlinePlayer.lockScreenFavorite") private var lockScreenFavorite = true
+    @AppStorage("MT.offlinePlayer.lockScreenImmersive") private var lockScreenImmersive = true
+    @AppStorage("MT.offlinePlayer.lockScreenMotion") private var lockScreenMotion = true
     @State private var library = false
     @State private var addOnly = false
     @State private var queue = false
@@ -125,6 +128,7 @@ import AVFoundation
 #endif
             .onDisappear { cancelCoverSettlement(); player.stop() }
             .onChange(of: game.library.map(\.id)) { _ in player.reconcile() }
+            .onChange(of: [lockScreenFavorite, lockScreenImmersive, lockScreenMotion, player.track?.favorite == true]) { _ in player.refreshLockScreen() }
             .onChange(of: scenePhase) { phase in player.setForeground(phase == .active) }
             .onChange(of: wave) { _ in react(.wave) }
             .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) { event in

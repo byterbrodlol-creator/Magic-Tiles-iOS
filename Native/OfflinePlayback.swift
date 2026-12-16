@@ -339,8 +339,19 @@ final class OfflinePlaybackClock: ObservableObject {
         if value && playing { startClock() } else { stopClock() }
         publishNowPlaying()
     }
+    func refreshLockScreen() { publishNowPlaying() }
+
+    func setLockScreenFavorite(_ value: Bool, trackID: UUID) {
+        guard nowPlaying.active, OfflineLockScreenArtwork.favoriteEnabled,
+              archiveRecording == nil, track?.id == trackID,
+              let game = game, track(trackID) != nil else { return }
+        // Feedback events carry the desired state, not a blind toggle.
+        game.setFavorite(trackID, value: value)
+        publishNowPlaying()
+    }
+
     private func publishNowPlaying() {
-        nowPlaying.update(track: track, duration: duration, time: archiveRecording != nil ? clock.time : (playback.player?.currentTime ?? clock.time), playing: playing)
+        nowPlaying.update(track: track, duration: duration, time: archiveRecording != nil ? clock.time : (playback.player?.currentTime ?? clock.time), playing: playing, favoritable: archiveRecording == nil && track(queue.current) != nil)
     }
     func setSleep(_ minutes: Int) {
         sleepTask?.cancel(); sleepTask = nil; sleepMinutes = max(0, min(60, minutes))

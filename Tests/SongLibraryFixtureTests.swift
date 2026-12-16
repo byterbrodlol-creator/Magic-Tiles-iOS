@@ -57,6 +57,14 @@ enum LocalProgressStore {
         check(fresh.1==fresh.0.uuidString+".MP3","new import preserves extension")
         let noExtension=AudioImportFiles.destination(existing:nil,duplicate:nil,source:URL(fileURLWithPath:"/tmp/selected"))
         check(noExtension.1==noExtension.0.uuidString,"extensionless import has no trailing dot")
+        let beforeFeedback = trackWrites
+        library.setFavorite(a.id, value: true)
+        library.setFavorite(a.id, value: true)
+        check(library.track(id:a.id)?.favorite==true && saved.first?.favorite==true && trackWrites==beforeFeedback+1,"duplicate positive feedback writes once")
+        library.setFavorite(a.id, value: false)
+        library.setFavorite(a.id, value: false)
+        library.setFavorite(UUID(), value: true)
+        check(library.track(id:a.id)?.favorite==false && saved.first?.favorite==false && trackWrites==beforeFeedback+2,"negative feedback is idempotent; unknown songs ignored")
         print("SongLibrary fixture: \(checks) assertions passed")
     }
 }

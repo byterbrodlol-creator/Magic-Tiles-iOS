@@ -106,6 +106,9 @@ struct OfflinePlayerSettings: View {
     @AppStorage("MT.startupMode") private var startup = "game"
     @AppStorage("MT.volume") private var volume = 1.0
     @AppStorage("MT.vibration") private var vibration = 1.0
+    @AppStorage("MT.offlinePlayer.lockScreenFavorite") private var lockScreenFavorite = true
+    @AppStorage("MT.offlinePlayer.lockScreenImmersive") private var lockScreenImmersive = true
+    @AppStorage("MT.offlinePlayer.lockScreenMotion") private var lockScreenMotion = true
     @State private var page = "root"
     private var title: String {
         switch page {
@@ -114,6 +117,7 @@ struct OfflinePlayerSettings: View {
         case "timer": return "Offline sleep timer"
         case "audio": return "Audio & haptics"
         case "launch": return "Startup"
+        case "lockScreen": return "Lock Screen"
         case "performance": return "Performance"
         case "help": return "Help"
         default: return "Settings"
@@ -166,6 +170,7 @@ struct OfflinePlayerSettings: View {
         Group {
             heading("System")
             category("launch", "Startup", startup == "music" ? "Open music player" : "Open game menu")
+            category("lockScreen", "Lock Screen", "Cover artwork and favorites")
             category("performance", "Performance", "Animation and motion")
             category("telegram", "Telegram", "Connect music source")
             category("help", "Help", "Controls and mode switching")
@@ -202,6 +207,14 @@ struct OfflinePlayerSettings: View {
             }
         case "launch":
             switchRow("Open music player at launch", value: Binding(get: { startup == "music" }, set: { startup = $0 ? "music" : "game" }))
+        case "lockScreen":
+            switchRow("Favorite button", value: $lockScreenFavorite)
+#if compiler(>=6.2)
+            if #available(iOS 26.0, *) {
+                switchRow("Full-screen artwork", value: $lockScreenImmersive)
+                if lockScreenImmersive { switchRow("Animate artwork", value: $lockScreenMotion) }
+            }
+#endif
         case "audio":
             heading("Volume")
             SpectrumValueSlider(value: $volume, bounds: 0...1, accent: accent, label: L10n.text("Volume"))
@@ -265,6 +278,10 @@ private struct V19SettingsMark: Shape {
             CGPoint(x: rect.minX + x * rect.width / 24, y: rect.minY + y * rect.height / 24)
         }
         switch name {
+        case "lockScreen":
+            p.addRoundedRect(in: CGRect(x: point(5, 1).x, y: point(5, 1).y, width: rect.width * 14 / 24, height: rect.height * 22 / 24), cornerSize: CGSize(width: rect.width / 8, height: rect.height / 8))
+            p.move(to: point(9, 19)); p.addLine(to: point(15, 19))
+            p.move(to: point(8, 7)); p.addLine(to: point(16, 7)); p.addLine(to: point(16, 14)); p.addLine(to: point(8, 14)); p.closeSubpath()
         case "telegram":
             p.move(to: point(2, 10))
             p.addLine(to: point(22, 3))

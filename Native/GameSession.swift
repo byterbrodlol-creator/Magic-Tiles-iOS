@@ -428,6 +428,10 @@ final class Game: NSObject, ObservableObject {
     func toggleFavorite(_ track: SavedTrack) {
         objectWillChange.send();songLibrary.toggleFavorite(track.id)
     }
+    func setFavorite(_ id: UUID, value: Bool) {
+        guard let item = songLibrary.track(id: id), (item.favorite ?? false) != value else { return }
+        objectWillChange.send(); songLibrary.setFavorite(id, value: value)
+    }
     func refreshMetadata() {
         guard !metadataRefreshing else { return }
         let tracks=library.filter{$0.metadata==nil}
