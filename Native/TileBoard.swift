@@ -30,12 +30,20 @@ struct TileBoard: View {
                 let bottom = h*CGFloat(TileRules.bottom(note,at:clock))
                 return CGRect(x:edge(note.lane),y:top,width:edge(note.lane+1)-edge(note.lane),height:bottom-top)
             }
-            // Soft timing highlight, independent of input validation.
-            let line = h*0.52
+            // A visual timing guide only. Keep it below the tiles and visible
+            // on light themes too; it never changes the touch or score rules.
+            let line = (h*0.62/px).rounded()*px
             let band = CGRect(x:0,y:line-32,width:size.width,height:64)
-            if GamePreferences.theme != "Minimal" {
-                context.fill(Path(band),with:.linearGradient(Gradient(colors:[.clear,.white.opacity(0.06),.white.opacity(0.48),.white.opacity(0.06),.clear]),startPoint:CGPoint(x:0,y:band.minY),endPoint:CGPoint(x:0,y:band.maxY)))
-            }
+            let lightBackground = ThemeStyle.darkLyrics(GamePreferences.theme)
+            let ink: Color = lightBackground ? .black : .white
+            context.fill(Path(band),with:.linearGradient(
+                Gradient(colors:[.clear,ink.opacity(0.04),ink.opacity(lightBackground ? 0.13 : 0.48),ink.opacity(0.04),.clear]),
+                startPoint:CGPoint(x:0,y:band.minY),endPoint:CGPoint(x:0,y:band.maxY)))
+            // Two contrasting strokes remain legible on changing/custom palettes.
+            context.fill(Path(CGRect(x:0,y:line-px,width:size.width,height:px*2)),
+                         with:.color((lightBackground ? Color.white : Color.black).opacity(0.25)))
+            context.fill(Path(CGRect(x:0,y:line,width:size.width,height:px)),
+                         with:.color(ink.opacity(lightBackground ? 0.48 : 0.72)))
             for note in TileRules.visible(notes, at: clock) {
                 let r = rect(note)
                 if r.maxY < 0 || r.minY > h { continue }

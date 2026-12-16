@@ -381,7 +381,8 @@ struct ContentView: View {
         SpectrumModeHost(
             musicMode: $musicMode, gameTab: $navigation.spectrumTab, musicTab: $musicTab,
             accent: musicMode ? musicDockAccent ?? spectrumAccent : spectrumAccent, canSwitch: allowsModeSwitch,
-            showDock: spectrumEnabled && !game.playing && !navigation.multiplayerOpen
+            showDock: spectrumEnabled && !game.playing && !navigation.multiplayerOpen,
+            gameplayActive: game.playing
         ) {
             gameModeScene
         } musicScene: {

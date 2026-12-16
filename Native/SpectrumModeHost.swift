@@ -9,6 +9,7 @@ import SwiftUI
     var accent: Color
     var canSwitch: Bool
     var showDock: Bool
+    var gameplayActive: Bool = false
     @ViewBuilder var gameScene: () -> GameScene
     @ViewBuilder var musicScene: () -> MusicScene
 
@@ -56,6 +57,10 @@ import SwiftUI
                 )
             }
         }
+        // Gameplay owns its entire vertical viewport, including the notch and
+        // home-indicator areas. Expanding only the hosted scene is too late:
+        // the GeometryReader above clips to the host's layout bounds.
+        .ignoresSafeArea(.container, edges: gameplayActive ? .vertical : [])
         .background {
             if musicMode || transitioning {
                 (vinylStyle ? OfflinePlayerPalette.background : SpectrumStyle.base)

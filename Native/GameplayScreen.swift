@@ -24,7 +24,8 @@ struct GameplayScreen: View {
             let width = geo.size.width
             let h = geo.size.height
             let w = width / 4
-            let safeTop=UIApplication.shared.connectedScenes.compactMap{$0 as? UIWindowScene}.flatMap{$0.windows}.first(where:{$0.isKeyWindow})?.safeAreaInsets.top ?? 0
+            let windowInsets=UIApplication.shared.connectedScenes.compactMap{$0 as? UIWindowScene}.flatMap{$0.windows}.first(where:{$0.isKeyWindow})?.safeAreaInsets ?? .zero
+            let safeTop=windowInsets.top
             let hudTop=max(h*0.055+6,max(safeTop,geo.safeAreaInsets.top)+4)
             ZStack(alignment: .topLeading) {
                 ZStack {
@@ -134,7 +135,7 @@ struct GameplayScreen: View {
             }
             .overlay {
                 if game.failed {
-                    FailureForeground(topInset:max(safeTop,geo.safeAreaInsets.top),bottomInset:max(geo.safeAreaInsets.bottom,12)){
+                    FailureForeground(topInset:max(safeTop,geo.safeAreaInsets.top),bottomInset:max(max(windowInsets.bottom,geo.safeAreaInsets.bottom),12)){
                         FailurePanel(track:game.library.first(where:{$0.id==game.selectedTrackID}),title:game.title,mode:game.difficulty.rawValue,score:game.score,best:game.best,record:game.lastResult,newRecord:game.newRecordOnFailure,continueGame:{game.revive()},retry:{game.start()},quit:{game.stop()})
                     }
                     .zIndex(100)
