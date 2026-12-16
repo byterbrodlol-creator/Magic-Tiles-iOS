@@ -35,7 +35,7 @@ jobs:
           sdk=$(xcrun --sdk iphoneos --show-sdk-path)
           sources=()
           while IFS= read -r source; do sources+=("$source"); done < Scripts/ios-swift-sources.txt
-          xcrun --sdk iphoneos swiftc -swift-version 5 -parse-as-library -typecheck -module-name MagicTiles -target arm64-apple-ios16.0 -sdk "$sdk" -I PhononCore/include -I Scripts/CloudMega "${sources[@]}"
+          xcrun --sdk iphoneos swiftc -swift-version 5 -parse-as-library -typecheck -module-name MagicTiles -target arm64-apple-ios16.0 -sdk "$sdk" -I PhononCore/include -I Scripts/CloudMega/Sources/CloudMega/include "${sources[@]}"
   mega:
     if: github.event_name != 'push' || contains(github.event.head_commit.message, '[mega]')
     runs-on: macos-15
