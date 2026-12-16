@@ -1,5 +1,5 @@
 name: Build iOS IPA
-# Release 0.42.51 (build 144): publish only after the existing quality gate.
+# Release 0.43.0 (build 145): publish only after the existing quality gate.
 on:
   workflow_dispatch:
     inputs:
@@ -280,8 +280,8 @@ jobs:
             </dict>
           </dict></array>
           <key>LSSupportsOpeningDocumentsInPlace</key><true/>
-          <key>CFBundleVersion</key><string>144</string>
-          <key>CFBundleShortVersionString</key><string>0.42.51</string>
+          <key>CFBundleVersion</key><string>145</string>
+          <key>CFBundleShortVersionString</key><string>0.43.0</string>
           <key>NSSpeechRecognitionUsageDescription</key><string>Recognize lyrics from your imported audio locally when you request it.</string>
           <key>MinimumOSVersion</key><string>16.0</string>
           <key>LSRequiresIPhoneOS</key><true/>
@@ -299,16 +299,16 @@ jobs:
           fi
           python3 Scripts/configure-telegram-app.py Payload/MagicTiles.app/Info.plist
           plutil -lint Payload/MagicTiles.app/Info.plist
-          zip -qry Magic-Tiles-0.42.51.ipa Payload
-          unzip -t Magic-Tiles-0.42.51.ipa
-          python3 Scripts/check-ios-localization.py --ipa Magic-Tiles-0.42.51.ipa
-          du -h Magic-Tiles-0.42.51.ipa
+          zip -qry Magic-Tiles-0.43.0.ipa Payload
+          unzip -t Magic-Tiles-0.43.0.ipa
+          python3 Scripts/check-ios-localization.py --ipa Magic-Tiles-0.43.0.ipa
+          du -h Magic-Tiles-0.43.0.ipa
           du -sh Payload/MagicTiles.app
       - uses: actions/upload-artifact@v4
         with:
           name: Magic-Tiles-IPA
           path: |
-            Magic-Tiles-0.42.51.ipa
+            Magic-Tiles-0.43.0.ipa
           if-no-files-found: error
   quality_gate:
     name: Audit quality gate
@@ -336,14 +336,14 @@ jobs:
   deploy:
     needs: [quality_gate]
     # A validated model may be reused, so an upstream skipped job is not a failure.
-    if: ${{ always() && !cancelled() && needs.quality_gate.result == 'success' && ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish == true) || (github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[publish-0.42.51]'))) }}
+    if: ${{ always() && !cancelled() && needs.quality_gate.result == 'success' && ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish == true) || (github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[publish-0.43.0]'))) }}
     uses: ./.github/workflows/multiplayer.yml
     with:
       publish: true
     secrets: inherit
   release:
     needs: [ipa, quality_gate, deploy]
-    if: ${{ always() && !cancelled() && needs.ipa.result == 'success' && needs.quality_gate.result == 'success' && needs.deploy.result == 'success' && ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish == true) || (github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[publish-0.42.51]'))) }}
+    if: ${{ always() && !cancelled() && needs.ipa.result == 'success' && needs.quality_gate.result == 'success' && needs.deploy.result == 'success' && ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish == true) || (github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[publish-0.43.0]'))) }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -362,11 +362,11 @@ jobs:
             echo "main advanced to $latest_sha before publication; refusing to publish $GITHUB_SHA." >&2
             exit 1
           fi
-          TAG=native-v0.42.51
-          IPA=Magic-Tiles-0.42.51.ipa
+          TAG=native-v0.43.0
+          IPA=Magic-Tiles-0.43.0.ipa
           test -s "$IPA"
           unzip -t "$IPA"
-          python3 -c 'import plistlib,zipfile,sys; p=plistlib.loads(zipfile.ZipFile(sys.argv[1]).read("Payload/MagicTiles.app/Info.plist")); assert p["CFBundleShortVersionString"]=="0.42.51" and p["CFBundleVersion"] == "144"' "$IPA"
+          python3 -c 'import plistlib,zipfile,sys; p=plistlib.loads(zipfile.ZipFile(sys.argv[1]).read("Payload/MagicTiles.app/Info.plist")); assert p["CFBundleShortVersionString"]=="0.43.0" and p["CFBundleVersion"] == "145"' "$IPA"
           if gh release view "$TAG" >/dev/null 2>&1; then echo "Release already exists; refusing overwrite"; exit 1; fi
           if gh api "repos/$GH_REPO/git/ref/tags/$TAG" >/dev/null 2>&1; then echo "Tag already exists; refusing reuse"; exit 1; fi
-          gh release create "$TAG" "$IPA" --target "$GITHUB_SHA" --title "Magic Tiles iOS 0.42.51" --notes "Spectrum: system Now Playing favorite feedback synchronized with the local library, settings for immersive iOS 26 artwork and gentle looping album-cover motion. Keeps standard artwork for older iOS versions and on-demand video generation. Single unsigned IPA."
+          gh release create "$TAG" "$IPA" --target "$GITHUB_SHA" --title "Magic Tiles iOS 0.43.0" --notes "Cloud Music for Spectrum and Legacy. Setup and provider availability are documented in docs/CloudMusic.md. Unsigned IPA."
