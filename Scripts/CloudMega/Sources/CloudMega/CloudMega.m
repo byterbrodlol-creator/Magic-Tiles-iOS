@@ -110,8 +110,8 @@
     op.sdk = self.sdk;
     op.data = [NSMutableData data];
     op.result = ^(NSData *value) { result(value != nil); };
-    MEGAUploadOptions *options = [[MEGAUploadOptions alloc] initWithFileName:name];
-    [self.sdk startUploadWithLocalPath:path parent:self.sdk.rootNode cancelToken:nil options:options delegate:op];
+    [self.sdk startUploadWithLocalPath:path parent:self.sdk.rootNode fileName:name appData:nil
+                     isSourceTemporary:NO startFirst:NO cancelToken:nil delegate:op];
     return op;
 }
 - (void)logout { [self.sdk logout]; }

@@ -12,12 +12,16 @@ class CloudHTTP: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     }()
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
-        guard request.url?.scheme == "https", task.originalRequest?.httpMethod == "GET" else {
+        guard let target = request.url, target.scheme == "https", target.host != nil,
+              target.user == nil, target.password == nil, target.fragment == nil,
+              task.originalRequest?.httpMethod == "GET" else {
             completionHandler(nil); return
         }
         var redirected = request
         if request.url?.host != task.originalRequest?.url?.host || request.url?.port != task.originalRequest?.url?.port {
-            redirected = URLRequest(url:request.url ?? response.url ?? URL(fileURLWithPath:"/"))
+            redirected = URLRequest(url:target)
+            redirected.setValue("identity",forHTTPHeaderField:"Accept-Encoding")
+            redirected.allowsCellularAccess = task.originalRequest?.allowsCellularAccess ?? true
             redirected.setValue(task.originalRequest?.value(forHTTPHeaderField:"Range"), forHTTPHeaderField:"Range")
         }
         completionHandler(redirected)
@@ -95,6 +99,7 @@ struct RESTDrive: CloudMusicProvider {
             let count = (items as? [Any])?.count ?? 0
             if count > 0 && offset + count < (embedded?["total"] as? Int ?? 0) { next = String(offset + count) }
         case .microsoft:
+            guard path.safeLeaf else { throw CloudError.address }
             let url = cursor ?? graph + (path == "root" ? "/root" : "/items/" + path.cloudEncoded) + "/children"
             guard URL(string:url)?.host == "graph.microsoft.com", URL(string:url)?.port == nil else { throw CloudError.address }
             let data = try await CloudHTTP.json(authorized(url,auth))
@@ -126,6 +131,9 @@ struct RESTDrive: CloudMusicProvider {
         .http(try await request(file,refresh:refresh))
     }
     private func request(_ file: CloudFile, refresh: Bool) async throws -> URLRequest {
+        if account.kind == .google || account.kind == .microsoft {
+            guard file.id.safeLeaf else { throw CloudError.address }
+        }
         let auth = try await CloudAuthManager.shared.credentials(account,refresh:refresh)
         let lookup: URLRequest
         let key: String

@@ -16,7 +16,7 @@ sources=()
 while IFS= read -r source; do
   if [[ "$source" != Native/MagicTiles.swift ]]; then sources+=("$source"); fi
 done < Scripts/ios-swift-sources.txt
-xcrun --sdk iphonesimulator swiftc -swift-version 5 -parse-as-library -D PHONON_PREVIEW -Onone \
+xcrun --sdk iphonesimulator swiftc -swift-version 5 -parse-as-library -D PHONON_PREVIEW -whole-module-optimization -Onone \
   -module-name MagicTiles -target "$target" -sdk "$sdk" -I PhononCore/include -Xlinker -lc++ \
   "${sources[@]}" Tests/CloudIntegration.swift "$root"/objects/*.o -o "$app/CloudTests"
 python3 PhononCore/Models/fetch.py coreml "$root/model"

@@ -50,7 +50,10 @@ struct CloudMetadata {
         var info = song.metadata ?? TrackMetadata()
         if let local {
             info = TrackMetadata.read(local.audio.url,cover:cover)
-            if info.lyrics?.isEmpty != false { info.lyrics = song.metadata?.lyrics }
+            if info.lyrics?.isEmpty != false || (ref.lyrics != nil && song.metadata?.lyrics?.isEmpty == false) {
+                info.lyrics = song.metadata?.lyrics
+            }
+            if song.metadata?.artwork == true && FileManager.default.fileExists(atPath:cover.path) { info.artwork = true }
         } else {
             let rows = try await asset.load(.commonMetadata)
             func value(_ key: AVMetadataIdentifier) async -> String? {

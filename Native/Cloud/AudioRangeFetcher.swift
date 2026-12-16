@@ -91,17 +91,19 @@ actor AudioRangeFetcher {
         if let bytes = file.bytes, bytes > limit { throw CloudError.tooLarge }
         var retries = 0
         var authAttempts = 0
+        var refresh = false
         var retryAfter: TimeInterval = 0
         var requested = range
         while true {
             try Task.checkCancellation()
             do {
-                let source = try await resolved(force:authAttempts == 2)
+                let source = try await resolved(force:refresh)
+                refresh = false
                 switch source {
                 case .scoped(let folder,let path):
                     guard fallback else { throw CloudError.unsupported }
                     progress(.init(phase:.downloading,total:file.bytes))
-                    return try SystemDrive.access(folder,path:path) { url in
+                    return try SystemDrive.access(folder,account:provider.account,path:path) { url in
                         .whole(try copyScoped(url,progress:progress))
                     }
                 case .sdk(let read):
@@ -142,6 +144,7 @@ actor AudioRangeFetcher {
             } catch CloudError.http(let code) where (code == 401 || code == 403) && authAttempts < 2 {
                 cached = nil
                 authAttempts += 1
+                refresh = authAttempts == 2
             } catch CloudError.http(416) where requested != nil && fallback {
                 requested = nil
                 cached = nil

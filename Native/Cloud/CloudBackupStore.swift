@@ -180,7 +180,7 @@ actor CloudBackupStore {
                 for stage in result.staged {
                     plan.mapping = Dictionary(uniqueKeysWithValues:result.winners.filter { $0.value == stage.directory }.keys.map { ($0,$0) })
                     plan.replace = true
-                    try transaction.install(stage,plan:&plan,folder:SongLibrary.trackFolder())
+                    try transaction.install(stage,plan:&plan,folder:SongLibrary.trackFolder(),checkLocalAudio:false)
                 }
                 plan.replace = false
                 try Task.checkCancellation()

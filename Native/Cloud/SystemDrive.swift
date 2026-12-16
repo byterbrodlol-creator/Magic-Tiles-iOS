@@ -4,7 +4,7 @@ import Foundation
 struct SystemDrive: CloudMusicProvider {
     let account: CloudAccount
 
-    static func bookmark(_ url: URL, id: UUID) async throws -> CloudFolder {
+    static func bookmark(_ url: URL, account: CloudAccount, id: UUID) async throws -> CloudFolder {
         guard url.startAccessingSecurityScopedResource() else { throw CloudError.permission }
         defer { url.stopAccessingSecurityScopedResource() }
         var error: NSError?
@@ -14,14 +14,15 @@ struct SystemDrive: CloudMusicProvider {
         }
         if let error { throw error }
         guard let bookmark else { throw CloudError.login }
-        try CloudVault.save(try bookmark.get(),id)
+        try CloudVault(account,folder:id).save(try bookmark.get())
         return CloudFolder(id:id,path:id.uuidString,title:url.lastPathComponent)
     }
 
-    static func access<T>(_ folder: CloudFolder, path: String, writing: Bool = false,
+    static func access<T>(_ folder: CloudFolder, account: CloudAccount, path: String, writing: Bool = false,
                           _ body: (URL) throws -> T) throws -> T {
+        guard account.kind.system, account.enabled, account.folders.contains(folder) else { throw CloudError.permission }
         var stale = false
-        let root = try URL(resolvingBookmarkData:CloudVault.read(folder.id),options:.withoutUI,relativeTo:nil,bookmarkDataIsStale:&stale)
+        let root = try URL(resolvingBookmarkData:CloudVault(account,folder:folder.id).read(),options:.withoutUI,relativeTo:nil,bookmarkDataIsStale:&stale)
         guard !stale, root.startAccessingSecurityScopedResource() else { throw CloudError.login }
         defer { root.stopAccessingSecurityScopedResource() }
         let components = path.split(separator:"/").map(String.init)
@@ -55,7 +56,7 @@ struct SystemDrive: CloudMusicProvider {
     }
 
     func page(_ path: String, cursor: String?) async throws -> CloudPage {
-        try Self.access(folder(path),path:path) { directory in
+        try Self.access(folder(path),account:account,path:path) { directory in
             let keys: Set<URLResourceKey> = [.isDirectoryKey,.fileSizeKey,.contentModificationDateKey,.isSymbolicLinkKey,.isRegularFileKey]
             let urls = try FileManager.default.contentsOfDirectory(at:directory,includingPropertiesForKeys:Array(keys),options:[.skipsHiddenFiles,.skipsPackageDescendants])
             var files = [CloudFile]()
@@ -79,7 +80,7 @@ struct SystemDrive: CloudMusicProvider {
 
     func upload(_ url: URL, name: String) async throws {
         guard account.enabled, (account.backup || account.sync), name.safeLeaf, let folder = account.folders.first else { throw CloudError.permission }
-        try Self.access(folder,path:folder.path + "/" + name,writing:true) { destination in
+        try Self.access(folder,account:account,path:folder.path + "/" + name,writing:true) { destination in
             let manager = FileManager.default
             let tmp = destination.deletingLastPathComponent().appendingPathComponent("." + UUID().uuidString)
             defer { try? manager.removeItem(at:tmp) }

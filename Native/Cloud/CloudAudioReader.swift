@@ -62,7 +62,7 @@ actor CloudAudioReader {
     /// Aligned chunks allow a seek and the subsequent full-game preparation to share bytes.
     private func block(_ index: Int64, fallback: Bool = true) async throws -> Data {
         try Task.checkCancellation()
-        if let hit = try await cache.read(track,index:index,total:total) { return hit }
+        if let total, let hit = try await cache.read(track,index:index,total:total) { return hit }
         guard let fetcher else { throw CloudError.missing }
         let offset = index * CloudAudioCache.chunk
         let last = min((total ?? Int64.max) - 1,offset + CloudAudioCache.chunk - 1)

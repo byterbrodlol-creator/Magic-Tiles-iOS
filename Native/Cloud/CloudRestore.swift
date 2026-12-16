@@ -137,7 +137,7 @@ final class CloudRestoreTransaction {
         rollbackDirectory = disk.temporaryDirectory.appendingPathComponent("prior-" + UUID().uuidString)
         try disk.createDirectory(at:rollbackDirectory,withIntermediateDirectories:false)
     }
-    func install(_ stage: StagedSpectrum, plan: inout CloudRestorePlan, folder: URL) throws {
+    func install(_ stage: StagedSpectrum, plan: inout CloudRestorePlan, folder: URL, checkLocalAudio: Bool = true) throws {
         let indices = Dictionary(uniqueKeysWithValues:plan.state.tracks.indices.map { (plan.state.tracks[$0].id,$0) })
         for item in stage.manifest.resources {
             try Task.checkCancellation()
@@ -163,6 +163,7 @@ final class CloudRestoreTransaction {
             try disk.moveItem(at:source,to:target)
             if item.kind != .audio { CoverCache.shared.invalidate(target) }
         }
+        guard checkLocalAudio else { return }
         for index in plan.state.tracks.indices {
             let item = plan.state.tracks[index]
             guard item.cloud == nil else { continue }

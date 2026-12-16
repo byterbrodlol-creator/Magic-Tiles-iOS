@@ -93,22 +93,18 @@ struct CloudLog: Codable, Identifiable {
         copy.folders.removeAll { $0.id == folder.id }
         if copy.kind.system {
             if account.folders.first?.id == folder.id { copy.backup = false; copy.sync = false }
-            Task.detached { CloudVault.remove(folder.id) }
+            copy.address = copy.folders.first?.title ?? ""
+            Task.detached { CloudVault(account,folder:folder.id).remove() }
         }
         markMissing(account.id,folder:folder.id)
         save(copy,rescan:true)
     }
     func hide(_ track: CloudTrack) {
+        if scanning.contains(track.account) { cancel(track.account) }
         hidden.insert(CloudHash.hex(track.identity))
         checkpoints[track.account] = nil
         persist()
         recount()
-    }
-    func includeDeleted(_ id: UUID) {
-        hidden.removeAll()
-        checkpoints.removeAll()
-        persist()
-        scan(id)
     }
     func restore(_ list: [CloudAccount], exclusions: Set<String>, replace: Bool) {
         for id in Array(scanning) { cancel(id) }
@@ -117,7 +113,12 @@ struct CloudLog: Codable, Identifiable {
         var existing = Dictionary(uniqueKeysWithValues:accounts.map { ($0.id,$0) })
         var restored = [CloudAccount]()
         for item in list {
-            if let local = existing.removeValue(forKey:item.id), local.kind == item.kind, local.address == item.address {
+            if let local = existing.removeValue(forKey:item.id) {
+                guard local.kind == item.kind, local.address == item.address else {
+                    // A portable reference cannot retarget or erase a live local credential.
+                    restored.append(local)
+                    continue
+                }
                 var keep = local
                 keep.name = item.name
                 if !keep.kind.system {
@@ -128,6 +129,14 @@ struct CloudLog: Codable, Identifiable {
             } else { restored.append(item.portable()) }
         }
         if !replace { restored += existing.values }
+        else {
+            for removed in existing.values {
+                Task {
+                    if removed.kind == .mega { await MegaConfiguration.logout(removed.id) }
+                    await CloudAuthManager.shared.clear(removed)
+                }
+            }
+        }
         accounts = restored
         hidden = replace ? exclusions : hidden.union(exclusions)
         persist()

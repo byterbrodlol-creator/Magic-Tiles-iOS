@@ -59,7 +59,6 @@ struct GameSettings:View {
     @AppStorage("MT.volume") private var volume=1.0
     @AppStorage("MT.vibration") private var vibration=1.0
     @AppStorage("MT.fps") private var fps=0
-    @AppStorage("MT.cloud") private var cloud=false
     @AppStorage("MT.customThemeRevision") private var customThemeRevision=0
     @AppStorage(InterfaceLanguage.storageKey) private var interfaceLanguage = InterfaceLanguage.system
     @State private var timing=false
@@ -561,14 +560,6 @@ struct GameSettings:View {
 
     private var cloudSettings:some View {
         settingsForm {
-            settingsSection("iCloud progress") {
-                Toggle("Sync progress",isOn:$cloud)
-                    .onChange(of:cloud){enabled in if enabled{game.syncProgress()}}
-                Button("Sync now"){game.syncProgress()}.disabled(!cloud)
-                Text(L10n.text(game.cloudStatus)).font(.caption)
-                Text(L10n.text("Cloud progress explanation"))
-                    .font(.caption).foregroundStyle(.secondary)
-            }
             CloudSettings(game:game,accent:spectrumInk)
         }
         .navigationTitle(L10n.text("CLOUD"))

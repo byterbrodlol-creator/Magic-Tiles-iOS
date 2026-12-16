@@ -13,27 +13,36 @@ struct CloudCredentials: Codable {
     var valid: Bool { expires.map { $0.timeIntervalSinceNow > 90 } ?? true }
 }
 
-enum CloudVault {
-    static func query(_ id: UUID) -> [String:Any] {
-        [kSecClass as String:kSecClassGenericPassword, kSecAttrService as String:"com.byterbrod.magictiles.cloud",
+/// A portable UUID is a reference, never a credential. Bookmarks have their own
+/// namespace, scoped to the slot that acquired access through the document picker.
+struct CloudVault {
+    let service: String
+    let id: UUID
+    init(_ account: CloudAccount, folder: UUID? = nil) {
+        let prefix = "com.byterbrod.magictiles.cloud." + account.kind.rawValue
+        service = folder == nil ? prefix : prefix + ".folder." + account.id.uuidString
+        id = folder ?? account.id
+    }
+    private var query: [String:Any] {
+        [kSecClass as String:kSecClassGenericPassword, kSecAttrService as String:service,
          kSecAttrAccount as String:id.uuidString]
     }
-    static func save(_ data: Data, _ id: UUID) throws {
-        let q = query(id)
+    func save(_ data: Data) throws {
+        let q = query
         let attrs: [String:Any] = [kSecValueData as String:data, kSecAttrAccessible as String:kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]
         let result = SecItemUpdate(q as CFDictionary, attrs as CFDictionary)
         if result == errSecItemNotFound {
             guard SecItemAdd(q.merging(attrs) { _, value in value } as CFDictionary, nil) == errSecSuccess else { throw CloudError.login }
         } else if result != errSecSuccess { throw CloudError.login }
     }
-    static func read(_ id: UUID) throws -> Data {
-        var q = query(id)
+    func read() throws -> Data {
+        var q = query
         q[kSecReturnData as String] = true
         var item: CFTypeRef?
         guard SecItemCopyMatching(q as CFDictionary, &item) == errSecSuccess, let data = item as? Data else { throw CloudError.login }
         return data
     }
-    static func remove(_ id: UUID) { SecItemDelete(query(id) as CFDictionary) }
+    func remove() { SecItemDelete(query as CFDictionary) }
 }
 
 struct CloudOAuth {
@@ -120,7 +129,8 @@ struct CloudOAuth {
               let query = parts.queryItems, parts.fragment == nil else { throw CloudError.login }
         parts.query = nil
         guard parts.string == config.redirect, query.filter({ $0.name == "state" }).map(\.value) == [state],
-              query.filter({ $0.name == "code" }).count == 1, let code = query.first(where:{ $0.name == "code" })?.value else { throw CloudError.login }
+              query.filter({ $0.name == "code" }).count == 1, let code = query.first(where:{ $0.name == "code" })?.value, !code.isEmpty,
+              !query.contains(where:{ $0.name == "error" }) else { throw CloudError.login }
         let credentials = try await config.exchange(["grant_type":"authorization_code","code":code,
                                                        "redirect_uri":config.redirect,"code_verifier":verifier], write:write)
         try await CloudAuthManager.shared.store(credentials, account)
@@ -139,8 +149,8 @@ actor CloudAuthManager {
     }) { refreshToken = exchange }
     func clear(_ account: CloudAccount) {
         revoke(account.id)
-        CloudVault.remove(account.id)
-        for folder in account.folders where account.kind.system { CloudVault.remove(folder.id) }
+        CloudVault(account).remove()
+        for folder in account.folders where account.kind.system { CloudVault(account,folder:folder.id).remove() }
     }
     private func revoke(_ id: UUID) {
         epochs[id] = UUID()
@@ -148,17 +158,20 @@ actor CloudAuthManager {
     }
     func store(_ credentials: CloudCredentials, _ account: CloudAccount) throws {
         revoke(account.id)
-        try CloudVault.save(JSONEncoder().encode(credentials),account.id)
+        var bound = credentials
+        if account.kind.server { _ = try account.endpoint() }
+        if account.kind.server || account.kind == .mega { bound.endpoint = account.address }
+        try CloudVault(account).save(JSONEncoder().encode(bound))
     }
     func credentials(_ account: CloudAccount, refresh: Bool = false) async throws -> CloudCredentials {
         guard account.enabled else { throw CloudError.login }
         let id = account.id
-        if let task = pending[id] { return try await task.value }
-        let old = try JSONDecoder().decode(CloudCredentials.self,from:CloudVault.read(id))
-        if account.kind.server {
+        let old = try JSONDecoder().decode(CloudCredentials.self,from:CloudVault(account).read())
+        if account.kind.server || account.kind == .mega {
             guard old.endpoint == account.address else { throw CloudError.login }
             return old
         }
+        if let task = pending[id] { return try await task.value }
         if old.valid && !refresh { return old }
         guard let token = old.refresh else { throw CloudError.login }
         let epoch = epochs[id]
@@ -166,7 +179,7 @@ actor CloudAuthManager {
             let new = try await refreshToken(account.kind,token,old.write)
             try Task.checkCancellation()
             guard epochs[id] == epoch else { throw CloudError.login }
-            try CloudVault.save(JSONEncoder().encode(new),id)
+            try CloudVault(account).save(JSONEncoder().encode(new))
             return new
         }
         pending[id] = task

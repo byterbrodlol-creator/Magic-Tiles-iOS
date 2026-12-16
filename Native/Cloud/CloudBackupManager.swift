@@ -59,8 +59,20 @@ struct CloudExport: Identifiable {
         guard active, !busy, let game, !game.loading, !game.playing, pending else { return }
         pending = false
         run { game in
-            if !self.syncTargets.isEmpty { try await self.sync(game) }
+            var syncFailed = false
+            if !self.syncTargets.isEmpty {
+                do {
+                    try await self.sync(game)
+                    syncFailed = self.message == "Cloud partial failure"
+                } catch {
+                    try Task.checkCancellation()
+                    self.manager.log("Spectrum",(error as? CloudError)?.key ?? "Cloud request failed",success:false)
+                    syncFailed = true
+                }
+            }
+            try Task.checkCancellation()
             if self.automatic { try await self.save(game,automatic:true,exporting:false) }
+            if syncFailed { self.message = "Cloud partial failure" }
         }
     }
     func cancel() { operation?.cancel() }

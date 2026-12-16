@@ -56,7 +56,7 @@ struct AppLifecycle: ViewModifier {
                 }
             }
             .onReceive(NotificationCenter.default.publisher(for:NSUbiquitousKeyValueStore.didChangeExternallyNotification)){_ in if !game.playing{game.syncProgress()}}
-            .onReceive(NotificationCenter.default.publisher(for:SongLibrary.changed).receive(on:RunLoop.main)) { _ in
+            .onReceive(NotificationCenter.default.publisher(for:SongLibrary.changed)) { _ in
                 CloudBackupManager.shared.changed()
             }
             .sheet(item:$importVersion) { version in

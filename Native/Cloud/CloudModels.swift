@@ -35,8 +35,17 @@ struct CloudAccount: Identifiable, Codable, Equatable {
               url.fragment == nil, !url.pathComponents.contains("..") else { throw CloudError.address }
         return url
     }
+    var hasSafeAddress: Bool {
+        if kind.system { return true }
+        if kind.server { return (try? endpoint()) != nil }
+        if address.isEmpty { return kind.oauth }
+        let components = address.split(separator:"@",omittingEmptySubsequences:false)
+        return components.count == 2 && !components.contains(where:\.isEmpty) && address.utf8.count <= 320 &&
+            address.rangeOfCharacter(from:.whitespacesAndNewlines.union(.init(charactersIn:"/?#:&=%\\"))) == nil
+    }
     func portable() -> Self {
         var copy = self
+        if !hasSafeAddress { copy.address = "" }
         copy.enabled = false
         copy.automatic = false
         copy.backup = false
@@ -75,7 +84,12 @@ struct CloudTrack: Codable, Equatable {
     var digest: String?
     var bitrate: Int?
     var identity: String { account.uuidString + "|" + file.id }
-    var key: String { CloudHash.hex(identity + "|" + file.revision + "|" + (file.sha256 ?? "")) }
+    var stableID: UUID {
+        let bytes = Array(SHA256.hash(data:Data(identity.utf8)))
+        return UUID(uuid:(bytes[0],bytes[1],bytes[2],bytes[3],bytes[4],bytes[5],(bytes[6] & 15) | 128,
+                         bytes[7],(bytes[8] & 63) | 128,bytes[9],bytes[10],bytes[11],bytes[12],bytes[13],bytes[14],bytes[15]))
+    }
+    var key: String { CloudHash.hex(identity + "|" + file.revision + "|" + String(file.bytes ?? -1) + "|" + (file.sha256 ?? "")) }
     var filename: String { "cloud-" + key + "." + file.ext }
 }
 
@@ -90,7 +104,14 @@ enum CloudTrackResolver {
 
 enum CloudHash {
     static func hex<S: Sequence>(_ bytes: S) -> String where S.Element == UInt8 {
-        bytes.map { String(format: "%02x", $0) }.joined()
+        let digits = Array("0123456789abcdef".utf8)
+        var encoded = [UInt8]()
+        encoded.reserveCapacity(bytes.underestimatedCount * 2)
+        for byte in bytes {
+            encoded.append(digits[Int(byte >> 4)])
+            encoded.append(digits[Int(byte & 15)])
+        }
+        return String(decoding:encoded,as:UTF8.self)
     }
     static func hex(_ text: String) -> String { hex(SHA256.hash(data: Data(text.utf8))) }
     static func digest(_ url: URL) throws -> String {

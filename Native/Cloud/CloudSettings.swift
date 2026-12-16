@@ -114,7 +114,15 @@ struct CloudAction: View {
     @ObservedObject var game: Game
     let accent: Color
     @ObservedObject private var manager = CloudAccountManager.shared
+    @AppStorage("MT.cloud") private var cloud = false
+
     var body: some View {
+        CloudHeading("iCloud progress")
+        Toggle(L10n.text("Sync progress"),isOn:$cloud)
+            .onChange(of:cloud) { enabled in if enabled { game.syncProgress() } }
+        Button(L10n.text("Sync now")) { game.syncProgress() }.frame(minHeight:44).disabled(!cloud)
+        Text(L10n.text(game.cloudStatus)).font(.caption)
+        Text(L10n.text("Cloud progress explanation")).font(.caption).foregroundStyle(.secondary)
         CloudHeading("Music storage")
         ForEach(CloudKind.allCases) { kind in
             let accounts = manager.accounts.filter { $0.kind == kind }

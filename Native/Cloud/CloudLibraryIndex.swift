@@ -82,7 +82,7 @@ actor CloudLibraryIndex {
                         track.title = file.stem
                         track.filename = remote.filename
                     } else {
-                        track = SavedTrack(id:UUID(),title:file.stem,filename:remote.filename,
+                        track = SavedTrack(id:remote.stableID,title:file.stem,filename:remote.filename,
                                            fingerprint:remote.key,duration:0)
                         track.addedAt = Date()
                     }
@@ -99,6 +99,10 @@ actor CloudLibraryIndex {
         for var stale in old.values where stale.cloud?.missing == false {
             stale.cloud?.missing = true
             pending.append(stale)
+            if pending.count >= batchSize {
+                await publish(.init(updates:pending,found:seen.count,finishing:false))
+                pending.removeAll(keepingCapacity:true)
+            }
         }
         await publish(.init(updates:pending,found:seen.count,finishing:true))
         return next

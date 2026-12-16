@@ -113,6 +113,16 @@ private actor TokenCounter {
         try check(values.allSatisfy { $0.secret == "new-a" && $0.write },"refresh")
         try check(await count.count == 1,"coalesced refresh")
         try check(try await auth.credentials(other).secret == "two","independent session")
+        var wrong = slot
+        wrong.kind = .google
+        try await mustFail("cross-provider credential") { _ = try await auth.credentials(wrong) }
+        let namespace = CloudVault(slot,folder:other.id)
+        try namespace.save(Data([10,11]))
+        defer { namespace.remove() }
+        try check(try await auth.credentials(other).secret == "two","bookmark namespace")
+        var unsafe = CloudAccount(kind:.dav,name:"Server")
+        unsafe.address = "https://name:secret@example.net/dav/"
+        try check(unsafe.portable().address.isEmpty,"secret endpoint export")
         await auth.clear(slot)
         try await mustFail("removed credential") { _ = try await auth.credentials(slot) }
         try check(try await auth.credentials(other).secret == "two","disconnect isolation")

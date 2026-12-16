@@ -21,7 +21,9 @@ import UniformTypeIdentifiers
     private var kind: CloudKind { value.kind }
     private var saved: Bool { manager.account(value.id) != nil }
     private var scanning: Bool { manager.scanning.contains(value.id) }
-    private var canSave: Bool { !busy && !value.name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty }
+    private var canSave: Bool {
+        !busy && value.hasSafeAddress && !value.name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty
+    }
 
     var body: some View {
         CloudPageView(title:kind.rawValue,accent:accent) {
@@ -33,7 +35,7 @@ import UniformTypeIdentifiers
                 if kind == .s3 { input("Cloud region",$value.region).disabled(saved) }
                 if kind == .nextcloud { hint("Cloud Nextcloud example") }
             } else if !kind.system {
-                input("Cloud email",$value.address).keyboardType(.emailAddress)
+                input("Cloud email",$value.address).keyboardType(.emailAddress).disabled(saved && !value.address.isEmpty)
             }
             if saved {
                 CloudAction(key:"Cloud save name",accent:accent,icon:"checkmark") { manager.save(value) }
@@ -108,7 +110,7 @@ import UniformTypeIdentifiers
                 }
                 Button {
                     manager.forget(folder,in:value)
-                    if let updated = manager.account(value.id) { value = updated }
+                    if let updated = manager.account(value.id) { value = updated; if kind.system { write = value.backup || value.sync } }
                 } label: { Image(systemName:"minus.circle").frame(width:44,height:44) }
                     .accessibilityLabel(L10n.text("Cloud remove folder"))
             }.padding(.leading,12).background(SpectrumStyle.surface)
@@ -167,9 +169,14 @@ import UniformTypeIdentifiers
         Task {
             defer { busy = false }
             do {
-                let folder = try await SystemDrive.bookmark(url,id:replaceBookmark?.id ?? UUID())
+                let folder = try await SystemDrive.bookmark(url,account:value,id:replaceBookmark?.id ?? UUID())
                 if let index = value.folders.firstIndex(where:{ $0.id == folder.id }) { value.folders[index] = folder }
                 else { value.folders.append(folder) }
+                if replaceBookmark?.id == value.folders.first?.id {
+                    value.backup = false
+                    value.sync = false
+                    write = false
+                }
                 value.enabled = true
                 value.address = value.folders.first?.title ?? ""
                 manager.save(value,rescan:true)
@@ -186,6 +193,7 @@ import UniformTypeIdentifiers
             do {
                 var slot = value
                 slot.enabled = true
+                guard slot.hasSafeAddress else { throw CloudError.address }
                 if kind.oauth {
                     guard let window = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
                         .flatMap(\.windows).first(where:\.isKeyWindow) else { throw CloudError.login }

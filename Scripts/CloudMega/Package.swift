@@ -6,8 +6,8 @@ let package = Package(
     platforms: [.iOS(.v16)],
     products: [.library(name: "CloudMega", type: .dynamic, targets: ["CloudMega"])],
     dependencies: [
-        // 10.19.0 uses the iOS curl ABI supplied by the official package.
-        .package(url: "https://github.com/meganz/sdk.git", revision: "8775533fe50255723c45ab8abf4e14285a592d51")
+        // 10.3.1 uses public iOS ICU C headers and the bundled curl ABI.
+        .package(url: "https://github.com/meganz/sdk.git", revision: "1c13b13cb90c77f61e38d228b73a4a6fa8df67ca")
     ],
     targets: [.target(name: "CloudMega", dependencies: [.product(name: "MEGASdk", package: "sdk")])]
 )

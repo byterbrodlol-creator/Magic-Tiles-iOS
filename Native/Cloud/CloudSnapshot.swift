@@ -8,13 +8,13 @@ struct CloudPreferences: Codable, Equatable {
         "MT.lyricWords","MT.lyricWave","MT.pauseBeforeCrowns","MT.pauseBeforeEndless",
         "MT.rollingScore","MT.semanticHighlighting","MT.offlinePlayer.vinylStyle",
         "MT.offlinePlayer.vinylMotion","MT.offlinePlayer.lockScreenFavorite",
-        "MT.offlinePlayer.lockScreenImmersive","MT.offlinePlayer.lockScreenMotion","MagicTiles.ShowTiming"
+        "MT.offlinePlayer.lockScreenImmersive","MT.offlinePlayer.lockScreenMotion","MagicTiles.ShowTiming","offline.wordMode"
     ]
     private static let numbers = ["MT.volume","MT.particles","MT.vibration","MT.lyricOpacity","MT.colorSensitivity"]
     private static let integers = ["MT.fps","MT.kineticAccentLimit",CloudAudioCache.limitKey]
     private static let strings = [
         "MT.interfaceStyle","MT.interfaceLanguage","MT.startupMode","MT.theme","MT.chartEngine",
-        "MT.cinematicEffect","MT.hitColor","MT.kineticTransition","MT.lyricStyle","MT.particlePreset","offline.wordMode"
+        "MT.cinematicEffect","MT.hitColor","MT.kineticTransition","MT.lyricStyle","MT.particlePreset"
     ]
     var bools: [String:Bool] = [:]
     var doubles: [String:Double] = [:]
@@ -114,7 +114,7 @@ struct CloudSnapshot: Codable {
         let ids = slots.map(\.id) + folders.map(\.id)
         guard Set(ids).count == ids.count, (hidden ?? []).allSatisfy(\.isSHA256) else { throw CloudError.corrupt }
         for slot in slots {
-            if slot.kind.server { _ = try slot.endpoint() }
+            guard slot.hasSafeAddress else { throw CloudError.address }
             if slot.kind.system && !slot.folders.allSatisfy({ $0.path == $0.id.uuidString }) { throw CloudError.corrupt }
         }
         for list in playlists where !list.fingerprints.allSatisfy(\.isSHA256) { throw CloudError.corrupt }

@@ -252,7 +252,9 @@ final class Game: NSObject, ObservableObject {
     var cloudMaps: [String:EditableMap] { customMaps.maps }
     @MainActor func applyCloudRestore(_ plan: CloudRestorePlan) {
         let snapshot = plan.state
-        if plan.replace || !snapshot.tracks.contains(where: { $0.id == selectedTrackID && $0.fingerprint == currentFingerprint }) {
+        let fingerprint = currentFingerprint
+        if (plan.replace && plan.folders.contains(.library)) ||
+            (selectedTrackID != nil && !snapshot.tracks.contains(where: { $0.id == selectedTrackID && $0.fingerprint == fingerprint })) {
             player?.stop();player=nil;file=nil;cloudPreparation.committed(nil);cloudPreparation.clearRetry()
             selectedTrackID=nil;ThemeStyle.adaptivePalette=nil;lyricTicker=nil;notes=[];chartService.maps=[:]
             chartReports=[];detectedBPM=nil;detectedAttacks=0;duration=0;best=0;customActive=false
@@ -354,13 +356,15 @@ final class Game: NSObject, ObservableObject {
     }
     func syncProgress(){
         cloudSync.sync(tracks:library,history:history,apply:{local in
-            for i in library.indices{
-                if let value=local.tracks[library[i].fingerprint]{
-                    library[i].best=value.best;library[i].completions=value.completions
-                    library[i].modeBests=value.records;library[i].modeCompletions=value.clears;library[i].deviceClears=value.deviceClears
-                    library[i].lastPlayed=value.lastPlayed
+            var rows = library
+            for i in rows.indices {
+                if let value = local.tracks[rows[i].fingerprint] {
+                    rows[i].best=value.best;rows[i].completions=value.completions
+                    rows[i].modeBests=value.records;rows[i].modeCompletions=value.clears;rows[i].deviceClears=value.deviceClears
+                    rows[i].lastPlayed=value.lastPlayed
                 }
             }
+            library = rows
             history=local.history
             persist(history,"MT.history");persist(local,"MT.cloudBackup");persistLibrary()
             refreshBest()
@@ -956,6 +960,8 @@ final class Game: NSObject, ObservableObject {
     }
     func start() {
         guard !loading, player != nil, chartPlayable else { return }
+        if let id = selectedTrackID, let song = songLibrary.track(id:id), song.cloud != nil,
+           file?.lastPathComponent != song.filename { select(song); return }
         cancelResumeCountdown();clearStageTransition()
         if playing {saveSession()}
         try? AVAudioSession.sharedInstance().setCategory(.playback,mode:.default)

@@ -11,6 +11,7 @@ import AVFoundation
     var gameplayAudioActive = false
     var reportAccent: ((Color) -> Void)? = nil
     @State private var telegram = false
+    @State private var cloudSettings = false
     @State private var visibleCaption = OfflineTrackCaption(title: "", artist: "")
     @State private var captionDirection = 1
     private var activeTab: Int { embeddedTab?.wrappedValue ?? 1 }
@@ -101,7 +102,7 @@ import AVFoundation
                 if settingsVisible {
                     OfflinePlayerSettings(theme: $theme, vinylStyle: $vinylStyle, vinylMotion: $vinylMotion,
                         accent: accent, sleepMinutes: player.sleepMinutes, setSleep: player.setSleep, close: hideSettings,
-                        embedded: embeddedTab != nil, openTelegram: { telegram = true })
+                        embedded: embeddedTab != nil, openTelegram: { telegram = true }, openCloud: { cloudSettings = true })
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .background(SpectrumStyle.base)
                         .transition(reduced ? .identity : .opacity.combined(with: .offset(x: 12))).zIndex(41)
@@ -116,6 +117,19 @@ import AVFoundation
             .onChange(of: activeTab) { _ in
                 cancelCoverSettlement()
                 queue = false; lyrics = false; library = false; addOnly = false; settings = false
+            }
+            .fullScreenCover(isPresented: $cloudSettings) {
+                NavigationStack {
+                    CloudPageView(title:"CLOUD",accent:accent) {
+                        CloudSettings(game:game,accent:accent)
+                    }.toolbar {
+                        if !SpectrumStyle.enabled {
+                            ToolbarItem(placement:.cancellationAction) {
+                                Button(L10n.text("Back")) { cloudSettings = false }
+                            }
+                        }
+                    }
+                }
             }
             .fullScreenCover(isPresented: $telegram) {
                 TelegramMusicView(game: game, player: player, accent: accent, onPlay: {
