@@ -69,7 +69,7 @@ struct OfflineArrowShape: Shape {
         func move(_ x: CGFloat, _ y: CGFloat) { p.move(to: pt(x,y)) }
         func line(_ x: CGFloat, _ y: CGFloat) { p.addLine(to: pt(x,y)) }
         let x: CGFloat = shuffle ? 22 : (second ? 3 : 21)
-        let y: CGFloat = shuffle != second ? 19 : 5
+        let y: CGFloat = shuffle ? (second ? 5 : 19) : (second ? 18.5 : 5.5)
         if part == nil || part == 0 {
             if shuffle {
                 let start = 24 - y
@@ -77,9 +77,11 @@ struct OfflineArrowShape: Shape {
                 p.addCurve(to: pt(19,y), control1: pt(11,start), control2: pt(13,y))
                 line(x,y)
             } else if second {
-                move(21,14); line(21,16); p.addQuadCurve(to: pt(18,19), control: pt(21,19)); line(x,y)
+                move(21,12); line(21,14)
+                p.addQuadCurve(to: pt(16.5,18.5), control: pt(21,18.5)); line(x,y)
             } else {
-                move(3,10); line(3,8); p.addQuadCurve(to: pt(6,5), control: pt(3,5)); line(x,y)
+                move(3,12); line(3,10)
+                p.addQuadCurve(to: pt(7.5,5.5), control: pt(3,5.5)); line(x,y)
             }
         }
         let tip = x + (x == 3 ? 4 : -4)

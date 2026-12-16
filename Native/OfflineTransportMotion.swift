@@ -96,7 +96,9 @@ struct OfflineArrowIcon: View {
             ZStack(alignment: .center) {
                 Canvas { context, size in
                     let rect = CGRect(origin: .zero, size: size)
-                    let style = StrokeStyle(lineWidth: size.width * 1.8 / 24, lineCap: .square, lineJoin: .miter)
+                    let style = StrokeStyle(lineWidth: size.width * 1.8 / 24,
+                                            lineCap: shuffle ? .square : .round,
+                                            lineJoin: shuffle ? .miter : .round)
                     for (index, stream) in [sample.first, sample.second].enumerated() {
                         for part in 0...2 {
                             let path = OfflineArrowShape(shuffle: shuffle, second: index == 1, part: part).path(in: rect)
@@ -119,9 +121,8 @@ struct OfflineArrowIcon: View {
                         .font(.system(size: 10, weight: .heavy, design: .monospaced))
                         .foregroundStyle(accent)
                         .frame(width: 12, height: 12)
-                        .background(Circle().fill(OfflinePlayerPalette.background.opacity(0.94)))
                         .opacity(Double(sample.one))
-                        .offset(y: 1 + 2 * (1 - sample.one))
+                        .offset(y: 2 * (1 - sample.one))
                 }
             }
             .scaleEffect(sample.scale)

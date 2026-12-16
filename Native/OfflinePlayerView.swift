@@ -147,6 +147,17 @@ import AVFoundation
             queue = true
         } else if scenario == "rail" {
             wave = false
+        } else if let scenario, ["prism-all", "prism-one", "crosslight", "optical-border"].contains(scenario) {
+            player.resume()
+            if scenario != "crosslight" {
+                repeatTrigger += 1; player.cycleRepeat()
+                if scenario != "prism-all" {
+                    repeatTrigger += 1; player.cycleRepeat()
+                }
+            }
+            if scenario == "crosslight" || scenario == "optical-border" {
+                shuffleTrigger += 1; player.toggleShuffle()
+            }
         } else if scenario == "motion" {
             player.resume()
             try? await Task.sleep(nanoseconds: 500_000_000)
@@ -168,7 +179,7 @@ import AVFoundation
             if coverSettlement == nil && player.duration > 0 && !player.seekPeaks.isEmpty { break }
             try? await Task.sleep(nanoseconds: 100_000_000)
         }
-        let state = "mode=\(scenario ?? "none") wave=\(wave) queue=\(queue) peaks=\(player.seekPeaks.count) duration=\(player.duration)\n"
+        let state = "mode=\(scenario ?? "none") wave=\(wave) queue=\(queue) peaks=\(player.seekPeaks.count) duration=\(player.duration) repeat=\(player.queue.repeatMode.rawValue) shuffle=\(player.queue.shuffle)\n"
         let destination = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Documents/spectrum-visual-state.txt")
         try? state.write(to: destination, atomically: true, encoding: .utf8)
     }
@@ -380,13 +391,12 @@ import AVFoundation
                                     // At commit the incoming cover is already centered and outlined.
                                     let focus = max(0, 1 - distance)
                                     ZStack {
-                                        Rectangle().strokeBorder(accent, lineWidth: 2)
                                         OfflineOpticalCoating(
                                             repeatMode: slot == 0 ? player.queue.repeatMode : .off,
                                             shuffle: slot == 0 && player.queue.shuffle,
                                             reduced: reduced,
                                             visible: slot == 0 && scenePhase == .active && !libraryVisible && !queue && !lyrics && !settingsVisible,
-                                            border: true)
+                                            border: true, accent: accent)
                                     }
                                         .padding(-3)
                                         .scaleEffect(reduced ? 1 : 0.965 + 0.035 * focus)

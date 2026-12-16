@@ -50,7 +50,7 @@ xcrun simctl install "$device" "$app"
 container=$(xcrun simctl get_app_container "$device" "$id" data)
 marker="$container/Documents/spectrum-visual-state.txt"
 mkdir -p "$(dirname "$marker")"
-for mode in vinyl spectrum rail queue library settings motion; do
+for mode in vinyl spectrum rail queue library settings prism-all prism-one crosslight optical-border motion; do
   xcrun simctl terminate "$device" "$id" 2>/dev/null || true
   rm -f "$marker"
   if [[ "$mode" == motion ]]; then
@@ -80,6 +80,12 @@ for mode in vinyl spectrum rail queue library settings motion; do
   else
     grep -Fq 'wave=true' "$marker"
   fi
+  case "$mode" in
+    prism-all) grep -Fq 'repeat=1 shuffle=false' "$marker" ;;
+    prism-one) grep -Fq 'repeat=2 shuffle=false' "$marker" ;;
+    crosslight) grep -Fq 'repeat=0 shuffle=true' "$marker" ;;
+    optical-border) grep -Fq 'repeat=2 shuffle=true' "$marker" ;;
+  esac
   if [[ "$mode" == queue ]]; then grep -Fq 'queue=true' "$marker"; fi
 done
 

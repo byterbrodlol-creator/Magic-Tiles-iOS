@@ -1,6 +1,15 @@
 name: Spectrum player visual capture
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'Native/OfflineOpticalCoating.swift'
+      - 'Native/OfflinePlayerMotion.swift'
+      - 'Native/OfflineTransportMotion.swift'
+      - 'Tests/SpectrumVisualFixture.swift'
+      - 'Scripts/spectrum-visual-capture.sh'
+      - '.github/workflows/spectrum-visual-qa.yml'
   pull_request:
     branches: [main]
     paths:

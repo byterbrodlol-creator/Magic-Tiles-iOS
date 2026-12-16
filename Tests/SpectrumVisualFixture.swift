@@ -37,7 +37,7 @@ import UIKit
     }
 
     private func prepare() async {
-        UserDefaults.standard.set(scenario != "spectrum", forKey: "MT.offlinePlayer.vinylStyle")
+        UserDefaults.standard.set(scenario != "spectrum" && scenario != "optical-border", forKey: "MT.offlinePlayer.vinylStyle")
         UserDefaults.standard.set(true, forKey: "MT.offlinePlayer.vinylMotion")
         UserDefaults.standard.set("Adaptive", forKey: "MT.theme")
         guard let creditURL = URL(string: "https://example.invalid/synthetic-fixture") else { failed = true; return }

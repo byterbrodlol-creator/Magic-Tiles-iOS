@@ -126,7 +126,7 @@ struct OfflineVinylArtwork: View {
         ZStack {
             OfflineVinylDisc(accent: accent, spinning: spinning && opened && !reduced,
                              repeatMode: repeatMode, shuffle: shuffle,
-                             reduced: reduced, opticalVisible: opticalVisible)
+                             reduced: reduced, opticalVisible: opticalVisible && opened)
                 .frame(width: size * 0.87, height: size * 0.87)
                 .offset(x: opened ? size * 0.27 : 0)
                 .accessibilityHidden(true)
@@ -199,14 +199,11 @@ private struct OfflineVinylDisc: View {
     var body: some View {
         ZStack {
             Circle().fill(Color(red: 0.045, green: 0.05, blue: 0.065))
-            Canvas { context, bounds in
-                let diameter = min(bounds.width, bounds.height)
-                for i in 0..<18 {
-                    let radius = diameter * (0.20 + CGFloat(i) * 0.016)
-                    let rect = CGRect(x: bounds.width / 2 - radius, y: bounds.height / 2 - radius, width: radius * 2, height: radius * 2)
-                    context.stroke(Path(ellipseIn: rect), with: .color(.white.opacity(i % 3 == 0 ? 0.12 : 0.055)), lineWidth: 0.7)
-                }
-            }
+            // The coating is the material, not light painted on top of the vinyl.
+            let coated = repeatMode != .off || shuffle
+            OfflineOpticalCoating(repeatMode: repeatMode, shuffle: shuffle,
+                                  reduced: reduced, visible: opticalVisible, border: false)
+            OfflineVinylGrooves(coated: coated)
             GeometryReader { geo in
                 let d = min(geo.size.width, geo.size.height) * 0.35
                 ZStack {
@@ -217,8 +214,7 @@ private struct OfflineVinylDisc: View {
                 }.frame(width: d, height: d).position(x: geo.size.width / 2, y: geo.size.height / 2)
             }
             Circle().fill(AngularGradient(colors: [.clear, .white.opacity(0.16), .clear, .clear, .white.opacity(0.09), .clear], center: .center))
-            OfflineOpticalCoating(repeatMode: repeatMode, shuffle: shuffle,
-                                  reduced: reduced, visible: opticalVisible, border: false)
+                .opacity(coated ? 0 : 1)
             Circle().strokeBorder(.white.opacity(0.10), lineWidth: 1)
         }
     }
