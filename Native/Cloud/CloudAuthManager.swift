@@ -131,6 +131,12 @@ actor CloudAuthManager {
     static let shared = CloudAuthManager()
     private var pending: [UUID:Task<CloudCredentials,Error>] = [:]
     private var epochs: [UUID:UUID] = [:]
+    typealias Exchange = @Sendable (CloudKind, String, Bool) async throws -> CloudCredentials
+    private let refreshToken: Exchange
+    init(exchange: @escaping Exchange = { kind,token,write in
+        let config = try CloudOAuth(kind,write:write)
+        return try await config.exchange(["grant_type":"refresh_token","refresh_token":token],write:write)
+    }) { refreshToken = exchange }
     func clear(_ account: CloudAccount) {
         revoke(account.id)
         CloudVault.remove(account.id)
@@ -155,10 +161,9 @@ actor CloudAuthManager {
         }
         if old.valid && !refresh { return old }
         guard let token = old.refresh else { throw CloudError.login }
-        let config = try CloudOAuth(account.kind,write:old.write)
         let epoch = epochs[id]
         let task = Task {
-            let new = try await config.exchange(["grant_type":"refresh_token","refresh_token":token], write:old.write)
+            let new = try await refreshToken(account.kind,token,old.write)
             try Task.checkCancellation()
             guard epochs[id] == epoch else { throw CloudError.login }
             try CloudVault.save(JSONEncoder().encode(new),id)

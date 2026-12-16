@@ -53,11 +53,15 @@ struct CloudMetadata {
             if info.lyrics?.isEmpty != false { info.lyrics = song.metadata?.lyrics }
         } else {
             let rows = try await asset.load(.commonMetadata)
-            func value(_ key: AVMetadataIdentifier) -> String? { rows.first { $0.identifier == key }?.stringValue }
-            info.title = value(.commonIdentifierTitle) ?? info.title
-            info.artist = value(.commonIdentifierArtist) ?? info.artist
-            info.album = value(.commonIdentifierAlbumName) ?? info.album
-            if let bytes = rows.first(where:{ $0.identifier == .commonIdentifierArtwork })?.dataValue,
+            func value(_ key: AVMetadataIdentifier) async -> String? {
+                guard let row = rows.first(where:{ $0.identifier == key }) else { return nil }
+                return try? await row.load(.stringValue)
+            }
+            info.title = await value(.commonIdentifierTitle) ?? info.title
+            info.artist = await value(.commonIdentifierArtist) ?? info.artist
+            info.album = await value(.commonIdentifierAlbumName) ?? info.album
+            if let row = rows.first(where:{ $0.identifier == .commonIdentifierArtwork }),
+               let bytes = try? await row.load(.dataValue),
                bytes.count <= 16 << 20, let jpg = CoverCache.jpeg(bytes) {
                 try jpg.write(to:cover,options:.atomic)
                 info.artwork = true

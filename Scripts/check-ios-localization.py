@@ -57,8 +57,8 @@ def main():
     else:
         keys = check_tables(lambda language, table: (SOURCE / f"{language}.lproj" / table).read_bytes())
         explicit = re.compile(r'L10n\.(?:text|format|count)\(("(?:[^"\\]|\\.)*")')
-        for path in Path("Native").glob("*.swift"):
-            for key in map(json.loads, explicit.findall(path.read_text())):
+        for path in Path("Native").rglob("*.swift"):
+            for key in map(json.loads, explicit.findall(path.read_text(encoding="utf-8"))):
                 assert key in keys, (path, key)
         print(f"Checked {len(keys)} English and Russian localization keys")
 

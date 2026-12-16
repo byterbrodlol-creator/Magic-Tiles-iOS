@@ -8,6 +8,8 @@ on:
     paths:
       - Native/Cloud/**
       - Scripts/CloudMega/**
+      - Scripts/cloud*
+      - Scripts/configure-cloud-app.py
       - Scripts/mega-build-flags.sh
       - Tests/Cloud*
       - .github/workflows/cloud-music.yml
@@ -19,7 +21,7 @@ jobs:
       group: cloud-native-${{ github.ref }}
       cancel-in-progress: true
     runs-on: macos-latest
-    timeout-minutes: 18
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
       - name: Compile artwork and check local registration defaults
@@ -36,9 +38,17 @@ jobs:
           sources=()
           while IFS= read -r source; do sources+=("$source"); done < Scripts/ios-swift-sources.txt
           xcrun --sdk iphoneos swiftc -swift-version 5 -parse-as-library -typecheck -module-name MagicTiles -target arm64-apple-ios16.0 -sdk "$sdk" -I PhononCore/include -I Scripts/CloudMega/Sources/CloudMega/include "${sources[@]}"
+      - name: Run Cloud Music integration on an iPhone Simulator with a loopback server
+        run: bash Scripts/cloud-simulator-tests.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cloud-integration
+          path: ${{ runner.temp }}/cloud-tests/results/
+          if-no-files-found: ignore
   mega:
     if: github.event_name != 'push' || contains(github.event.head_commit.message, '[mega]')
-    runs-on: macos-15
+    runs-on: macos-latest
     timeout-minutes: 28
     steps:
       - uses: actions/checkout@v4
