@@ -48,7 +48,7 @@ enum SongPreparation {
         // main-thread commit rechecks identity before publishing anything.
         let snapshotDuplicate=librarySnapshot.first(where:{$0.fingerprint==fingerprint})
         let (id,filename)=AudioImportFiles.destination(existing:existing,duplicate:snapshotDuplicate,source:url)
-        let dst=try SongLibrary.trackFolder().appendingPathComponent(filename)
+        let dst = try existing?.cloud == nil ? SongLibrary.trackFolder().appendingPathComponent(filename) : url
         if existing == nil,!FileManager.default.fileExists(atPath:dst.path){
             // A private staging path ensures failed copies never leave a
             // partially written file at the library's destination.

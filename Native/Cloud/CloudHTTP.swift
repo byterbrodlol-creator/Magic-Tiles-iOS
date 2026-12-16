@@ -1,6 +1,6 @@
 import Foundation
 
-final class CloudHTTP: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+class CloudHTTP: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     static let session: URLSession = {
         let c = URLSessionConfiguration.ephemeral
         c.urlCache = nil
@@ -176,5 +176,43 @@ struct RESTDrive: CloudMusicProvider {
         upload.httpMethod = account.kind == .dropbox ? "POST" : "PUT"
         upload.setValue("application/octet-stream",forHTTPHeaderField:"Content-Type")
         try await CloudHTTP.upload(url,to:upload)
+    }
+}
+
+extension RESTDrive {
+    /// Take the watermark *before* traversal, so concurrent writes are seen next time.
+    /// Changes trigger a metadata diff of selected roots; pure no-op polls avoid enumeration.
+    func changeToken(_ current: String?) async throws -> (token:String,changed:Bool)? {
+        let auth = try await CloudAuthManager.shared.credentials(account)
+        switch account.kind {
+        case .google:
+            let base = "https://www.googleapis.com/drive/v3/changes"
+            if let current {
+                let check = try await CloudHTTP.json(authorized(base,auth,query:["pageToken":current,"pageSize":"1","fields":"newStartPageToken,nextPageToken,changes(fileId)"]))
+                if let items = check["changes"] as? [Any], items.isEmpty, let token = check["newStartPageToken"] as? String {
+                    return (token,false)
+                }
+            }
+            let json = try await CloudHTTP.json(authorized(base + "/startPageToken",auth))
+            return (json["startPageToken"] as? String).map { ($0,true) }
+        case .dropbox:
+            if let current {
+                let check = try await CloudHTTP.json(authorized(box + "list_folder/continue",auth,body:["cursor":current]))
+                if let rows = check["entries"] as? [Any], rows.isEmpty, check["has_more"] as? Bool == false,
+                   let token = check["cursor"] as? String { return (token,false) }
+            }
+            let json = try await CloudHTTP.json(authorized(box + "list_folder/get_latest_cursor",auth,body:["path":"","recursive":true]))
+            return (json["cursor"] as? String).map { ($0,true) }
+        case .microsoft:
+            if let current, URL(string:current)?.host == "graph.microsoft.com", URL(string:current)?.port == nil {
+                let check = try await CloudHTTP.json(authorized(current,auth))
+                if let rows = check["value"] as? [Any], rows.isEmpty, let token = check["@odata.deltaLink"] as? String {
+                    return (token,false)
+                }
+            }
+            let json = try await CloudHTTP.json(authorized(graph + "/root/delta",auth,query:["token":"latest"]))
+            return (json["@odata.deltaLink"] as? String).map { ($0,true) }
+        default: return nil
+        }
     }
 }

@@ -24,6 +24,9 @@ final class OfflinePlaybackClock: ObservableObject {
     @Published private(set) var archiveRecording: ArchiveRecording?
     @Published private(set) var archiveSong: SavedTrack?
     private let archivePlayback = InternetArchivePlayback()
+    private var cloud: CloudPlayerSession?
+    private let prefetch = CloudPrefetcher()
+    @Published private(set) var cloudStatus: String?
     private var archiveLyrics: Task<Void, Never>?
 
     private weak var game: Game?
@@ -49,12 +52,30 @@ final class OfflinePlaybackClock: ObservableObject {
     func attach(_ game: Game) {
         self.game = game
         if queue.order.isEmpty {
+            let bookmark = CloudPlaybackHistory.shared.value
+            if let current = bookmark.queue.current, game.library.contains(where:{ $0.id == current }) {
+                queue = bookmark.queue
+                reconcile()
+                load(current,autoplay:false)
+                clock.time = bookmark.position
+                return
+            }
             let saved = (UserDefaults.standard.stringArray(forKey: Self.orderKey) ?? []).compactMap { UUID(uuidString: $0) }
             queue.reconcile(saved)
         }
         reconcile()
         if queue.current == nil, let id = game.selectedTrackID ?? queue.order.first {
             select(id, source: queue.order, autoplay: false)
+        }
+    }
+
+    func restoreQueue() {
+        if playing { return }
+        queue = CloudPlaybackHistory.shared.value.queue
+        reconcile()
+        if let id = queue.current {
+            load(id,autoplay:false)
+            clock.time = CloudPlaybackHistory.shared.value.position
         }
     }
 
@@ -104,6 +125,16 @@ final class OfflinePlaybackClock: ObservableObject {
         } else { load(id, autoplay: wasPlaying) }
     }
 
+    private func remember(played: Bool = false, force: Bool = true) {
+        guard archiveRecording == nil else { return }
+        CloudPlaybackHistory.shared.save(queue,time:clock.time,played:played,force:force)
+    }
+
+    private func prefetchNext() {
+        let next = track(queue.nextPreview)?.cloud
+        prefetch.schedule(next,account:next.flatMap { CloudAccountManager.shared.account($0.account) })
+    }
+
     private func load(_ id: UUID, autoplay: Bool) {
         cancelLoad()
         playback.player?.stop()
@@ -112,6 +143,26 @@ final class OfflinePlaybackClock: ObservableObject {
         artworkPlaying = autoplay
         playing = false; error = nil; seekPeaks = []
         clock.time = 0
+        if let item = track(id), let remote = item.cloud {
+            duration = max(0,item.duration)
+            loading = false
+            nowPlaying.deactivate()
+            let cover = SongLibrary.displayCoverURL(item)
+            loadAccent { ThemeStyle.coverPalette(cover).accent }
+            // Browsing, queue restoration and a paused selection incur no network traffic.
+            guard autoplay else { return }
+            loading = true
+            pendingAutoplay = true
+            let token = request
+            let account = CloudAccountManager.shared.account(remote.account)
+            let session = CloudPlayerSession(item,account:account) { [weak self] event in
+                guard let self, self.request == token else { return }
+                self.handleCloud(event,song:item,token:token)
+            }
+            cloud = session
+            session.start()
+            return
+        }
         guard let track = track(id), let url = game?.audioURL(for: id) else {
             duration = 0; loading = false; artworkPlaying = false; error = "Offline audio unavailable"; nowPlaying.deactivate(); return
         }
@@ -161,6 +212,50 @@ final class OfflinePlaybackClock: ObservableObject {
             let result = await withTaskCancellationHandler(operation: { await worker.value }, onCancel: { worker.cancel() })
             guard let self = self, !Task.isCancelled, self.request == token, let result = result else { return }
             self.seekPeaks = result
+        }
+    }
+
+    private func handleCloud(_ event: CloudPlayerSession.Event, song: SavedTrack, token: UUID) {
+        switch event {
+        case .status(let status): cloudStatus = status
+        case .failure(let message):
+            pause()
+            cloud?.close(); cloud = nil; cloudStatus = nil; archivePlayback.close()
+            loading = false; error = message; nowPlaying.deactivate()
+        case .metadata(var info):
+            if let existing = track(song.id) {
+                if existing.metadata?.lyrics?.isEmpty == false && info.metadata.lyrics?.isEmpty != false {
+                    info.metadata.lyrics = existing.metadata?.lyrics
+                }
+                if existing.metadata?.artwork == true { info.metadata.artwork = true }
+            }
+            guard let updated = game?.updateCloudSong(song,info:info) else { return }
+            if let peaks = info.peaks { seekPeaks = peaks }
+            let cover = SongLibrary.displayCoverURL(updated)
+            loadAccent { ThemeStyle.coverPalette(cover).accent }
+            publishNowPlaying()
+        case .open(let asset):
+            archivePlayback.open(asset) { [weak self] message in
+                guard let self, self.request == token else { return }
+                switch message {
+                case .ready(let length):
+                    self.loading = false
+                    self.cloudStatus = nil
+                    if let length { self.duration = length }
+                    self.seek(self.clock.time)
+                    if self.pendingAutoplay { self.resume() }
+                    self.pendingAutoplay = false
+                case .ended:
+                    if self.playing { self.skip(1,automatic:true) }
+                case .failed:
+                    let intent = self.pendingAutoplay || self.playing
+                    self.stopClock()
+                    if self.cloud?.fallback() == true {
+                        self.pendingAutoplay = intent
+                        self.playing = false; self.loading = true
+                    } else { self.handleCloud(.failure("Cloud unavailable"),song:song,token:token) }
+                }
+            }
         }
     }
 
@@ -268,6 +363,11 @@ final class OfflinePlaybackClock: ObservableObject {
 
     private func cancelLoad() {
         request = UUID()
+        if cloud != nil {
+            cloud?.close(); cloud = nil; cloudStatus = nil
+            archivePlayback.close()
+        }
+        prefetch.cancel()
         pendingAutoplay = false
         loadTask?.cancel(); loadTask = nil
         analysisTask?.cancel(); analysisTask = nil
@@ -284,6 +384,18 @@ final class OfflinePlaybackClock: ObservableObject {
             return
         }
         if loading { pendingAutoplay = true; artworkPlaying = true; return }
+        if let item = track, item.cloud != nil {
+            if cloud == nil {
+                let position = clock.time
+                load(item.id,autoplay:true)
+                clock.time = position
+                return
+            }
+            if duration > 0 && clock.time >= duration - 0.1 { seek(0) }
+            startArchiveAudio()
+            if playing { remember(played:true); prefetchNext() }
+            return
+        }
         guard let audio = playback.player else { return }
         do {
             try AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
@@ -293,6 +405,7 @@ final class OfflinePlaybackClock: ObservableObject {
             if audio.currentTime >= audio.duration { audio.currentTime = 0 }
             guard audio.play() else { artworkPlaying = false; error = "Offline playback failed"; return }
             error = nil; playing = true; artworkPlaying = true
+            remember(played:true); prefetchNext()
             nowPlaying.activate(player: self)
             publishNowPlaying()
             startClock()
@@ -308,20 +421,21 @@ final class OfflinePlaybackClock: ObservableObject {
         artworkPlaying = false
         pendingAutoplay = false
         playback.player?.pause()
-        if archiveRecording != nil { archivePlayback.pause(); clock.time = archivePlayback.time }
+        if archiveRecording != nil || cloud != nil { archivePlayback.pause(); if !loading { clock.time = archivePlayback.time } }
         else if let audio = playback.player { clock.time = audio.currentTime }
         playing = false; stopClock()
+        remember()
         publishNowPlaying()
     }
     func seek(_ value: Double) {
         guard value.isFinite else { return }
         let time = max(0, min(duration, value))
-        if archiveRecording != nil { archivePlayback.seek(time) } else { playback.player?.currentTime = time }
+        if archiveRecording != nil || cloud != nil { archivePlayback.seek(time) } else { playback.player?.currentTime = time }
         clock.time = time
         publishNowPlaying()
     }
     func stop() {
-        cancelLoad(); pause(); leaveArchive()
+        pause(); cancelLoad(); leaveArchive()
         playback.player?.stop(); playback.player = nil
         loading = false; duration = 0; clock.time = 0; seekPeaks = []
         setSleep(0)
@@ -334,9 +448,9 @@ final class OfflinePlaybackClock: ObservableObject {
     /// Keep audio alive during locking/backgrounding. Only the UI clock sleeps.
     func setForeground(_ value: Bool) {
         foreground = value
-        if archiveRecording != nil { clock.time = archivePlayback.time }
+        if (archiveRecording != nil || cloud != nil) && !loading { clock.time = archivePlayback.time }
         else if let audio = playback.player { clock.time = audio.currentTime }
-        if value && playing { startClock() } else { stopClock() }
+        if value && playing { startClock() } else { stopClock(); remember() }
         publishNowPlaying()
     }
     func refreshLockScreen() { publishNowPlaying() }
@@ -351,7 +465,7 @@ final class OfflinePlaybackClock: ObservableObject {
     }
 
     private func publishNowPlaying() {
-        nowPlaying.update(track: track, duration: duration, time: archiveRecording != nil ? clock.time : (playback.player?.currentTime ?? clock.time), playing: playing, favoritable: archiveRecording == nil && track(queue.current) != nil)
+        nowPlaying.update(track: track, duration: duration, time: archiveRecording != nil || cloud != nil ? clock.time : (playback.player?.currentTime ?? clock.time), playing: playing, favoritable: archiveRecording == nil && track(queue.current) != nil)
     }
     func setSleep(_ minutes: Int) {
         sleepTask?.cancel(); sleepTask = nil; sleepMinutes = max(0, min(60, minutes))
@@ -369,8 +483,9 @@ final class OfflinePlaybackClock: ObservableObject {
         timer = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 guard let self, self.playing else { return }
-                if self.archiveRecording != nil { self.clock.time = self.archivePlayback.time }
+                if self.archiveRecording != nil || self.cloud != nil { self.clock.time = self.archivePlayback.time }
                 else if let audio = self.playback.player { self.clock.time = audio.currentTime }
+                self.remember(force:false)
             }
         }
         if let timer = timer { RunLoop.main.add(timer, forMode: .common) }

@@ -27,6 +27,14 @@ struct AppLifecycle: ViewModifier {
 
     func body(content: Content) -> some View {
         observingAudio(content)
+            .task(id:phase) {
+                guard phase == .active else { return }
+                CloudAccountManager.shared.attach(soloGame)
+                while !Task.isCancelled {
+                    do { try await Task.sleep(nanoseconds:60_000_000_000) } catch { break }
+                    CloudAccountManager.shared.checkAutomatic()
+                }
+            }
             .onAppear { multiplayer.game=soloGame;multiplayer.matchGame=onlineGame;multiplayer.accounts=accounts;accounts.start(game:soloGame);soloGame.refreshMetadata();soloGame.syncProgress() }
             .task {
                 while !Task.isCancelled {

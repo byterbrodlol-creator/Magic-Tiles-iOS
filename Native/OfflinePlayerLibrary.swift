@@ -230,7 +230,7 @@ private enum OfflineLibraryTab: String, CaseIterable {
     private var archiveResults: some View {
         OnlineMusicView(accent: accent, model: catalog, searchText: onlineQuery, pauseLocal: { player.pause() },
             importTrack: { url, title, artist, placement in
-                let id = try await game.importExternalAudio(url, title: title, artist: artist)
+                let id = try await game.importExternalAudio(url, title: title, artist: artist, sourceName:"Online")
                 player.reconcile()
                 if placement == .next { player.playNext(id) }
                 else if addOnly || placement == .queue { player.enqueue(id) }

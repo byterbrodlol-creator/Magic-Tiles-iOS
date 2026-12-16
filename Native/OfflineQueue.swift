@@ -1,8 +1,8 @@
 import Foundation
 
 /// Value-only sequencing: no audio, UI, or persistence dependencies.
-struct OfflineQueue {
-    enum RepeatMode: Int, CaseIterable { case off, all, one }
+struct OfflineQueue: Codable {
+    enum RepeatMode: Int, CaseIterable, Codable { case off, all, one }
     private(set) var order: [UUID] = []
     private(set) var upcoming: [UUID] = []
     private(set) var history: [UUID] = []
@@ -41,7 +41,8 @@ struct OfflineQueue {
     mutating func select(_ id: UUID, from source: [UUID]? = nil) {
         guard order.contains(id) else { return }
         if let source = source {
-            let ids = Self.unique(source).filter { order.contains($0) }
+            let known = Set(order)
+            let ids = Self.unique(source).filter { known.contains($0) }
             history = []
             playedInCycle = 0
             let i = ids.firstIndex(of: id)

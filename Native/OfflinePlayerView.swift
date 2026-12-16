@@ -127,6 +127,7 @@ import AVFoundation
             .task { await driveVisualFixture() }
 #endif
             .onDisappear { cancelCoverSettlement(); player.stop() }
+            .onReceive(NotificationCenter.default.publisher(for:CloudPlaybackHistory.restored)) { _ in player.restoreQueue() }
             .onChange(of: game.library.map(\.id)) { _ in player.reconcile() }
             .onChange(of: [lockScreenFavorite, lockScreenImmersive, lockScreenMotion, player.track?.favorite == true]) { _ in player.refreshLockScreen() }
             .onChange(of: scenePhase) { phase in player.setForeground(phase == .active) }
@@ -342,7 +343,7 @@ import AVFoundation
 
     private var trackCaption: OfflineTrackCaption {
         OfflineTrackCaption(title: player.track?.displayTitle ?? L10n.text("Offline empty library"),
-            artist: player.track.map { L10n.artist($0) } ?? "")
+            artist: player.cloudStatus ?? player.track.map { L10n.artist($0) } ?? "")
     }
 
     private var captionTransition: AnyTransition {
@@ -447,7 +448,7 @@ import AVFoundation
                 })
     }
     private var seek: some View {
-        OfflinePlayerSeek(clock: player.clock, duration: player.duration, peaks: player.seekPeaks, accent: accent, seek: { time in player.seek(time); react(.seek) }, expanded: $wave, codec: player.track.map { URL(fileURLWithPath: $0.filename).pathExtension.uppercased() }, vinyl: vinylStyle, expectsSamples: player.track != nil && player.archiveRecording == nil)
+        OfflinePlayerSeek(clock: player.clock, duration: player.duration, peaks: player.seekPeaks, accent: accent, seek: { time in player.seek(time); react(.seek) }, expanded: $wave, codec: player.track.map { URL(fileURLWithPath: $0.filename).pathExtension.uppercased() }, vinyl: vinylStyle, expectsSamples: player.track != nil && player.archiveRecording == nil && player.track?.cloud == nil)
     }
     private func transport(width: CGFloat) -> some View {
         let compact = width < 312

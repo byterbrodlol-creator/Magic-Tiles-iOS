@@ -276,33 +276,37 @@ struct SpectrumPlayControl:View {
     let accent:Color
     let trigger:Int
     let action:()->Void
+    var cloud:CloudProgress? = nil
+    var retry = false
     @Environment(\.accessibilityReduceMotion) private var reduced
-    private var value:Double{fraction.isFinite ? min(1,max(0,fraction)):0}
+    private var value:Double{cloud?.fraction ?? (fraction.isFinite ? min(1,max(0,fraction)):0)}
     var body:some View {
         ZStack{
             if loading{
                 GeometryReader{geo in
                     ZStack(alignment:.leading){
                         SpectrumStyle.surface
-                        if engine != nil{
+                        if engine != nil || cloud?.fraction != nil{
                             SpectrumProgressFill(accent:accent,fraction:value)
                                 .animation(reduced ? nil:.linear(duration:0.10),value:value)
                         }
                         HStack(spacing:7){
-                            if let engine{EngineArtwork(engine:engine).frame(width:25,height:25)}
+                            if cloud != nil {
+                                Image(systemName:"icloud.and.arrow.down").font(.title3.bold()).foregroundStyle(accent).frame(width:25,height:25)
+                            } else if let engine { EngineArtwork(engine:engine).frame(width:25,height:25) }
                             VStack(alignment:.leading,spacing:3){
-                                Text(engine?.title.uppercased() ?? L10n.text("IMPORT")).font(.caption.bold()).tracking(1).foregroundStyle(accent)
+                                Text(cloud == nil ? (engine?.title.uppercased() ?? L10n.text("IMPORT")) : L10n.text("CLOUD CACHE")).font(.caption.bold()).tracking(1).foregroundStyle(accent)
                                 Text(L10n.notice(status)).font(.caption2).foregroundStyle(.white).lineLimit(2)
                             }.frame(maxWidth:.infinity,alignment:.leading)
-                            if engine != nil{Text(L10n.format("%lld%%", Int64(Int(value*100)))).font(.headline.monospacedDigit()).foregroundStyle(.white)}
+                            if engine != nil || cloud?.fraction != nil{Text(L10n.format("%lld%%", Int64(Int(value*100)))).font(.headline.monospacedDigit()).foregroundStyle(.white)}
                             else{ProgressView().tint(accent)}
                         }.padding(.horizontal,12)
                     }
                 }.accessibilityElement(children:.combine).accessibilityLabel("Preparing song: "+status)
             }else{
                 Button(action:action){
-                    SpectrumReadyLabel(title:"PLAY",accent:accent,animateOnAppear:playable,trigger:trigger)
-                }.buttonStyle(.plain).disabled(!playable).opacity(playable ? 1:0.35)
+                    SpectrumReadyLabel(title:retry ? "RETRY" : "PLAY",accent:accent,animateOnAppear:playable && !retry,trigger:trigger)
+                }.buttonStyle(.plain).disabled(!playable && !retry).opacity(playable || retry ? 1:0.35)
             }
         }.frame(height:52).clipShape(SpectrumSlant(left:0,right:0.29))
     }

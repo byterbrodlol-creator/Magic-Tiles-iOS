@@ -483,7 +483,7 @@ import UIKit
             defer { importing=false }
             do {
                 let url=try await session.download(track)
-                let id=try await game.importExternalAudio(url,title:track.title,artist:track.artist,fallbackCover:session.inlineCover)
+                let id=try await game.importExternalAudio(url,title:track.title,artist:track.artist,fallbackCover:session.inlineCover,sourceName:"Telegram")
                 player.reconcile()
                 if play { player.select(id); if !embedded { dismiss() }; onPlay() }
                 else { notice=L10n.text("Saved to music library") }

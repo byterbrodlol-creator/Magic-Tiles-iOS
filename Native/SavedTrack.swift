@@ -8,10 +8,13 @@ import CryptoKit
 
 struct SavedTrack: Codable, Identifiable {
     let id: UUID
-    let title: String
-    let filename: String
-    let fingerprint: String
-    let duration: Double
+    var title: String
+    var filename: String
+    var fingerprint: String
+    var duration: Double
+    var cloud: CloudTrack? = nil
+    var sourceName: String? = nil
+    var unavailable: Bool? = nil
     var best: Int = 0
     var completions: Int = 0
     var lastPlayed: Date? = nil
@@ -43,6 +46,7 @@ struct SavedTrack: Codable, Identifiable {
         max((modeBests ?? [:]).filter{!$0.key.contains("|")}.values.max() ?? 0,modeBests == nil ? best:0)
     }
     var timeLabel: String {
+        guard duration.isFinite, duration > 0, duration < 1e10 else { return "—" }
         let seconds = Int(duration)
         return "\(seconds/60):\(String(format: "%02d",seconds%60))"
     }

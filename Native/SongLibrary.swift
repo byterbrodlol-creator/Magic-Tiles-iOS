@@ -15,11 +15,17 @@ final class SongLibrary {
         self.tracks=tracks;self.playlists=playlists
         self.saveTracks=saveTracks;self.savePlaylists=savePlaylists
     }
+    private static let writer = DispatchQueue(label:"library.persist",qos:.utility)
+    static let changed = Notification.Name("MagicTiles.libraryChanged")
+    private static func write<T:Encodable>(_ value:T, key:String) {
+        writer.async { LocalProgressStore.write(value,key:key) }
+        NotificationCenter.default.post(name:changed,object:nil)
+    }
     convenience init(){
         self.init(tracks:LocalProgressStore.read(Self.libraryKey,fallback:[]),
                   playlists:LocalProgressStore.read(Self.playlistKey,fallback:[]),
-                  saveTracks:{LocalProgressStore.write($0,key:Self.libraryKey)},
-                  savePlaylists:{LocalProgressStore.write($0,key:Self.playlistKey)})
+                  saveTracks:{Self.write($0,key:Self.libraryKey)},
+                  savePlaylists:{Self.write($0,key:Self.playlistKey)})
     }
     func persist(){saveTracks(tracks)}
     func persistPlaylists(){savePlaylists(playlists)}

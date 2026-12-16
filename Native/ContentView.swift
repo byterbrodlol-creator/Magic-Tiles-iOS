@@ -25,27 +25,28 @@ private struct MenuAnalysisProgress:View {
     let accent:Color
     let canCancel:Bool
     let cancel:()->Void
+    var cloud: CloudProgress? = nil
     @Environment(\.accessibilityReduceMotion) private var reduced
-    private var fraction:Double {progress.isFinite ? min(1,max(0,progress)):0}
+    private var fraction:Double {cloud?.fraction ?? (progress.isFinite ? min(1,max(0,progress)):0)}
     var body:some View {
         VStack(alignment:.leading,spacing:8){
             HStack(spacing:9){
                 if let engine {
                     EngineArtwork(engine:engine).frame(width:29,height:29).clipShape(RoundedRectangle(cornerRadius:6))
-                }else{Image(systemName:"music.note").frame(width:29,height:29)}
+                }else{Image(systemName:cloud == nil ? "music.note":"icloud.and.arrow.down").frame(width:29,height:29)}
                 VStack(alignment:.leading,spacing:2){
                     Text(L10n.notice(status)).font(.caption.bold()).lineLimit(2)
                         .contentTransition(.opacity)
                         .animation(reduced ? nil:.easeOut(duration:0.16),value:status)
                     if let engine{Text(L10n.text(engine.title)).font(.caption2).foregroundStyle(.secondary)}
                 }.frame(maxWidth:.infinity,alignment:.leading)
-                if engine != nil{Text(L10n.format("%lld%%", Int64(Int(fraction*100)))).font(.caption.monospacedDigit()).foregroundStyle(accent)}
+                if engine != nil || cloud?.fraction != nil{Text(L10n.format("%lld%%", Int64(Int(fraction*100)))).font(.caption.monospacedDigit()).foregroundStyle(accent)}
                 if canCancel{
                     Button(action:cancel){Image(systemName:"xmark").font(.caption.bold()).frame(width:44,height:44)}
                         .buttonStyle(MenuMotionButtonStyle(scale:0.92)).accessibilityLabel("Cancel analysis")
                 }
             }.frame(height:44)
-            if engine == nil{
+            if engine == nil && cloud?.fraction == nil{
                 ProgressView().tint(accent).frame(maxWidth:.infinity)
             }else{
                 GeometryReader{geo in
@@ -494,7 +495,7 @@ struct ContentView: View {
         .onChange(of:navigation.multiplayerOpen){open in if open{musicMode=false}}
         .onChange(of:game.loading){loading in
             if !loading && game.selectedTrackID==nil && artworkExpanded{toggleArtwork(false)}
-            if !loading && game.chartPlayable{spectrumSweepRevision += 1}
+            if !loading && game.chartPlayable && game.cloudPreparation.retry == nil{spectrumSweepRevision += 1}
         }
         .onChange(of:multiplayer.room?.code){code in
             guard let code,let id=navigation.pendingFriendInvite,multiplayer.host else{return}
@@ -632,7 +633,7 @@ struct ContentView: View {
                 game.changeDifficulty(modes[index])
             }.disabled(game.loading).experienceTip("difficulty",available:!game.loading && game.selectedTrackID != nil)
             HStack(spacing:8){
-                SpectrumPlayControl(loading:game.loading,playable:game.chartPlayable,engine:game.analysisEngine,status:game.status,fraction:game.analysisProgress,accent:spectrumAccent,trigger:spectrumSweepRevision,action:{game.start()}).experienceTip("play",available:game.chartPlayable && !game.loading)
+                SpectrumPlayControl(loading:game.loading,playable:game.chartPlayable,engine:game.analysisEngine,status:game.status,fraction:game.analysisProgress,accent:spectrumAccent,trigger:spectrumSweepRevision,action:game.playOrRetry,cloud:game.cloudPreparation.progress,retry:game.cloudPreparation.retry != nil).experienceTip("play",available:game.chartPlayable && !game.loading)
                 if game.loading && game.canCancelAnalysis{
                     Button{game.cancelAnalysis()}label:{SpectrumIcon(symbol:"xmark",size:22).frame(width:52,height:52).overlay{Rectangle().strokeBorder(.white.opacity(0.25)).allowsHitTesting(false)}}
                         .buttonStyle(MenuMotionButtonStyle()).accessibilityLabel("Cancel analysis")
@@ -955,7 +956,7 @@ struct ContentView: View {
                             .disabled(game.loading || game.selectedTrackID==nil)
                             .accessibilityHidden(game.loading)
                         if game.loading {
-                            MenuAnalysisProgress(engine:game.analysisEngine,status:game.status,progress:game.analysisProgress,accent:menuAccent,canCancel:game.canCancelAnalysis,cancel:game.cancelAnalysis)
+                            MenuAnalysisProgress(engine:game.analysisEngine,status:game.status,progress:game.analysisProgress,accent:menuAccent,canCancel:game.canCancelAnalysis,cancel:game.cancelAnalysis,cloud:game.cloudPreparation.progress)
                                 .transition(.opacity)
                         }
                     }.frame(height:60,alignment:.leading)
@@ -996,11 +997,11 @@ struct ContentView: View {
                     Text(L10n.format("%lld%% scroll speed · Best %lld", Int64(Int((game.difficulty.scrollSpeed/TileRules.speed*100).rounded())), Int64(game.best)))
                         .font(.caption).foregroundStyle(.secondary).opacity(game.loading ? 0:1)
                         .accessibilityHidden(game.loading)
-                    Button {game.start()}label:{
-                        Label("Play",systemImage:"play.fill").font(.headline).frame(maxWidth:.infinity).padding(14)
+                    Button {game.playOrRetry()}label:{
+                        Label(L10n.text(game.cloudPreparation.retry == nil ? "Play" : "RETRY"),systemImage:"play.fill").font(.headline).frame(maxWidth:.infinity).padding(14)
                             .foregroundStyle(.black).background(menuAccent,in:RoundedRectangle(cornerRadius:10))
-                    }.buttonStyle(MenuMotionButtonStyle(scale:0.965)).disabled(!game.chartPlayable || game.loading)
-                        .opacity(!game.chartPlayable || game.loading ? 0.32:1)
+                    }.buttonStyle(MenuMotionButtonStyle(scale:0.965)).disabled((!game.chartPlayable && game.cloudPreparation.retry == nil) || game.loading)
+                        .opacity((!game.chartPlayable && game.cloudPreparation.retry == nil) || game.loading ? 0.32:1)
                         .animation(reduced ? nil:.easeOut(duration:0.26),value:game.loading)
                     if !artworkExpanded {
                         HStack(spacing:8){
