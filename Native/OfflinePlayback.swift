@@ -72,7 +72,7 @@ final class OfflinePlaybackClock: ObservableObject {
     func enqueue(_ id: UUID) { queue.append(id) }
     func playNext(_ id: UUID) { queue.playNext(id) }
     func removeUpcoming(_ id: UUID) { queue.remove(id) }
-    func toggleShuffle() { queue.shuffle.toggle(); if queue.shuffle { queue.shuffleUpcoming() } }
+    func toggleShuffle() { queue.setShuffle(!queue.shuffle) }
     func shuffleUpcoming() { queue.shuffleUpcoming() }
     func cycleRepeat() { queue.repeatMode = OfflineQueue.RepeatMode(rawValue: (queue.repeatMode.rawValue + 1) % 3) ?? .off }
 
@@ -84,7 +84,6 @@ final class OfflinePlaybackClock: ObservableObject {
             return
         }
         queue.select(id, from: source)
-        if queue.shuffle && source != nil { queue.shuffleUpcoming() }
         load(id, autoplay: autoplay)
     }
 
@@ -95,7 +94,7 @@ final class OfflinePlaybackClock: ObservableObject {
         }
         let wasPlaying = playing || pendingAutoplay || automatic
         let old = queue.current
-        guard let id = direction > 0 ? queue.advance(automatic: automatic, randomIndex: { _ in 0 }) : queue.previous() else {
+        guard let id = direction > 0 ? queue.advance(automatic: automatic) : queue.previous() else {
             if automatic { pause() }
             return
         }

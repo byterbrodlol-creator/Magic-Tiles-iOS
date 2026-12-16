@@ -263,19 +263,20 @@ import AVFoundation
     }
 
     private var trackIndicator: some View {
-        let ids = player.queue.order
-        let current = player.archiveRecording == nil ? player.queue.current.flatMap { ids.firstIndex(of: $0) } : nil
-        let destinationID = coverDrag < 0 ? player.queue.nextPreview : player.queue.previousPreview
-        let destination = destinationID.flatMap { ids.firstIndex(of: $0) } ?? current ?? 0
+        // The rail follows the live playback sequence rather than unrelated
+        // catalogue indices (which jump when a queue is shuffled or reordered).
+        let count = player.queue.progressCount
+        let current = player.archiveRecording == nil ? player.queue.progressIndex : nil
+        let destination = player.queue.progressDestination(coverDrag < 0 ? 1 : -1)
         let fraction = min(1, abs(coverDrag) / max(1, coverPageWidth))
         return HStack(spacing: 9) {
-            OfflineTrackStrip(count: ids.count,
+            OfflineTrackStrip(count: count,
                 weights: OfflineTrackWeights(current: current, destination: destination, fraction: Double(fraction)),
                 accent: accent)
                 .animation(motion, value: current)
                 .animation(reduced ? nil : OfflineAccentMotion.transition, value: accent)
                 .frame(height: 4)
-            Text("\(current.map { $0 + 1 } ?? 0)/\(ids.count)")
+            Text("\(current.map { $0 + 1 } ?? 0)/\(count)")
                 .font(.system(size: 11, weight: .semibold, design: .monospaced))
                 .foregroundStyle(OfflinePlayerPalette.muted)
                 .fixedSize()
