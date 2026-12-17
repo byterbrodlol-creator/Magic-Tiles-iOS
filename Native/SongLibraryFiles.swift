@@ -19,10 +19,10 @@ extension SongLibrary {
         guard !clean.isEmpty else{return "Enter a title."}
         if let cover=cover {
             guard let url=Self.customCoverURL(tracks[i]) else{return "Cannot access artwork folder."}
-            do{try cover.write(to:url,options:.atomic);CoverCache.shared.invalidate(url);tracks[i].customCover=true}catch{return error.localizedDescription}
+            do{try cover.write(to:url,options:.atomic);CoverCache.shared.invalidate(url);tracks[i].customCover=true;tracks[i].customCoverVersion=UUID()}catch{return error.localizedDescription}
         }else if restoreCover {
             if let url=Self.customCoverURL(tracks[i]){try? FileManager.default.removeItem(at:url);CoverCache.shared.invalidate(url)}
-            tracks[i].customCover=false
+            tracks[i].customCover=false;tracks[i].customCoverVersion=nil
         }
         tracks[i].userTitle=clean;tracks[i].userArtist=artist.trimmingCharacters(in:.whitespacesAndNewlines)
         if let lyrics=lyrics{

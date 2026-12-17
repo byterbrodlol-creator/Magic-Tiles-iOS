@@ -2,7 +2,7 @@ import SwiftUI
 import AVFoundation
 import UIKit
 
-/// AVPlayer is used only for the remote recording. The same OfflinePlayback
+/// Archive and Cloud Music share this AVPlayer transport. The same OfflinePlayback
 /// owns exposed transport, audio session, now-playing and the throttled UI clock.
 @MainActor final class InternetArchivePlayback {
     enum Event { case ready(Double?), ended, failed }
@@ -19,10 +19,17 @@ import UIKit
     }
 
     func open(_ url: URL, event: @escaping (Event) -> Void) {
+        open(AVURLAsset(url:url),event:event)
+    }
+
+    func open(_ asset: AVURLAsset, event: @escaping (Event) -> Void) {
         close()
         let current = generation
-        let item = AVPlayerItem(url: url)
+        let item = AVPlayerItem(asset:asset)
+        // Let AVFoundation adapt forward buffering to rate, format and throughput.
+        item.preferredForwardBufferDuration = 0
         let player = AVPlayer(playerItem: item)
+        player.automaticallyWaitsToMinimizeStalling = true
         self.player = player
         observation = item.observe(\.status, options: [.initial, .new]) { [weak self] item, _ in
             Task { @MainActor in

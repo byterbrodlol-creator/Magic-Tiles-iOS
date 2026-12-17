@@ -14,6 +14,7 @@ while IFS= read -r source; do
   if [[ "$source" != Native/MagicTiles.swift ]]; then sources+=("$source"); fi
 done < Scripts/ios-swift-sources.txt
 xcrun --sdk iphonesimulator swiftc -swift-version 5 -D SPECTRUM_VISUAL_CAPTURE -parse-as-library -Onone -module-name MagicTiles -target "$target" -sdk "$sdk" -I PhononCore/include -Xlinker -lc++ "${sources[@]}" Tests/SpectrumVisualFixture.swift "$root"/objects/*.o -o "$app/SpectrumVisual"
+bash Scripts/cloud-assets.sh "$app" iphonesimulator
 cp -R Native/Localization/*.lproj "$app/"
 python3 - "$app" <<'PY'
 import math, pathlib, plistlib, struct, sys, wave

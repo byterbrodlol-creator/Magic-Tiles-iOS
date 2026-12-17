@@ -29,14 +29,13 @@ private enum OfflineLibraryTab: String, CaseIterable {
     @State private var deleteError = ""
     @Environment(\.accessibilityReduceMotion) private var reduced
 
-    private var tracks: [SavedTrack] {
-        let lookup = Dictionary(uniqueKeysWithValues: game.library.map { ($0.id, $0) })
-        let ids = player.queue.order
-        let source = ids.compactMap { lookup[$0] }
-        let matches = LibrarySelection.tracks(in: source, playlists: game.playlists, query: query,
-            filter: tab == .favorites ? "Favorites" : "All", sort: "Recent", playlistFilter: tab == .playlists ? playlist : nil)
-        let valid = Set(matches.map(\.id))
-        return source.filter { valid.contains($0.id) && (tab != .flac || URL(fileURLWithPath: $0.filename).pathExtension.lowercased() == "flac") }
+    @State private var sourceFilter = CloudLibraryFilter.all
+    @State private var sort = "Queue"
+    @StateObject private var songs = CloudLibraryProjection()
+    private var tracks: [SavedTrack] { songs.rows }
+    private var songQuery: CloudSongQuery {
+        .init(revision:game.songLibrary.revision,scope:sourceFilter,search:query,filter:tab == .favorites ? "Favorites" : "All",
+              sort:sort,playlist:tab == .playlists ? playlist : nil,flac:tab == .flac,order:player.queue.order)
     }
 
     var body: some View {
@@ -51,7 +50,18 @@ private enum OfflineLibraryTab: String, CaseIterable {
                     .font(.system(size: 32, weight: .heavy).italic())
                     .lineLimit(1).minimumScaleFactor(0.65)
                 Spacer(minLength: 4)
+                if !online {
+                    CloudFilterMenu(scope:$sourceFilter,accent:accent)
+                    Menu {
+                        Picker(L10n.text("Sort"),selection:$sort) {
+                            ForEach(["Queue","Recent","Title","Artist","Best","BPM","Duration"],id:\.self) { Text(L10n.text($0)).tag($0) }
+                        }
+                    } label: {
+                        Image(systemName:"arrow.up.arrow.down").foregroundStyle(accent).frame(width:44,height:44)
+                    }.accessibilityLabel(L10n.text("Sort"))
+                }
             }.padding(.horizontal, 12)
+             .task(id:songQuery) { await songs.update(songQuery,game:game) }
             sourceTabs
             if online {
                 onlineSourceContent
@@ -230,7 +240,7 @@ private enum OfflineLibraryTab: String, CaseIterable {
     private var archiveResults: some View {
         OnlineMusicView(accent: accent, model: catalog, searchText: onlineQuery, pauseLocal: { player.pause() },
             importTrack: { url, title, artist, placement in
-                let id = try await game.importExternalAudio(url, title: title, artist: artist)
+                let id = try await game.importExternalAudio(url, title: title, artist: artist, sourceName:"Online")
                 player.reconcile()
                 if placement == .next { player.playNext(id) }
                 else if addOnly || placement == .queue { player.enqueue(id) }
@@ -419,7 +429,7 @@ private struct OfflineTrackRow: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(track.displayTitle).font(.system(size: 13, weight: .bold))
                             .foregroundStyle(current ? accent : OfflinePlayerPalette.text).lineLimit(1)
-                        Text(L10n.artist(track) + " · " + URL(fileURLWithPath: track.filename).pathExtension.uppercased() + " · " + track.timeLabel)
+                        Text(track.sourceLabel + L10n.artist(track) + " · " + (track.filename as NSString).pathExtension.uppercased() + " · " + track.timeLabel)
                             .font(.system(size: 11)).foregroundStyle(OfflinePlayerPalette.muted).lineLimit(1)
                     }.frame(maxWidth: .infinity, alignment: .leading)
                 }.frame(minHeight: 44).contentShape(Rectangle())
@@ -430,6 +440,7 @@ private struct OfflineTrackRow: View {
                 if travel.width < 0 { delete?() } else { addToPlaylist?() }
              })
              .contextMenu {
+                if track.cloud != nil { CloudPinButton(track:track) }
                 if let playNext { Button(L10n.text("Offline play next"), action: playNext) }
                 if let addToPlaylist { Button(L10n.text("Add to playlist"), action: addToPlaylist) }
                 if let delete { Button(L10n.text("Delete"), role: .destructive, action: delete) }

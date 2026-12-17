@@ -5,8 +5,9 @@ import Foundation
 final class SongLibrary {
     private static let libraryKey="MagicTiles.SavedTracks.v1"
     private static let playlistKey="MT.playlists"
-    var tracks:[SavedTrack]
-    var playlists:[SongPlaylist]
+    private(set) var revision: UInt64 = 0
+    var tracks:[SavedTrack] { didSet { revision &+= 1 } }
+    var playlists:[SongPlaylist] { didSet { revision &+= 1 } }
 
     private let saveTracks:([SavedTrack])->Void
     private let savePlaylists:([SongPlaylist])->Void
@@ -15,11 +16,33 @@ final class SongLibrary {
         self.tracks=tracks;self.playlists=playlists
         self.saveTracks=saveTracks;self.savePlaylists=savePlaylists
     }
+    private static let writer = DispatchQueue(label:"library.persist",qos:.utility)
+    private static let lock = NSLock()
+    private static var pending = [String:() -> Void]()
+    private static func drain(_ key:String) {
+        while true {
+            lock.lock()
+            let next = pending.removeValue(forKey:key)
+            lock.unlock()
+            guard let next else { return }
+            next()
+        }
+    }
+    static let changed = Notification.Name("MagicTiles.libraryChanged")
+    private static func write<T:Encodable>(_ value:T, key:String) {
+        lock.lock()
+        let enqueue = pending[key] == nil
+        pending[key] = { LocalProgressStore.write(value,key:key) }
+        lock.unlock()
+        if enqueue { writer.async { drain(key) } }
+        if Thread.isMainThread { NotificationCenter.default.post(name:changed,object:nil) }
+        else { DispatchQueue.main.async { NotificationCenter.default.post(name:changed,object:nil) } }
+    }
     convenience init(){
         self.init(tracks:LocalProgressStore.read(Self.libraryKey,fallback:[]),
                   playlists:LocalProgressStore.read(Self.playlistKey,fallback:[]),
-                  saveTracks:{LocalProgressStore.write($0,key:Self.libraryKey)},
-                  savePlaylists:{LocalProgressStore.write($0,key:Self.playlistKey)})
+                  saveTracks:{Self.write($0,key:Self.libraryKey)},
+                  savePlaylists:{Self.write($0,key:Self.playlistKey)})
     }
     func persist(){saveTracks(tracks)}
     func persistPlaylists(){savePlaylists(playlists)}

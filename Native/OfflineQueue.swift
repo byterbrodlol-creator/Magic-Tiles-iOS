@@ -1,8 +1,8 @@
 import Foundation
 
 /// Value-only sequencing: no audio, UI, or persistence dependencies.
-struct OfflineQueue {
-    enum RepeatMode: Int, CaseIterable { case off, all, one }
+struct OfflineQueue: Codable {
+    enum RepeatMode: Int, CaseIterable, Codable { case off, all, one }
     private(set) var order: [UUID] = []
     private(set) var upcoming: [UUID] = []
     private(set) var history: [UUID] = []
@@ -41,7 +41,8 @@ struct OfflineQueue {
     mutating func select(_ id: UUID, from source: [UUID]? = nil) {
         guard order.contains(id) else { return }
         if let source = source {
-            let ids = Self.unique(source).filter { order.contains($0) }
+            let known = Set(order)
+            let ids = Self.unique(source).filter { known.contains($0) }
             history = []
             playedInCycle = 0
             let i = ids.firstIndex(of: id)
@@ -178,5 +179,21 @@ struct OfflineQueue {
         guard subset.count == visible.count, subset.isSubset(of: Set(all)) else { return all }
         var iterator = visible.makeIterator()
         return all.map { subset.contains($0) ? (iterator.next() ?? $0) : $0 }
+    }
+}
+
+extension OfflineQueue {
+    var safeForRestore: Bool {
+        playedInCycle >= 0 && playedInCycle <= history.count &&
+        Set(order).count == order.count && Set(upcoming).count == upcoming.count
+    }
+    mutating func relink(_ mapping: [UUID:UUID], available: [UUID]) {
+        func ids(_ input: [UUID]) -> [UUID] { Self.unique(input.map { mapping[$0] ?? $0 }) }
+        order = ids(order)
+        history = history.map { mapping[$0] ?? $0 }
+        upcoming = ids(upcoming)
+        orderedUpcoming = ids(orderedUpcoming)
+        current = current.map { mapping[$0] ?? $0 }
+        reconcile(available)
     }
 }

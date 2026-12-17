@@ -1,0 +1,68 @@
+name: Cloud Music
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - Native/Cloud/**
+      - Scripts/CloudMega/**
+      - Scripts/cloud*
+      - Scripts/configure-cloud-app.py
+      - Scripts/mega-build-flags.sh
+      - Tests/Cloud*
+      - .github/workflows/cloud-music.yml
+permissions:
+  contents: read
+jobs:
+  native:
+    concurrency:
+      group: cloud-integration-${{ github.ref }}
+      cancel-in-progress: true
+    runs-on: macos-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile artwork and check local registration defaults
+        run: |
+          python3 Tests/CloudConfiguration.py
+          mkdir -p "$RUNNER_TEMP/CloudAssets"
+          bash Scripts/cloud-assets.sh "$RUNNER_TEMP/CloudAssets"
+          python3 -c 'import plistlib,sys;plistlib.dump({},open(sys.argv[1],"wb"))' "$RUNNER_TEMP/Info.plist"
+          python3 Scripts/configure-cloud-app.py "$RUNNER_TEMP/Info.plist"
+          plutil -lint "$RUNNER_TEMP/Info.plist"
+      - name: Check iOS integration and optional SDK interface
+        run: |
+          set -euo pipefail
+          sdk=$(xcrun --sdk iphoneos --show-sdk-path)
+          sources=()
+          while IFS= read -r source; do sources+=("$source"); done < Scripts/ios-swift-sources.txt
+          xcrun --sdk iphoneos swiftc -swift-version 5 -parse-as-library -whole-module-optimization -typecheck -module-name MagicTiles -target arm64-apple-ios16.0 -sdk "$sdk" -I PhononCore/include -I Scripts/CloudMega/Sources/CloudMega/include "${sources[@]}"
+      - name: Run Cloud Music integration on an iPhone Simulator with a loopback server
+        run: bash Scripts/cloud-simulator-tests.sh
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cloud-integration
+          path: ${{ runner.temp }}/cloud-tests/results/
+          if-no-files-found: ignore
+  mega:
+    runs-on: macos-latest
+    timeout-minutes: 28
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/CloudMega/SourcePackages
+          key: mega-${{ runner.os }}-${{ hashFiles('Scripts/CloudMega/Package.swift') }}
+      - name: Compile the official MEGA SDK and bridge without login
+        run: |
+          set -euo pipefail
+          export CHECK_MEGA_SDK=1
+          source Scripts/mega-build-flags.sh
+          framework=Payload/MagicTiles.app/Frameworks/CloudMega.framework/CloudMega
+          test -s "$framework"
+          xcrun otool -D "$framework" | grep '@rpath/CloudMega.framework/CloudMega'
+          printf '%s\n' 'import CloudMega' 'print(CMDrive.self)' > "$RUNNER_TEMP/CheckMEGA.swift"
+          xcrun --sdk iphoneos swiftc -target arm64-apple-ios16.0 -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" \
+            "${mega_swift_flags[@]}" "$RUNNER_TEMP/CheckMEGA.swift" -o "$RUNNER_TEMP/CheckMEGA"
+          xcrun otool -L "$RUNNER_TEMP/CheckMEGA" | grep '@rpath/CloudMega.framework/CloudMega'

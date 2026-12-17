@@ -1,2 +1,4 @@
 "NSSpeechRecognitionUsageDescription" = "Magic Tiles распознаёт текст импортированной песни на устройстве по вашему запросу.";
 "Vion track" = "Трек Vion";
+"NSLocalNetworkUsageDescription" = "Доступ к музыке на выбранном вами NAS или сервере WebDAV.";
+"Spectrum backup" = "Резервная копия Spectrum";

@@ -9,6 +9,7 @@ struct AppLifecycle: ViewModifier {
     let accounts: AccountStore
     let social: SocialStore
     @Environment(\.scenePhase) private var phase
+    @State private var importVersion: CloudVersion?
 
     private var socialTaskID: String {
         [accounts.owner ?? "", String(phase == .active), String(game.playing)].joined(separator: "|")
@@ -27,6 +28,16 @@ struct AppLifecycle: ViewModifier {
 
     func body(content: Content) -> some View {
         observingAudio(content)
+            .task(id:phase) {
+                guard phase == .active else { CloudBackupManager.shared.suspend(); return }
+                CloudAccountManager.shared.attach(soloGame)
+                CloudBackupManager.shared.attach(soloGame)
+                while !Task.isCancelled {
+                    do { try await Task.sleep(nanoseconds:60_000_000_000) } catch { break }
+                    CloudAccountManager.shared.checkAutomatic()
+                    CloudBackupManager.shared.poll()
+                }
+            }
             .onAppear { multiplayer.game=soloGame;multiplayer.matchGame=onlineGame;multiplayer.accounts=accounts;accounts.start(game:soloGame);soloGame.refreshMetadata();soloGame.syncProgress() }
             .task {
                 while !Task.isCancelled {
@@ -45,6 +56,21 @@ struct AppLifecycle: ViewModifier {
                 }
             }
             .onReceive(NotificationCenter.default.publisher(for:NSUbiquitousKeyValueStore.didChangeExternallyNotification)){_ in if !game.playing{game.syncProgress()}}
-            .onOpenURL { url in if url.pathExtension.lowercased()=="vion" && !soloGame.loading && !onlineGame.playing {soloGame.loadMany([url])} }
+            .onReceive(NotificationCenter.default.publisher(for:SongLibrary.changed)) { _ in
+                CloudBackupManager.shared.changed()
+            }
+            .sheet(item:$importVersion) { version in
+                NavigationStack {
+                    CloudRestorePage(game:soloGame,accent:SpectrumStyle.accent(ThemeStyle.current.accent),initial:version)
+                }
+            }
+            .onOpenURL { url in
+                guard !soloGame.loading, !onlineGame.playing, url.isFileURL else { return }
+                switch url.pathExtension.lowercased() {
+                case "vion": soloGame.loadMany([url])
+                case "spectrum": importVersion=CloudVersion(name:url.lastPathComponent,local:url)
+                default: break
+                }
+            }
     }
 }

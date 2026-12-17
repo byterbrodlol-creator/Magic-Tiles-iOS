@@ -1,7 +1,7 @@
 import Foundation
 
 struct CustomMapStore {
-    private var maps: [String: EditableMap]
+    private(set) var maps: [String: EditableMap]
     private let write: ([String: EditableMap]) -> Void
 
     init(

@@ -206,8 +206,15 @@ final class Game: NSObject, ObservableObject {
     }
     @Published private(set) var chartEngine=ChartEngine.saved
     private let chartService=ChartService()
-    var canCancelAnalysis:Bool {loading && chartService.current != nil}
-    func cancelAnalysis(){chartService.cancel()}
+    let cloudPreparation = CloudGamePreparation()
+    var canCancelAnalysis:Bool {loading && (chartService.current != nil || cloudPreparation.running)}
+    func cancelAnalysis(){
+        if cloudPreparation.running { cloudPreparation.cancel() } else { chartService.cancel() }
+    }
+    func playOrRetry(){
+        if let id = cloudPreparation.retry, let song = songLibrary.track(id:id) { select(song) }
+        else { start() }
+    }
     @Published private(set) var chartReports: [ChartReport] = []
     @Published private(set) var detectedAttacks = 0
     private var pendingImports: [(URL,String)] = []
@@ -242,6 +249,33 @@ final class Game: NSObject, ObservableObject {
     private var sessionHost:Double?
     private var lastXPInputHost:Double = -.infinity
     private var customMaps = CustomMapStore()
+    var cloudMaps: [String:EditableMap] { customMaps.maps }
+    @MainActor func applyCloudRestore(_ plan: CloudRestorePlan) {
+        let snapshot = plan.state
+        let fingerprint = currentFingerprint
+        if (plan.replace && plan.folders.contains(.library)) ||
+            (selectedTrackID != nil && !snapshot.tracks.contains(where: { $0.id == selectedTrackID && $0.fingerprint == fingerprint })) {
+            player?.stop();player=nil;file=nil;cloudPreparation.committed(nil);cloudPreparation.clearRetry()
+            selectedTrackID=nil;ThemeStyle.adaptivePalette=nil;lyricTicker=nil;notes=[];chartService.maps=[:]
+            chartReports=[];detectedBPM=nil;detectedAttacks=0;duration=0;best=0;customActive=false
+            title="Choose your song";status="Cloud restored"
+        }
+        chartService.clearCache()
+        library=snapshot.tracks;playlists=snapshot.playlists
+        songLibrary.persist();songLibrary.persistPlaylists()
+        if var maps=snapshot.maps, plan.folders.contains(.maps) || (plan.replace && plan.folders.contains(.library)) {
+            if !plan.replace && !customMaps.maps.isEmpty {
+                let live = Set(snapshot.tracks.map(\.fingerprint))
+                for (key,map) in customMaps.maps where !live.contains(map.fingerprint) { maps[key] = map }
+            }
+            customMaps=CustomMapStore(maps:maps)
+            DispatchQueue.global(qos:.utility).async { [maps] in LocalProgressStore.write(maps,key:"MT.customMaps") }
+        }
+        if plan.folders.contains(.stats), let records=snapshot.history {
+            history=records
+            DispatchQueue.global(qos:.utility).async { LocalProgressStore.write(records,key:"MT.history") }
+        }
+    }
     private let cloudSync=ProgressCloudSync()
     static func decode<T:Decodable>(_ key:String,fallback:T)->T {
         LocalProgressStore.read(key,fallback:fallback)
@@ -283,9 +317,15 @@ final class Game: NSObject, ObservableObject {
         let normalized=map.normalized(for:difficulty)
         let report=inspectMap(normalized)
         guard report.valid else{return report.issues.joined(separator:", ")}
-        customMaps.save(map,for:chartEngine);applyCustomMap();return "Saved"
+        customMaps.save(map,for:chartEngine);applyCustomMap()
+        NotificationCenter.default.post(name:SongLibrary.changed,object:nil)
+        return "Saved"
     }
-    func resetCustomMap(){customMaps.remove(fingerprint:currentFingerprint,mode:difficulty,engine:chartEngine);applyCustomMap()}
+    func resetCustomMap(){
+        customMaps.remove(fingerprint:currentFingerprint,mode:difficulty,engine:chartEngine)
+        applyCustomMap()
+        NotificationCenter.default.post(name:SongLibrary.changed,object:nil)
+    }
     private func applyCustomMap(){
         let base=originalMap
         let candidate=customMaps.map(fingerprint:currentFingerprint,mode:difficulty,engine:chartEngine)?.normalized(for:difficulty)
@@ -326,13 +366,15 @@ final class Game: NSObject, ObservableObject {
     }
     func syncProgress(){
         cloudSync.sync(tracks:library,history:history,apply:{local in
-            for i in library.indices{
-                if let value=local.tracks[library[i].fingerprint]{
-                    library[i].best=value.best;library[i].completions=value.completions
-                    library[i].modeBests=value.records;library[i].modeCompletions=value.clears;library[i].deviceClears=value.deviceClears
-                    library[i].lastPlayed=value.lastPlayed
+            var rows = library
+            for i in rows.indices {
+                if let value = local.tracks[rows[i].fingerprint] {
+                    rows[i].best=value.best;rows[i].completions=value.completions
+                    rows[i].modeBests=value.records;rows[i].modeCompletions=value.clears;rows[i].deviceClears=value.deviceClears
+                    rows[i].lastPlayed=value.lastPlayed
                 }
             }
+            library = rows
             history=local.history
             persist(history,"MT.history");persist(local,"MT.cloudBackup");persistLibrary()
             refreshBest()
@@ -368,7 +410,7 @@ final class Game: NSObject, ObservableObject {
         }
     }
 
-    private let songLibrary=SongLibrary()
+    private(set) var songLibrary=SongLibrary()
     private(set) var library:[SavedTrack] {
         get{songLibrary.tracks}
         set{objectWillChange.send();songLibrary.tracks=newValue}
@@ -392,7 +434,13 @@ final class Game: NSObject, ObservableObject {
     }
     private func persistLibrary(){songLibrary.persist()}
     private static func trackFolder() throws -> URL {try SongLibrary.trackFolder()}
-    func audioURL(for trackID:UUID)->URL? {songLibrary.audioURL(for:trackID)}
+    func audioURL(for trackID:UUID)->URL? {
+        if let ref = songLibrary.track(id:trackID)?.cloud {
+            guard let url = CloudAudioCache.fullURL(ref), FileManager.default.fileExists(atPath:url.path) else { return nil }
+            return url
+        }
+        return songLibrary.audioURL(for:trackID)
+    }
     static func coverURL(_ track:SavedTrack)->URL? {SongLibrary.coverURL(track)}
     static func customCoverURL(_ track:SavedTrack)->URL? {SongLibrary.customCoverURL(track)}
     static func displayCoverURL(_ track:SavedTrack)->URL? {SongLibrary.displayCoverURL(track)}
@@ -418,11 +466,17 @@ final class Game: NSObject, ObservableObject {
             if selectedTrackID==track.id {
                 player?.stop();player=nil;file=nil;selectedTrackID=nil;ThemeStyle.adaptivePalette=nil;lyricTicker=nil;notes=[];chartService.maps=[:];chartReports=[];detectedBPM=nil;detectedAttacks=0;duration=0;best=0;customActive=false;title="Choose your song";status="MP3, WAV, M4A"
             }
+            if selectedTrackID == nil { cloudPreparation.committed(nil) }
             try SongLibrary.removeFiles(track,audio:audio)
-            chartService.evict(track.fingerprint)
-            objectWillChange.send();songLibrary.removeFromPlaylists(track.fingerprint)
-            customMaps.removeAll(fingerprint:track.fingerprint)
-            library.removeAll{$0.id==track.id};persistLibrary();return ""
+            if !library.contains(where: { $0.id != track.id && $0.fingerprint == track.fingerprint }) {
+                chartService.evict(track.fingerprint)
+                objectWillChange.send();songLibrary.removeFromPlaylists(track.fingerprint)
+                customMaps.removeAll(fingerprint:track.fingerprint)
+            }
+            library.removeAll{$0.id==track.id}
+            if let remote = track.cloud { Task { @MainActor in CloudAccountManager.shared.hide(remote) } }
+            if cloudPreparation.retry == track.id { cloudPreparation.clearRetry() }
+            persistLibrary();return ""
         }catch{return error.localizedDescription}
     }
     func toggleFavorite(_ track: SavedTrack) {
@@ -434,7 +488,7 @@ final class Game: NSObject, ObservableObject {
     }
     func refreshMetadata() {
         guard !metadataRefreshing else { return }
-        let tracks=library.filter{$0.metadata==nil}
+        let tracks=library.filter{$0.metadata==nil && $0.cloud==nil}
         guard !tracks.isEmpty else { return }
         metadataRefreshing=true
         DispatchQueue.global(qos:.utility).async {
@@ -444,7 +498,7 @@ final class Game: NSObject, ObservableObject {
                 guard FileManager.default.fileExists(atPath:url.path) else { continue }
                 let info=TrackMetadata.read(url,cover:cover)
                 DispatchQueue.main.async {
-                    if let i=self.library.firstIndex(where:{$0.id==track.id}), self.library[i].metadata==nil {
+                    if let i=self.library.firstIndex(where:{$0.id==track.id}), self.library[i].metadata==nil, self.library[i].cloud == nil {
                         self.library[i].metadata=info
                         self.persistLibrary()
                         if self.selectedTrackID==track.id { self.title=self.library[i].displayTitle;self.lyricTicker=LyricTimeline(self.library[i].displayLyrics);self.refreshAdaptiveCover(self.library[i]) }
@@ -496,7 +550,18 @@ final class Game: NSObject, ObservableObject {
     }
     func select(_ track: SavedTrack) {
         guard !loading else { return }
-        if selectedTrackID == track.id, player != nil, !notes.isEmpty { return }
+        cloudPreparation.clearRetry()
+        if selectedTrackID == track.id, player != nil, !notes.isEmpty,
+           track.cloud == nil || file?.lastPathComponent == track.filename { objectWillChange.send(); return }
+        if track.cloud != nil {
+            if playing { stop() }
+            loading=true;analysisProgress=0
+            pendingTrack=track;pendingTitle=track.displayTitle;pendingArtist=track.artist
+            cloudPreparation.begin(track,game:self,ready:{ [weak self] url,song in
+                self?.prepare(url,existing:song)
+            },failed:{ [weak self] in self?.finishLoading() })
+            return
+        }
         do {
             let url = try Self.trackFolder().appendingPathComponent(track.filename)
             guard FileManager.default.fileExists(atPath:url.path) else {
@@ -548,12 +613,14 @@ final class Game: NSObject, ObservableObject {
         }
     }
     private func finishLoading() {
+        cloudPreparation.finished()
         chartService.finish()
         pendingTrack=nil;pendingTitle=nil;pendingArtist=nil;pendingCover=nil;pendingPalette=nil;analysisEngine=nil
         // Keep the loading slot alive across queued imports; do not flash Play.
         if !pendingImports.isEmpty { nextImport() }else{loading=false}
     }
     private func prepare(_ url: URL, existing: SavedTrack?, importedTitle: String? = nil, engineOverride:ChartEngine?=nil) {
+        cloudPreparation.clearRetry()
         if playing{stop()}else{finished=false;player?.stop()}
         let previousDifficulty=difficulty
         let engine=engineOverride ?? chartEngine
@@ -624,7 +691,7 @@ final class Game: NSObject, ObservableObject {
                     guard self.chartService.isCurrent(request) else{return}
                     do {
                         try token.check()
-                        let duplicate = self.songLibrary.duplicate(fingerprint:fingerprint)
+                        let duplicate = self.library.first { $0.fingerprint == fingerprint && $0.cloud == nil }
                         guard duplicate?.id==snapshotDuplicate?.id,
                               existing == nil || self.library.contains(where:{$0.id==id && $0.filename==filename}) else{
                             throw NSError(domain:"MagicTiles.Audio",code:2,userInfo:[NSLocalizedDescriptionKey:"Library changed during analysis. Select the track again."])
@@ -641,6 +708,7 @@ final class Game: NSObject, ObservableObject {
                         // Merge current records and favorites rather than overwriting them with a stale snapshot.
                         if let current=self.library.first(where:{$0.id==id}) { track=current }
                         var changed=false
+                        if track.unavailable == true { track.unavailable=false; changed=true }
                         if track.metadata==nil {
                             var info=metadata
                             if info.artwork, let cover=Self.coverURL(track), let bytes=coverBytes {
@@ -661,6 +729,7 @@ final class Game: NSObject, ObservableObject {
                             self.chartService.clearCache()
                         }
                         self.chartService.store(.init(analysis:chart,maps:maps,reports:reports,keys:keys),for:fingerprint)
+                        self.cloudPreparation.committed(dst)
                         self.file = dst; self.player = p
                         self.artworkRequest=UUID()
                         self.lyricTicker=preparedLyrics
@@ -733,7 +802,7 @@ final class Game: NSObject, ObservableObject {
     // gameplay selection. File validation and hashing are off the UI thread.
     @MainActor func importExternalAudio(_ source: URL, title: String, artist: String,
                                         archive: ArchiveSourceCredit? = nil, fallbackCover: Data? = nil,
-                                        synchronizedLyrics: String? = nil) async throws -> UUID {
+                                        synchronizedLyrics: String? = nil, sourceName: String? = nil) async throws -> UUID {
         let ext = source.pathExtension.lowercased()
         guard ["mp3","m4a","flac","wav","aac","aiff","aif","caf","mp4","ogg","opus"].contains(ext) else {
             throw ExternalAudioImportError.invalidAudio
@@ -760,6 +829,7 @@ final class Game: NSObject, ObservableObject {
                 var item = SavedTrack(id:id,title:title,filename:filename,fingerprint:fingerprint,duration:duration)
                 item.metadata = metadata
                 item.archiveCredit = archive
+                item.sourceName = archive == nil ? sourceName : "Internet Archive"
                 if metadata.artist == nil && !artist.isEmpty { item.userArtist = artist }
                 item.addedAt = Date()
                 return item
@@ -773,7 +843,7 @@ final class Game: NSObject, ObservableObject {
             try? FileManager.default.removeItem(at: audio); try? FileManager.default.removeItem(at: cover)
             throw CancellationError()
         }
-        if let existing = songLibrary.duplicate(fingerprint: track.fingerprint) {
+        if let existing = library.first(where:{ $0.fingerprint == track.fingerprint && $0.cloud == nil && $0.unavailable != true }) {
             try? FileManager.default.removeItem(at: audio); try? FileManager.default.removeItem(at: cover)
             return existing.id
         }
@@ -901,6 +971,8 @@ final class Game: NSObject, ObservableObject {
     }
     func start() {
         guard !loading, player != nil, chartPlayable else { return }
+        if let id = selectedTrackID, let song = songLibrary.track(id:id), song.cloud != nil,
+           file?.lastPathComponent != song.filename { select(song); return }
         cancelResumeCountdown();clearStageTransition()
         if playing {saveSession()}
         try? AVAudioSession.sharedInstance().setCategory(.playback,mode:.default)

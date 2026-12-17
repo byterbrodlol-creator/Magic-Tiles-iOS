@@ -11,6 +11,7 @@ import AVFoundation
     var gameplayAudioActive = false
     var reportAccent: ((Color) -> Void)? = nil
     @State private var telegram = false
+    @State private var cloudSettings = false
     @State private var visibleCaption = OfflineTrackCaption(title: "", artist: "")
     @State private var captionDirection = 1
     private var activeTab: Int { embeddedTab?.wrappedValue ?? 1 }
@@ -101,7 +102,7 @@ import AVFoundation
                 if settingsVisible {
                     OfflinePlayerSettings(theme: $theme, vinylStyle: $vinylStyle, vinylMotion: $vinylMotion,
                         accent: accent, sleepMinutes: player.sleepMinutes, setSleep: player.setSleep, close: hideSettings,
-                        embedded: embeddedTab != nil, openTelegram: { telegram = true })
+                        embedded: embeddedTab != nil, openTelegram: { telegram = true }, openCloud: { cloudSettings = true })
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .background(SpectrumStyle.base)
                         .transition(reduced ? .identity : .opacity.combined(with: .offset(x: 12))).zIndex(41)
@@ -117,6 +118,19 @@ import AVFoundation
                 cancelCoverSettlement()
                 queue = false; lyrics = false; library = false; addOnly = false; settings = false
             }
+            .fullScreenCover(isPresented: $cloudSettings) {
+                NavigationStack {
+                    CloudPageView(title:"CLOUD",accent:accent) {
+                        CloudSettings(game:game,accent:accent)
+                    }.toolbar {
+                        if !SpectrumStyle.enabled {
+                            ToolbarItem(placement:.cancellationAction) {
+                                Button(L10n.text("Back")) { cloudSettings = false }
+                            }
+                        }
+                    }
+                }
+            }
             .fullScreenCover(isPresented: $telegram) {
                 TelegramMusicView(game: game, player: player, accent: accent, onPlay: {
                     telegram = false
@@ -127,6 +141,7 @@ import AVFoundation
             .task { await driveVisualFixture() }
 #endif
             .onDisappear { cancelCoverSettlement(); player.stop() }
+            .onReceive(NotificationCenter.default.publisher(for:CloudPlaybackHistory.restored)) { _ in player.restoreQueue() }
             .onChange(of: game.library.map(\.id)) { _ in player.reconcile() }
             .onChange(of: [lockScreenFavorite, lockScreenImmersive, lockScreenMotion, player.track?.favorite == true]) { _ in player.refreshLockScreen() }
             .onChange(of: scenePhase) { phase in player.setForeground(phase == .active) }
@@ -342,7 +357,7 @@ import AVFoundation
 
     private var trackCaption: OfflineTrackCaption {
         OfflineTrackCaption(title: player.track?.displayTitle ?? L10n.text("Offline empty library"),
-            artist: player.track.map { L10n.artist($0) } ?? "")
+            artist: player.cloudStatus ?? player.track.map { L10n.artist($0) } ?? "")
     }
 
     private var captionTransition: AnyTransition {
@@ -447,7 +462,7 @@ import AVFoundation
                 })
     }
     private var seek: some View {
-        OfflinePlayerSeek(clock: player.clock, duration: player.duration, peaks: player.seekPeaks, accent: accent, seek: { time in player.seek(time); react(.seek) }, expanded: $wave, codec: player.track.map { URL(fileURLWithPath: $0.filename).pathExtension.uppercased() }, vinyl: vinylStyle, expectsSamples: player.track != nil && player.archiveRecording == nil)
+        OfflinePlayerSeek(clock: player.clock, duration: player.duration, peaks: player.seekPeaks, accent: accent, seek: { time in player.seek(time); react(.seek) }, expanded: $wave, codec: player.track.map { URL(fileURLWithPath: $0.filename).pathExtension.uppercased() }, vinyl: vinylStyle, expectsSamples: player.track != nil && player.archiveRecording == nil && player.track?.cloud == nil)
     }
     private func transport(width: CGFloat) -> some View {
         let compact = width < 312

@@ -215,9 +215,11 @@ workflows:
           done
           export ENABLE_TELEGRAM_MUSIC=1
           source Scripts/telegram-build-flags.sh
+          source Scripts/mega-build-flags.sh
+          bash Scripts/cloud-assets.sh Payload/MagicTiles.app
           swift_sources=()
           while IFS= read -r source; do swift_sources+=("$source"); done < Scripts/ios-swift-sources.txt
-          xcrun --sdk iphoneos swiftc -swift-version 5 -D PHONON_PREVIEW -parse-as-library -O -module-name MagicTiles -target arm64-apple-ios16.0 -sdk "$SDK" -I PhononCore/include -Xlinker -lc++ "${telegram_swift_flags[@]}" "${swift_sources[@]}" "$RUNNER_TEMP"/phonon-ios/*.o -o Payload/MagicTiles.app/MagicTiles
+          xcrun --sdk iphoneos swiftc -swift-version 5 -D PHONON_PREVIEW -parse-as-library -O -module-name MagicTiles -target arm64-apple-ios16.0 -sdk "$SDK" -I PhononCore/include -Xlinker -lc++ "${telegram_swift_flags[@]}" "${mega_swift_flags[@]}" "${swift_sources[@]}" "$RUNNER_TEMP"/phonon-ios/*.o -o Payload/MagicTiles.app/MagicTiles
           cp "$RUNNER_TEMP/SemanticLexicon.json" Payload/MagicTiles.app/SemanticLexicon.json
           cp "$RUNNER_TEMP/SemanticColors.json" Payload/MagicTiles.app/SemanticColors.json
           cp -R "$RUNNER_TEMP/phonon-bundle/nmp.mlmodelc" Payload/MagicTiles.app/PhononBasicPitch.mlmodelc
@@ -264,8 +266,8 @@ workflows:
             </dict>
           </dict></array>
           <key>LSSupportsOpeningDocumentsInPlace</key><true/>
-          <key>CFBundleVersion</key><string>144</string>
-          <key>CFBundleShortVersionString</key><string>0.42.51</string>
+          <key>CFBundleVersion</key><string>145</string>
+          <key>CFBundleShortVersionString</key><string>0.43.0</string>
           <key>NSSpeechRecognitionUsageDescription</key><string>Recognize lyrics from your imported audio locally when you request it.</string>
           <key>MinimumOSVersion</key><string>16.0</string>
           <key>LSRequiresIPhoneOS</key><true/>
@@ -282,14 +284,15 @@ workflows:
             /usr/libexec/PlistBuddy -c "Add :MultiplayerServer string $MULTIPLAYER_SERVER" Payload/MagicTiles.app/Info.plist
           fi
           python3 Scripts/configure-telegram-app.py Payload/MagicTiles.app/Info.plist
+          python3 Scripts/configure-cloud-app.py Payload/MagicTiles.app/Info.plist
           plutil -lint Payload/MagicTiles.app/Info.plist
-          zip -qry Magic-Tiles-0.42.51.ipa Payload
-          unzip -t Magic-Tiles-0.42.51.ipa
-          python3 Scripts/check-ios-localization.py --ipa Magic-Tiles-0.42.51.ipa
-          du -h Magic-Tiles-0.42.51.ipa
+          zip -qry Magic-Tiles-0.43.0.ipa Payload
+          unzip -t Magic-Tiles-0.43.0.ipa
+          python3 Scripts/check-ios-localization.py --ipa Magic-Tiles-0.43.0.ipa
+          du -h Magic-Tiles-0.43.0.ipa
           du -sh Payload/MagicTiles.app
     artifacts:
-      - Magic-Tiles-0.42.51.ipa
+      - Magic-Tiles-0.43.0.ipa
       - .codemagic-work/phonon3-artifact/validation.json
       - .codemagic-work/phonon3-artifact/compiled-sha256.txt
       - .codemagic-work/phonon3-artifact/compiled-size-kib.txt

@@ -1,6 +1,6 @@
 # Spectrum offline music mode
 
-Native offline player; standard edition only.
+The standard edition shares its library and transport with [Cloud Music](CloudMusic.md).
 
 - Long-press the Spectrum RHYTHM title; the title fills with the current accent. The music mode is independent of chart generation and shares saved songs, playlists, favorites and the existing theme system.
 - Playback has its own lifecycle, queue and isolated progress publisher. Audio preparation is off-main; waveform extraction reuses the studio's cached audio overview. Only the current request may publish results.

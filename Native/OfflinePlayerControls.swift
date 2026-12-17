@@ -103,6 +103,7 @@ struct OfflinePlayerSettings: View {
     @Environment(\.accessibilityReduceMotion) private var reduced
     var embedded = false
     var openTelegram: () -> Void = {}
+    var openCloud: () -> Void = {}
     @AppStorage("MT.startupMode") private var startup = "game"
     @AppStorage("MT.volume") private var volume = 1.0
     @AppStorage("MT.vibration") private var vibration = 1.0
@@ -172,6 +173,7 @@ struct OfflinePlayerSettings: View {
             category("launch", "Startup", startup == "music" ? "Open music player" : "Open game menu")
             category("lockScreen", "Lock Screen", "Cover artwork and favorites")
             category("performance", "Performance", "Animation and motion")
+            category("cloud", "CLOUD", "Cloud menu summary")
             category("telegram", "Telegram", "Connect music source")
             category("help", "Help", "Controls and mode switching")
         }
@@ -179,11 +181,17 @@ struct OfflinePlayerSettings: View {
 
     private func category(_ key: String, _ label: String, _ description: String, localized: Bool = false) -> some View {
         Button {
-            if key == "telegram" { openTelegram() } else { navigate(key) }
+            if key == "telegram" { openTelegram() }
+            else if key == "cloud" { openCloud() }
+            else { navigate(key) }
         } label: {
             HStack(spacing: 12) {
                 Rectangle().fill(accent).frame(width: 2, height: 34)
-                V19SettingsMark(name: key).stroke(accent, lineWidth: 1.8).frame(width: 24, height: 24).frame(width: 30)
+                if key == "cloud" {
+                    Image(systemName: "icloud").font(.system(size: 21,weight:.medium)).foregroundStyle(accent).frame(width: 30)
+                } else {
+                    V19SettingsMark(name: key).stroke(accent, lineWidth: 1.8).frame(width: 24, height: 24).frame(width: 30)
+                }
                 VStack(alignment: .leading, spacing: 4) {
                     Text(L10n.text(label)).font(.system(size: 15, weight: .semibold))
                     Text(localized ? description : L10n.text(description)).font(.system(size: 11)).foregroundStyle(.secondary)

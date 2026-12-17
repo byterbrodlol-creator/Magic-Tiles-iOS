@@ -13,6 +13,7 @@ enum LibrarySelection {
             return inPlaylist && matches && (playlistFilter != nil || filter=="All" || (filter=="Completed" && track.completions>0) || (filter=="New" && track.completions==0) || (filter=="Favorites" && track.favorite==true))
         }
         switch sort {
+        case "Queue": return tracks
         case "Title": return tracks.sorted{$0.displayTitle.localizedStandardCompare($1.displayTitle) == .orderedAscending}
         case "Artist": return tracks.sorted{$0.artist.localizedStandardCompare($1.artist) == .orderedAscending}
         case "Best": return tracks.sorted{$0.best>$1.best}
