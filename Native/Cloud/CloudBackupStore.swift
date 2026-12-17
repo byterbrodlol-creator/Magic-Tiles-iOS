@@ -130,7 +130,7 @@ actor CloudBackupStore {
                  commit: @MainActor (CloudRestorePlan) throws -> Void) async throws {
         let staged = try await stage(version)
         defer { staged.discard() }
-        var plan = CloudRestorePlan.plan(staged.manifest.state,local:local,options:options)
+        var plan = CloudRestorePlan.plan(staged.manifest.state,local:local.withLinkedMaps(),options:options)
         try plan.state.validate()
         if options.replace { _ = try write(local,prefix:"SpectrumSafety",audio:true,statistics:true) }
         let transaction = try CloudRestoreTransaction()
@@ -178,10 +178,15 @@ actor CloudBackupStore {
 
     func synchronize(_ local: CloudSnapshot, accounts: [CloudAccount],
                      commit: @MainActor (CloudRestorePlan) throws -> Void) async throws -> [UUID:String] {
-        let result = try await collect(local,accounts:accounts)
+        let result = try await collect(local.withLinkedMaps(),accounts:accounts)
         defer { result.staged.forEach { $0.discard() } }
         var plan = CloudRestorePlan(state:result.state,mapping:[:],folders:[.library,.art,.maps,.settings,.playback,.accounts,.playlists,.favorites],replace:false)
         if result.modified {
+            if result.state.playback?.modified == local.playback?.modified { plan.folders.remove(.playback) }
+            if result.state.accounts == local.accounts { plan.folders.remove(.accounts) }
+            if result.state.preferences == local.preferences && result.state.themes == local.themes {
+                plan.folders.remove(.settings)
+            }
             let transaction = try CloudRestoreTransaction()
             do {
                 for stage in result.staged {

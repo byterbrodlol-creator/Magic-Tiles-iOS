@@ -263,11 +263,15 @@ final class Game: NSObject, ObservableObject {
         chartService.clearCache()
         library=snapshot.tracks;playlists=snapshot.playlists
         songLibrary.persist();songLibrary.persistPlaylists()
-        if let maps=snapshot.maps {
+        if var maps=snapshot.maps, plan.folders.contains(.maps) || (plan.replace && plan.folders.contains(.library)) {
+            if !plan.replace && !customMaps.maps.isEmpty {
+                let live = Set(snapshot.tracks.map(\.fingerprint))
+                for (key,map) in customMaps.maps where !live.contains(map.fingerprint) { maps[key] = map }
+            }
             customMaps=CustomMapStore(maps:maps)
-            DispatchQueue.global(qos:.utility).async { LocalProgressStore.write(maps,key:"MT.customMaps") }
+            DispatchQueue.global(qos:.utility).async { [maps] in LocalProgressStore.write(maps,key:"MT.customMaps") }
         }
-        if let records=snapshot.history {
+        if plan.folders.contains(.stats), let records=snapshot.history {
             history=records
             DispatchQueue.global(qos:.utility).async { LocalProgressStore.write(records,key:"MT.history") }
         }

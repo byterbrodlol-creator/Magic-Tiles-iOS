@@ -89,7 +89,12 @@ struct CloudTrack: Codable, Equatable {
         return UUID(uuid:(bytes[0],bytes[1],bytes[2],bytes[3],bytes[4],bytes[5],(bytes[6] & 15) | 128,
                          bytes[7],(bytes[8] & 63) | 128,bytes[9],bytes[10],bytes[11],bytes[12],bytes[13],bytes[14],bytes[15]))
     }
-    var key: String { CloudHash.hex(identity + "|" + file.revision + "|" + String(file.bytes ?? -1) + "|" + (file.sha256 ?? "")) }
+    // A rename can increment the provider's metadata revision without changing any bytes.
+    // Use a provider checksum when available, otherwise invalidate on version changes.
+    var key: String {
+        let version = file.sha256.map { "sha256:" + $0 } ?? "revision:" + file.revision
+        return CloudHash.hex(identity + "|" + version + "|" + String(file.bytes ?? -1))
+    }
     var filename: String { "cloud-" + key + "." + file.ext }
 }
 

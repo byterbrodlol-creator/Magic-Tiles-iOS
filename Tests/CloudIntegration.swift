@@ -26,10 +26,13 @@ private struct TestDrive: CloudMusicProvider {
     let fixture: FixtureInfo
     var path = "media"
     var total = 10003
+    var checksum: String?
+    var version = "v1"
     func page(_ path: String, cursor: String?) async throws -> CloudPage {
+        if path == "inaccessible" { throw CloudError.permission }
         let start = Int(cursor ?? "") ?? 0, end = min(total,start + 233)
         let items = (start..<end).map { i in
-            CloudFile(id:"id-\(i)", name:"Song \(i).wav", revision:"v1",bytes:fixture.size)
+            CloudFile(id:"id-\(i)", name:"Song \(i).wav", revision:version,bytes:fixture.size,sha256:checksum)
         }
         return CloudPage(items:items,cursor:end < total ? String(end) : nil)
     }
@@ -89,6 +92,8 @@ private actor TokenCounter {
         try await auth(slot)
         mark("Checking 10,003 tracks with paginated incremental scans")
         try await indexing(provider)
+        mark("Checking partial folder access, metadata revisions and playlist identity")
+        try await revisions(provider)
         mark("Checking DAV, S3, track identity, settings and redirects")
         try models(remote)
         mark("Checking seek ranges, 401/403/416/429, HTTP 5xx, network loss and cancellation")
@@ -105,13 +110,18 @@ private actor TokenCounter {
         let count = TokenCounter()
         let auth = CloudAuthManager { _,token,write in try await count.exchange(token,write) }
         let other = CloudAccount(kind:slot.kind,name:"Second")
-        try await auth.store(.init(secret:"one",refresh:"a",expires:.distantPast,write:true),slot)
+        try await auth.store(.init(secret:"one",refresh:"a",expires:.distantPast,write:true,subject:"first-drive"),slot)
         try await auth.store(.init(secret:"two",refresh:"b",expires:.distantFuture),other)
         async let a = auth.credentials(slot)
         async let b = auth.credentials(slot)
         let values = try await [a,b]
         try check(values.allSatisfy { $0.secret == "new-a" && $0.write },"refresh")
         try check(await count.count == 1,"coalesced refresh")
+        try check(try await auth.credentials(slot).subject == "first-drive","refresh lost the slot identity")
+        try await mustFail("account substitution during write escalation") {
+            try await auth.store(.init(secret:"unrelated",write:true,subject:"other-drive"),slot)
+        }
+        try check(try await auth.credentials(slot).secret == "new-a","rejected login replaced active credentials")
         try check(try await auth.credentials(other).secret == "two","independent session")
         var wrong = slot
         wrong.kind = .google
@@ -138,6 +148,7 @@ private actor TokenCounter {
             if !delta.updates.isEmpty { batches += 1 }
         }
         try check(tracks.count == drive.total && batches > 20,"large scan")
+        try check(ProgressCloudSync.entries(tracks).isEmpty,"unplayed cloud library bloats iCloud progress")
         try check(Set(tracks.map(\.id)).count == drive.total,"stable IDs")
         let id = tracks[0].id
         tracks[0].favorite = true
@@ -150,6 +161,58 @@ private actor TokenCounter {
         _ = try await CloudLibraryIndex.shared.scan(smaller,previous:tracks,excluded:[],checkpoint:nil) { changes += $0.updates }
         try check(changes.count == 2 && changes.first?.id == id && changes.first?.favorite == true,"rename retains favorite")
         try check(changes.last?.cloud?.missing == true,"missing song retained")
+    }
+
+    private func revisions(_ drive: TestDrive) async throws {
+        var test = drive
+        test.total = 1
+        test.checksum = drive.fixture.hash
+        let revoked = CloudFolder(path:"inaccessible",title:"Revoked")
+        test.account.folders.insert(revoked,at:0)
+        var rows = [SavedTrack]()
+        try await mustFail("unavailable root") {
+            _ = try await CloudLibraryIndex.shared.scan(test,previous:[],excluded:[],checkpoint:nil) { rows += $0.updates }
+        }
+        try check(rows.count == 1,"good root was lost")
+        test.account.folders.removeFirst()
+        var imported = rows[0]
+        let provisional = imported.fingerprint
+        imported.favorite = true
+        var verified = imported
+        verified.cloud?.digest = drive.fixture.hash
+        verified.fingerprint = drive.fixture.hash
+        verified.duration = 24
+        verified.best = 4321
+        try check(ProgressCloudSync.entries([verified]).first?.0 == verified.fingerprint,"verified progress")
+        var changed = [SavedTrack]()
+        test.version = "metadata-only"
+        _ = try await CloudLibraryIndex.shared.scan(test,previous:[verified],excluded:[],checkpoint:nil) { changed += $0.updates }
+        let library = SongLibrary(tracks:[verified],playlists:[],saveTracks:{ _ in },savePlaylists:{ _ in })
+        library.applyCloud(changed)
+        try check(changed.count == 1 && library.tracks[0].best == 4321 &&
+                  library.tracks[0].filename == verified.filename && library.tracks[0].fingerprint == verified.fingerprint,
+                  "metadata revision invalidated gameplay or offline data")
+        changed = []
+        test.checksum = CloudHash.hex("different recording")
+        _ = try await CloudLibraryIndex.shared.scan(test,previous:library.tracks,excluded:[],checkpoint:nil) { changed += $0.updates }
+        library.applyCloud(changed)
+        try check(library.tracks[0].best == 0 && library.tracks[0].fingerprint != verified.fingerprint,"changed audio reused scores")
+        let oldMap = EditableMap(fingerprint:verified.fingerprint,mode:"Normal",duration:24,notes:[])
+        let revised = CloudSnapshot(tracks:library.tracks,playlists:[],maps:["old":oldMap])
+        let portable = revised.portable(statistics:true)
+        try portable.validate()
+        try check(portable.maps?.isEmpty == true && revised.maps?.count == 1,"detached chart blocks backup")
+        let initial = CloudSnapshot(tracks:[imported],playlists:[])
+        let stamps = try CloudSyncManager.stamp(initial,previous:[:],device:UUID())
+        var left = initial
+        left.playlists = [SongPlaylist(name:"Before playback",fingerprints:[provisional])]
+        left.changes = try CloudSyncManager.stamp(left,previous:stamps,device:UUID())
+        var right = CloudSnapshot(tracks:[verified],playlists:[])
+        right.changes = try CloudSyncManager.stamp(right,previous:stamps,device:UUID())
+        let result = try CloudSyncManager.merge(local:left,remote:right)
+        try check(result.state.playlists.first?.fingerprints == [verified.fingerprint],"playlist lost on verification")
+        let reverse = try CloudSyncManager.merge(local:right,remote:left)
+        try check(reverse.state.playlists.first?.fingerprints == [verified.fingerprint],"incoming provisional playlist")
     }
 
     private func models(_ remote: CloudTrack) throws {
@@ -242,7 +305,13 @@ private actor TokenCounter {
         try check(try await offline.materialize().audio.digest == drive.fixture.hash,"offline pin")
         let samples = try AudioWaveform.samples(local.audio.url,key:local.audio.digest,envelope:.rms)
         try check(!samples.isEmpty && (samples.max() ?? 0) > 0.2,"real waveform")
-        try await cache.pin(ref,enabled:false)
+        var listed = SavedTrack(id:ref.stableID,title:"Listed",filename:ref.filename,fingerprint:ref.key,duration:24)
+        listed.cloud = ref
+        listed.cloud?.missing = true
+        try check(await cache.detachedPins(in:[listed]).isEmpty,"missing pin still listed")
+        try check(try await cache.unpinDetached([ref.key],in:[listed]).isEmpty,"live pin accidentally removed")
+        try check(await cache.detachedPins(in:[]) == [ref.key],"orphan pin")
+        try check(try await cache.unpinDetached([ref.key],in:[]) == [ref.key],"explicit detached unpin")
         try await verifyEviction(cache,ref)
     }
 
@@ -302,6 +371,22 @@ private actor TokenCounter {
         try check(try Data(contentsOf:extracted) == bytes,"full restore")
         try transaction.rollback()
         try check(!fm.fileExists(atPath:extracted.path),"rollback")
+        let alternateID = UUID()
+        let alternate = SavedTrack(id:alternateID,title:"Reimport",filename:alternateID.uuidString + ".wav",
+                                   fingerprint:song.fingerprint,duration:24)
+        try bytes.write(to:dest.appendingPathComponent(alternate.filename))
+        let metadataOnly = root.appendingPathComponent("metadata.spectrum")
+        try SpectrumArchive.create(state:state,folder:root,destination:metadataOnly,audio:false,statistics:false)
+        let metadata = try SpectrumArchive.stage(metadataOnly)
+        defer { metadata.discard() }
+        var replace = CloudRestorePlan.plan(metadata.manifest.state,local:.init(tracks:[alternate],playlists:[]),
+                                            options:.init(replace:true))
+        try check(replace.mapping[song.id] == alternateID && replace.state.tracks.first?.filename == alternate.filename,
+                  "existing local audio lost during metadata-only replacement")
+        let relink = try CloudRestoreTransaction()
+        try relink.install(metadata,plan:&replace,folder:dest)
+        try check(replace.state.tracks.first?.unavailable == false,"verified replacement audio not found")
+        relink.finish()
         var legacy = stage.manifest
         legacy.version = 1
         try legacy.migrate()
@@ -373,6 +458,25 @@ private actor TokenCounter {
                   "new player restores the queue and repeat mode")
         try check(!reopened.playing && !reopened.loading,"restoring a queue must not autoplay")
         playback.stop()
+        let localID = UUID()
+        let item = SavedTrack(id:localID,title:"Restored local",filename:localID.uuidString + ".wav",
+                              fingerprint:drive.fixture.hash,duration:24)
+        let path = try SongLibrary.trackFolder().appendingPathComponent(item.filename)
+        try FileManager.default.copyItem(at:local.audio.url,to:path)
+        defer { try? FileManager.default.removeItem(at:path) }
+        game.songLibrary.tracks = [item]
+        var bookmark = CloudPlaybackState()
+        bookmark.queue.reconcile([item.id])
+        bookmark.queue.select(item.id)
+        bookmark.position = 5
+        bookmark.modified = Date(timeIntervalSince1970:30)
+        CloudPlaybackHistory.shared.restore(bookmark)
+        let paused = OfflinePlayback()
+        paused.attach(game)
+        for _ in 0..<120 where paused.loading { try await Task.sleep(nanoseconds:50_000_000) }
+        try check(paused.error == nil && !paused.playing && !paused.loading && paused.clock.time == 5,
+                  "paused local restore")
+        try check(CloudPlaybackHistory.shared.value.modified == bookmark.modified,"passive restore produced a sync edit")
     }
     private func waitForGame() async throws {
         for _ in 0..<1200 where game.loading { try await Task.sleep(nanoseconds:50_000_000) }

@@ -26,6 +26,18 @@ struct CloudExport: Identifiable {
     private var pending = false
     private var active = true
     private var applying = false
+    private var edits: UInt64 = 0
+    private struct Revision: Equatable {
+        let library: UInt64
+        let edits: UInt64
+        let playback: Date
+        let settings: CloudPreferences
+        let themes: [SavedGameTheme]
+    }
+    private func revision(_ game: Game) -> Revision {
+        .init(library:game.songLibrary.revision,edits:edits,playback:CloudPlaybackHistory.shared.value.modified,
+              settings:.capture(),themes:ThemeStyle.savedThemes)
+    }
     private var targets: [CloudAccount] { manager.accounts.filter { $0.enabled && $0.backup } }
     private var syncTargets: [CloudAccount] { manager.accounts.filter { $0.enabled && $0.sync } }
     private var automatic: Bool { UserDefaults.standard.bool(forKey:Self.autoKey) }
@@ -47,7 +59,9 @@ struct CloudExport: Identifiable {
         else if Date().timeIntervalSince(lastSync) >= 300 && !syncTargets.isEmpty { synchronize() }
     }
     func changed() {
-        guard !applying, automatic || !syncTargets.isEmpty else { return }
+        guard !applying else { return }
+        edits &+= 1
+        guard automatic || !syncTargets.isEmpty else { return }
         pending = true
         debounce?.cancel()
         debounce = Task {
@@ -96,8 +110,8 @@ struct CloudExport: Identifiable {
                       accounts:manager.accounts,hidden:manager.hidden,preferences:.capture(),themes:ThemeStyle.savedThemes,
                       maps:game.cloudMaps,history:game.history)
     }
-    private func commit(_ plan: CloudRestorePlan, game: Game, revision: UInt64) throws {
-        guard !game.loading, !game.playing, game.songLibrary.revision == revision else { throw CloudError.conflict }
+    private func commit(_ plan: CloudRestorePlan, game: Game, revision: Revision) throws {
+        guard !game.loading, !game.playing, self.revision(game) == revision else { throw CloudError.conflict }
         applying = true
         defer { applying = false }
         let state = plan.state
@@ -107,7 +121,7 @@ struct CloudExport: Identifiable {
             lastSettings = CloudPreferences.capture()
         }
         game.applyCloudRestore(plan)
-        if plan.folders.contains(.accounts) || plan.folders.contains(.library) {
+        if plan.folders.contains(.accounts) || (plan.folders.contains(.library) && state.hidden != manager.hidden) {
             manager.restore(state.accounts ?? manager.accounts,exclusions:state.hidden ?? manager.hidden,replace:plan.replace)
         }
         if plan.folders.contains(.playback), let playback = state.playback { CloudPlaybackHistory.shared.restore(playback) }
@@ -144,7 +158,7 @@ struct CloudExport: Identifiable {
         guard !targets.isEmpty else { throw CloudError.permission }
         lastSync = Date()
         message = "Cloud synchronizing"
-        let revision = game.songLibrary.revision
+        let revision = self.revision(game)
         let failures = try await store.synchronize(snapshot(game),accounts:targets) { plan in
             try self.commit(plan,game:game,revision:revision)
         }
@@ -160,7 +174,7 @@ struct CloudExport: Identifiable {
     func restore(_ version: CloudVersion, options: CloudRestoreOptions) {
         run { game in
             self.message = "Cloud restoring"
-            let revision = game.songLibrary.revision
+            let revision = self.revision(game)
             try await self.store.restore(version,local:self.snapshot(game),options:options) { plan in
                 try self.commit(plan,game:game,revision:revision)
             }

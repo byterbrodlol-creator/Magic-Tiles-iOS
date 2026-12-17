@@ -54,8 +54,18 @@ struct CloudSnapshot: Codable {
     var history: [PlayRecord]?
     var changes: [String:CloudStamp]?
 
+    /// Custom charts are keyed by audio content. A replaced recording can leave
+    /// a legitimate chart for the old audio on this device. Never attach it to the new mix.
+    func withLinkedMaps() -> Self {
+        guard let maps, !maps.isEmpty else { return self }
+        var copy = self
+        let live = Set(tracks.map(\.fingerprint))
+        copy.maps = maps.filter { live.contains($0.value.fingerprint) }
+        return copy
+    }
+
     func portable(statistics: Bool) -> Self {
-        var clean = self
+        var clean = withLinkedMaps()
         clean.accounts = accounts?.map { $0.portable() }
         clean.tracks = tracks.map { song in
             var value = song
@@ -107,7 +117,7 @@ struct CloudSnapshot: Codable {
                           url.user == nil, url.password == nil else { throw CloudError.corrupt }
                 }
             }
-            lengths[song.fingerprint] = song.duration
+            lengths[song.fingerprint] = max(lengths[song.fingerprint] ?? 0,song.duration)
         }
         let slots = accounts ?? []
         let folders = slots.flatMap(\.folders)

@@ -10,7 +10,8 @@ import UniformTypeIdentifiers
     @State private var login = ""
     @State private var secret = ""
     @State private var code = ""
-    @State private var busy = false
+    @State private var connection: Task<Void,Never>?
+    private var busy: Bool { connection != nil }
     @State private var notice = ""
     @State private var picking = false
     @State private var disconnect = false
@@ -25,8 +26,8 @@ import UniformTypeIdentifiers
         !busy && value.hasSafeAddress && !value.name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty
     }
 
-    var body: some View {
-        CloudPageView(title:kind.rawValue,accent:accent) {
+    @ViewBuilder private var editor: some View {
+        Group {
             CloudHeading("Cloud account")
             input("Cloud account name",$value.name)
             if kind.server {
@@ -41,32 +42,60 @@ import UniformTypeIdentifiers
                 CloudAction(key:"Cloud save name",accent:accent,icon:"checkmark") { manager.save(value) }
                     .disabled(!canSave)
                 Toggle(L10n.text("Cloud enabled"),isOn:binding(\.enabled,scan:true))
+                    .disabled(!kind.configured && !value.enabled)
             }
-            if !kind.system && (value.enabled || !saved) { authentication }
+            if !kind.configured { hint("Cloud setup required") }
+            else if !kind.system && (value.enabled || !saved) { authentication }
             if saved {
                 folders
-                syncControls
+                if kind.configured { syncControls }
                 CloudAction(key:"Cloud disconnect",accent:ThemeStyle.warning,icon:"trash") { disconnect = true }
             } else if kind.system {
                 hint("Cloud system access")
                 CloudAction(key:"Cloud add folder",accent:accent,icon:"folder.badge.plus") { picking = true }.disabled(!canSave)
             }
             if !notice.isEmpty { Text(L10n.text(notice)).font(.footnote.bold()).foregroundStyle(accent) }
-            if busy { ProgressView().tint(accent).frame(maxWidth:.infinity) }
+        }.disabled(busy)
+    }
+
+    var body: some View {
+        CloudPageView(title:kind.rawValue,accent:accent) {
+            editor
+            if busy {
+                HStack {
+                    ProgressView().tint(accent)
+                    Spacer()
+                    Button(L10n.text("Cancel")) { connection?.cancel() }.frame(minHeight:44)
+                }
+            }
         }
-        .task {
-            if saved && !kind.system {
-                let auth = try? await CloudAuthManager.shared.credentials(value)
-                write = auth?.write == true
-                login = auth?.login ?? ""
-                if auth == nil && value.enabled { editingCredentials = true }
-            } else { write = value.backup || value.sync }
+        .onDisappear { connection?.cancel() }
+        .task(id:value.enabled) {
+            guard saved, kind.configured else { return }
+            if kind.system { write = value.backup || value.sync; return }
+            guard value.enabled else {
+                write = false
+                editingCredentials = false
+                login = ""
+                secret = ""
+                code = ""
+                return
+            }
+            let auth = try? await CloudAuthManager.shared.credentials(value)
+            guard !Task.isCancelled, !busy else { return }
+            write = auth?.write == true
+            login = auth?.login ?? ""
+            editingCredentials = auth == nil
         }
         .fileImporter(isPresented:$picking,allowedContentTypes:[.folder]) { result in
             if case .success(let url) = result { choose(url) }
         }
         .confirmationDialog(L10n.text("Cloud disconnect confirm"),isPresented:$disconnect,titleVisibility:.visible) {
-            Button(L10n.text("Cloud disconnect"),role:.destructive) { manager.remove(value); dismiss() }
+            Button(L10n.text("Cloud disconnect"),role:.destructive) {
+                connection?.cancel()
+                manager.remove(value)
+                dismiss()
+            }
         }
         .confirmationDialog(L10n.text("Cloud write confirm"),isPresented:$confirmWrite,titleVisibility:.visible) {
             Button(L10n.text("Cloud grant write")) {
@@ -120,7 +149,7 @@ import UniformTypeIdentifiers
                 replaceBookmark = nil
                 picking = true
             }
-        } else {
+        } else if kind.configured {
             NavigationLink {
                 CloudFolderBrowser(account:value,accent:accent) { folder in
                     guard !value.folders.contains(where:{ $0.path == folder.path }) else { return }
@@ -151,7 +180,7 @@ import UniformTypeIdentifiers
             hint("Cloud sync explanation")
         } else {
             CloudAction(key:"Cloud grant write",accent:accent,icon:"lock.open") { confirmWrite = true }
-                .disabled(!value.enabled || busy || (kind.system && value.folders.isEmpty))
+                .disabled(!value.enabled || busy || editingCredentials || (kind.system && value.folders.isEmpty))
         }
     }
 
@@ -164,12 +193,19 @@ import UniformTypeIdentifiers
         Text(L10n.text(key)).font(.footnote).foregroundStyle(.secondary)
     }
 
+    private func checkCurrent(_ original: CloudAccount?) throws {
+        try Task.checkCancellation()
+        guard manager.account(value.id) == original else { throw CloudError.conflict }
+    }
+
     private func choose(_ url: URL) {
-        busy = true
-        Task {
-            defer { busy = false }
+        guard !busy else { return }
+        let original = manager.account(value.id)
+        connection = Task { @MainActor in
+            defer { connection = nil }
             do {
-                let folder = try await SystemDrive.bookmark(url,account:value,id:replaceBookmark?.id ?? UUID())
+                let folder = try await CloudAuthManager.shared.prepareBookmark(url,account:value,id:replaceBookmark?.id ?? UUID())
+                try checkCurrent(original)
                 if let index = value.folders.firstIndex(where:{ $0.id == folder.id }) { value.folders[index] = folder }
                 else { value.folders.append(folder) }
                 if replaceBookmark?.id == value.folders.first?.id {
@@ -181,15 +217,16 @@ import UniformTypeIdentifiers
                 value.address = value.folders.first?.title ?? ""
                 manager.save(value,rescan:true)
                 notice = ""
-            } catch { notice = (error as? CloudError)?.key ?? "Cloud request failed" }
+            } catch { notice = Task.isCancelled ? "Cloud cancelled" : (error as? CloudError)?.key ?? "Cloud request failed" }
         }
     }
 
     private func authorize(allowWrite: Bool) {
-        busy = true
+        guard !busy, kind.configured else { return }
+        let original = manager.account(value.id)
         notice = ""
-        Task {
-            defer { busy = false; secret = ""; code = "" }
+        connection = Task { @MainActor in
+            defer { connection = nil; secret = ""; code = "" }
             do {
                 var slot = value
                 slot.enabled = true
@@ -197,7 +234,9 @@ import UniformTypeIdentifiers
                 if kind.oauth {
                     guard let window = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene })
                         .flatMap(\.windows).first(where:\.isKeyWindow) else { throw CloudError.login }
-                    try await CloudLogin(window:window).signIn(slot,write:allowWrite)
+                    let credentials = try await CloudLogin(window:window).signIn(slot,write:allowWrite)
+                    try checkCurrent(original)
+                    try await CloudAuthManager.shared.store(credentials,slot)
                 } else if kind == .mega {
                     if allowWrite, var credentials = try? await CloudAuthManager.shared.credentials(slot) {
                         credentials.write = true
@@ -207,25 +246,26 @@ import UniformTypeIdentifiers
                     }
                 } else {
                     _ = try slot.endpoint()
-                    let original = try? await CloudAuthManager.shared.credentials(slot)
-                    let token = allowWrite ? (original?.secret ?? secret) : secret
-                    guard !token.isEmpty, !login.isEmpty else { throw CloudError.login }
-                    let auth = CloudCredentials(login:login,secret:token,write:allowWrite,endpoint:slot.address)
-                    try await CloudAuthManager.shared.store(auth,slot)
-                    do { _ = try await slot.provider().page(slot.root,cursor:nil) }
-                    catch {
-                        if let original { try await CloudAuthManager.shared.store(original,slot) }
-                        else { await CloudAuthManager.shared.clear(slot) }
-                        throw error
+                    var auth: CloudCredentials
+                    if allowWrite {
+                        auth = try await CloudAuthManager.shared.credentials(slot)
+                        auth.write = true
+                    } else {
+                        guard !secret.isEmpty, !login.isEmpty else { throw CloudError.login }
+                        auth = CloudCredentials(login:login,secret:secret,endpoint:slot.address)
                     }
+                    try await CloudAuthManager.shared.checkServer(auth,slot)
+                    try checkCurrent(original)
+                    try await CloudAuthManager.shared.store(auth,slot)
                 }
+                try checkCurrent(original)
                 write = allowWrite
                 if !allowWrite { slot.backup = false; slot.sync = false }
                 editingCredentials = false
                 value = slot
                 manager.save(slot,rescan:true)
                 notice = allowWrite ? "Cloud write ready" : "Cloud authorized"
-            } catch { notice = (error as? CloudError)?.key ?? "Cloud sign in" }
+            } catch { notice = Task.isCancelled ? "Cloud cancelled" : (error as? CloudError)?.key ?? "Cloud sign in" }
         }
     }
 }

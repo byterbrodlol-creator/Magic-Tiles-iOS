@@ -10,6 +10,8 @@ struct CloudCredentials: Codable {
     var expires: Date?
     var write = false
     var endpoint: String?
+    // Provider identity is a Keychain-only binding. It must survive token rotation.
+    var subject: String?
     var valid: Bool { expires.map { $0.timeIntervalSinceNow > 90 } ?? true }
 }
 
@@ -41,10 +43,16 @@ struct CloudVault {
         }
     }
     func read() throws -> Data {
+        guard let data = try readIfPresent() else { throw CloudError.login }
+        return data
+    }
+    func readIfPresent() throws -> Data? {
         var q = query
         q[kSecReturnData as String] = true
         var item: CFTypeRef?
-        guard SecItemCopyMatching(q as CFDictionary, &item) == errSecSuccess, let data = item as? Data else { throw CloudError.login }
+        let status = SecItemCopyMatching(q as CFDictionary, &item)
+        if status == errSecItemNotFound { return nil }
+        guard status == errSecSuccess, let data = item as? Data else { throw CloudError.login }
         return data
     }
     func remove() { SecItemDelete(query as CFDictionary) }
@@ -53,7 +61,9 @@ struct CloudVault {
 struct CloudOAuth {
     let client: String, redirect: String, authorize: String, token: String, scopes: String
     let extra: [String:String]
+    let kind: CloudKind
     init(_ kind: CloudKind, write: Bool) throws {
+        self.kind = kind
         let prefix: String
         switch kind {
         case .google:
@@ -97,19 +107,66 @@ struct CloudOAuth {
         request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField:"Content-Type")
         request.httpBody = Data(Self.form(fields.merging(["client_id":client]) { a,_ in a }).utf8)
         let json = try await CloudHTTP.json(request)
-        guard let access = json["access_token"] as? String else { throw CloudError.login }
+        guard let access = json["access_token"] as? String, !access.isEmpty else { throw CloudError.login }
+        if write, let granted = json["scope"] as? String, let required = scopes.split(separator:" ").last.map(String.init) {
+            let permissions = granted.split { $0 == " " || $0 == "," }.map(String.init)
+            guard permissions.contains(required) || permissions.contains("https://graph.microsoft.com/" + required) else {
+                throw CloudError.permission
+            }
+        }
+        var subject = kind == .dropbox ? json["account_id"] as? String : nil
+        if fields["grant_type"] == "authorization_code" {
+            subject = try await identity(access:access,dropboxID:subject)
+        }
         let seconds = (json["expires_in"] as? NSNumber)?.doubleValue ?? 3600
         return CloudCredentials(secret:access, refresh:json["refresh_token"] as? String ?? fields["refresh_token"],
-                                expires:Date().addingTimeInterval(seconds), write:write)
+                                expires:Date().addingTimeInterval(seconds), write:write,subject:subject)
+    }
+
+    /// The email field is a local label. Bind to a provider-reported principal or
+    /// drive instead, using the existing read grant without requesting profile scopes.
+    private func identity(access: String, dropboxID: String?) async throws -> String {
+        let request: URLRequest
+        switch kind {
+        case .dropbox:
+            guard let dropboxID, !dropboxID.isEmpty else { throw CloudError.login }
+            return dropboxID
+        case .google:
+            request = try CloudHTTP.make("https://www.googleapis.com/drive/v3/about",["fields":"user(permissionId)"])
+        case .microsoft:
+            request = try CloudHTTP.make("https://graph.microsoft.com/v1.0/me/drive",["$select":"id"])
+        case .yandex:
+            request = try CloudHTTP.make("https://cloud-api.yandex.net/v1/disk/resources",["path":"disk:/","fields":"resource_id"])
+        default: throw CloudError.configuration
+        }
+        var lookup = request
+        lookup.setValue((kind == .yandex ? "OAuth " : "Bearer ") + access,forHTTPHeaderField:"Authorization")
+        let data = try await CloudHTTP.json(lookup)
+        let subject: String?
+        switch kind {
+        case .google: subject = (data["user"] as? [String:Any])?["permissionId"] as? String
+        case .microsoft: subject = data["id"] as? String
+        case .yandex: subject = data["resource_id"] as? String
+        default: throw CloudError.configuration
+        }
+        guard let subject, !subject.isEmpty else { throw CloudError.login }
+        return subject
     }
 }
 
 @MainActor final class CloudLogin: NSObject, ASWebAuthenticationPresentationContextProviding {
     private var session: ASWebAuthenticationSession?
+    private var awaiting: CheckedContinuation<URL,Error>?
+    private func finish(_ result: Result<URL,Error>) {
+        let continuation = awaiting
+        awaiting = nil
+        session = nil
+        continuation?.resume(with:result)
+    }
     private let window: UIWindow
     init(window: UIWindow) { self.window = window }
     func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor { window }
-    func signIn(_ account: CloudAccount, write: Bool) async throws {
+    func signIn(_ account: CloudAccount, write: Bool) async throws -> CloudCredentials {
         let config = try CloudOAuth(account.kind, write:write)
         let state = UUID().uuidString
         let verifier = UUID().uuidString + UUID().uuidString
@@ -119,17 +176,28 @@ struct CloudOAuth {
                       "scope":config.scopes,"code_challenge":challenge,"code_challenge_method":"S256"]
         guard let url = URL(string:config.authorize + "?" + CloudOAuth.form(fields.merging(config.extra) { a,_ in a })),
               let scheme = URL(string:config.redirect)?.scheme else { throw CloudError.configuration }
-        defer { session = nil }
-        let callback: URL = try await withCheckedThrowingContinuation { continuation in
-            let auth = ASWebAuthenticationSession(url:url,callbackURLScheme:scheme) { callback,error in
-                if let callback { continuation.resume(returning:callback) }
-                else { continuation.resume(throwing:error ?? CloudError.login) }
+        let callback: URL = try await withTaskCancellationHandler(operation: {
+            try Task.checkCancellation()
+            return try await withCheckedThrowingContinuation { continuation in
+                awaiting = continuation
+                let auth = ASWebAuthenticationSession(url:url,callbackURLScheme:scheme) { callback,error in
+                    Task { @MainActor in
+                        if let callback { self.finish(.success(callback)) }
+                        else { self.finish(.failure(error ?? CloudError.login)) }
+                    }
+                }
+                session = auth
+                auth.prefersEphemeralWebBrowserSession = true
+                auth.presentationContextProvider = self
+                if !auth.start() { finish(.failure(CloudError.login)) }
             }
-            session = auth
-            auth.prefersEphemeralWebBrowserSession = true
-            auth.presentationContextProvider = self
-            if !auth.start() { continuation.resume(throwing:CloudError.login) }
-        }
+        }, onCancel: { [weak self] in
+            Task { @MainActor in
+                self?.session?.cancel()
+                self?.finish(.failure(CancellationError()))
+            }
+        })
+        try Task.checkCancellation()
         guard var parts = URLComponents(url:callback,resolvingAgainstBaseURL:false),
               let query = parts.queryItems, parts.fragment == nil else { throw CloudError.login }
         parts.query = nil
@@ -138,7 +206,8 @@ struct CloudOAuth {
               !query.contains(where:{ $0.name == "error" }) else { throw CloudError.login }
         let credentials = try await config.exchange(["grant_type":"authorization_code","code":code,
                                                        "redirect_uri":config.redirect,"code_verifier":verifier], write:write)
-        try await CloudAuthManager.shared.store(credentials, account)
+        try Task.checkCancellation()
+        return credentials
     }
 }
 
@@ -146,6 +215,7 @@ actor CloudAuthManager {
     static let shared = CloudAuthManager()
     private var pending: [UUID:Task<CloudCredentials,Error>] = [:]
     private var epochs: [UUID:UUID] = [:]
+    private var probes: [UUID:CloudCredentials] = [:]
     typealias Exchange = @Sendable (CloudKind, String, Bool) async throws -> CloudCredentials
     private let refreshToken: Exchange
     init(exchange: @escaping Exchange = { kind,token,write in
@@ -161,16 +231,46 @@ actor CloudAuthManager {
         epochs[id] = UUID()
         pending.removeValue(forKey:id)?.cancel()
     }
+    /// Keep a relinked folder's original bookmark until the picker operation succeeds.
+    func prepareBookmark(_ url: URL, account: CloudAccount, id: UUID) async throws -> CloudFolder {
+        let temporary = UUID()
+        let staged = CloudVault(account,folder:temporary)
+        defer { staged.remove() }
+        let folder = try await SystemDrive.bookmark(url,account:account,id:temporary)
+        try Task.checkCancellation()
+        try CloudVault(account,folder:id).save(staged.read())
+        return CloudFolder(id:id,path:id.uuidString,title:folder.title)
+    }
+
+    /// Validate a server login in isolation before committing it to the live slot.
+    func checkServer(_ credentials: CloudCredentials, _ account: CloudAccount) async throws {
+        guard account.kind.server, credentials.endpoint == account.address else { throw CloudError.address }
+        var probe = account
+        probe.id = UUID()
+        probe.backup = false
+        probe.sync = false
+        probes[probe.id] = credentials
+        defer { probes[probe.id] = nil }
+        _ = try await probe.provider().page(probe.root,cursor:nil)
+        try Task.checkCancellation()
+    }
+
     func store(_ credentials: CloudCredentials, _ account: CloudAccount) throws {
-        revoke(account.id)
+        try Task.checkCancellation()
+        if account.kind.oauth, let data = try CloudVault(account).readIfPresent() {
+            let current = try JSONDecoder().decode(CloudCredentials.self,from:data)
+            if let subject = current.subject, subject != credentials.subject { throw CloudError.conflict }
+        }
         var bound = credentials
         if account.kind.server { _ = try account.endpoint() }
         if account.kind.server || account.kind == .mega { bound.endpoint = account.address }
         try CloudVault(account).save(JSONEncoder().encode(bound))
+        revoke(account.id)
     }
     func credentials(_ account: CloudAccount, refresh: Bool = false) async throws -> CloudCredentials {
         guard account.enabled else { throw CloudError.login }
         let id = account.id
+        if account.kind.server, let probe = probes[id], probe.endpoint == account.address { return probe }
         let old = try JSONDecoder().decode(CloudCredentials.self,from:CloudVault(account).read())
         if account.kind.server || account.kind == .mega {
             guard old.endpoint == account.address else { throw CloudError.login }
@@ -181,7 +281,11 @@ actor CloudAuthManager {
         guard let token = old.refresh else { throw CloudError.login }
         let epoch = epochs[id]
         let task = Task {
-            let new = try await refreshToken(account.kind,token,old.write)
+            var new = try await refreshToken(account.kind,token,old.write)
+            if let subject = old.subject {
+                if let returned = new.subject, returned != subject { throw CloudError.conflict }
+                new.subject = subject
+            }
             try Task.checkCancellation()
             guard epochs[id] == epoch else { throw CloudError.login }
             try CloudVault(account).save(JSONEncoder().encode(new))

@@ -172,18 +172,20 @@ struct CloudAction: View {
         CloudPageView(title:kind.rawValue,accent:accent) {
             if !kind.configured {
                 Text(L10n.text(kind == .mega ? "Cloud MEGA setup" : "Cloud OAuth setup")).font(.subheadline)
-            } else {
-                if kind.system { Text(L10n.text("Cloud system access")).font(.footnote).foregroundStyle(.secondary) }
-                ForEach(slots) { slot in
-                    let state = slot.enabled ? (manager.status[slot.id] ?? "Cloud configured") : "Cloud paused"
-                    let count = L10n.count("%lld tracks",manager.counts[slot.id] ?? 0)
-                    NavigationLink { CloudSlotEditor(value:slot,accent:accent) } label: {
-                        CloudRow(title:slot.name,accent:accent,symbol:"person.crop.square",
-                                 detail:[slot.address,count,L10n.text(state)].filter { !$0.isEmpty }.joined(separator:" · "),
-                                 busy:manager.scanning.contains(slot.id))
-                    }.buttonStyle(MenuMotionButtonStyle())
-                        .transition(reduced ? .opacity : .move(edge:.leading).combined(with:.opacity))
-                }
+            }
+            if kind.system { Text(L10n.text("Cloud system access")).font(.footnote).foregroundStyle(.secondary) }
+            ForEach(slots) { slot in
+                let state = !kind.configured ? "Cloud setup required" :
+                    (slot.enabled ? (manager.status[slot.id] ?? "Cloud configured") : "Cloud paused")
+                let count = L10n.count("%lld tracks",manager.counts[slot.id] ?? 0)
+                NavigationLink { CloudSlotEditor(value:slot,accent:accent) } label: {
+                    CloudRow(title:slot.name,accent:accent,symbol:"person.crop.square",
+                             detail:[slot.address,count,L10n.text(state)].filter { !$0.isEmpty }.joined(separator:" · "),
+                             busy:manager.scanning.contains(slot.id))
+                }.buttonStyle(MenuMotionButtonStyle())
+                    .transition(reduced ? .opacity : .move(edge:.leading).combined(with:.opacity))
+            }
+            if kind.configured {
                 NavigationLink {
                     CloudSlotEditor(value:CloudAccount(id:draftID,kind:kind,name:L10n.text(kind.rawValue)),accent:accent)
                 } label: {

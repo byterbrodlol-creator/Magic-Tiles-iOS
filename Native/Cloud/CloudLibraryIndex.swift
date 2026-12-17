@@ -33,6 +33,8 @@ actor CloudLibraryIndex {
             }
         }
         var seen = Set<String>(), visited = Set<String>(), pending = [SavedTrack]()
+        var failedRoots = Set<UUID>()
+        var firstFailure: Error?
         for root in account.folders {
             var stack = [root.path]
             while let path = stack.popLast() {
@@ -44,7 +46,14 @@ actor CloudLibraryIndex {
                 var cursors = Set<String>()
                 repeat {
                     try Task.checkCancellation()
-                    let page = try await provider.page(path,cursor:cursor)
+                    let page: CloudPage
+                    do { page = try await provider.page(path,cursor:cursor) }
+                    catch {
+                        try Task.checkCancellation()
+                        failedRoots.insert(root.id)
+                        firstFailure = firstFailure ?? error
+                        break
+                    }
                     for file in page.items {
                         if file.directory { stack.append(file.path); continue }
                         if ["jpg","jpeg","png","lrc"].contains(file.ext) { siblings[file.name.lowercased()] = file }
@@ -66,14 +75,13 @@ actor CloudLibraryIndex {
                     guard !excluded.contains(CloudHash.hex(identity)), seen.insert(identity).inserted else { continue }
                     var track: SavedTrack
                     if let prior = old.removeValue(forKey:identity), let before = prior.cloud {
-                        if before.file.revision == file.revision && before.file.bytes == file.bytes &&
-                            before.file.sha256 == file.sha256 {
+                        if before.key == remote.key || CloudTrackResolver.identical(before,remote) {
                             remote.digest = before.digest
                             remote.bitrate = before.bitrate
                         }
                         if before == remote { continue }
                         track = prior
-                        if before.key != remote.key {
+                        if before.key != remote.key && remote.digest == nil {
                             track.duration = 0
                             track.metadata = nil
                             track.bpm = nil
@@ -94,9 +102,14 @@ actor CloudLibraryIndex {
                     }
                 }
             }
+            if !pending.isEmpty {
+                await publish(.init(updates:pending,found:seen.count,finishing:false))
+                pending.removeAll(keepingCapacity:true)
+            }
         }
         try Task.checkCancellation()
         for var stale in old.values where stale.cloud?.missing == false {
+            guard let folder = stale.cloud?.folder, !failedRoots.contains(folder) else { continue }
             stale.cloud?.missing = true
             pending.append(stale)
             if pending.count >= batchSize {
@@ -105,6 +118,7 @@ actor CloudLibraryIndex {
             }
         }
         await publish(.init(updates:pending,found:seen.count,finishing:true))
+        if let firstFailure { throw firstFailure }
         return next
     }
 }
@@ -120,8 +134,9 @@ extension SongLibrary {
             let previous = tracks[index]
             guard previous.cloud?.identity == update.cloud?.identity else { continue }
             var value = update
-            if previous.filename == update.filename {
+            if previous.filename == update.filename || previous.fingerprint == update.fingerprint {
                 value = previous
+                value.filename = update.filename
                 value.title = update.title
                 var remote = update.cloud
                 remote?.digest = previous.cloud?.digest
@@ -136,16 +151,15 @@ extension SongLibrary {
                 value.duration = 0
                 value.metadata = nil
                 value.bpm = nil
-                value.best = 0
-                value.completions = 0
-                value.modeBests = nil
-                value.modeCompletions = nil
-                value.deviceClears = nil
+                value.resetStatistics()
                 remap[previous.fingerprint] = update.fingerprint
             }
             tracks[index] = value
         }
-        remapCloudPlaylists(remap)
+        if !remap.isEmpty {
+            for track in tracks { remap[track.fingerprint] = nil }
+            remapCloudPlaylists(remap)
+        }
     }
 
     func remapCloudPlaylists(_ map: [String:String]) {

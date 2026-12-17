@@ -27,6 +27,36 @@ struct CloudSyncMerge {
     var changed = false
 }
 
+extension SavedTrack {
+    /// An edit on an unplayed device can win the metadata conflict. It must
+    /// not downgrade a verified recording to its provisional catalogue key.
+    @discardableResult
+    mutating func inheritVerification(from other: SavedTrack) -> Bool {
+        guard let current = cloud, current.digest == nil, let known = other.cloud,
+              let digest = known.digest, digest == other.fingerprint,
+              current.key == known.key || CloudTrackResolver.identical(current,known) else { return false }
+        cloud?.digest = digest
+        cloud?.bitrate = known.bitrate ?? current.bitrate
+        fingerprint = digest
+        if other.duration > 0 { duration = other.duration }
+        metadata = metadata ?? other.metadata
+        bpm = bpm ?? other.bpm
+        return true
+    }
+}
+
+extension SongPlaylist {
+    /// A fingerprint may also identify a second, still available recording.
+    /// Keep that reference, otherwise follow the surviving track's new key.
+    mutating func relinkFingerprints(_ aliases: [String:String], live: Set<String>, prune: Bool = true) {
+        var seen = Set<String>()
+        fingerprints = fingerprints.compactMap { old in
+            let key = live.contains(old) ? old : (aliases[old] ?? old)
+            return (!prune || live.contains(key)) && seen.insert(key).inserted ? key : nil
+        }
+    }
+}
+
 enum CloudSyncManager {
     static let key = "MT.cloud.changes.v1"
 
@@ -43,8 +73,10 @@ enum CloudSyncManager {
                       now: Date = Date()) throws -> [String:CloudStamp] {
         let copy = snapshot.portable(statistics:false)
         var live = [String:String]()
-        for track in copy.tracks {
+        for var track in copy.tracks {
             try Task.checkCancellation()
+            // Folder permissions and file availability belong to this device.
+            track.cloud?.missing = false
             live[trackKey(track.id)] = try digest(track)
         }
         for identity in copy.hidden ?? [] { live["hidden/" + identity] = identity }
@@ -79,8 +111,7 @@ enum CloudSyncManager {
             incoming.insert(key)
             stamps[key] = stamp
         }
-        guard !incoming.isEmpty else { return result }
-        result.changed = true
+        result.changed = !incoming.isEmpty
         result.state.changes = stamps
         var hidden = local.hidden ?? []
         for key in incoming where key.hasPrefix("hidden/") {
@@ -90,22 +121,42 @@ enum CloudSyncManager {
             else { hidden.insert(hash) }
         }
         let localByID = Dictionary(uniqueKeysWithValues:local.tracks.map { ($0.id,$0) })
-        var tracks = local.tracks.filter { item in
+        let remoteByID = Dictionary(uniqueKeysWithValues:remote.tracks.map { ($0.id,$0) })
+        var tracks = [SavedTrack]()
+        tracks.reserveCapacity(local.tracks.count)
+        for var item in local.tracks {
             let key = trackKey(item.id)
+            if let here = item.cloud, let there = remoteByID[item.id]?.cloud,
+               let a = here.digest, let b = there.digest, a != b, here.key == there.key {
+                throw CloudError.conflict
+            }
             if incoming.contains(key), right[key]?.deleted == true, let cloud = item.cloud {
                 hidden.insert(CloudHash.hex(cloud.identity))
             }
-            if let cloud = item.cloud, hidden.contains(CloudHash.hex(cloud.identity)) { return false }
-            return !incoming.contains(key)
+            if incoming.contains(key) { continue }
+            if let cloud = item.cloud, hidden.contains(CloudHash.hex(cloud.identity)) { continue }
+            if let other = remoteByID[item.id], item.inheritVerification(from:other) { result.changed = true }
+            tracks.append(item)
         }
+        guard result.changed else { return result }
         for var song in remote.tracks where incoming.contains(trackKey(song.id)) {
             let key = trackKey(song.id)
             guard right[key]?.deleted == false else { continue }
             song.resetStatistics()
             if let old = localByID[song.id] {
-                guard old.fingerprint == song.fingerprint ||
-                        (old.cloud != nil && old.cloud?.identity == song.cloud?.identity) else { throw CloudError.conflict }
-                song.copyStatistics(old)
+                if let before = old.cloud, let after = song.cloud, before.identity == after.identity {
+                    song.cloud?.missing = before.missing
+                    song.inheritVerification(from:old)
+                    if before.key == after.key || CloudTrackResolver.identical(before,after) {
+                        song.copyStatistics(old)
+                    }
+                } else {
+                    guard old.cloud == nil, song.cloud == nil, old.fingerprint == song.fingerprint else {
+                        throw CloudError.conflict
+                    }
+                    song.filename = old.filename
+                    song.copyStatistics(old)
+                }
                 song.unavailable = old.unavailable
             } else if song.cloud == nil { song.unavailable = true }
             if let cloud = song.cloud, hidden.contains(CloudHash.hex(cloud.identity)) { continue }
@@ -115,10 +166,17 @@ enum CloudSyncManager {
         result.state.tracks = tracks
         result.state.hidden = hidden
         let liveHashes = Set(tracks.map(\.fingerprint))
+        var aliases = [String:String]()
+        for track in tracks {
+            for prior in [localByID[track.id], remoteByID[track.id]] {
+                guard let hash = prior?.fingerprint, !liveHashes.contains(hash) else { continue }
+                aliases[hash] = min(aliases[hash] ?? track.fingerprint,track.fingerprint)
+            }
+        }
         var playlists = local.playlists.filter { !incoming.contains(playlistKey($0.id)) }
         playlists += remote.playlists.filter { incoming.contains(playlistKey($0.id)) && right[playlistKey($0.id)]?.deleted == false }
         for i in playlists.indices {
-            playlists[i].fingerprints.removeAll { !liveHashes.contains($0) }
+            playlists[i].relinkFingerprints(aliases,live:liveHashes)
         }
         result.state.playlists = playlists
         var maps = local.maps ?? [:]

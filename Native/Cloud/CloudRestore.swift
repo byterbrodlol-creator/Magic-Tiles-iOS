@@ -14,23 +14,28 @@ struct CloudRestorePlan {
         var state = local
         var rows = rebuilding ? [] : local.tracks
         let byID = Dictionary(uniqueKeysWithValues:local.tracks.indices.map { (local.tracks[$0].id,$0) })
-        var byIdentity = [String:Int](), byHash = [String:Int]()
+        var byIdentity = [String:Int](), cloudByHash = [String:Int](), localByHash = [String:Int]()
         for (index,song) in local.tracks.enumerated() {
             if let ref = song.cloud {
                 byIdentity[ref.identity] = index
-                if let digest = ref.digest ?? ref.file.sha256 { byHash[digest] = index }
-            } else { byHash[song.fingerprint] = index }
+                if let digest = ref.digest ?? ref.file.sha256, !ref.missing { cloudByHash[digest] = index }
+            } else if localByHash[song.fingerprint] == nil || song.unavailable != true {
+                localByHash[song.fingerprint] = index
+            }
         }
+        // An imported ID has priority over reusing it for an equal recording.
+        // Never collapse two distinct rows when rebuilding a complete library.
+        var reserved = Set(backup.tracks.map(\.id))
+        let restoredSlots = Set((backup.accounts ?? []).map(\.id))
         var ids = [UUID:UUID](), fingerprints = [String:String]()
         for source in backup.tracks {
             var match = byID[source.id]
             if match == nil, let ref = source.cloud {
                 match = byIdentity[ref.identity]
-                if match == nil, let hash = ref.digest ?? ref.file.sha256, let index = byHash[hash],
+                if match == nil, let hash = ref.digest ?? ref.file.sha256, let index = cloudByHash[hash],
                    let old = local.tracks[index].cloud, CloudTrackResolver.identical(old,ref) { match = index }
             }
-            if match == nil, source.cloud == nil, let candidate = byHash[source.fingerprint],
-               local.tracks[candidate].cloud == nil { match = candidate }
+            if match == nil, source.cloud == nil { match = localByHash[source.fingerprint] }
             var value: SavedTrack
             if !rebuilding, let index = match {
                 value = rows[index]
@@ -39,12 +44,31 @@ struct CloudRestorePlan {
                     value.userArtist = source.userArtist ?? value.userArtist
                     value.userLyrics = source.userLyrics ?? value.userLyrics
                     value.metadata = source.metadata ?? value.metadata
-                    if let before = value.cloud, let after = source.cloud, before.identity == after.identity,
-                       before.missing, !after.missing, before.key == after.key { value.cloud = after }
+                    value.inheritVerification(from:source)
                 }
             } else {
                 guard categories.contains(.library) else { continue }
                 value = source
+                if let match {
+                    let existing = local.tracks[match]
+                    // File names are UUID-based. A metadata-only replacement must not
+                    // orphan a local import just because the other device chose a new UUID.
+                    let sameLocalAudio = source.cloud == nil && existing.cloud == nil &&
+                        existing.fingerprint == source.fingerprint && existing.unavailable != true
+                    var useExisting = sameLocalAudio
+                    if let before = existing.cloud, let after = source.cloud {
+                        let sameBytes = before.key == after.key || CloudTrackResolver.identical(before,after)
+                        let keepsSlot = !categories.contains(.accounts) || backup.accounts == nil ||
+                            restoredSlots.contains(before.account)
+                        useExisting = sameBytes && keepsSlot && !before.missing &&
+                            (before.identity == after.identity || after.missing)
+                        if before.identity == after.identity { value.cloud?.missing = before.missing }
+                    }
+                    if useExisting && (existing.id == source.id || reserved.insert(existing.id).inserted) {
+                        value = existing.restoringDetails(from:source)
+                        value.inheritVerification(from:source)
+                    } else { value.inheritVerification(from:existing) }
+                }
                 value.favorite = match.flatMap { local.tracks[$0].favorite }
                 value.customCover = match.flatMap { local.tracks[$0].customCover }
                 value.customCoverVersion = match.flatMap { local.tracks[$0].customCoverVersion }
@@ -63,16 +87,22 @@ struct CloudRestorePlan {
             }
             ids[source.id] = value.id
             fingerprints[source.fingerprint] = value.fingerprint
+            if let match { fingerprints[local.tracks[match].fingerprint] = value.fingerprint }
             if !rebuilding, let match { rows[match] = value }
             else { rows.append(value) }
         }
         state.tracks = rows
         let keep = Set(rows.map(\.fingerprint))
+        if categories.contains(.library) && !(replace && categories.contains(.playlists)) {
+            for index in state.playlists.indices {
+                state.playlists[index].relinkFingerprints(fingerprints,live:keep,prune:false)
+            }
+        }
         if categories.contains(.playlists) {
-            var lists = replace ? [] : local.playlists
+            var lists = replace ? [] : state.playlists
             let lookup = Dictionary(uniqueKeysWithValues:lists.indices.map { (lists[$0].id,$0) })
             for var list in backup.playlists {
-                list.fingerprints = list.fingerprints.map { fingerprints[$0] ?? $0 }.filter { keep.contains($0) }
+                list.relinkFingerprints(fingerprints,live:keep)
                 if let index = lookup[list.id] {
                     var existing = Set(lists[index].fingerprints)
                     lists[index].fingerprints += list.fingerprints.filter { existing.insert($0).inserted }
@@ -112,6 +142,26 @@ struct CloudRestorePlan {
 }
 
 extension SavedTrack {
+    /// Keep the local identity, locator and verified media. Restore the portable
+    /// presentation fields. Favorites, cover choice and scores are separate options.
+    fileprivate func restoringDetails(from source: SavedTrack) -> SavedTrack {
+        var value = self
+        value.title = source.title
+        value.sourceName = source.sourceName
+        value.metadata = source.metadata ?? metadata
+        value.bpm = source.bpm ?? bpm
+        value.addedAt = source.addedAt
+        value.userTitle = source.userTitle
+        value.userArtist = source.userArtist
+        value.userLyrics = source.userLyrics
+        value.archiveCredit = source.archiveCredit
+        value.vionLyricsEdited = source.vionLyricsEdited
+        value.vionImported = source.vionImported
+        value.vionSignerFingerprint = source.vionSignerFingerprint
+        value.vionTheme = source.vionTheme
+        return value
+    }
+
     private var progressEntry: ProgressEntry {
         SessionProgress.entry(best:best,completions:completions,modeBests:modeBests,modeCompletions:modeCompletions,
                               lastPlayed:lastPlayed,deviceClears:deviceClears)

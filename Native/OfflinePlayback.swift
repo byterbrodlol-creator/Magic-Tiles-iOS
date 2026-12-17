@@ -188,7 +188,7 @@ final class OfflinePlaybackClock: ObservableObject {
             guard let audio = prepared else { self.artworkPlaying = false; self.error = "Offline playback failed"; self.nowPlaying.deactivate(); return }
             self.playback.player = audio
             self.duration = max(0, audio.duration)
-            self.seek(self.clock.time)
+            self.applySeek(self.clock.time, persist: false)
             self.playback.didFinish = { [weak self] success in
                 Task { @MainActor in
                     guard let self = self, self.request == token, self.playing else { return }
@@ -246,7 +246,7 @@ final class OfflinePlaybackClock: ObservableObject {
                     self.loading = false
                     self.cloudStatus = nil
                     if let length { self.duration = length }
-                    self.seek(self.clock.time)
+                    self.applySeek(self.clock.time, persist: false)
                     if self.pendingAutoplay { self.resume() }
                     self.pendingAutoplay = false
                 case .ended:
@@ -432,11 +432,17 @@ final class OfflinePlaybackClock: ObservableObject {
         publishNowPlaying()
     }
     func seek(_ value: Double) {
+        applySeek(value, persist: true)
+    }
+
+    // Applying a saved position after asynchronous preparation must not create
+    // another playback edit for the next sync round.
+    private func applySeek(_ value: Double, persist: Bool) {
         guard value.isFinite else { return }
         let time = max(0, min(duration, value))
         if archiveRecording != nil || cloud != nil { archivePlayback.seek(time) } else { playback.player?.currentTime = time }
         clock.time = time
-        if !loading && !pendingAutoplay { remember() }
+        if persist && !loading && !pendingAutoplay { remember() }
         publishNowPlaying()
     }
     func stop() {

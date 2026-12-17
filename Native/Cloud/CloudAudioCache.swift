@@ -169,7 +169,27 @@ actor CloudAudioCache {
     }
     func pinnedKeys() -> Set<String> {
         let names = (try? disk.contentsOfDirectory(atPath:root.path)) ?? []
-        return Set(names.filter { disk.fileExists(atPath:marker($0).path) })
+        return Set(names.filter { $0.isSHA256 && disk.fileExists(atPath:marker($0).path) })
+    }
+
+    // Work from the whole library, including missing songs and disconnected slots.
+    // A pin becomes detached only after deletion or a change to the audio key.
+    func detachedPins(in tracks: [SavedTrack]) -> Set<String> {
+        var detached = pinnedKeys()
+        for track in tracks {
+            if detached.isEmpty { break }
+            if let ref = track.cloud { detached.remove(ref.key) }
+        }
+        return detached
+    }
+
+    @discardableResult
+    func unpinDetached(_ requested: Set<String>, in tracks: [SavedTrack]) throws -> Set<String> {
+        // A rescan or restore may have relinked an item while the dialog was open.
+        let releasable = requested.intersection(detachedPins(in:tracks))
+        for key in releasable { try disk.removeItem(at:marker(key)) }
+        if !releasable.isEmpty { try trim() }
+        return releasable
     }
     func pinned(_ track: CloudTrack) -> Bool { disk.fileExists(atPath:marker(track.key).path) }
     func pin(_ track: CloudTrack, enabled: Bool) throws {

@@ -199,6 +199,14 @@ struct CloudLog: Codable, Identifiable {
                     let watermark = try await CloudLibraryIndex.shared.scan(provider,previous:game.library,excluded:hidden,
                         checkpoint:manual ? nil : checkpoints[id]) { [weak self] batch in
                         guard let self, self.generations[id] == generation, !Task.isCancelled else { return }
+                        // Never let a late page change the chart identity mid-analysis or mid-round.
+                        if (game.playing || game.loading) && !batch.updates.isEmpty {
+                            self.lastScan[id] = nil
+                            self.checkpoints[id] = nil
+                            self.cancel(id)
+                            self.recount()
+                            return
+                        }
                         self.counts[id] = batch.found
                         if !batch.updates.isEmpty {
                             changed = true
@@ -212,6 +220,7 @@ struct CloudLog: Codable, Identifiable {
                     if manual || changed { log(item.name,"Cloud up to date") }
                 } catch {
                     guard generations[id] == generation, !Task.isCancelled else { return }
+                    checkpoints[id] = nil
                     let message = (error as? CloudError)?.key ?? "Cloud request failed"
                     status[id] = message
                     log(item.name,message,success:false)

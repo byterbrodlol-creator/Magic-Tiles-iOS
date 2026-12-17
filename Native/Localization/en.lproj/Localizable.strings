@@ -1703,3 +1703,6 @@
 "2 GB" = "2 GB";
 "5 GB" = "5 GB";
 "MB" = "MB";
+"Cloud unpin detached" = "Unpin old offline copies";
+"Cloud detached count %lld" = "Offline copies outside the library · %lld";
+"Cloud detached explanation" = "Copies of deleted or replaced songs will move to the temporary cache and may be removed. Songs still in your library will stay pinned.";

@@ -19,6 +19,16 @@ import AVFoundation
         let filename = (track.filename as NSString).deletingPathExtension
         return keys.contains(String(filename.dropFirst("cloud-".count)))
     }
+    func unpinDetached(_ requested: Set<String>, in tracks: [SavedTrack]) async {
+        error = nil
+        do {
+            let released = try await CloudAudioCache.shared.unpinDetached(requested,in:tracks)
+            keys.subtract(released)
+        } catch {
+            keys = await CloudAudioCache.shared.pinnedKeys()
+            self.error = "Cloud request failed"
+        }
+    }
     func toggle(_ song: SavedTrack) {
         guard let remote = song.cloud else { return }
         if progress[song.id] != nil {
@@ -91,6 +101,13 @@ import AVFoundation
     @State private var chooseCustom = false
     @State private var message = ""
     @State private var query = ""
+    @State private var detached = Set<String>()
+    @State private var pendingRemoval = Set<String>()
+    @State private var confirmRemoval = false
+    private struct PinReview: Equatable {
+        let revision: UInt64
+        let keys: Set<String>
+    }
     @StateObject private var projection = CloudLibraryProjection()
     private var search: CloudSongQuery {
         .init(revision:game.songLibrary.revision,scope:.cloud,search:query,filter:"All",sort:"Queue",playlist:nil)
@@ -122,6 +139,12 @@ import AVFoundation
             CloudAction(key:"Cloud clear cache",accent:accent,icon:"trash") { refresh(trim:true,clear:true) }
                 .disabled(busy)
             Text(L10n.text("Cloud cache explanation")).font(.footnote).foregroundStyle(.secondary)
+            if !detached.isEmpty {
+                CloudAction(key:"Cloud unpin detached",accent:ThemeStyle.warning,icon:"pin.slash") {
+                    pendingRemoval = detached
+                    confirmRemoval = true
+                }.disabled(busy)
+            }
             if let error = pins.error { Text(L10n.text(error)).foregroundStyle(ThemeStyle.warning) }
             if !message.isEmpty { Text(L10n.text(message)).foregroundStyle(accent) }
             CloudHeading("Cloud keep offline")
@@ -136,6 +159,24 @@ import AVFoundation
             }
         }
         .task(id:search) { await projection.update(search,game:game) }
+        .task(id:PinReview(revision:game.songLibrary.revision,keys:pins.keys)) {
+            let orphans = await CloudAudioCache.shared.detachedPins(in:game.library)
+            if !Task.isCancelled { detached = orphans }
+        }
+        .confirmationDialog(L10n.format("Cloud detached count %lld",Int64(pendingRemoval.count)),
+                            isPresented:$confirmRemoval,titleVisibility:.visible) {
+            Button(L10n.text("Cloud unpin detached"),role:.destructive) {
+                let requested = pendingRemoval
+                busy = true
+                Task {
+                    await pins.unpinDetached(requested,in:game.library)
+                    busy = false
+                }
+            }
+            Button(L10n.text("Cancel"),role:.cancel) {}
+        } message: {
+            Text(L10n.text("Cloud detached explanation"))
+        }
         .onAppear { custom = String(limit); refresh() }
         .onChange(of:pins.keys) { _ in refresh() }
     }
