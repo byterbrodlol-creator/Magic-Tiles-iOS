@@ -366,6 +366,12 @@ private actor TokenCounter {
         try check(playback.playing && playback.error == nil,"offline AVPlayer")
         playback.seek(5)
         playback.pause()
+        playback.cycleRepeat()
+        let reopened = OfflinePlayback()
+        reopened.attach(game)
+        try check(reopened.queue.current == song.id && reopened.queue.repeatMode == .all,
+                  "new player restores the queue and repeat mode")
+        try check(!reopened.playing && !reopened.loading,"restoring a queue must not autoplay")
         playback.stop()
     }
     private func waitForGame() async throws {

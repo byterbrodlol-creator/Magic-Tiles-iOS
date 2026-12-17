@@ -37,6 +37,9 @@ import UIKit
     }
 
     private func prepare() async {
+        // Each screenshot starts with repeat off and shuffle off. App launches now
+        // persist these values, so explicitly reset only the simulator fixture.
+        CloudPlaybackHistory.shared.restore(CloudPlaybackState())
         UserDefaults.standard.set(scenario != "spectrum" && scenario != "optical-border", forKey: "MT.offlinePlayer.vinylStyle")
         UserDefaults.standard.set(true, forKey: "MT.offlinePlayer.vinylMotion")
         UserDefaults.standard.set("Adaptive", forKey: "MT.theme")
