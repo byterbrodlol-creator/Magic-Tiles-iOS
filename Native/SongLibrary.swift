@@ -17,10 +17,26 @@ final class SongLibrary {
         self.saveTracks=saveTracks;self.savePlaylists=savePlaylists
     }
     private static let writer = DispatchQueue(label:"library.persist",qos:.utility)
+    private static let lock = NSLock()
+    private static var pending = [String:() -> Void]()
+    private static func drain(_ key:String) {
+        while true {
+            lock.lock()
+            let next = pending.removeValue(forKey:key)
+            lock.unlock()
+            guard let next else { return }
+            next()
+        }
+    }
     static let changed = Notification.Name("MagicTiles.libraryChanged")
     private static func write<T:Encodable>(_ value:T, key:String) {
-        writer.async { LocalProgressStore.write(value,key:key) }
-        NotificationCenter.default.post(name:changed,object:nil)
+        lock.lock()
+        let enqueue = pending[key] == nil
+        pending[key] = { LocalProgressStore.write(value,key:key) }
+        lock.unlock()
+        if enqueue { writer.async { drain(key) } }
+        if Thread.isMainThread { NotificationCenter.default.post(name:changed,object:nil) }
+        else { DispatchQueue.main.async { NotificationCenter.default.post(name:changed,object:nil) } }
     }
     convenience init(){
         self.init(tracks:LocalProgressStore.read(Self.libraryKey,fallback:[]),

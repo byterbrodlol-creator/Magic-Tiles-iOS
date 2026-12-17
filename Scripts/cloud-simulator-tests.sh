@@ -42,14 +42,21 @@ info = dict(CFBundleExecutable="CloudTests", CFBundleIdentifier="com.byterbrod.c
             UIDeviceFamily=[1, 2], UILaunchScreen={}, NSAppTransportSecurity={"NSAllowsLocalNetworking":True})
 (app / "Info.plist").write_bytes(plistlib.dumps(info))
 PY
-codesign --force --sign - --entitlements "$root/test-entitlements.plist" "$app"
+codesign --force --sign - "$app"
 device=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(v["udid"] for key,all in sorted(json.load(sys.stdin)["devices"].items(),reverse=True) if ".iOS-" in key for v in all if v.get("isAvailable") and "iPhone" in v["name"]))')
 xcrun simctl boot "$device" || xcrun simctl list devices booted | grep -q "$device"
 xcrun simctl bootstatus "$device" -b
 id=com.byterbrod.cloud.tests
 xcrun simctl install "$device" "$app"
 container=$(xcrun simctl get_app_container "$device" "$id" data)
-xcrun simctl launch "$device" "$id"
+for attempt in {1..5}; do
+  if xcrun simctl launch "$device" "$id"; then break; fi
+  if [[ $attempt == 5 ]]; then
+    xcrun simctl spawn "$device" log show --last 2m --style compact --predicate 'eventMessage CONTAINS "com.byterbrod.cloud.tests"' | tail -50 || true
+    exit 1
+  fi
+  sleep 4
+done
 marker="$container/Documents/result.txt"
 for attempt in {1..300}; do
   if [[ -s "$marker" ]] && grep -Eq '^(PASS|FAIL)' "$marker"; then break; fi

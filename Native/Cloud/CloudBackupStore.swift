@@ -19,6 +19,7 @@ struct CloudSyncResult {
     var winners: [UUID:URL] = [:]
     var modified = false
     var consumed: [String] = []
+    var failures: [UUID:String] = [:]
 }
 
 actor CloudBackupStore {
@@ -148,7 +149,13 @@ actor CloudBackupStore {
         var latest: [UUID:CloudVersion] = [:]
         do {
             for account in accounts {
-                let versions = try await remote(account,sync:true)
+                let versions: [CloudVersion]
+                do { versions = try await remote(account,sync:true) }
+                catch {
+                    try Task.checkCancellation()
+                    result.failures[account.id] = (error as? CloudError)?.key ?? "Cloud request failed"
+                    continue
+                }
                 for version in versions {
                     guard let id = version.device, id != device, version.name > (latest[id]?.name ?? "") else { continue }
                     latest[id] = version
@@ -197,14 +204,15 @@ actor CloudBackupStore {
         UserDefaults.standard.set(result.consumed,forKey:"MT.cloud.lastSyncFiles")
         let digest = try CloudSyncManager.digest(stamps)
         var sent = UserDefaults.standard.dictionary(forKey:uploadKey) as? [String:String] ?? [:]
-        let needed = accounts.filter { sent[$0.id.uuidString] != digest }
-        guard !needed.isEmpty else { return [:] }
+        let needed = accounts.filter { result.failures[$0.id] == nil && sent[$0.id.uuidString] != digest }
+        guard !needed.isEmpty else { return result.failures }
         let name = name("SpectrumSync_" + device.uuidString)
         let temp = disk.temporaryDirectory.appendingPathComponent(name)
         defer { try? disk.removeItem(at:temp) }
         try SpectrumArchive.create(state:plan.state,folder:SongLibrary.trackFolder(),destination:temp,
                                    audio:false,statistics:false,syncDevice:device)
-        let failures = await upload(temp,to:needed)
+        var failures = await upload(temp,to:needed)
+        failures.merge(result.failures) { _,error in error }
         for account in needed where failures[account.id] == nil { sent[account.id.uuidString] = digest }
         UserDefaults.standard.set(sent,forKey:uploadKey)
         return failures

@@ -352,7 +352,8 @@ jobs:
     if: ${{ always() && !cancelled() && needs.quality_gate.result == 'success' && ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish == true) || (github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[publish-0.43.0]'))) }}
     uses: ./.github/workflows/multiplayer.yml
     with:
-      publish: true
+      # Client-only releases still run the Worker test suite. Leave production and D1 untouched.
+      publish: ${{ github.event_name == 'workflow_dispatch' || !contains(github.event.head_commit.message, '[ipa-only]') }}
     secrets: inherit
   release:
     needs: [ipa, quality_gate, deploy]

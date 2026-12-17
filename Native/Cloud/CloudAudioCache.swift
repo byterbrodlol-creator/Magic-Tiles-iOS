@@ -55,6 +55,9 @@ actor CloudAudioCache {
         try disk.setAttributes([.modificationDate:Date()],ofItemAtPath:dir.path)
         if active[key] == nil {
             let names = try disk.contentsOfDirectory(atPath:dir.path)
+            for name in names where name.hasSuffix(".assembling") {
+                try? disk.removeItem(at:dir.appendingPathComponent(name))
+            }
             received[key] = Set(names.filter { $0.hasSuffix(".part") }.compactMap { Int64($0.dropLast(5)) })
         }
         active[key,default:0] += 1
@@ -65,7 +68,7 @@ actor CloudAudioCache {
         if count > 0 { active[key] = count; return }
         active[key] = nil
         received[key] = nil
-        try? trim()
+        if writesSinceTrim > 0 { try? trim() }
     }
 
     func verified(_ track: CloudTrack) throws -> CachedAudio? {
@@ -154,6 +157,7 @@ actor CloudAudioCache {
         } else {
             try digest.write(to:dir.appendingPathComponent("sha256"),atomically:true,encoding:.utf8)
             try disk.moveItem(at:temp,to:dest)
+            writesSinceTrim += Int(bytes)
         }
         removeParts(key)
         return CachedAudio(url:dest,digest:digest,bytes:bytes)
@@ -214,7 +218,7 @@ actor CloudAudioCache {
         let items = try entries().filter { !$0.pinned }
         var bytes = items.reduce(Int64(0)) { $0 + $1.bytes }
         for item in items.sorted(by:{ $0.date < $1.date }) where bytes > budget || budget == 0 {
-            guard active[item.url.lastPathComponent] == nil else { continue }
+            guard active[item.url.lastPathComponent] == nil else { writesSinceTrim = 1; continue }
             try disk.removeItem(at:item.url)
             bytes -= item.bytes
         }

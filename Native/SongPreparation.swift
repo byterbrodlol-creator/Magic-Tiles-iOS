@@ -46,7 +46,7 @@ enum SongPreparation {
         try token.check()
         // Resolve the target against the immutable library snapshot. The
         // main-thread commit rechecks identity before publishing anything.
-        let snapshotDuplicate=librarySnapshot.first(where:{$0.fingerprint==fingerprint})
+        let snapshotDuplicate=librarySnapshot.first(where:{$0.fingerprint==fingerprint && $0.cloud == nil})
         let (id,filename)=AudioImportFiles.destination(existing:existing,duplicate:snapshotDuplicate,source:url)
         let dst = try existing?.cloud == nil ? SongLibrary.trackFolder().appendingPathComponent(filename) : url
         if existing == nil,!FileManager.default.fileExists(atPath:dst.path){
@@ -91,7 +91,7 @@ enum SongPreparation {
         if existing != nil{preparedPlayer.prepareToPlay()}
         if metadata.lyrics==nil{metadata.lyrics=TrackMetadata.readLyrics(url)}
         let keys=cached?.keys ?? Dictionary(uniqueKeysWithValues:Difficulty.allCases.map{($0.rawValue,ChartService.recordKey(maps[$0.rawValue] ?? [],engine:engine,mode:$0,phononRevision:chart.phonon?.mode == "Neural separation 3.0" ? 3:2))})
-        let artworkTrack=existing ?? librarySnapshot.first(where:{$0.fingerprint==fingerprint})
+        let artworkTrack=existing ?? snapshotDuplicate
         let coverURL=artworkTrack.flatMap{SongLibrary.displayCoverURL($0)} ?? tempCover
         let coverPalette=ThemeStyle.coverPalette(coverURL)
         _ = CoverCache.shared.image(coverURL)

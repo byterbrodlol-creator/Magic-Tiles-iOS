@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Sourced by the native packaging job. Skip the SDK if the app has no registration.
-mega_swift_flags=()
+# Bash 3.2 treats expansion of an empty array as unbound under set -u.
+mega_swift_flags=(-D CLOUD_MUSIC)
 if [[ -n "${MT_MEGA_APP_KEY:-}" || "${CHECK_MEGA_SDK:-0}" == 1 ]]; then
   derived="$RUNNER_TEMP/CloudMega"
   (cd Scripts/CloudMega && xcodebuild -scheme CloudMega -configuration Release \

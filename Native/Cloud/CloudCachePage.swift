@@ -91,6 +91,10 @@ import AVFoundation
     @State private var chooseCustom = false
     @State private var message = ""
     @State private var query = ""
+    @StateObject private var projection = CloudLibraryProjection()
+    private var search: CloudSongQuery {
+        .init(revision:game.songLibrary.revision,scope:.cloud,search:query,filter:"All",sort:"Queue",playlist:nil)
+    }
     private let limits = [512,1024,2048,5120]
 
     var body: some View {
@@ -122,7 +126,7 @@ import AVFoundation
             if !message.isEmpty { Text(L10n.text(message)).foregroundStyle(accent) }
             CloudHeading("Cloud keep offline")
             TextField(L10n.text("Search songs or artists"),text:$query).padding(12).background(SpectrumStyle.surface)
-            ForEach(game.library.filter { $0.cloud != nil && (query.isEmpty || $0.displayTitle.localizedCaseInsensitiveContains(query)) }) { track in
+            ForEach(projection.rows) { track in
                 let value = pins.progress[track.id]
                 Button { pins.toggle(track) } label: {
                     CloudRow(title:track.displayTitle,accent:accent,symbol:pins.isPinned(track) ? "pin.fill" : "pin",
@@ -131,6 +135,7 @@ import AVFoundation
                 }.buttonStyle(MenuMotionButtonStyle())
             }
         }
+        .task(id:search) { await projection.update(search,game:game) }
         .onAppear { custom = String(limit); refresh() }
         .onChange(of:pins.keys) { _ in refresh() }
     }

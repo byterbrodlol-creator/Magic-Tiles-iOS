@@ -31,9 +31,14 @@ struct CloudVault {
         let q = query
         let attrs: [String:Any] = [kSecValueData as String:data, kSecAttrAccessible as String:kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]
         let result = SecItemUpdate(q as CFDictionary, attrs as CFDictionary)
-        if result == errSecItemNotFound {
-            guard SecItemAdd(q.merging(attrs) { _, value in value } as CFDictionary, nil) == errSecSuccess else { throw CloudError.login }
-        } else if result != errSecSuccess { throw CloudError.login }
+        let status = result == errSecItemNotFound ?
+            SecItemAdd(q.merging(attrs) { _, value in value } as CFDictionary, nil) : result
+        guard status == errSecSuccess else {
+            #if targetEnvironment(simulator)
+            NSLog("Cloud Keychain write OSStatus %d", status)
+            #endif
+            throw CloudError.login
+        }
     }
     func read() throws -> Data {
         var q = query

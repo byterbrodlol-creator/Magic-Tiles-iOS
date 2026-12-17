@@ -494,7 +494,7 @@ final class Game: NSObject, ObservableObject {
                 guard FileManager.default.fileExists(atPath:url.path) else { continue }
                 let info=TrackMetadata.read(url,cover:cover)
                 DispatchQueue.main.async {
-                    if let i=self.library.firstIndex(where:{$0.id==track.id}), self.library[i].metadata==nil {
+                    if let i=self.library.firstIndex(where:{$0.id==track.id}), self.library[i].metadata==nil, self.library[i].cloud == nil {
                         self.library[i].metadata=info
                         self.persistLibrary()
                         if self.selectedTrackID==track.id { self.title=self.library[i].displayTitle;self.lyricTicker=LyricTimeline(self.library[i].displayLyrics);self.refreshAdaptiveCover(self.library[i]) }
@@ -687,7 +687,7 @@ final class Game: NSObject, ObservableObject {
                     guard self.chartService.isCurrent(request) else{return}
                     do {
                         try token.check()
-                        let duplicate = self.songLibrary.duplicate(fingerprint:fingerprint)
+                        let duplicate = self.library.first { $0.fingerprint == fingerprint && $0.cloud == nil }
                         guard duplicate?.id==snapshotDuplicate?.id,
                               existing == nil || self.library.contains(where:{$0.id==id && $0.filename==filename}) else{
                             throw NSError(domain:"MagicTiles.Audio",code:2,userInfo:[NSLocalizedDescriptionKey:"Library changed during analysis. Select the track again."])
@@ -704,6 +704,7 @@ final class Game: NSObject, ObservableObject {
                         // Merge current records and favorites rather than overwriting them with a stale snapshot.
                         if let current=self.library.first(where:{$0.id==id}) { track=current }
                         var changed=false
+                        if track.unavailable == true { track.unavailable=false; changed=true }
                         if track.metadata==nil {
                             var info=metadata
                             if info.artwork, let cover=Self.coverURL(track), let bytes=coverBytes {
@@ -838,7 +839,7 @@ final class Game: NSObject, ObservableObject {
             try? FileManager.default.removeItem(at: audio); try? FileManager.default.removeItem(at: cover)
             throw CancellationError()
         }
-        if let existing = songLibrary.duplicate(fingerprint: track.fingerprint) {
+        if let existing = library.first(where:{ $0.fingerprint == track.fingerprint && $0.cloud == nil && $0.unavailable != true }) {
             try? FileManager.default.removeItem(at: audio); try? FileManager.default.removeItem(at: cover)
             return existing.id
         }
