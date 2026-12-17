@@ -313,9 +313,15 @@ final class Game: NSObject, ObservableObject {
         let normalized=map.normalized(for:difficulty)
         let report=inspectMap(normalized)
         guard report.valid else{return report.issues.joined(separator:", ")}
-        customMaps.save(map,for:chartEngine);applyCustomMap();return "Saved"
+        customMaps.save(map,for:chartEngine);applyCustomMap()
+        NotificationCenter.default.post(name:SongLibrary.changed,object:nil)
+        return "Saved"
     }
-    func resetCustomMap(){customMaps.remove(fingerprint:currentFingerprint,mode:difficulty,engine:chartEngine);applyCustomMap()}
+    func resetCustomMap(){
+        customMaps.remove(fingerprint:currentFingerprint,mode:difficulty,engine:chartEngine)
+        applyCustomMap()
+        NotificationCenter.default.post(name:SongLibrary.changed,object:nil)
+    }
     private func applyCustomMap(){
         let base=originalMap
         let candidate=customMaps.map(fingerprint:currentFingerprint,mode:difficulty,engine:chartEngine)?.normalized(for:difficulty)

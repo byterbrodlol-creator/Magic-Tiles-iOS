@@ -145,6 +145,7 @@ Native/Cloud/CloudSlotEditor.swift
 Native/Cloud/CloudSnapshot.swift
 Native/Cloud/CloudStreamingEngine.swift
 Native/Cloud/CloudSyncManager.swift
+Native/Cloud/CloudUploads.swift
 Native/Cloud/MegaDrive.swift
 Native/Cloud/ServerDrive.swift
 Native/Cloud/SpectrumArchive.swift

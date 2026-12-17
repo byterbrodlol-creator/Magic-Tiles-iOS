@@ -88,14 +88,15 @@ final class OfflinePlaybackClock: ObservableObject {
     func reorder(_ ids: [UUID]) {
         queue.setOrder(ids)
         UserDefaults.standard.set(queue.order.map(\.uuidString), forKey: Self.orderKey)
+        remember()
     }
-    func moveUpcoming(_ id: UUID, before target: UUID) { queue.moveUpcoming(id, before: target) }
-    func enqueue(_ id: UUID) { queue.append(id) }
-    func playNext(_ id: UUID) { queue.playNext(id) }
-    func removeUpcoming(_ id: UUID) { queue.remove(id) }
-    func toggleShuffle() { queue.setShuffle(!queue.shuffle) }
-    func shuffleUpcoming() { queue.shuffleUpcoming() }
-    func cycleRepeat() { queue.repeatMode = OfflineQueue.RepeatMode(rawValue: (queue.repeatMode.rawValue + 1) % 3) ?? .off }
+    func moveUpcoming(_ id: UUID, before target: UUID) { queue.moveUpcoming(id, before: target); remember() }
+    func enqueue(_ id: UUID) { queue.append(id); remember() }
+    func playNext(_ id: UUID) { queue.playNext(id); remember() }
+    func removeUpcoming(_ id: UUID) { queue.remove(id); remember() }
+    func toggleShuffle() { queue.setShuffle(!queue.shuffle); remember() }
+    func shuffleUpcoming() { queue.shuffleUpcoming(); remember() }
+    func cycleRepeat() { queue.repeatMode = OfflineQueue.RepeatMode(rawValue: (queue.repeatMode.rawValue + 1) % 3) ?? .off; remember() }
 
     func select(_ id: UUID, source: [UUID]? = nil, autoplay: Bool = true) {
         guard track(id) != nil else { return }
@@ -219,7 +220,10 @@ final class OfflinePlaybackClock: ObservableObject {
         switch event {
         case .status(let status): cloudStatus = status
         case .failure(let message):
+            let position = clock.time
             pause()
+            clock.time = position
+            remember()
             cloud?.close(); cloud = nil; cloudStatus = nil; archivePlayback.close()
             loading = false; error = message; nowPlaying.deactivate()
         case .metadata(var info):
@@ -432,6 +436,7 @@ final class OfflinePlaybackClock: ObservableObject {
         let time = max(0, min(duration, value))
         if archiveRecording != nil || cloud != nil { archivePlayback.seek(time) } else { playback.player?.currentTime = time }
         clock.time = time
+        if !loading && !pendingAutoplay { remember() }
         publishNowPlaying()
     }
     func stop() {

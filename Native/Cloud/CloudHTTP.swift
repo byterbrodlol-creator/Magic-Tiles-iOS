@@ -158,24 +158,32 @@ struct RESTDrive: CloudMusicProvider {
     func upload(_ url: URL, name: String) async throws {
         let auth = try await CloudAuthManager.shared.credentials(account)
         guard (account.backup || account.sync), auth.write, name.safeLeaf else { throw CloudError.permission }
-        let size = try url.resourceValues(forKeys:[.fileSizeKey]).fileSize ?? 0
+        let size = Int64(try url.resourceValues(forKeys:[.fileSizeKey]).fileSize ?? 0)
+        guard size > 0 else { throw CloudError.corrupt }
         var upload: URLRequest
         switch account.kind {
         case .google:
-            let start = try authorized("https://www.googleapis.com/upload/drive/v3/files",auth,query:["uploadType":"resumable"],body:["name":name])
+            var start = try authorized("https://www.googleapis.com/upload/drive/v3/files",auth,query:["uploadType":"resumable"],body:["name":name])
+            start.setValue(String(size),forHTTPHeaderField:"X-Upload-Content-Length")
+            start.setValue("application/octet-stream",forHTTPHeaderField:"X-Upload-Content-Type")
             let (_,response) = try await CloudHTTP.session.data(for:start)
             guard let location = try CloudHTTP.checked(response).value(forHTTPHeaderField:"Location"),
                   URL(string:location)?.host?.hasSuffix(".googleapis.com") == true else { throw CloudError.address }
-            upload = try CloudHTTP.make(location)
+            return try await uploadRanges(url,size:size,to:CloudHTTP.make(location))
         case .yandex:
             let start = try authorized(disk + "/upload",auth,query:["path":"disk:/" + name,"overwrite":"false"])
             guard let link = try await CloudHTTP.json(start)["href"] as? String else { throw CloudError.address }
             upload = try CloudHTTP.make(link)
         case .microsoft:
-            guard size <= 250_000_000 else { throw CloudError.tooLarge }
+            if size > 10 << 20 {
+                let item = ["@microsoft.graph.conflictBehavior":"fail","name":name]
+                let start = try authorized(graph + "/root:/" + name.cloudEncoded + ":/createUploadSession",auth,body:["item":item])
+                guard let location = try await CloudHTTP.json(start)["uploadUrl"] as? String else { throw CloudError.address }
+                return try await uploadRanges(url,size:size,to:CloudHTTP.make(location))
+            }
             upload = try authorized(graph + "/root:/" + name.cloudEncoded + ":/content",auth)
         case .dropbox:
-            guard size <= 150_000_000 else { throw CloudError.tooLarge }
+            if size > 16 << 20 { return try await uploadDropbox(url,name:name,size:size) }
             upload = try authorized("https://content.dropboxapi.com/2/files/upload",auth)
             let arg = try JSONSerialization.data(withJSONObject:["path":"/" + name,"mode":"add"])
             upload.setValue(String(decoding:arg,as:UTF8.self),forHTTPHeaderField:"Dropbox-API-Arg")

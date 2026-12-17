@@ -102,6 +102,7 @@ enum SpectrumArchive {
             try Task.checkCancellation()
             let kinds: [SpectrumResource.Kind] = audio && song.cloud == nil ? [.cover,.custom,.audio] : [.cover,.custom]
             for kind in kinds {
+                if kind == .custom && song.customCover != true { continue }
                 let item = SpectrumResource(track:song.id,kind:kind,size:0,hash:song.fingerprint)
                 let file = try item.target(song,in:folder)
                 guard disk.fileExists(atPath:file.path) else { continue }

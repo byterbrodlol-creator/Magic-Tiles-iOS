@@ -272,6 +272,18 @@ private actor TokenCounter {
         try bytes.write(to:root.appendingPathComponent(song.filename))
         let playlist = SongPlaylist(name:"Sample",fingerprints:[song.fingerprint])
         var state = CloudSnapshot(tracks:[song],playlists:[playlist],accounts:[slot],history:[])
+        var uploaded = Data()
+        try await CloudUploadPart.send(root.appendingPathComponent(song.filename),size:Int64(bytes.count),chunk:256 << 10) { part in
+            try check(part.offset == uploaded.count,"upload position")
+            uploaded.append(part.bytes)
+            let response = HTTPURLResponse(url:URL(string:"https://example.org")!,statusCode:part.final ? 201 : 308,
+                httpVersion:nil,headerFields:["Range":"bytes=0-\(part.next - 1)"])!
+            try part.check(response,body:Data(),google:true)
+        }
+        try check(uploaded == bytes,"multipart upload")
+        try await mustFail("S3 embedded error") {
+            _ = try S3UploadResult.parse(Data("<Error><Code>InternalError</Code></Error>".utf8),complete:true)
+        }
         let source = root.appendingPathComponent("copy.spectrum")
         try SpectrumArchive.create(state:state,folder:root,destination:source,audio:true,statistics:false)
         let stage = try SpectrumArchive.stage(source)
@@ -311,6 +323,14 @@ private actor TokenCounter {
         state.changes = try CloudSyncManager.stamp(state,previous:base,device:UUID())
         let merged = try CloudSyncManager.merge(local:state,remote:removed)
         try check(merged.state.tracks.isEmpty && merged.state.playlists.isEmpty,"delete vs edit")
+        var stale = state
+        stale.tracks[0].userArtist = "Offline edit"
+        stale.changes = try CloudSyncManager.stamp(stale,previous:state.changes!,device:UUID())
+        let delayed = try CloudSyncManager.merge(local:merged.state,remote:stale)
+        try check(delayed.state.tracks.isEmpty,"late offline edits cannot resurrect a song")
+        var mismatch = state
+        mismatch.tracks[0].title = "Unrecorded change"
+        try await mustFail("inconsistent ledger") { _ = try CloudSyncManager.merge(local:merged.state,remote:mismatch) }
         let again = try CloudSyncManager.merge(local:merged.state,remote:state)
         try check(!again.changed && again.state.tracks.isEmpty,"tombstone idempotence")
     }

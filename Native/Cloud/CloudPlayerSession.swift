@@ -129,6 +129,7 @@ struct CloudPlaybackState: Codable {
             value.recent.insert(id,at:0)
         }
         persist()
+        if force { NotificationCenter.default.post(name:SongLibrary.changed,object:nil) }
     }
     func restore(_ bookmark: CloudPlaybackState) {
         value = bookmark

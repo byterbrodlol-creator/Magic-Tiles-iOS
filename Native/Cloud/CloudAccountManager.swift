@@ -138,7 +138,7 @@ struct CloudLog: Codable, Identifiable {
             }
         }
         accounts = restored
-        hidden = replace ? exclusions : hidden.union(exclusions)
+        hidden = exclusions
         persist()
         recount()
     }

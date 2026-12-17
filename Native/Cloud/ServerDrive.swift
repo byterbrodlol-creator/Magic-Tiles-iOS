@@ -39,10 +39,10 @@ struct S3Signer {
 struct ServerDrive: CloudMusicProvider {
     let account: CloudAccount
 
-    private func request(_ path: String, method: String = "GET", query: [String:String] = [:],
+    func request(_ path: String, method: String = "GET", query: [String:String] = [:],
                          payload: String = CloudHash.hex("")) async throws -> URLRequest {
         let auth = try await CloudAuthManager.shared.credentials(account)
-        if method == "PUT" && (!auth.write || !(account.backup || account.sync)) { throw CloudError.permission }
+        if ["PUT","POST","DELETE"].contains(method) && (!auth.write || !(account.backup || account.sync)) { throw CloudError.permission }
         let url = try account.endpoint()
         let components = path.split(separator:"/",omittingEmptySubsequences:false).map(String.init)
         guard components.allSatisfy({ $0.isEmpty || $0.safeLeaf }) else { throw CloudError.address }
@@ -88,6 +88,9 @@ struct ServerDrive: CloudMusicProvider {
 
     func upload(_ url: URL, name: String) async throws {
         guard name.safeLeaf else { throw CloudError.address }
+        if account.kind == .s3, let size = try url.resourceValues(forKeys:[.fileSizeKey]).fileSize, size > 64 << 20 {
+            return try await multipart(url,name:name,size:Int64(size))
+        }
         let payload = account.kind == .s3 ? try CloudHash.digest(url) : ""
         var req = try await request(name,method:"PUT",payload:payload)
         req.setValue("application/octet-stream",forHTTPHeaderField:"Content-Type")
@@ -117,7 +120,7 @@ final class ServerXML: NSObject, XMLParserDelegate {
     }
 
     static func parse(_ data: Data, base: URL, path: String, s3: Bool) throws -> CloudPage {
-        guard data.range(of:Data("<!DOCTYPE".utf8)) == nil else { throw CloudError.corrupt }
+        guard !data.contains(0), data.range(of:Data("<!DOCTYPE".utf8)) == nil else { throw CloudError.corrupt }
         let parser = XMLParser(data:data)
         let delegate = ServerXML(base:base,path:path,s3:s3)
         parser.shouldProcessNamespaces = true

@@ -12,11 +12,19 @@ for source in PhononCore/src/*.cpp; do
   xcrun --sdk iphonesimulator clang++ -O2 -std=c++17 -target "$target" -isysroot "$sdk" \
     -I PhononCore/include -c "$source" -o "$root/objects/$(basename "$source" .cpp).o"
 done
+# Simulator securityd obtains the app's Keychain access group from the Mach-O entitlements.
+python3 - "$root/test-entitlements.plist" <<'PY'
+import plistlib, sys
+app_id = "CLOUDTESTS.com.byterbrod.cloud.tests"
+with open(sys.argv[1], "wb") as stream:
+    plistlib.dump({"application-identifier": app_id, "keychain-access-groups": [app_id]}, stream)
+PY
 sources=()
 while IFS= read -r source; do
   if [[ "$source" != Native/MagicTiles.swift ]]; then sources+=("$source"); fi
 done < Scripts/ios-swift-sources.txt
 xcrun --sdk iphonesimulator swiftc -swift-version 5 -parse-as-library -D PHONON_PREVIEW -whole-module-optimization -Onone \
+  -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __entitlements -Xlinker "$root/test-entitlements.plist" \
   -module-name MagicTiles -target "$target" -sdk "$sdk" -I PhononCore/include -Xlinker -lc++ \
   "${sources[@]}" Tests/CloudIntegration.swift "$root"/objects/*.o -o "$app/CloudTests"
 python3 PhononCore/Models/fetch.py coreml "$root/model"
@@ -34,7 +42,7 @@ info = dict(CFBundleExecutable="CloudTests", CFBundleIdentifier="com.byterbrod.c
             UIDeviceFamily=[1, 2], UILaunchScreen={}, NSAppTransportSecurity={"NSAllowsLocalNetworking":True})
 (app / "Info.plist").write_bytes(plistlib.dumps(info))
 PY
-codesign --force --sign - "$app"
+codesign --force --sign - --entitlements "$root/test-entitlements.plist" "$app"
 device=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(v["udid"] for key,all in sorted(json.load(sys.stdin)["devices"].items(),reverse=True) if ".iOS-" in key for v in all if v.get("isAvailable") and "iPhone" in v["name"]))')
 xcrun simctl boot "$device" || xcrun simctl list devices booted | grep -q "$device"
 xcrun simctl bootstatus "$device" -b

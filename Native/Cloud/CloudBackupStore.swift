@@ -188,6 +188,10 @@ actor CloudBackupStore {
                 transaction.finish()
             } catch { try transaction.rollback(); throw error }
         }
+        if result.modified {
+            // Queue reconciliation and removal from playlists may change dependent records.
+            plan.state.changes = try CloudSyncManager.stamp(plan.state,previous:plan.state.changes ?? [:],device:device)
+        }
         let stamps = plan.state.changes ?? [:]
         LocalProgressStore.write(stamps,key:CloudSyncManager.key)
         UserDefaults.standard.set(result.consumed,forKey:"MT.cloud.lastSyncFiles")

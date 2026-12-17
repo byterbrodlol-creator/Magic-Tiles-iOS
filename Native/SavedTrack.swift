@@ -29,6 +29,7 @@ struct SavedTrack: Codable, Identifiable {
     var userTitle: String? = nil
     var userArtist: String? = nil
     var customCover: Bool? = nil
+    var customCoverVersion: UUID? = nil
     var userLyrics:String? = nil
     var archiveCredit: ArchiveSourceCredit? = nil
     var vionLyricsEdited:Bool? = nil

@@ -47,6 +47,7 @@ struct CloudRestorePlan {
                 value = source
                 value.favorite = match.flatMap { local.tracks[$0].favorite }
                 value.customCover = match.flatMap { local.tracks[$0].customCover }
+                value.customCoverVersion = match.flatMap { local.tracks[$0].customCoverVersion }
                 value.resetStatistics()
                 if let match { value.copyStatistics(local.tracks[match]) }
             }
@@ -54,6 +55,7 @@ struct CloudRestorePlan {
                 value.favorite = replace ? source.favorite : (source.favorite == true || value.favorite == true)
             }
             if categories.contains(.art) {
+                if replace || value.customCover != true { value.customCoverVersion = source.customCoverVersion }
                 value.customCover = replace ? source.customCover : (source.customCover == true || value.customCover == true)
             }
             if categories.contains(.stats), backup.history != nil {
