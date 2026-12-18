@@ -69,13 +69,16 @@ import ImageIO
                 Text(WaveMoodLabel.title(mood).uppercased())
                     .font(.system(.caption2, design: .monospaced, weight: .medium))
                     .tracking(0.65)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.65)
+                    .frame(width: 118, height: 23)
                     .foregroundStyle(colors.plateInk)
                     .background(colors.plate)
-                    .fixedSize()
-                    .rotationEffect(.degrees(-90), anchor: .bottomTrailing)
-                    .offset(x: -31, y: -21)
+                    .rotationEffect(.degrees(-90))
+                    // Reserve the rotated bounds in layout so the badge stays inside the poster clip.
+                    .frame(width: 23, height: 118)
+                    .padding(.trailing, 14)
+                    .padding(.bottom, 24)
                     .accessibilityHidden(true)
             }
         }
