@@ -29,6 +29,15 @@ enum OfflineSeekGeometry {
         }
     }
 
+    /// Idempotent directional disclosure: an upward pull can never close
+    /// the waveform and a downward pull can never reopen it.
+    static func expandedAfterVerticalPull(_ travel: CGFloat) -> Bool? {
+        guard travel.isFinite else { return nil }
+        if travel < -18 { return true }
+        if travel > 18 { return false }
+        return nil
+    }
+
     static func fraction(_ x: CGFloat, pad: CGFloat, width: CGFloat) -> Double {
         guard width > 0, width.isFinite, x.isFinite else { return 0 }
         return Double(min(1, max(0, (x - pad) / width)))

@@ -6,26 +6,33 @@ import Foundation
     static let enabledKey = "wave.telegram.enabled"
     static var isEnabled: Bool { UserDefaults.standard.bool(forKey: enabledKey) }
 
-    static func search(query: String, mood _: WaveMood) async -> [WaveCandidate] {
-        guard isEnabled, !Task.isCancelled else { return [] }
-        let tracks = (try? await TelegramMusicSession.shared.waveSearch(terms: terms(query))) ?? []
-        guard isEnabled, !Task.isCancelled else { return [] }
+    static func search(query: String, mood: WaveMood) async -> [WaveCandidate] {
+        await searchResult(query: query, mood: mood) ?? []
+    }
+
+    /// nil means the source was unavailable, not an empty catalog.
+    static func searchResult(query: String, mood _: WaveMood, excluding: Set<String> = []) async -> [WaveCandidate]? {
+        guard isEnabled, !Task.isCancelled else { return nil }
+        guard let tracks = try? await TelegramMusicSession.shared.waveSearch(terms: terms(query), excluding: excluding),
+              isEnabled, !Task.isCancelled else { return nil }
         return tracks.map { track in
             WaveCandidate(id: "telegram:" + track.id, title: track.title, artist: track.artist,
                           duration: Double(track.duration), backend: .telegram(track), canSave: true)
         }
     }
 
-    static func download(_ track: TelegramMusicTrack,
+    static func download(_ track: TelegramMusicTrack, maximumBytes: Int64 = 100 * 1024 * 1024,
                          progress: @escaping @MainActor (WaveTrackProgress.Stage, Double?) -> Void) async throws -> URL {
         guard isEnabled else { throw TelegramMusicError.notReady }
-        return try await TelegramMusicSession.shared.waveDownload(track, progress: progress)
+        return try await TelegramMusicSession.shared.waveDownload(track, maximumBytes: maximumBytes, progress: progress)
     }
 
-    nonisolated static func stage(_ cached: URL) async throws -> URL {
+    nonisolated static func stage(_ cached: URL, metadataExtension: String? = nil) async throws -> URL {
         try Task.checkCancellation()
-        let ext = cached.pathExtension.lowercased()
-        guard ["mp3", "m4a", "flac", "wav", "aac", "aiff", "aif", "caf", "mp4", "ogg", "opus"].contains(ext) else {
+        // TDLib cache paths are opaque (they may have no extension).
+        // Pick a suffix only from trusted structured audio metadata or the old cache name.
+        guard let ext = metadataExtension.flatMap({ TelegramMusicResults.audioExtension(filename: "audio." + $0) })
+                ?? TelegramMusicResults.audioExtension(filename: cached.lastPathComponent) else {
             throw TelegramMusicError.invalidReply
         }
         // The importer owns this staging file, not TDLib's managed copy.

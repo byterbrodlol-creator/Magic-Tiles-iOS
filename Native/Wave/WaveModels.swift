@@ -81,3 +81,16 @@ struct WaveTrackProgress: Equatable, Sendable {
         return Double(received) / Double(total)
     }
 }
+
+/// Reserves one completed unit for building the request plan, one per eligible
+/// provider request, and one for applying the local ranker. Not a byte count.
+struct WaveSearchWork: Equatable, Sendable {
+    let sourceCount: Int
+    init(sourceCount: Int) { self.sourceCount = max(1, sourceCount) }
+
+    func fraction(completedSources: Int, ranked: Bool = false) -> Double {
+        let done = min(sourceCount, max(0, completedSources))
+        let ranking = ranked && done == sourceCount ? 1 : 0
+        return Double(1 + done + ranking) / Double(sourceCount + 2)
+    }
+}

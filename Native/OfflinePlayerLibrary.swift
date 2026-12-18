@@ -369,12 +369,20 @@ private enum OfflineLibrarySource: String, CaseIterable, Hashable {
 #if SPECTRUM_VISUAL_CAPTURE
     private var waveCaptureMode: String? {
         guard let mode = ProcessInfo.processInfo.environment["SPECTRUM_QA_CASE"],
-              ["wave-energy", "wave-dark", "wave-opening", "wave-loading", "wave-rail"].contains(mode) else { return nil }
+              ["wave-energy", "wave-dark", "wave-opening", "wave-loading", "wave-rail",
+               "wave-empty", "wave-search", "wave-rail-empty"].contains(mode) else { return nil }
         return mode
     }
 
     private func loadWaveVisualFixture(_ mode: String) {
         let documents = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Documents", isDirectory: true)
+        if ["wave-empty", "wave-search", "wave-rail-empty"].contains(mode) {
+            waveSession.loadDiscoveryVisualFixture(showSearch: mode == "wave-search")
+            let marker = "mode=\(mode) mood=\(waveSession.mood.rawValue) ready=\(waveSession.upcoming.count) current=\(waveSession.current != nil) search=\(waveSession.searchProgress != nil)\n"
+            try? marker.write(to: documents.appendingPathComponent("wave-visual-state.txt"),
+                              atomically: true, encoding: .utf8)
+            return
+        }
         let cover = documents.appendingPathComponent("wave-reference-cover.jpg")
         let artwork = FileManager.default.fileExists(atPath: cover.path) ? cover : nil
         let recording = OnlineMusicTrack(source: .audius, remoteID: "magic-tiles-visual-fixture",

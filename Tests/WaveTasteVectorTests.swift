@@ -58,6 +58,12 @@ struct WaveTasteVectorTests {
         let mood = WaveTasteVector(seeds: [
             Seed(at: now, features: Features(mood: .calm), signal: .like)
         ], now: now)
+        precondition(mood.paletteMoods == [.calm] && empty.paletteMoods.isEmpty && artist.paletteMoods.isEmpty)
+        let palette = WaveTasteVector(seeds: [
+            Seed(at: now, features: Features(mood: .calm), signal: .like),
+            Seed(at: now.addingTimeInterval(-60 * day), features: Features(mood: .energy), signal: .qualifiedListen)
+        ], now: now)
+        precondition(palette.paletteMoods == [.calm, .energy])
         assertNear(mood.similarity(to: Features(mood: .calm)), 1, "recorded mood")
         assertNear(mood.similarity(to: Features(mood: .any)), 0, "any is not a mood feature")
         let roundTrip = try JSONDecoder().decode([Seed].self, from: JSONEncoder().encode(listening))

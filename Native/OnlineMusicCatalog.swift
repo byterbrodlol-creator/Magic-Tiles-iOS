@@ -55,7 +55,17 @@ enum OnlineMusicCatalog {
     private struct AudiusTrack: Decodable {
         struct User: Decodable { let name: String; let handle: String? }
         let id: String; let title: String; let user: User
-        let duration: Int?; let artwork: [String: String?]?
+        // Audius also puts an array of mirror hosts inside artwork. Decode just
+        // the size keys we use, never treat every (including future) field as a URL.
+        struct Artwork: Decodable {
+            enum Key: String, CodingKey { case medium = "480x480", small = "150x150", large = "1000x1000" }
+            let urls: [String]
+            init(from decoder: Decoder) {
+                guard let values = try? decoder.container(keyedBy: Key.self) else { urls = []; return }
+                urls = [Key.medium, .small, .large].compactMap { try? values.decode(String.self, forKey: $0) }
+            }
+        }
+        let duration: Int?; let artwork: Artwork?
         let permalink: String?
         let is_downloadable: Bool?; let downloadable: Bool?
         let is_stream_gated: Bool?; let is_download_gated: Bool?
@@ -83,9 +93,7 @@ enum OnlineMusicCatalog {
         case .audius:
             return try decoder.decode(AudiusResponse.self, from: data).data.compactMap { track in
                 guard validID(track.id), !track.title.isEmpty, track.is_unlisted != true else { return nil }
-                let artwork = ["480x480", "150x150", "1000x1000"].compactMap { key in
-                    safeURL(track.artwork?[key] ?? nil)
-                }.first
+                let artwork = track.artwork?.urls.lazy.compactMap { safeURL($0) }.first
                 let page = track.permalink.flatMap { value in
                     value.hasPrefix("/") && !value.hasPrefix("//") ? safeURL("https://audius.co" + value, host: "audius.co") : nil
                 }

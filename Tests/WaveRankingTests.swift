@@ -10,7 +10,11 @@ import Foundation
                              mood: mood, duration: 180, backend: .audius(source), canSave: false)
     }
 
-    static func main() {
+    private actor ProgressLog {
+        var ticks: [Int] = []
+        func record(_ tick: Int) { ticks.append(tick) }
+    }
+    static func main() async {
         let a = track("a", "Alpha", "Blue", genre: "Hip-Hop/Rap", mood: .energy)
         let b = track("b", "Beta", "Blue feat. Guest", genre: "rap", mood: .calm)
         let c = track("c", "Alpha (feat. Guest)", "BLUE", genre: "Hip-Hop", mood: .energy)
@@ -38,6 +42,37 @@ import Foundation
             URLComponents(url: $0, resolvingAgainstBaseURL: false)?.queryItems
         }?.filter { $0.name == "mood" }.compactMap(\.value)
         precondition(calm == ["Peaceful", "Easygoing", "Tender"])
+        let page1 = WaveCatalog.audiusURL(seed: nil, mood: .any, page: 1).flatMap {
+            URLComponents(url: $0, resolvingAgainstBaseURL: false)?.queryItems
+        }
+        precondition(page1?.contains(.init(name: "offset", value: "16")) == true)
+        precondition(WaveCatalog.nextPage(after: nil) == 0 && WaveCatalog.nextPage(after: 0) == 1)
+        precondition(WaveCatalog.nextPage(after: 6) == 0 && WaveCatalog.audiusURL(seed: nil, mood: .any, page: -1) == nil)
+        let log = ProgressLog()
+        let found = await WaveCatalog.search(seeds: ["Blue", "Blue", "Amber"], mood: .any, page: 1, refresh: true,
+            load: { seed, mood, page, reload in
+                precondition(mood == .any && page == 1 && reload)
+                if seed == "Amber" { return nil } // partial provider failure
+                if seed == "Blue" { return [a, b] }
+                return [a]
+            }, completed: { tick in await log.record(tick) })
+        let ticks = await log.ticks
+        precondition(found.answered && found.tracks.map(\.id) == ["a", "b"] && ticks == [1, 2, 3])
+        let unavailable = await WaveCatalog.search(seeds: [], mood: .calm, page: 0, refresh: false,
+            load: { _, _, _, _ in nil }, completed: { _ in })
+        let noMatches = await WaveCatalog.search(seeds: [], mood: .calm, page: 0, refresh: false,
+            load: { _, _, _, _ in [] }, completed: { _ in })
+        precondition(!unavailable.answered && noMatches.answered && noMatches.tracks.isEmpty)
+        let work = WaveSearchWork(sourceCount: 2)
+        precondition([0, 1, 2].map { work.fraction(completedSources: $0) } == [0.25, 0.5, 0.75])
+        precondition(work.fraction(completedSources: 2, ranked: true) == 1)
+        precondition(work.fraction(completedSources: 1, ranked: true) < 1)
+        let cid = "b" + String(repeating: "a", count: 60)
+        let trustedCover = WaveCatalog.coverURL(cid: cid)
+        precondition(trustedCover?.host == "creatornode.audius.co" && trustedCover?.path == "/content/" + cid + "/480x480.jpg")
+        for invalid in [nil, "https://example.org", "short", cid + "/..", cid + "%2f", cid + "?u=1", String(repeating: "a", count: 140)] as [String?] {
+            precondition(WaveCatalog.coverURL(cid: invalid) == nil)
+        }
         precondition(WaveCatalog.appMood(" Melancholy ") == .sad)
         precondition(WaveCatalog.appMood("BPM 128") == nil)
         precondition(WaveCatalog.releaseYear("1998-08-16T00:00:00Z") == 1998)

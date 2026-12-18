@@ -13,7 +13,10 @@ import ImageIO
     @State private var nextPulse = 0
     @State private var previousPulse = 0
     @State private var rejectPulse = 0
-    @GestureState private var posterDrag: CGFloat = 0
+    @GestureState private var holdingPoster = false
+    @State private var posterOffset: CGFloat = 0
+    @State private var posterHorizontal: Bool?
+    @State private var posterTrackID: String?
     private var visualMood: WaveMood { model.current?.mood ?? model.mood }
     private var colors: WaveVisualColors { WaveVisualColors(mood: visualMood, darkness: darkness) }
 
@@ -37,54 +40,78 @@ import ImageIO
                         .padding(.bottom, w * 0.03)
                 }
                 .frame(width: w)
-                .background(colors.paper)
                 .foregroundStyle(colors.ink)
                 .frame(maxWidth: .infinity)
             }
         }
-        .background(colors.paper)
+        .background {
+            if model.mood == .any {
+                WaveTasteWash(moods: model.paletteMoods, base: colors.paper, darkness: darkness, vivid: false)
+            } else {
+                colors.paper
+            }
+        }
         .animation(reduced ? nil : .easeInOut(duration: 0.27), value: visualMood)
     }
 
     private func artwork(_ height: CGFloat) -> some View {
         ZStack(alignment: .bottomTrailing) {
-            WavePrintPoster(url: model.current?.artwork, colors: colors,
-                            multicolor: model.mood == .any,
-                            title: model.current?.title ?? L10n.text("Wave"))
-                .equatable()
-                .id(model.current?.id)
-                .offset(x: reduced ? 0 : min(54, max(-54, posterDrag * 0.30)))
-                .transition(reduced ? .opacity : .opacity.combined(with: .scale(scale: 0.97)))
-                .animation(reduced ? nil : .easeOut(duration: 0.22), value: model.current?.id)
+            ZStack {
+                WavePrintPoster(url: model.current?.artwork, colors: colors,
+                                multicolor: model.mood == .any, empty: model.current == nil,
+                                taste: model.paletteMoods, darkness: darkness,
+                                title: model.current?.title ?? L10n.text("Wave"))
+                    .equatable()
+                    .id(model.current?.id)
+                    .offset(x: reduced ? 0 : posterOffset)
+                    .transition(.opacity)
+                    .animation(reduced ? nil : .easeInOut(duration: 0.22), value: model.current?.id)
+            }
+                // A fixed touch surface never moves with the drawing. Retarget
+                // the current spring if a second drag starts during settlement.
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .clipped()
                 .contentShape(Rectangle())
-                .onTapGesture { model.togglePlayback() }
-                .simultaneousGesture(DragGesture(minimumDistance: 12)
-                    .updating($posterDrag) { value, state, _ in
-                        if abs(value.translation.width) > abs(value.translation.height) * 1.25 { state = value.translation.width }
+                .onTapGesture { if model.current != nil { model.togglePlayback() } }
+                .simultaneousGesture(DragGesture(minimumDistance: 10, coordinateSpace: .global)
+                    .updating($holdingPoster) { _, active, _ in active = true }
+                    .onChanged { value in
+                        guard let track = model.current else { return }
+                        let dx = value.translation.width, dy = value.translation.height
+                        if posterHorizontal == nil {
+                            posterHorizontal = abs(dx) > abs(dy) * 1.15
+                            posterTrackID = track.id
+                        }
+                        guard !reduced, posterHorizontal == true, posterTrackID == track.id else { return }
+                        let limit = min(70, max(28, height * 0.20))
+                        let distance = dx * 0.54
+                        let target = limit * distance / (limit + abs(distance))
+                        withAnimation(.interactiveSpring(response: 0.17, dampingFraction: 0.92)) {
+                            posterOffset = target
+                        }
                     }
                     .onEnded { value in
+                        defer { settlePoster() }
+                        guard posterHorizontal == true, let track = model.current, posterTrackID == track.id else { return }
                         let dx = value.translation.width
-                        guard abs(dx) >= min(58, height * 0.23),
-                              abs(dx) > abs(value.translation.height) * 1.25 else { return }
+                        let projected = value.predictedEndTranslation.width
+                        guard abs(dx) > abs(value.translation.height),
+                              abs(dx) >= min(58, height * 0.23) || (abs(dx) >= 24 && abs(projected) > 95 && projected * dx > 0) else { return }
                         move(forward: dx < 0)
                     })
+                .onChange(of: holdingPoster) { pressed in
+                    if !pressed && (posterOffset != 0 || posterHorizontal != nil) { settlePoster() }
+                }
+                .onChange(of: model.current?.id) { _ in settlePoster() }
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(L10n.text(model.playing ? "Pause" : "Play"))
                 .accessibilityAddTraits(.isButton)
                 .accessibilityAction { model.togglePlayback() }
                 .accessibilityIdentifier("wave.poster")
-            if let status = model.status, !status.isEmpty,
-               model.preparation == nil, model.saving.isEmpty {
-                Text(status)
-                    .font(.system(.caption, design: .monospaced, weight: .semibold))
-                    .multilineTextAlignment(.center)
-                    .padding(9)
-                    .background(colors.plate)
-                    .foregroundStyle(colors.plateInk)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .allowsHitTesting(false)
-                    .accessibilityAddTraits(.updatesFrequently)
-            }
+            WaveNoticePanel(message: model.preparation == nil && model.saving.isEmpty ? model.status : nil,
+                            empty: model.current == nil, progress: model.searchProgress,
+                            canSearch: model.canForceSearch, colors: colors, search: model.forceSearch)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             if let mood = model.current?.mood {
                 Text(WaveMoodLabel.title(mood).uppercased())
                     .font(.system(.caption2, design: .monospaced, weight: .medium))
@@ -122,6 +149,14 @@ import ImageIO
         }
         .frame(height: height)
         .clipped()
+    }
+
+    private func settlePoster() {
+        withAnimation(reduced ? nil : .spring(response: 0.33, dampingFraction: 0.86)) {
+            posterOffset = 0
+        }
+        posterHorizontal = nil
+        posterTrackID = nil
     }
 
     private func select(_ song: WaveCandidate) {
@@ -352,49 +387,43 @@ private struct WaveMoodMark: Shape {
         return Path { path in
             switch mood {
             case .any:
-                // Offset figure-eight: two continuous ribbons with the counter
-                // of a vinyl spindle cut into its left-hand turn.
-                path.move(to: p(2, 14))
-                path.addCurve(to: p(9, 6), control1: p(0.5, 9.5), control2: p(5, 4))
-                path.addLine(to: p(16, 16))
-                path.addCurve(to: p(21, 8), control1: p(21, 22), control2: p(25, 12))
-                path.addCurve(to: p(15, 9), control1: p(19, 5), control2: p(17, 6))
-                path.move(to: p(12.5, 13)); path.addLine(to: p(9, 17))
-                path.addQuadCurve(to: p(3.5, 17), control: p(6, 20))
-                path.move(to: p(4, 12)); path.addLine(to: p(6, 10))
+                path.move(to: p(2, 12))
+                path.addCurve(to: p(12, 12), control1: p(2, 4), control2: p(8, 5))
+                path.addCurve(to: p(22, 12), control1: p(16, 19), control2: p(22, 20))
+                path.addCurve(to: p(12, 12), control1: p(22, 4), control2: p(16, 5))
+                path.addCurve(to: p(2, 12), control1: p(8, 19), control2: p(2, 20))
+                path.closeSubpath()
             case .joy:
-                // Rising sun printed half a plate-width off the horizon.
-                path.move(to: p(3, 15)); path.addLine(to: p(20, 15))
-                path.move(to: p(5, 12)); path.addQuadCurve(to: p(17.5, 12), control: p(10, -1))
-                path.move(to: p(8, 18)); path.addLine(to: p(22, 18))
-                path.move(to: p(13, 21)); path.addLine(to: p(19, 21))
-                path.move(to: p(11, 3)); path.addLine(to: p(11, 1))
-                path.move(to: p(4, 6)); path.addLine(to: p(2, 4))
-                path.move(to: p(18, 6)); path.addLine(to: p(20, 3))
+                path.addEllipse(in: CGRect(origin: p(7, 7), size: CGSize(width: r.width * 10 / 24, height: r.height * 10 / 24)))
+                for i in 0..<8 {
+                    let a = CGFloat(i) * .pi / 4
+                    path.move(to: p(12 + cos(a) * 8.1, 12 + sin(a) * 8.1))
+                    path.addLine(to: p(12 + cos(a) * 10.1, 12 + sin(a) * 10.1))
+                }
             case .sad:
-                // Detached teardrop and its deliberately off-register echo.
-                path.move(to: p(13, 2)); path.addLine(to: p(6, 11))
-                path.addCurve(to: p(12, 19), control1: p(2, 17), control2: p(7, 21))
-                path.addCurve(to: p(16.5, 12), control1: p(16, 18), control2: p(18, 15))
-                path.addLine(to: p(13, 6))
-                path.move(to: p(18.5, 15)); path.addQuadCurve(to: p(12, 22), control: p(20, 21))
-                path.move(to: p(8, 13)); path.addQuadCurve(to: p(10, 16), control: p(7, 16))
+                path.move(to: p(12, 2))
+                path.addCurve(to: p(5, 15), control1: p(10, 6), control2: p(5, 10))
+                path.addCurve(to: p(19, 15), control1: p(5, 24), control2: p(19, 24))
+                path.addCurve(to: p(12, 2), control1: p(19, 10), control2: p(14, 6))
+                path.closeSubpath()
+                path.move(to: p(9, 15))
+                path.addQuadCurve(to: p(11, 18), control: p(9, 17))
             case .calm:
-                // Three slip-printed tide lines of different lengths.
-                for (i, start) in [CGFloat(1.5), 4, 2].enumerated() {
-                    let y = CGFloat(6 + i * 6)
-                    path.move(to: p(start, y + 1))
-                    path.addCurve(to: p(12, y), control1: p(4, y-3.5), control2: p(8, y-3.5))
-                    path.addQuadCurve(to: p(i == 1 ? 20 : 22, y-1), control: p(16, y+4.5))
+                for y in [CGFloat(7), 12, 17] {
+                    path.move(to: p(2, y))
+                    for i in 0..<4 {
+                        let x = CGFloat(i) * 5 + 2
+                        let wave: CGFloat = i.isMultiple(of: 2) ? -3.4 : 3.4
+                        path.addQuadCurve(to: p(x + 5, y), control: p(x + 2.5, y + wave))
+                    }
                 }
             case .energy:
-                // A sawtooth impulse split across two offset printing plates.
-                path.move(to: p(14, 2)); path.addLine(to: p(5, 13)); path.addLine(to: p(11, 13))
-                path.addLine(to: p(9, 22)); path.addLine(to: p(20, 9)); path.addLine(to: p(13.5, 9))
-                path.addLine(to: p(14, 2))
-                path.move(to: p(2, 16)); path.addLine(to: p(6, 16))
-                path.move(to: p(18, 5)); path.addLine(to: p(22, 5))
-
+                path.move(to: p(14, 2))
+                let points: [(CGFloat, CGFloat)] = [(4, 14), (11, 14), (10, 22), (20, 9), (13, 9)]
+                for (x, y) in points {
+                    path.addLine(to: p(x, y))
+                }
+                path.closeSubpath()
             }
         }
     }
@@ -422,18 +451,23 @@ private struct WavePrintPoster: View, Equatable {
     var url: URL?
     var colors: WaveVisualColors
     var multicolor: Bool
+    var empty: Bool
+    var taste: [WaveMood]
+    var darkness: Double
     var title: String
     var body: some View {
         ZStack {
-            colors.accent
             if multicolor {
-                RadialGradient(colors: [Color(red: 1, green: 0.79, blue: 0.31), .clear],
-                               center: .topLeading, startRadius: 0, endRadius: 400)
-                RadialGradient(colors: [Color(red: 0.57, green: 0.65, blue: 0.95).opacity(0.68), .clear],
-                               center: .bottomTrailing, startRadius: 0, endRadius: 310)
+                WaveTasteWash(moods: taste, base: colors.accent, darkness: darkness, vivid: true)
+            } else {
+                colors.accent
             }
-            WavePhoto(url: url, poster: true, fallbackTitle: title)
-                .blendMode(.multiply)
+            if empty {
+                WaveEmptyPress(ink: colors.printInk)
+            } else {
+                WavePhoto(url: url, poster: true, fallbackTitle: title)
+                    .blendMode(.multiply)
+            }
             Canvas { context, size in
                 let w = size.width, h = size.height
                 guard w > 0, h > 0 else { return }

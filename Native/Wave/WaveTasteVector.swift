@@ -77,6 +77,16 @@ struct WaveTasteVector: Sendable {
     let effectiveSeedWeight: Double
     var isEmpty: Bool { profile.isEmpty }
 
+    /// Stable palette order from the same local, time-decayed signals used for ranking.
+    var paletteMoods: [WaveMood] {
+        WaveMood.allCases.compactMap { mood -> (WaveMood, Double)? in
+            guard mood != .any, let weight = profile.weights["mood:\(mood.rawValue)"], weight > 0 else { return nil }
+            return (mood, weight)
+        }.sorted { lhs, rhs in
+            lhs.1 == rhs.1 ? lhs.0.rawValue < rhs.0.rawValue : lhs.1 > rhs.1
+        }.prefix(3).map { $0.0 }
+    }
+
     init(seeds: [Seed], now: Date) {
         var total = 0.0
         var combined: [String: Double] = [:]

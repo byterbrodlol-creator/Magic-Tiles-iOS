@@ -26,6 +26,39 @@ import Network
     @Published private(set) var playing = false
     @Published private(set) var loading = false
     @Published private(set) var status: String?
+    @Published private(set) var searchProgress: Double?
+    @Published private(set) var paletteMoods: [WaveMood] = []
+    private var retainedEmptyStatus: String?
+    private var lastAnsweredPage: [WaveMood: Int] = [:]
+    private var manualPage: Int?
+
+    var canForceSearch: Bool {
+#if SPECTRUM_VISUAL_CAPTURE
+        if fixtureEmpty { return searchProgress == nil }
+#endif
+        return entered && foreground && reachable && current == nil && buffer.isEmpty && fillTask == nil
+    }
+
+    /// The empty-state button owns a single real discovery. Don't evict active
+    /// audio, bypass source opt-in, or race a canceled Telegram operation.
+    func forceSearch() {
+        guard canForceSearch, entered else { return }
+        manualPage = WaveCatalog.nextPage(after: lastAnsweredPage[mood])
+        attempted.removeAll() // allow retrying a transient failed transfer
+        lastSearch = nil
+        needsItem = true
+        requestFill()
+    }
+
+    private func setStatus(_ text: String?) {
+        guard text != status else { return }
+        status = text
+    }
+
+    private func refreshPalette() {
+        let next = prefs.taste().paletteMoods
+        if next != paletteMoods { paletteMoods = next }
+    }
     @Published private(set) var liked = false
     var onPlaybackChanged: (() -> Void)?
 
@@ -80,6 +113,18 @@ import Network
 
 #if SPECTRUM_VISUAL_CAPTURE
     private var fixtureWaveform: URL?
+    private var fixtureEmpty = false
+    func loadDiscoveryVisualFixture(showSearch: Bool) {
+        onExit()
+        fixtureEmpty = true
+        mood = .any
+        let text = L10n.text("No new playable tracks")
+        retainedEmptyStatus = text
+        setStatus(text)
+        let work = WaveSearchWork(sourceCount: 1)
+        searchProgress = showSearch ? work.fraction(completedSources: 1) : nil
+        onPlaybackChanged?()
+    }
     func loadVisualFixture(_ track: WaveCandidate, mood: WaveMood, showLoading: Bool = false) {
         onExit()
         fixtureWaveform = Bundle.main.url(forResource: "fixture-0", withExtension: "wav")
@@ -102,10 +147,11 @@ import Network
     func onEnter() {
         guard !entered else { return }
         entered = true
+        refreshPalette()
         foreground = true
         needsItem = true
         loading = true
-        status = L10n.text("Looking for new tracks")
+        setStatus(retainedEmptyStatus ?? L10n.text("Looking for new tracks"))
         let network = NWPathMonitor()
         monitor = network
         network.pathUpdateHandler = { [weak self, weak network] path in
@@ -136,6 +182,8 @@ import Network
         guard entered else {
 #if SPECTRUM_VISUAL_CAPTURE
             fixtureWaveform = nil
+            fixtureEmpty = false
+            searchProgress = nil
             preparation = nil
             upcoming = []
             current = nil
@@ -161,7 +209,7 @@ import Network
         explorationBudget = .init()
         lastSearch = nil
         loading = false
-        status = nil
+        setStatus(retainedEmptyStatus)
         if ownsAudioSession {
             ownsAudioSession = false
             try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
@@ -189,7 +237,7 @@ import Network
         prior = nil
         lastSearch = nil
         needsItem = active == nil
-        status = nil
+        if active != nil { setStatus(nil) }
         requestFill()
     }
 
@@ -310,7 +358,8 @@ import Network
         needsItem = false
         current = item.song
         liked = prefs.liked.contains(key(item.song))
-        status = nil
+        retainedEmptyStatus = nil
+        setStatus(nil)
         loading = true
         elapsed = 0
         duration = item.song.duration.isFinite ? max(0, item.song.duration) : 0
@@ -401,7 +450,7 @@ import Network
             prefs.listenedArtists = Array((prefs.listenedArtists + [song.artist]).suffix(12))
             changed = true
         }
-        if changed { prefs.write() }
+        if changed { prefs.write(); refreshPalette() }
     }
 
     private func publishBuffer() {
@@ -418,12 +467,14 @@ import Network
             return
         }
         loading = reachable
-        if !reachable { status = L10n.text("No internet connection") }
+        if !reachable { setStatus(L10n.text("No internet connection")) }
         onPlaybackChanged?()
     }
 
     private func invalidateFill(clearBuffer: Bool) {
         fillRevision = UUID()
+        manualPage = nil
+        searchProgress = nil
         preparation = nil
         fillTask?.cancel()
         if clearBuffer {
@@ -432,10 +483,10 @@ import Network
             buffer.removeAll()
             publishBuffer()
         }
-        if !reachable {
+        if entered && !reachable {
             buffer.removeAll { $0.file == nil }
             publishBuffer()
-            if active == nil { loading = false; status = L10n.text("No internet connection") }
+            if active == nil { loading = false; setStatus(L10n.text("No internet connection")) }
         }
         // Keep the task until it actually unwinds: a second Telegram download
         // must never start while its canceled predecessor is releasing TDLib.
@@ -451,13 +502,14 @@ import Network
             guard let self else { return }
             await self.fill(revision: revision, mood: searchMood)
             self.fillTask = nil
+            self.searchProgress = nil
             if self.fillRevision != revision { self.requestFill() }
         }
     }
 
     private func fill(revision: UUID, mood searchMood: WaveMood) async {
         func valid() -> Bool { entered && reachable && fillRevision == revision && !Task.isCancelled }
-        var searched = false
+        var searched = false, lookupFailed = false, playabilityFailed = false
         while valid(), buffer.count < Self.readyTarget {
             if let selection = prefs.exploration.choose(in: pool.map(explorationArm), mood: searchMood,
                                                        budget: explorationBudget) {
@@ -470,7 +522,7 @@ import Network
                     buffer.append(prepared)
                     publishBuffer()
                     takeNext()
-                }
+                } else if valid() { playabilityFailed = true }
                 continue
             }
             guard !searched, lastSearch.map({ Date().timeIntervalSince($0) >= 20 }) ?? true else { break }
@@ -481,29 +533,56 @@ import Network
             let artists = (Array(prefs.artists.suffix(5).reversed()) + Array(favoriteArtists.prefix(5))
                            + Array(prefs.listenedArtists.suffix(2).reversed()))
                 .filter { !$0.isEmpty && $0 != "Unknown artist" }
-            let candidates = await WaveCatalog.search(seeds: Array(prefs.catalogueArtists.suffix(2)), mood: searchMood)
+            let seeds = WaveCatalog.publicSeeds(Array(prefs.catalogueArtists.suffix(2)))
+            let publicCount = seeds.count + 1
+            let includeTelegram = allowBulk && searchMood == .any && WaveTelegram.isEnabled
+            let work = WaveSearchWork(sourceCount: publicCount + (includeTelegram ? 1 : 0))
+            let forced = manualPage != nil
+            let page = manualPage ?? 0
+            manualPage = nil
+            searchProgress = work.fraction(completedSources: 0)
+            let catalog = await WaveCatalog.search(seeds: seeds, mood: searchMood, page: page, refresh: forced) { [weak self] done in
+                await self?.receiveSearchProgress(work.fraction(completedSources: done), revision: revision)
+            }
             guard valid() else { return }
-            let telegram: [WaveCandidate]
-            if allowBulk && searchMood == .any && WaveTelegram.isEnabled {
-                telegram = await WaveTelegram.search(query: artists.first ?? "", mood: searchMood)
-            } else { telegram = [] }
-            guard valid() else { return }
+            if catalog.answered { lastAnsweredPage[searchMood] = page }
             let known = Set(library.map { WaveRanking.identity(title: $0.displayTitle, artist: $0.artist) })
                 .union(prefs.recent).union(prefs.saved.keys).union(handled).union(attempted)
                 .union(buffer.map { key($0.song) })
+            let telegram: [WaveCandidate]?
+            if includeTelegram {
+                telegram = await WaveTelegram.searchResult(query: artists.first ?? "", mood: searchMood,
+                                                          excluding: known.union(prefs.blocked))
+                guard valid() else { return }
+                receiveSearchProgress(work.fraction(completedSources: publicCount + 1), revision: revision)
+            } else { telegram = nil }
+            lookupFailed = !catalog.answered || (includeTelegram && telegram == nil)
             familiarArtistKeys = Set(artists.compactMap(WaveTasteFeatureKey.artist))
             adjacentGenreKeys = Set(prefs.genres.compactMap(WaveTasteFeatureKey.genre))
-            pool = WaveRanking.rank(candidates + telegram, mood: searchMood, known: known,
+            pool = WaveRanking.rank(catalog.tracks + (telegram ?? []), mood: searchMood, known: known,
                                     blocked: prefs.blocked, preferredArtists: Array(artists.prefix(12)),
                                     preferredGenres: Array(prefs.genres.reversed()), limit: 28, taste: prefs.taste())
+            receiveSearchProgress(work.fraction(completedSources: work.sourceCount, ranked: true), revision: revision)
         }
         guard valid() else { return }
         if needsItem && active == nil && buffer.isEmpty {
             loading = false
             wantPlayback = false
-            status = searchMood == .any ? L10n.text("No new playable tracks") : L10n.text("No new tracks for this mood")
+            if searched || playabilityFailed {
+                let key: String
+                if playabilityFailed { key = "Track unavailable" }
+                else if lookupFailed { key = "Online source unavailable" }
+                else { key = searchMood == .any ? "No new playable tracks" : "No new tracks for this mood" }
+                retainedEmptyStatus = L10n.text(key)
+                setStatus(retainedEmptyStatus)
+            }
             onPlaybackChanged?()
         }
+    }
+
+    private func receiveSearchProgress(_ value: Double, revision: UUID) {
+        guard entered, fillRevision == revision, value > (searchProgress ?? -1) else { return }
+        searchProgress = value
     }
 
     private func prepare(_ song: WaveCandidate, revision: UUID) async throws -> Prepared {
@@ -526,10 +605,11 @@ import Network
                 .volumeAvailableCapacityForImportantUsage) ?? 0
             let remaining = Self.bufferLimit - retainedBytes()
             // TDLib may write a managed file and the adapter stages a second copy.
-            guard track.size > 0, track.size <= remaining,
-                  available >= track.size * 2 + Self.spareSpace else { throw Failure.storage }
+            // Unknown sizes remain eligible, but the transfer has a hard byte ceiling.
+            let budget = min(Int64(100 * 1024 * 1024), remaining, max(0, available - Self.spareSpace) / 2)
+            guard budget > 0, track.size <= budget else { throw Failure.storage }
             preparation = WaveTrackProgress(trackID: trackID, title: song.title, stage: .verify)
-            let staged = try await WaveTelegram.download(track) { [weak self] stage, fraction in
+            let staged = try await WaveTelegram.download(track, maximumBytes: budget) { [weak self] stage, fraction in
                 guard let self, self.fillRevision == revision, let previous = self.preparation,
                       previous.trackID == trackID else { return }
                 let next = WaveTrackProgress(trackID: trackID, title: song.title, stage: stage, fraction: fraction)
@@ -604,6 +684,7 @@ import Network
             prefs.genres = Array((prefs.genres + [genre]).suffix(12))
         }
         prefs.write()
+        refreshPalette()
         guard item.song.canSave else { status = L10n.text("Liked · online only"); return }
         if let saved = prefs.saved[id], game.library.contains(where: { $0.id == saved && $0.unavailable != true }) {
             game.setFavorite(saved, value: true)
@@ -684,6 +765,7 @@ import Network
         prefs.liked.remove(item.song.id)
         prefs.removeTaste(id)
         prefs.write()
+        refreshPalette()
         if !importing.contains(id) { saveJobs[id]?.cancel() }
         buffer.removeAll { isBlocked($0.song) }
         pool.removeAll { isBlocked($0) }

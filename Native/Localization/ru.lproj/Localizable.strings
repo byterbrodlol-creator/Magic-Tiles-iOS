@@ -1753,3 +1753,6 @@
 "Wave peaks unavailable" = "Форма волны недоступна";
 "Wave loading peaks" = "Загружаем форму волны…";
 "Wave timeline hint" = "Свайп вверх или вниз меняет вид дорожки. Влево или вправо — перемотка.";
+"Wave search again" = "Найти треки";
+"Wave search active" = "Идёт поиск";
+"Wave timeline waiting" = "Форма волны появится, когда трек будет готов";

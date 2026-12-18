@@ -1753,3 +1753,6 @@
 "Wave peaks unavailable" = "Waveform unavailable";
 "Wave loading peaks" = "Loading waveform…";
 "Wave timeline hint" = "Swipe vertically to change the timeline style. Drag sideways to seek.";
+"Wave search again" = "Find new tracks";
+"Wave search active" = "Searching";
+"Wave timeline waiting" = "The waveform appears when a track is ready";

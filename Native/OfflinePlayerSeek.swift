@@ -10,21 +10,10 @@ struct OfflinePlayerSeek: View {
     var codec: String? = nil
     var vinyl = false
     var expectsSamples = false
-    @Environment(\.accessibilityReduceMotion) private var reduced
-    @State private var gesture: SeekAxis?
     @State private var preview: Double?
-    @GestureState private var touching = false
 
-    private enum SeekAxis {
-        case vertical
-        case horizontal(pad: CGFloat, width: CGFloat)
-    }
-
-    private var waveformVisible: Bool { expanded && (expectsSamples || !peaks.isEmpty) }
     private var time: Double { preview ?? clock.time }
     private var canSeek: Bool { duration.isFinite && duration > 0 }
-    private var progress: CGFloat { canSeek && time.isFinite ? CGFloat(min(1, max(0, time / duration))) : 0 }
-    private var motion: Animation? { reduced ? nil : .timingCurve(0.16, 1, 0.3, 1, duration: 0.32) }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -36,43 +25,10 @@ struct OfflinePlayerSeek: View {
                     .monospacedDigit().foregroundStyle(.secondary)
                     .lineLimit(1).minimumScaleFactor(0.8)
             }.frame(height: 24)
-            GeometryReader { geo in
-                let pad: CGFloat = waveformVisible ? 0 : OfflineSeekGeometry.railPadding
-                let width = max(1, geo.size.width - pad * 2)
-                OfflineSeekGraphic(peaks: peaks, centered: vinyl, tint: accent,
-                                   progress: progress, morph: waveformVisible ? 1 : 0)
-                    .animation(reduced ? nil : OfflineAccentMotion.transition, value: accent)
-                    .contentShape(Rectangle())
-                    .highPriorityGesture(
-                        DragGesture(minimumDistance: 7, coordinateSpace: .local)
-                            .updating($touching) { _, active, _ in active = true }
-                            .onChanged { value in
-                                if gesture == nil {
-                                    gesture = abs(value.translation.height) > abs(value.translation.width)
-                                        ? .vertical : .horizontal(pad: pad, width: width)
-                                }
-                                if case .horizontal(let startPad, let startWidth) = gesture, canSeek {
-                                    preview = seekTime(value.location.x, pad: startPad, width: startWidth)
-                                }
-                            }
-                            .onEnded { value in
-                                switch gesture {
-                                case .vertical:
-                                    if value.translation.height < -18 { expanded = true }
-                                    if value.translation.height > 18 { expanded = false }
-                                case .horizontal(let startPad, let startWidth):
-                                    if canSeek { seek(seekTime(value.location.x, pad: startPad, width: startWidth)) }
-                                case nil: break
-                                }
-                                resetGesture()
-                            })
-                    .gesture(SpatialTapGesture().onEnded { value in
-                        if canSeek { seek(seekTime(value.location.x, pad: pad, width: width)) }
-                    })
-            }.frame(height: waveformVisible ? 64 : 40)
-                .animation(motion, value: waveformVisible)
+            OfflineSeekRail(elapsed: clock.time, duration: duration, peaks: peaks,
+                            accent: accent, centered: vinyl, expectsSamples: expectsSamples,
+                            expanded: $expanded, seek: seek, previewChanged: { preview = $0 })
         }
-        .onChange(of: touching) { if !$0 { resetGesture() } }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(L10n.text("Offline seek"))
         .accessibilityValue(Self.format(time))
@@ -83,12 +39,6 @@ struct OfflinePlayerSeek: View {
         .accessibilityAction(named: Text(L10n.text("Offline waveform"))) { expanded.toggle() }
     }
 
-    private func seekTime(_ x: CGFloat, pad: CGFloat, width: CGFloat) -> Double {
-        duration * OfflineSeekGeometry.fraction(x, pad: pad, width: width)
-    }
-
-    private func resetGesture() { preview = nil; gesture = nil }
-
     static func format(_ seconds: Double) -> String {
         guard seconds.isFinite else { return "00:00" }
         let n = Int(min(max(0, seconds), Double(Int32.max)))
@@ -96,18 +46,101 @@ struct OfflinePlayerSeek: View {
     }
 }
 
+/// The same touch surface used by both the offline player and Wave. Attach
+/// recognition to the full rectangular rail, not to an overlay beneath a ScrollView.
+struct OfflineSeekRail: View {
+    let elapsed: Double, duration: Double
+    let peaks: [CGFloat]
+    let accent: Color
+    let centered: Bool, expectsSamples: Bool
+    var idleInk: Color = .white
+    var closedHeight: CGFloat = 40
+    var openHeight: CGFloat = 64
+    @Binding var expanded: Bool
+    let seek: (Double) -> Void
+    let previewChanged: (Double?) -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @GestureState private var touching = false
+    @State private var drag: SeekAxis?
+    @State private var preview: Double?
+
+    private enum SeekAxis {
+        case vertical
+        case horizontal(pad: CGFloat, width: CGFloat)
+    }
+
+    private var waveformVisible: Bool { expanded && (expectsSamples || !peaks.isEmpty) }
+    private var canSeek: Bool { duration.isFinite && duration > 0 }
+    private var progress: CGFloat {
+        let t = preview ?? elapsed
+        return canSeek && t.isFinite ? CGFloat(min(1, max(0, t / duration))) : 0
+    }
+    private var motion: Animation? { reduced ? nil : .timingCurve(0.16, 1, 0.3, 1, duration: 0.32) }
+
+    var body: some View {
+        GeometryReader { geo in
+            let pad: CGFloat = waveformVisible && !peaks.isEmpty ? 0 : OfflineSeekGeometry.railPadding
+            let width = max(1, geo.size.width - pad * 2)
+            OfflineSeekGraphic(peaks: peaks, centered: centered, tint: accent, idleInk: idleInk,
+                               progress: progress, morph: waveformVisible ? 1 : 0)
+                .animation(reduced ? nil : OfflineAccentMotion.transition, value: accent)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .contentShape(Rectangle())
+                .highPriorityGesture(
+                    DragGesture(minimumDistance: 7, coordinateSpace: .local)
+                        .updating($touching) { _, active, _ in active = true }
+                        .onChanged { value in
+                            if drag == nil {
+                                drag = abs(value.translation.height) > abs(value.translation.width)
+                                    ? .vertical : .horizontal(pad: pad, width: width)
+                            }
+                            if case .horizontal(let p, let w) = drag, canSeek {
+                                let t = duration * OfflineSeekGeometry.fraction(value.location.x, pad: p, width: w)
+                                preview = t
+                                previewChanged(t)
+                            }
+                        }
+                        .onEnded { value in
+                            defer { reset() }
+                            // If GestureState reset first on this OS, a completed
+                            // drag still has an end translation. Cancellation does not.
+                            let resolved = drag ?? (abs(value.translation.height) > abs(value.translation.width)
+                                ? SeekAxis.vertical : .horizontal(pad: pad, width: width))
+                            switch resolved {
+                            case .vertical:
+                                if let target = OfflineSeekGeometry.expandedAfterVerticalPull(value.translation.height) {
+                                    withAnimation(motion) { expanded = target }
+                                }
+                            case .horizontal(let p, let w):
+                                if canSeek { seek(duration * OfflineSeekGeometry.fraction(value.location.x, pad: p, width: w)) }
+                            }
+                        })
+                .gesture(SpatialTapGesture().onEnded { value in
+                    if canSeek { seek(duration * OfflineSeekGeometry.fraction(value.location.x, pad: pad, width: width)) }
+                })
+        }
+        .frame(height: waveformVisible ? openHeight : closedHeight)
+        .animation(motion, value: waveformVisible)
+        .onChange(of: touching) { if !$0 { reset() } }
+    }
+
+    private func reset() { drag = nil; preview = nil; previewChanged(nil) }
+}
+
 /// One geometry throughout: touching bars form the rail at zero and separate
 /// into real peaks as the gesture expands it. Playback updates only this view.
 private struct OfflineSeekGraphic: View, Animatable {
     let peaks: [CGFloat]
     let centered: Bool
+    let idleInk: Color
     let progress: CGFloat
     var morph: CGFloat
     var channels: OfflineAccentMotion.Channels
 
-    init(peaks: [CGFloat], centered: Bool, tint: Color, progress: CGFloat, morph: CGFloat) {
+    init(peaks: [CGFloat], centered: Bool, tint: Color, idleInk: Color, progress: CGFloat, morph: CGFloat) {
         self.peaks = peaks
         self.centered = centered
+        self.idleInk = idleInk
         self.progress = progress
         self.morph = morph
         channels = OfflineAccentMotion.components(tint)
@@ -138,13 +171,13 @@ private struct OfflineSeekGraphic: View, Animatable {
                     path.addRect(CGRect(x: pad + CGFloat(index) * step, y: y, width: step - gap, height: h))
                 }
             }
-            context.fill(path, with: .color(.white.opacity(0.24)))
+            context.fill(path, with: .color(idleInk.opacity(0.24)))
             var filled = context
             filled.clip(to: Path(CGRect(x: 0, y: 0, width: max(0, x), height: size.height)))
             filled.fill(path, with: .color(tint))
             if amount < 1 {
                 let dot = CGRect(x: x - 6, y: midpoint - 6, width: 12, height: 12)
-                context.fill(Path(ellipseIn: dot), with: .color(.white.opacity(Double(1 - amount))))
+                context.fill(Path(ellipseIn: dot), with: .color(idleInk.opacity(Double(1 - amount))))
             }
             if centered && amount > 0 && progress > 0 {
                 let cursor = CGRect(x: min(size.width - 1, x), y: 0, width: 1, height: size.height)

@@ -102,6 +102,34 @@ import Foundation
         precondition(TelegramMusicResults.selectedOutgoingTrack(message,chatID:9,messageID:21) == nil)
         editedInline["sending_state"] = ["@type":"messageSendingStatePending"]
         precondition(TelegramMusicResults.selectedOutgoingTrack(editedInline,chatID:9,messageID:21) == nil)
+        // A one-row first getChatHistory response is not EOF. TDLib can
+        // repeat the boundary row; never return it twice or retry forever.
+        precondition(TelegramMusicResults.nextHistoryCursor([message], current: 0, chat: 9) == 21)
+        precondition(TelegramMusicResults.nextHistoryCursor([message], current: 21, chat: 9) == nil)
+        var older = message; older["id"] = Int64(17)
+        precondition(TelegramMusicResults.nextHistoryCursor([message, older], current: 21, chat: 9) == 17)
+        precondition(TelegramMusicResults.nextHistoryCursor([older], current: 21, chat: 10) == nil)
+        let a = TelegramMusicTrack(chatID:9, messageID:20, fileID:40, title:"Luz", artist:"Mar", duration:5, size:99)
+        let b = TelegramMusicTrack(chatID:9, messageID:21, fileID:41, title:"Noche", artist:"Rio", duration:5, size:99)
+        precondition(TelegramMusicResults.waveHistoryOrder([a,b,a], terms:["rio"]).map(\.id) == [b.id,a.id])
+        precondition(TelegramMusicResults.waveHistoryOrder([a,b,a], terms:["unknown"]).map(\.id) == [a.id,b.id])
+
+        precondition(TelegramMusicResults.completeWaveSize(15, exact:nil, ceiling:16))
+        precondition(!TelegramMusicResults.completeWaveSize(16, exact:nil, ceiling:16))
+        precondition(TelegramMusicResults.completeWaveSize(16, exact:16, ceiling:16))
+        precondition(!TelegramMusicResults.completeWaveSize(8, exact:9, ceiling:16))
+        precondition(!TelegramMusicResults.completeWaveSize(17, exact:17, ceiling:16))
+
+        var stable = a; stable.remoteUniqueID = "file-identity"
+        var refreshed = TelegramMusicTrack(chatID:9, messageID:20, fileID:71, title:"Luz", artist:"Mar",
+                                           duration:5, size:99, remoteUniqueID:"file-identity")
+        precondition(stable.isSameRecording(as: refreshed))
+        refreshed.remoteUniqueID = "replaced"
+        precondition(!stable.isSameRecording(as: refreshed))
+        precondition(!a.isSameRecording(as: refreshed))
+        precondition(TelegramMusicResults.audioExtension(filename:"cache", mime:"audio/mpeg") == "mp3")
+        precondition(TelegramMusicResults.audioExtension(filename:"record.FLAC") == "flac")
+        precondition(TelegramMusicResults.audioExtension(filename:"file.bin", mime:"text/html") == nil)
         print("Telegram music parser, edited outgoing inline results, cover correlation and connection progress fixtures passed")
     }
 }
