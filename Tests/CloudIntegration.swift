@@ -356,6 +356,7 @@ private actor TokenCounter {
         let seek = try await first.read(offset:size - 99,count:99)
         try check(seek == bytes.suffix(99),"seek to uncached end")
         let engine = try CloudStreamingEngine(reader:first,length:size,local:nil)
+        mark("Checking AVURLAsset duration and seek")
         let duration = try await engine.asset.load(.duration)
         try check(abs(duration.seconds - 24) < 0.02,"AVURLAsset duration")
         let item = AVPlayerItem(asset:engine.asset)
@@ -386,6 +387,7 @@ private actor TokenCounter {
         try check(await cache.detachedPins(in:[]) == [ref.key],"orphan pin")
         try check(try await cache.unpinDetached([ref.key],in:[]) == [ref.key],"explicit detached unpin")
         try await verifyEviction(cache,ref)
+        mark("Checking compressed offline audio")
         try await offlineQuality(drive,ref,bytes)
 
     }
@@ -410,6 +412,7 @@ private actor TokenCounter {
             let input = try await CloudAudioReader.open(ref,account:drive.account,cache:cache,transport:stub)
             let local = try await input.materialize()
             try await cache.pin(ref,enabled:true)
+            mark("Encoding bounded PCM reads to AAC")
             let temp = try await CloudOfflineAudio.transcode(local,kbps:128)
             defer { try? FileManager.default.removeItem(at:temp) }
             try await mustFail("do not replace original with larger derivative") {
@@ -424,11 +427,13 @@ private actor TokenCounter {
             }
             try FileManager.default.removeItem(at:corrupt)
             try check(try await cache.verified(ref)?.digest == drive.fixture.hash,"invalid compact preserves playable original")
+            mark("Installing validated AAC copy")
             let size = try await cache.installCompact(temp,track:ref,smallerThan:local.audio.bytes)
             let copy = try await cache.compactAudio(ref)
             try check(copy?.audio.bytes == size && size < local.audio.bytes,"only derivative is smaller")
             try check(copy?.audio.digest == "","derived audio has no original fingerprint")
             if let copy {
+                mark("Checking AAC playback duration")
                 let duration = try await AVURLAsset(url:copy.audio.url).load(.duration)
                 try check(abs(duration.seconds - 24) < 0.1,"AAC copy has the same playback duration")
             } else { throw Failure("compact copy missing") }
@@ -436,6 +441,7 @@ private actor TokenCounter {
             try check(try await cache.verified(ref) != nil,"active originals keep their lease")
             try check(try await cache.compactAudio(ref) == nil,"cloud-only does not open a stale copy")
         }
+        mark("Checking cloud-only playback after removing the AAC copy")
         let streaming = try await CloudAudioReader.open(ref,account:drive.account,cache:cache,
                                                         streamingOnly:true,transport:stub)
         try check(try await streaming.prime() == bytes.count,"cloud-only prime")

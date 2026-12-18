@@ -403,11 +403,15 @@ enum CloudOfflineAudio {
             AVNumberOfChannelsKey: format.channelCount,
             AVEncoderBitRateKey: kbps * 1_000
         ],commonFormat:.pcmFormatFloat32,interleaved:false)
+        let sourceFrames = input.length
+        guard sourceFrames > 0 else { throw CloudError.corrupt }
         var blocks = 0
-        while true {
+        while input.framePosition < sourceFrames {
             try Task.checkCancellation()
-            try input.read(into:buffer)
-            if buffer.frameLength == 0 { break }
+            // Avoid requesting beyond the end or issuing a second read at EOF.
+            let frames = AVAudioFrameCount(min(Int64(buffer.frameCapacity),sourceFrames - input.framePosition))
+            try input.read(into:buffer,frameCount:frames)
+            guard buffer.frameLength > 0 else { throw CloudError.corrupt }
             try output.write(from:buffer)
             blocks += 1
             if blocks % 8 == 0 {
