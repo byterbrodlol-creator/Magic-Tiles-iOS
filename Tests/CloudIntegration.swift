@@ -37,6 +37,7 @@ private struct TestDrive: CloudMusicProvider {
         return CloudPage(items:items,cursor:end < total ? String(end) : nil)
     }
     func source(_ file: CloudFile, refresh: Bool) async throws -> CloudSource {
+        if path == "short-sdk" { return .sdk { _,_ in Data([1]) } }
         guard let url = URL(string:"http://127.0.0.1:\(fixture.port)/\(path)") else { throw Failure("fixture URL") }
         var request = URLRequest(url:url)
         request.setValue(refresh ? "Bearer refreshed" : "Bearer expired",forHTTPHeaderField:"Authorization")
@@ -393,6 +394,12 @@ private actor TokenCounter {
         var ref = original
         ref.file.id = UUID().uuidString
         let stub = AudioRangeFetcher(file:ref.file,provider:drive)
+        var broken = drive
+        broken.path = "short-sdk"
+        let badTransport = AudioRangeFetcher(file:ref.file,provider:broken)
+        let badReader = try await CloudAudioReader.open(ref,account:drive.account,cache:cache,
+                                                        streamingOnly:true,transport:badTransport)
+        try await mustFail("incomplete SDK range does not qualify as a streaming source") { _ = try await badReader.prime() }
         let expected = CloudOfflineAudio.estimatedBytes(seconds:24,kbps:128)
         try check(expected == 397_952,"AAC estimate")
         try check(CloudOfflineAudio.estimatedBytes(seconds:.infinity,kbps:128) == nil,"invalid duration")
