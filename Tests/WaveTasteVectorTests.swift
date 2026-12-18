@@ -81,6 +81,25 @@ struct WaveTasteVectorTests {
         let recovered = try JSONDecoder().decode(WaveHistory.self, from: badExploration)
         precondition(recovered.liked == ["old-id"])
         try behaviorFixtures()
+        let suite = "WaveProfileFixture." + UUID().uuidString
+        guard let defaults = UserDefaults(suiteName: suite) else { preconditionFailure("Cannot create isolated profile test suite") }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let guest = WaveHistory.storageKey(owner: nil)
+        let accountA = WaveHistory.storageKey(owner: "alpha")
+        let accountB = WaveHistory.storageKey(owner: "beta")
+        precondition(Set([guest, accountA, accountB]).count == 3)
+        var legacyProfile = WaveHistory()
+        legacyProfile.liked.insert("guest-track")
+        legacyProfile.write(storageKey: guest, defaults: defaults)
+        var aProfile = WaveHistory.load(storageKey: accountA, defaults: defaults)
+        precondition(aProfile.liked.isEmpty)
+        aProfile.liked.insert("account-a-track")
+        aProfile.markPlayed("account-a-track")
+        aProfile.write(storageKey: accountA, defaults: defaults)
+        precondition(WaveHistory.load(storageKey: accountB, defaults: defaults).liked.isEmpty)
+        precondition(WaveHistory.load(storageKey: accountB, defaults: defaults).cooldownKeys().isEmpty)
+        precondition(WaveHistory.load(storageKey: guest, defaults: defaults).liked == ["guest-track"])
+        precondition(WaveHistory.load(storageKey: accountA, defaults: defaults).liked == ["account-a-track"])
         print("Wave taste vector and behavior tests passed")
     }
 

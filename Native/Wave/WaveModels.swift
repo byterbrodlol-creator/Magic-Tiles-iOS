@@ -20,6 +20,9 @@ struct WaveCandidate: Identifiable, Sendable {
     let artwork: URL?
     let duration: Double
     let releaseYear: Int?
+    let album: String?
+    let musicBrainzRecordingID: String?
+    let musicBrainzArtistID: String?
     let backend: WaveBackend
     let canSave: Bool
 
@@ -29,7 +32,9 @@ struct WaveCandidate: Identifiable, Sendable {
 
     init(id: String, title: String, artist: String, genre: String? = nil,
          mood: WaveMood? = nil, artwork: URL? = nil, duration: Double = 0,
-         releaseYear: Int? = nil, subgenre: String? = nil, backend: WaveBackend, canSave: Bool) {
+         releaseYear: Int? = nil, subgenre: String? = nil, album: String? = nil,
+         musicBrainzRecordingID: String? = nil, musicBrainzArtistID: String? = nil,
+         backend: WaveBackend, canSave: Bool) {
         self.id = id
         self.title = title
         self.artist = artist
@@ -39,6 +44,9 @@ struct WaveCandidate: Identifiable, Sendable {
         self.artwork = artwork
         self.duration = duration.isFinite ? max(0, duration) : 0
         self.releaseYear = releaseYear
+        self.album = album
+        self.musicBrainzRecordingID = musicBrainzRecordingID
+        self.musicBrainzArtistID = musicBrainzArtistID
         self.backend = backend
         self.canSave = canSave
     }

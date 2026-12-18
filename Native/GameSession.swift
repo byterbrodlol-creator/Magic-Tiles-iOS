@@ -227,7 +227,7 @@ final class Game: NSObject, ObservableObject {
     @Published private(set) var lastResult:PlayRecord?
     @Published private(set) var cloudStatus="Local progress is always saved."
     @Published private(set) var customActive=false
-    var accountOwner:String?
+    @Published var accountOwner:String?
     var accountRecordSink:((PlayRecord,String?)->Void)?
     private var session:PlayRecord? {
         get{gameplay.session}

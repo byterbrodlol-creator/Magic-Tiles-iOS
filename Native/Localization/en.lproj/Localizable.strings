@@ -1264,7 +1264,7 @@
 "Wave use Telegram" = "Automatic Telegram search";
 "Wave enable Telegram?" = "Allow automatic Telegram search?";
 "Wave enable Telegram" = "Enable";
-"Wave Telegram confirmation" = "Wave will send artist and track names to the configured DeezLoad bot from your Telegram account and temporarily save selected audio. Requests may appear in the bot chat. Turn this off in Wave options at any time.";
+"Wave Telegram confirmation" = "Wave sends one artist name at a time to MusicBrainz for public metadata. It never sends your account, likes or listening history. It sends selected artist and track names from your Telegram account to the DeezLoad bot, and temporarily saves the audio the bot returns. Requests may appear in the bot chat. You can turn this off in Wave options.";
 "WebSocket required" = "WebSocket required";
 "White" = "White";
 "Why Phonon?" = "Why Phonon?";
@@ -1762,3 +1762,6 @@
 "Wave Telegram Wi-Fi required" = "Connect to unmetered Wi-Fi to download from Telegram.";
 "Wave Telegram artist needed" = "Like or play a track to give Wave an artist to start from.";
 "Wave Telegram mood unverified" = "Telegram doesn’t provide verified moods. Try Any mood.";
+"Wave MusicBrainz metadata" = "MusicBrainz metadata";
+"Wave MusicBrainz permission" = "MusicBrainz receives one artist name at a time for public metadata. Your account, likes and listening history are not sent.";
+"Wave MusicBrainz mood required" = "Enable MusicBrainz metadata in Wave options for mood recommendations.";

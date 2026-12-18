@@ -10,6 +10,8 @@ enum WaveRanking {
         var genre: String? = nil
         var mood: WaveMood? = nil
         var title: String? = nil
+        var album: String? = nil
+        var musicBrainzArtistID: String? = nil
     }
 
     struct Factors: Equatable, Sendable {
@@ -58,8 +60,10 @@ enum WaveRanking {
         let candidate: WaveCandidate
         let alias: String
         let source: String?
+        let catalogue: String?
         let artist: String
         let genre: String
+        let album: String
         let family: String
         let score: Double
     }
@@ -67,6 +71,7 @@ enum WaveRanking {
         let artist: String
         let genre: String
         let mood: WaveMood?
+        let album: String
         let family: String
     }
 
@@ -102,6 +107,16 @@ enum WaveRanking {
         return "telegram-file:" + value
     }
 
+    static func catalogueIdentity(_ candidate: WaveCandidate) -> String? {
+        candidate.musicBrainzRecordingID.flatMap { UUID(uuidString: $0) }
+            .map { "musicbrainz-recording:" + $0.uuidString.lowercased() }
+    }
+
+    private static func artistIdentity(_ raw: String, mbid: String?) -> String {
+        if let mbid, let id = UUID(uuidString: mbid) { return "musicbrainz-artist:" + id.uuidString.lowercased() }
+        return artistKey(raw)
+    }
+
     static func factors(for candidate: WaveCandidate, preferredArtists: [String], preferredGenres: [String],
                         taste: WaveTasteVector?, context: Context) -> Factors {
         factors(candidate, artist: artistKey(candidate.artist), genre: candidate.genre.map(genreKey) ?? "",
@@ -130,33 +145,39 @@ enum WaveRanking {
             let genre = candidate.genre.map(genreKey) ?? ""
             let alias = identity(title: candidate.title, artist: candidate.artist)
             let legacy = legacyIdentity(title: candidate.title, artist: candidate.artist)
-            let source = sourceIdentity(candidate)
+            let source = sourceIdentity(candidate), catalogue = catalogueIdentity(candidate)
             guard alias.isEmpty || !excluded.contains(alias), legacy.isEmpty || !excluded.contains(legacy),
-                  source.map({ !excluded.contains($0) }) ?? true else { return nil }
+                  source.map({ !excluded.contains($0) }) ?? true,
+                  catalogue.map({ !excluded.contains($0) }) ?? true else { return nil }
             let evidence = factors(candidate, artist: artist, genre: genre, artists: artists, genres: genres, taste: taste, context: context)
             let score = zip(weights, evidence.values).reduce(0.0) { $0 + $1.0 * $1.1 }
-            return Scored(candidate: candidate, alias: alias, source: source, artist: artist, genre: genre,
-                          family: family(candidate.title, artist: artist), score: score)
+            let artistID = artistIdentity(candidate.artist, mbid: candidate.musicBrainzArtistID)
+            let album = candidate.album.map(WaveTasteFeatureKey.normalized) ?? ""
+            return Scored(candidate: candidate, alias: alias, source: source, catalogue: catalogue,
+                          artist: artistID, genre: genre, album: album,
+                          family: family(candidate.title, artist: artistID), score: score)
         }.sorted { lhs, rhs in
             if lhs.score != rhs.score { return lhs.score > rhs.score }
             if lhs.alias != rhs.alias { return lhs.alias < rhs.alias }
             return lhs.candidate.id < rhs.candidate.id
         }
-        var ids = Set<String>(), aliases = Set<String>(), sources = Set<String>()
+        var ids = Set<String>(), aliases = Set<String>(), sources = Set<String>(), catalogueIDs = Set<String>()
         let unique = scored.filter { row in
             guard !ids.contains(row.candidate.id), row.alias.isEmpty || !aliases.contains(row.alias),
-                  row.source.map({ !sources.contains($0) }) ?? true else { return false }
+                  row.source.map({ !sources.contains($0) }) ?? true,
+                  row.catalogue.map({ !catalogueIDs.contains($0) }) ?? true else { return false }
             ids.insert(row.candidate.id)
             if !row.alias.isEmpty { aliases.insert(row.alias) }
             if let source = row.source { sources.insert(source) }
+            if let catalogue = row.catalogue { catalogueIDs.insert(catalogue) }
             return true
         }
         // Only the playlist horizon uses pairwise work; large lists keep base order afterwards.
         let count = min(limit, unique.count), horizon = min(32, count)
         var history = context.recent.suffix(4).map { row -> Mark in
-            let artist = artistKey(row.artist)
+            let artist = artistIdentity(row.artist, mbid: row.musicBrainzArtistID)
             return Mark(artist: artist, genre: row.genre.map(genreKey) ?? "", mood: row.mood,
-                        family: row.title.map { family($0, artist: artist) } ?? "")
+                        album: row.album.map(WaveTasteFeatureKey.normalized) ?? "", family: row.title.map { family($0, artist: artist) } ?? "")
         }
         var chosen = Set<Int>()
         var output: [WaveCandidate] = []
@@ -172,7 +193,7 @@ enum WaveRanking {
             chosen.insert(index)
             let row = unique[index]
             output.append(row.candidate)
-            history.append(Mark(artist: row.artist, genre: row.genre, mood: row.candidate.mood, family: row.family))
+            history.append(Mark(artist: row.artist, genre: row.genre, mood: row.candidate.mood, album: row.album, family: row.family))
             if history.count > 4 { history.removeFirst() }
         }
         if count > output.count {
@@ -202,6 +223,7 @@ enum WaveRanking {
             if !row.artist.isEmpty && row.artist == prior.artist { cost += distance == 0 ? 0.28 : 0.12 / Double(distance) }
             if !row.family.isEmpty && row.family == prior.family { cost += distance == 0 ? 0.42 : 0.16 }
             if distance == 0 {
+                if !row.album.isEmpty && row.album == prior.album && row.artist == prior.artist { cost += 0.06 }
                 if !row.genre.isEmpty && row.genre == prior.genre && row.artist == prior.artist { cost += 0.07 }
                 if let before = prior.mood, let next = row.candidate.mood,
                    (before == .calm && next == .energy) || (before == .energy && next == .calm) { cost += 0.10 }

@@ -29,6 +29,8 @@ private enum OfflineLibrarySource: String, CaseIterable, Hashable {
     @AppStorage("wave.darkness") private var waveDarkness: Double = 0
     @AppStorage(WaveTelegram.enabledKey) private var waveTelegramEnabled = false
     @AppStorage(WaveTelegram.automaticEnabledKey) private var waveTelegramAutomatic = false
+    @AppStorage(MusicBrainzClient.enabledKey) private var waveMusicBrainzEnabled = false
+    @State private var confirmWaveMusicBrainz = false
     private var allowsWaveTelegram: Bool { waveTelegramEnabled && waveTelegramAutomatic }
     @State private var waveActive = false
     @State private var waveQueue = false
@@ -115,6 +117,10 @@ private enum OfflineLibrarySource: String, CaseIterable, Hashable {
         }
         .onChange(of: reportedWaveAccent) { value in waveAccentChanged?(value) }
         .onChange(of: allowsWaveTelegram) { _ in waveSession.telegramPermissionChanged() }
+        .onChange(of: waveMusicBrainzEnabled) { _ in waveSession.cataloguePermissionChanged() }
+        .onChange(of: game.accountOwner) { _ in
+            if waveActive { waveSession.configure(game: game) }
+        }
         .onChange(of: addOnly) { adding in
             if adding && source == .wave { selectSource(.music) }
         }
@@ -436,6 +442,15 @@ private enum OfflineLibrarySource: String, CaseIterable, Hashable {
                     }
                 }
             ))
+            if allowsWaveTelegram {
+                Toggle(L10n.text("Wave MusicBrainz metadata"), isOn: Binding(
+                    get: { waveMusicBrainzEnabled },
+                    set: { enabled in
+                        if enabled { confirmWaveMusicBrainz = true }
+                        else { waveMusicBrainzEnabled = false }
+                    }
+                ))
+            }
             if let openTelegramSetup {
                 Button(L10n.text("Wave Telegram setup"), action: openTelegramSetup)
             }
@@ -449,10 +464,17 @@ private enum OfflineLibrarySource: String, CaseIterable, Hashable {
             Button(L10n.text("Wave enable Telegram")) {
                 waveTelegramEnabled = true
                 waveTelegramAutomatic = true
+                waveMusicBrainzEnabled = true
             }
             Button(L10n.text("Cancel"), role: .cancel) {}
         } message: {
             Text(L10n.text("Wave Telegram confirmation"))
+        }
+        .confirmationDialog(L10n.text("Wave MusicBrainz metadata"), isPresented: $confirmWaveMusicBrainz, titleVisibility: .visible) {
+            Button(L10n.text("Wave enable Telegram")) { waveMusicBrainzEnabled = true }
+            Button(L10n.text("Cancel"), role: .cancel) {}
+        } message: {
+            Text(L10n.text("Wave MusicBrainz permission"))
         }
     }
 

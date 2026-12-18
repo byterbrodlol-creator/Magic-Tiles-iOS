@@ -184,19 +184,26 @@ struct WaveHistory: Codable {
         for key in oldest { recentAt.removeValue(forKey: key) }
     }
 
-    static func load() -> Self {
-        guard let data = UserDefaults.standard.data(forKey: key),
+    static func storageKey(owner: String?) -> String {
+        guard let owner, !owner.isEmpty else { return key }
+        // Only a local namespace. The account identifier is never sent with a
+        // catalogue query and the legacy unscoped profile stays on the device.
+        return key + ".account." + Data(owner.utf8).base64EncodedString()
+    }
+
+    static func load(storageKey: String = key, defaults: UserDefaults = .standard) -> Self {
+        guard let data = defaults.data(forKey: storageKey),
               let value = try? JSONDecoder().decode(Self.self, from: data) else { return Self() }
         // Persist the one-time inferred timestamps: repeated launches must
         // not renew old cooldowns merely because no track was played.
         if let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
-           object[CodingKeys.recentAt.rawValue] == nil, !value.recentAt.isEmpty { value.write() }
+           object[CodingKeys.recentAt.rawValue] == nil, !value.recentAt.isEmpty { value.write(storageKey: storageKey, defaults: defaults) }
         return value
     }
 
-    func write() {
+    func write(storageKey: String = key, defaults: UserDefaults = .standard) {
         if let data = try? JSONEncoder().encode(self) {
-            UserDefaults.standard.set(data, forKey: Self.key)
+            defaults.set(data, forKey: storageKey)
         }
     }
 }
