@@ -173,6 +173,15 @@ struct CloudAction: View {
         CloudPageView(title:kind.rawValue,accent:accent) {
             if !kind.configured {
                 Text(L10n.text(kind == .mega ? "Cloud MEGA setup" : "Cloud OAuth setup")).font(.subheadline)
+                if kind.oauth || kind == .mega {
+                    NavigationLink {
+                        // Reuse the Files list and picker; merely navigating creates no slot.
+                        CloudServicePage(kind:.files,game:game,accent:accent)
+                    } label: {
+                        CloudRow(title:L10n.text("Cloud browse Files fallback"),accent:accent,symbol:"folder")
+                    }.buttonStyle(MenuMotionButtonStyle())
+                    Text(L10n.text("Cloud Files fallback detail")).font(.footnote).foregroundStyle(.secondary)
+                }
             }
             if kind.system { Text(L10n.text("Cloud system access")).font(.footnote).foregroundStyle(.secondary) }
             ForEach(slots) { slot in

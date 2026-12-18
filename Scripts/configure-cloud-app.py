@@ -50,6 +50,12 @@ def configure(plist, env):
         if service == "Microsoft":
             if not re.fullmatch(r"[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}", value):
                 raise ValueError("Use the Microsoft Entra Application (client) ID, a GUID")
+            tenant = env.get("MT_MICROSOFT_TENANT", "").strip().lower() or "common"
+            if tenant not in {"common", "organizations", "consumers"} and not re.fullmatch(
+                r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", tenant
+            ):
+                raise ValueError("MT_MICROSOFT_TENANT must be common, organizations, consumers, or a tenant GUID")
+            plist["CloudMicrosoftTenant"] = tenant
             scheme = "msauth.com.byterbrod.magictiles"
         plist[f"Cloud{service}ClientID"] = value
         plist.setdefault("CFBundleURLTypes", []).append({
@@ -57,6 +63,8 @@ def configure(plist, env):
             "CFBundleURLSchemes": [scheme],
         })
     key = env.get("MT_MEGA_APP_KEY", "").strip()
+    if enabled(env, "MT_MEGA_REQUIRE_BUNDLED") and not key:
+        raise ValueError("MEGA is required: configure MT_MEGA_APP_KEY with the registered application key")
     if key:
         plist["CloudMegaAppKey"] = key
     return plist

@@ -112,6 +112,10 @@ private actor TokenCounter {
                 _ = try CloudOAuth.nativeRedirect(kind:kind,client:client,urlTypes:registered)
             }
         }
+        let orgTenant = "fedcba98-7654-3210-fedc-ba9876543210"
+        try check(try CloudOAuth.microsoftAuthority(nil) == "https://login.microsoftonline.com/common/oauth2/v2.0","common Microsoft audience")
+        try check(try CloudOAuth.microsoftAuthority(orgTenant) == "https://login.microsoftonline.com/" + orgTenant + "/oauth2/v2.0","single-tenant Microsoft endpoint")
+        try await mustFail("untrusted Microsoft tenant URL") { _ = try CloudOAuth.microsoftAuthority("https://example.invalid") }
         mark("Checking independent Keychain sessions and refresh")
         try await auth(slot)
         mark("Checking 10,003 tracks with paginated incremental scans")
@@ -130,7 +134,31 @@ private actor TokenCounter {
         try await gameplay(provider,remote)
     }
 
+    private func yandexGrants() throws {
+        func decode(_ json: [String:Any], _ status: Int, refresh: Bool = false, write: Bool = false) throws {
+            let bytes = try JSONSerialization.data(withJSONObject:json)
+            _ = try YandexTokenResponse.decode(bytes,status:status,refresh:refresh,write:write)
+        }
+        func expect(_ error: CloudError, _ operation: () throws -> Void) throws {
+            do { try operation() }
+            catch let failure as CloudError {
+                try check(failure == error,"wrong Yandex token recovery")
+                return
+            }
+            throw Failure("Yandex token response unexpectedly accepted")
+        }
+        try decode(["access_token":"fixture"],200)
+        try decode(["scope":"cloud_api:disk.write cloud_api:disk.read"],200,write:true)
+        try expect(.login) { try decode(["scope":"login:info"],200) }
+        try expect(.permission) { try decode(["scope":"cloud_api:disk.read"],200,write:true) }
+        try expect(.login) { try decode(["error":"invalid_client"],400,refresh:true) }
+        try expect(.configuration) { try decode(["error":"invalid_client"],400) }
+        try expect(.login) { try decode(["error":"invalid_grant"],400,refresh:true) }
+        try expect(.http(503)) { try decode([:],503,refresh:true) }
+    }
+
     private func auth(_ slot: CloudAccount) async throws {
+        try yandexGrants()
         let count = TokenCounter()
         let auth = CloudAuthManager { _,token,write in try await count.exchange(token,write) }
         let other = CloudAccount(kind:slot.kind,name:"Second")
@@ -163,6 +191,23 @@ private actor TokenCounter {
         try await auth.store(.init(secret:"expired",expires:.distantPast),other)
         try await mustFail("expired session") { _ = try await auth.credentials(other) }
         await auth.clear(other)
+        try await googleReconnect(auth)
+    }
+
+    private func googleReconnect(_ auth: CloudAuthManager) async throws {
+        let slot = CloudAccount(kind:.google,name:"Google reconnect fixture")
+        try await auth.store(.init(secret:"original",refresh:"grant-one",subject:"account-a"),slot)
+        try await auth.store(.init(secret:"replacement",expires:.distantPast,subject:"account-a"),slot)
+        try check(try await auth.credentials(slot).secret == "new-grant-one","Google reconnect preserves renewable session")
+        try await mustFail("Google reconnect must not cross accounts") {
+            try await auth.store(.init(secret:"unrelated",subject:"account-b"),slot)
+        }
+        try await auth.store(.init(secret:"elevated",write:true,subject:"account-a"),slot)
+        try check(try await auth.credentials(slot).refresh == nil,"never reuse a read-only refresh token as writable")
+        try await auth.store(.init(secret:"renewed",refresh:"grant-two",write:true,subject:"account-a"),slot)
+        try await auth.store(.init(secret:"rotation",refresh:"grant-three",write:true,subject:"account-a"),slot)
+        try check(try await auth.credentials(slot).refresh == "grant-three","new Google refresh token wins")
+        await auth.clear(slot)
     }
 
     private func indexing(_ drive: TestDrive) async throws {
@@ -362,6 +407,13 @@ private actor TokenCounter {
             }
             try check(await cache.pinned(ref),"old pin survives failed conversion")
             try check(try await cache.verified(ref)?.digest == drive.fixture.hash,"failure preserves original")
+            let corrupt = folder.appendingPathComponent("invalid.m4a")
+            try Data(repeating:0x55,count:2048).write(to:corrupt)
+            try await mustFail("reject undecodable compact file before switching pins") {
+                _ = try await cache.installCompact(corrupt,track:ref,smallerThan:local.audio.bytes)
+            }
+            try FileManager.default.removeItem(at:corrupt)
+            try check(try await cache.verified(ref)?.digest == drive.fixture.hash,"invalid compact preserves playable original")
             let size = try await cache.installCompact(temp,track:ref,smallerThan:local.audio.bytes)
             let copy = try await cache.compactAudio(ref)
             try check(copy?.audio.bytes == size && size < local.audio.bytes,"only derivative is smaller")

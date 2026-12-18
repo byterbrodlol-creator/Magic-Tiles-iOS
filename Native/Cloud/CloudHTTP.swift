@@ -56,6 +56,49 @@ class CloudHTTP: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     }
 }
 
+// A Yandex public client can exchange a PKCE code without an application secret.
+// Never log provider response bodies or preserve partial grants as usable sessions.
+enum YandexTokenResponse {
+    static func load(_ request: URLRequest, refresh: Bool, write: Bool) async throws -> [String:Any] {
+        let (file,response) = try await CloudHTTP.session.download(for:request)
+        defer { try? FileManager.default.removeItem(at:file) }
+        guard let http = response as? HTTPURLResponse else { throw CloudError.corrupt }
+        guard http.statusCode == 400 || http.statusCode == 401 || (200...299).contains(http.statusCode)
+        else { throw CloudError.http(http.statusCode) }
+        guard let length = try file.resourceValues(forKeys:[.fileSizeKey]).fileSize,
+              length <= 64 * 1024 else { throw CloudError.tooLarge }
+        let bytes = try Data(contentsOf:file)
+        return try decode(bytes,status:http.statusCode,refresh:refresh,write:write)
+    }
+
+    static func decode(_ bytes: Data, status: Int, refresh: Bool, write: Bool) throws -> [String:Any] {
+        let json = (try? JSONSerialization.jsonObject(with:bytes)) as? [String:Any]
+        if !(200...299).contains(status) {
+            if status == 400 || status == 401, let reason = json?["error"] as? String {
+                switch reason {
+                case "invalid_grant": throw CloudError.login
+                // Some registrations require confidential-client authentication for refresh.
+                // Reopen the public sign-in flow; never ship a secret to satisfy that policy.
+                case "invalid_client" where refresh: throw CloudError.login
+                case "invalid_client", "unauthorized_client": throw CloudError.configuration
+                case "invalid_scope": throw (write ? CloudError.permission : CloudError.login)
+                default: break
+                }
+            }
+            throw CloudError.http(status)
+        }
+        guard let json else { throw CloudError.corrupt }
+        // Yandex may omit "scope" on a full grant. A present field is authoritative.
+        if let scope = json["scope"] {
+            guard let text = scope as? String else { throw CloudError.corrupt }
+            let rights = Set(text.split(whereSeparator:{ $0.isWhitespace }).map(String.init))
+            guard rights.contains("cloud_api:disk.read") else { throw CloudError.login }
+            guard !write || rights.contains("cloud_api:disk.write") else { throw CloudError.permission }
+        }
+        return json
+    }
+}
+
 struct RESTDrive: CloudMusicProvider {
     let account: CloudAccount
     private let graph = "https://graph.microsoft.com/v1.0/me/drive"

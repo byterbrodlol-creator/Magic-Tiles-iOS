@@ -57,7 +57,7 @@ class CloudConfiguration(unittest.TestCase):
                         "CFBundleURLTypes": [{"CFBundleURLSchemes": ["existing"]}]}
             path.write_bytes(plistlib.dumps(original))
             env = {**os.environ, "MT_GOOGLE_REQUIRE_BUNDLED": "1", "MT_GOOGLE_CLIENT_ID": "",
-                   "MT_CLOUD_OAUTH_REQUIRE_BUNDLED": "0", "MT_MEGA_APP_KEY": ""}
+                   "MT_CLOUD_OAUTH_REQUIRE_BUNDLED": "0", "MT_MEGA_REQUIRE_BUNDLED": "0", "MT_MEGA_APP_KEY": ""}
             cli = [sys.executable, "Scripts/configure-cloud-app.py", str(path)]
             absent = subprocess.run(cli, env=env, capture_output=True, text=True)
             self.assertNotEqual(absent.returncode, 0)
@@ -83,13 +83,31 @@ class CloudConfiguration(unittest.TestCase):
                    MT_YANDEX_CLIENT_ID="example-yandex", MT_DROPBOX_CLIENT_ID="example-dropbox")
         self.assertEqual(len(configure({}, env)["CFBundleURLTypes"]), 4)
 
+    def test_mega_ipa_optional_and_required_without_registration(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "Info.plist"
+            original = plistlib.dumps({"CFBundleIdentifier": "com.byterbrod.magictiles"})
+            cli = [sys.executable, "Scripts/configure-cloud-app.py", str(path)]
+            for required in ("0", "true"):
+                with self.subTest(required=required):
+                    path.write_bytes(original)
+                    env = {"MT_MEGA_REQUIRE_BUNDLED": required, "MT_MEGA_APP_KEY": " "}
+                    result = subprocess.run(cli, env=env, capture_output=True, text=True)
+                    if required == "0":
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        self.assertNotIn("CloudMegaAppKey", plistlib.loads(path.read_bytes()))
+                    else:
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertIn("MT_MEGA_APP_KEY", result.stderr)
+                        self.assertEqual(path.read_bytes(), original)
+
     def test_mega_ipa_requires_bridge_if_key_set(self):
         with tempfile.TemporaryDirectory() as directory:
             app = Path(directory)
             plist = app / "Info.plist"
             plist.write_bytes(plistlib.dumps({}))
             cli = [sys.executable, "Scripts/configure-cloud-app.py", str(plist)]
-            env = {"MT_MEGA_APP_KEY": "example-app-key"}
+            env = {"MT_MEGA_REQUIRE_BUNDLED": "1", "MT_MEGA_APP_KEY": "example-app-key"}
             missing = subprocess.run(cli, env=env, capture_output=True, text=True)
             self.assertNotEqual(missing.returncode, 0)
             self.assertIn("CloudMega.framework was not packaged", missing.stderr)
@@ -102,6 +120,23 @@ class CloudConfiguration(unittest.TestCase):
             packaged = subprocess.run(cli, env=env, capture_output=True, text=True)
             self.assertEqual(packaged.returncode, 0, packaged.stderr)
             self.assertEqual(plistlib.loads(plist.read_bytes())["CloudMegaAppKey"], env["MT_MEGA_APP_KEY"])
+
+    def test_microsoft_tenant_in_packaged_app(self):
+        env = {"MT_MICROSOFT_CLIENT_ID": "01234567-89ab-cdef-0123-456789abcdef"}
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "Info.plist"
+            cli = [sys.executable, "Scripts/configure-cloud-app.py", str(path)]
+            for value, expected in [("", "common"), ("consumers", "consumers"), ("organizations", "organizations"),
+                                    ("FEDCBA98-7654-3210-FEDC-BA9876543210", "fedcba98-7654-3210-fedc-ba9876543210")]:
+                path.write_bytes(plistlib.dumps({}))
+                result = subprocess.run(cli, env={**env, "MT_MICROSOFT_TENANT": value}, capture_output=True)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(plistlib.loads(path.read_bytes())["CloudMicrosoftTenant"], expected)
+            path.write_bytes(plistlib.dumps({}))
+            result = subprocess.run(cli, env={**env, "MT_MICROSOFT_TENANT": "https://example.invalid"},
+                                    capture_output=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertNotIn("CloudMicrosoftClientID", plistlib.loads(path.read_bytes()))
 
     def test_packed_sources(self):
         manifest = Path("Scripts/ios-swift-sources.txt").read_text(encoding="utf-8").splitlines()

@@ -80,8 +80,9 @@ struct CloudOAuth {
             extra = ["token_access_type":"offline","force_reauthentication":"true"]
         case .microsoft:
             prefix = "Microsoft"
-            authorize = "https://login.microsoftonline.com/common/oauth2/v2.0/authorize"
-            token = "https://login.microsoftonline.com/common/oauth2/v2.0/token"
+            let authority = try Self.microsoftAuthority(Bundle.main.object(forInfoDictionaryKey:"CloudMicrosoftTenant") as? String)
+            authorize = authority + "/authorize"
+            token = authority + "/token"
             scopes = write ? "offline_access Files.ReadWrite" : "offline_access Files.Read"
             extra = ["prompt":"select_account"]
         case .yandex:
@@ -97,6 +98,15 @@ struct CloudOAuth {
         client = id
         let urlTypes = Bundle.main.object(forInfoDictionaryKey:"CFBundleURLTypes") as? [[String:Any]] ?? []
         redirect = try Self.nativeRedirect(kind:kind,client:id,urlTypes:urlTypes)
+    }
+
+    /// Entra rejects /common for a single-tenant app. The build chooses an audience,
+    /// never a custom host, so both PKCE exchange and refresh use the same authority.
+    static func microsoftAuthority(_ configuredTenant: String?) throws -> String {
+        let tenant = configuredTenant?.lowercased() ?? "common"
+        guard ["common","organizations","consumers"].contains(tenant) || UUID(uuidString:tenant) != nil
+        else { throw CloudError.configuration }
+        return "https://login.microsoftonline.com/" + tenant + "/oauth2/v2.0"
     }
 
     static func nativeRedirect(kind: CloudKind, client: String, urlTypes: [[String:Any]]) throws -> String {
@@ -132,7 +142,12 @@ struct CloudOAuth {
         request.httpMethod = "POST"
         request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField:"Content-Type")
         request.httpBody = Data(Self.form(fields.merging(["client_id":client]) { a,_ in a }).utf8)
-        let json = try await CloudHTTP.json(request)
+        let json: [String:Any]
+        if kind == .yandex {
+            json = try await YandexTokenResponse.load(request,refresh:fields["grant_type"] == "refresh_token",write:write)
+        } else {
+            json = try await CloudHTTP.json(request)
+        }
         guard let access = json["access_token"] as? String, !access.isEmpty else { throw CloudError.login }
         if kind == .google, let granted = json["scope"] as? String {
             let permissions = Set(granted.split(whereSeparator: { $0.isWhitespace }).map(String.init))
@@ -287,11 +302,18 @@ actor CloudAuthManager {
 
     func store(_ credentials: CloudCredentials, _ account: CloudAccount) throws {
         try Task.checkCancellation()
+        var bound = credentials
         if account.kind.oauth, let data = try CloudVault(account).readIfPresent() {
             let current = try JSONDecoder().decode(CloudCredentials.self,from:data)
             if let subject = current.subject, subject != credentials.subject { throw CloudError.conflict }
+            // Google may omit refresh_token on a repeat consent. Keep a working slot
+            // renewable, never reusing an old token across identities or grant levels.
+            if account.kind == .google, bound.refresh?.isEmpty != false,
+               let subject = current.subject, !subject.isEmpty, subject == bound.subject,
+               current.write == bound.write, let refresh = current.refresh, !refresh.isEmpty {
+                bound.refresh = refresh
+            }
         }
-        var bound = credentials
         if account.kind.server { _ = try account.endpoint() }
         if account.kind.server || account.kind == .mega { bound.endpoint = account.address }
         try CloudVault(account).save(JSONEncoder().encode(bound))

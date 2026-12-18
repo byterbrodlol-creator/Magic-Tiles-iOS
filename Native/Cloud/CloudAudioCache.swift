@@ -235,6 +235,11 @@ actor CloudAudioCache {
         let size = Int64(try temp.resourceValues(forKeys:[.fileSizeKey]).fileSize ?? 0)
         guard size > 0, size < sourceBytes else { throw CloudOfflineAudio.NotSmaller() }
         try Task.checkCancellation()
+        // Check the finalized container, duration and decodability before replacing
+        // the marker for a usable original or an earlier compact copy.
+        let original = directory(track.key).appendingPathComponent(track.filename)
+        try CloudOfflineAudio.validate(temp, matching:original)
+        try Task.checkCancellation()
         let name = "compact-" + UUID().uuidString + ".m4a"
         let target = directory(track.key).appendingPathComponent(name)
         try disk.moveItem(at:temp,to:target)
@@ -345,8 +350,10 @@ enum CloudOfflineAudio {
     // The encoder also writes a separate derivative before publishing it.
     static func sourceLimit() -> Int64 {
         let home = URL(fileURLWithPath:NSHomeDirectory(),isDirectory:true)
-        let free = (try? home.resourceValues(forKeys:[.volumeAvailableCapacityForImportantUsageKey])
-                         .volumeAvailableCapacityForImportantUsage) ?? (1 << 30)
+        let reported = try? home.resourceValues(forKeys:[.volumeAvailableCapacityForImportantUsageKey])
+        let filesystem = try? FileManager.default.attributesOfFileSystem(forPath:home.path)
+        let free = reported?.volumeAvailableCapacityForImportantUsage ??
+            (filesystem?[.systemFreeSize] as? NSNumber)?.int64Value ?? 0
         return min(512 << 20,max(0,free - (64 << 20)) / 3)
     }
 
@@ -357,7 +364,7 @@ enum CloudOfflineAudio {
             let temp = source.audio.url.deletingLastPathComponent()
                 .appendingPathComponent("compact-tmp-" + UUID().uuidString + ".m4a")
             do {
-                try encode(source.audio.url, to:temp, kbps:kbps)
+                try encode(source.audio.url, to:temp, kbps:kbps, byteCeiling:source.audio.bytes)
                 return temp
             } catch {
                 try? FileManager.default.removeItem(at:temp)
@@ -368,7 +375,24 @@ enum CloudOfflineAudio {
                                                      onCancel: { worker.cancel() })
     }
 
-    private static func encode(_ source: URL, to destination: URL, kbps: Int) throws {
+    static func validate(_ url: URL, matching original: URL) throws {
+        let input = try AVAudioFile(forReading:original)
+        let copy = try AVAudioFile(forReading:url,commonFormat:.pcmFormatFloat32,interleaved:false)
+        let format = copy.processingFormat
+        let actual = Double(copy.length) / format.sampleRate
+        let expected = Double(input.length) / input.processingFormat.sampleRate
+        guard copy.fileFormat.streamDescription.pointee.mFormatID == kAudioFormatMPEG4AAC,
+              actual.isFinite, expected.isFinite, actual > 0, expected > 0,
+              abs(actual - expected) <= max(0.25, 4096 / format.sampleRate),
+              let probe = AVAudioPCMBuffer(pcmFormat:format, frameCapacity:4096) else { throw CloudError.corrupt }
+        for position in [AVAudioFramePosition(0), max(0, copy.length - 4096)] {
+            copy.framePosition = position
+            try copy.read(into:probe,frameCount:4096)
+            guard probe.frameLength > 0 else { throw CloudError.corrupt }
+        }
+    }
+
+    private static func encode(_ source: URL, to destination: URL, kbps: Int, byteCeiling: Int64) throws {
         let input = try AVAudioFile(forReading:source,commonFormat:.pcmFormatFloat32,interleaved:false)
         let format = input.processingFormat
         guard (1...2).contains(format.channelCount),
@@ -379,11 +403,21 @@ enum CloudOfflineAudio {
             AVNumberOfChannelsKey: format.channelCount,
             AVEncoderBitRateKey: kbps * 1_000
         ],commonFormat:.pcmFormatFloat32,interleaved:false)
+        var blocks = 0
         while true {
             try Task.checkCancellation()
             try input.read(into:buffer)
             if buffer.frameLength == 0 { break }
             try output.write(from:buffer)
+            blocks += 1
+            if blocks % 8 == 0 {
+                // A long low-bitrate source could otherwise grow many times its
+                // original size before installCompact can reject the derivative.
+                let attributes = try FileManager.default.attributesOfItem(atPath:destination.path)
+                if let written = attributes[.size] as? NSNumber, written.int64Value >= byteCeiling {
+                    throw NotSmaller()
+                }
+            }
         }
     }
 }

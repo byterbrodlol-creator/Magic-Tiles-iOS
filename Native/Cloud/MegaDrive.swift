@@ -3,7 +3,9 @@ import Foundation
 enum MegaConfiguration {
     static var appKey: String? {
         #if canImport(CloudMega)
-        return Bundle.main.object(forInfoDictionaryKey:"CloudMegaAppKey") as? String
+        guard let value = Bundle.main.object(forInfoDictionaryKey:"CloudMegaAppKey") as? String else { return nil }
+        let key = value.trimmingCharacters(in:.whitespacesAndNewlines)
+        return key.isEmpty ? nil : key
         #else
         return nil
         #endif

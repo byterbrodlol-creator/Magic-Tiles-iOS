@@ -1665,6 +1665,8 @@
 "Cloud scan" = "Scan now";
 "Cloud settings data" = "Themes and settings";
 "Cloud setup required" = "Build configuration required";
+"Cloud browse Files fallback" = "Browse folders in Files";
+"Cloud Files fallback detail" = "If your service appears under Locations in Files and allows folder selection, choose a music folder there. This is separate from direct sign-in. iOS may download the whole track.";
 "Cloud OAuth setup" = "This build has no registered OAuth client for this service. A native client ID and redirect must be configured by the developer.";
 "Cloud MEGA setup" = "This build needs the official MEGA SDK and a registered MEGA app key.";
 "Cloud sign in" = "Sign in again or check access rights";

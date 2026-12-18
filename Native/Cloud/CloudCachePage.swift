@@ -69,10 +69,15 @@ import AVFoundation
                 // reachable and supports the no-download path we are switching to.
                 let probe = try await CloudAudioReader.open(ref,account:account,streamingOnly:true)
                 _ = try await probe.prime()
+                try Task.checkCancellation()
+                guard let current = game?.songLibrary.track(id:song.id)?.cloud,
+                      current.key == ref.key, !current.missing else { throw CloudError.conflict }
                 try await CloudAudioCache.shared.keepCloudOnly(ref)
                 keys.remove(ref.key)
                 storageRevision += 1
-            } catch { self.error = "Cloud request failed" }
+            } catch {
+                if !Task.isCancelled { self.error = (error as? CloudError)?.key ?? "Cloud request failed" }
+            }
         }
     }
 
@@ -102,6 +107,7 @@ import AVFoundation
                         progress[item.id] = .init(phase:.compressing)
                         let temp = try await CloudOfflineAudio.transcode(local,kbps:kbps)
                         defer { try? FileManager.default.removeItem(at:temp) }
+                        guard game?.songLibrary.track(id:item.id)?.cloud?.key == ref.key else { throw CloudError.conflict }
                         _ = try await CloudAudioCache.shared.installCompact(temp,track:ref,smallerThan:local.audio.bytes)
                     } else {
                         try await CloudAudioCache.shared.pin(ref,enabled:true)
