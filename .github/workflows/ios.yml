@@ -149,13 +149,13 @@ jobs:
     timeout-minutes: 55
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/cache@v4
         if: ${{ vars.MT_MEGA_ENABLED != '0' }}
         with:
           path: ${{ runner.temp }}/CloudMega/SourcePackages
           key: mega-${{ runner.os }}-${{ hashFiles('Scripts/CloudMega/Package.swift') }}
-        with:
-          fetch-depth: 0
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
