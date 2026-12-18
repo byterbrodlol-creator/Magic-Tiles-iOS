@@ -192,6 +192,10 @@ jobs:
           /tmp/wave-taste-tests
           swiftc -O Native/TelegramMusicResults.swift Native/Wave/WaveModels.swift Native/Wave/WaveTasteVector.swift Native/Wave/WaveExploration.swift Tests/WaveExplorationTests.swift -o /tmp/wave-exploration-tests
           /tmp/wave-exploration-tests
+          swiftc -O Native/TelegramMusicResults.swift Native/Wave/WaveModels.swift Native/Wave/WaveTasteVector.swift Native/Wave/WavePlaybackEvidence.swift Tests/WavePlaybackEvidenceTests.swift -o /tmp/wave-playback-evidence-tests
+          /tmp/wave-playback-evidence-tests
+          swiftc -O Native/Wave/WaveAudioFeatures.swift Tests/WaveAudioFeaturesTests.swift -o /tmp/wave-audio-features-tests
+          /tmp/wave-audio-features-tests
           swiftc -O Native/OnlineTransferState.swift Tests/OnlineTransferStateTests.swift -o /tmp/online-transfer-state-tests
           /tmp/online-transfer-state-tests
           swiftc -O Native/OfflineSeekGeometry.swift Tests/OfflineSeekGeometryTests.swift -o /tmp/offline-seek-geometry-tests

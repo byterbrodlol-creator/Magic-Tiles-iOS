@@ -92,6 +92,22 @@ import Foundation
         precondition(zip(warm, warm.dropFirst()).contains { $0.0 == .adjacent && $0.1 == .adjacent })
         precondition(zip(cold, cold.dropFirst()).allSatisfy { $0.0 != .discovery || $0.1 != .discovery })
 
+        precondition((0...max(0, cold.count - 5)).allSatisfy {
+            cold[$0..<min(cold.count, $0 + 5)].filter { $0 == .discovery }.count <= 2
+        })
+        let beforeSkip = policy.posterior(mood: .calm, arm: .adjacent)
+        var early = Policy.Exposure(mood: .calm, arm: .adjacent)
+        early.note(.quickSkip)
+        precondition(early.settle(into: &policy))
+        precondition(policy.posterior(mood: .calm, arm: .adjacent).negative == beforeSkip.negative + 1)
+        var network = Policy.Exposure(mood: .calm, arm: .adjacent)
+        network.note(.quickSkip)
+        precondition(!network.settle(into: &policy, allowQualifiedPlayback: false))
+        var seedA = Seeded(state: 18), seedB = Seeded(state: 18)
+        let pickA = policy.choose(in: arms, mood: .calm, budget: budget, using: &seedA)
+        let pickB = policy.choose(in: arms, mood: .calm, budget: budget, using: &seedB)
+        precondition(pickA == pickB)
+
         let data = try JSONEncoder().encode(policy)
         let restored = try JSONDecoder().decode(Policy.self, from: data)
         precondition(restored == policy && data.count < 512)

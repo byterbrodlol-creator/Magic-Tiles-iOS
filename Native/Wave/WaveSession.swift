@@ -18,7 +18,7 @@ import Network
         if let fixtureWaveform { return fixtureWaveform }
 #endif
         if let file = active?.file { return file.url }
-        guard let song = current, let id = prefs.saved[key(song)] else { return nil }
+        guard let song = current, let id = savedID(song) else { return nil }
         return game?.audioURL(for: id)
     }
     @Published private(set) var elapsed: Double = 0
@@ -63,7 +63,9 @@ import Network
     }
 
     private func refreshPalette() {
-        let next = prefs.taste().paletteMoods
+        longTaste = prefs.taste()
+        shortTaste = sessionTaste.taste()
+        let next = longTaste?.paletteMoods ?? []
         if next != paletteMoods { paletteMoods = next }
     }
     @Published private(set) var liked = false
@@ -106,10 +108,30 @@ import Network
     private var savePins: [String: Prepared] = [:]
     private var importing = Set<String>()
     private var lastSearch: Date?
-    private var lastObservedTime: Double?
-    private var heardSeconds: Double = 0
+    private var evidence = WavePlaybackEvidence()
+    private var behaviorID = UUID()
+    private var explicitFeedback = false
     private var recordedExposure = false
-    private var recordedAffinity = false
+    private var settleAfterSeek: TimeInterval = 0
+    private var sessionTaste = WaveTasteVector.Session()
+    private var longTaste: WaveTasteVector?
+    private var shortTaste: WaveTasteVector?
+    private var recentTracks: [WaveRanking.RecentTrack] = []
+    private var rankArtists: [String] = []
+    private var rankGenres: [String] = []
+    private var rankFactors: WaveRanking.Factors?
+    private static let adaptationKey = "MT.wave.ranking.adaptation.v2"
+    private var rankingAdaptation: WaveRanking.Adaptation = {
+        guard let data = UserDefaults.standard.data(forKey: "MT.wave.ranking.adaptation.v2"),
+              data.count <= 16_384,
+              let state = try? JSONDecoder().decode(WaveRanking.Adaptation.self, from: data) else { return .init() }
+        return state
+    }()
+    private var audioFeatureTask: Task<Void, Never>?
+    private var pendingAudioFeatures: [String: Task<Void, Never>] = [:]
+    private var audioFeatures: [String: WaveAudioFeatures] = [:]
+    private var audioFeatureKeys: [String] = []
+    private var likedAudioKeys: [String] = []
     private var explorationBudget = WaveExploration.Budget()
     private var activeExposure: WaveExploration.Exposure?
     private var settledExploration = Set<String>()
@@ -154,6 +176,8 @@ import Network
     func onEnter() {
         guard !entered else { return }
         entered = true
+        sessionTaste.reset()
+        recentTracks.removeAll()
         refreshPalette()
         foreground = true
         needsItem = true
@@ -209,7 +233,10 @@ import Network
         allowBulk = false
         wantPlayback = false
         needsItem = false
-        releaseActive(keepAsPrevious: false)
+        releaseActive(keepAsPrevious: false, reason: .contextChange)
+        sessionTaste.reset()
+        shortTaste = nil
+        recentTracks.removeAll()
         prior = nil
         handled.removeAll()
         settledExploration.removeAll()
@@ -230,16 +257,25 @@ import Network
             startClock()
             requestFill()
         } else {
+            samplePlayback()
             clock = nil
-            lastObservedTime = nil
             invalidateFill(clearBuffer: false)
         }
     }
 
     func setMood(_ value: WaveMood) {
         guard value != mood else { return }
+        if !wantPlayback, elapsed == 0 {
+            releaseActive(keepAsPrevious: false, reason: .contextChange)
+        } else if active != nil {
+            finishBehavior(.contextChange)
+            settleExploration()
+        }
         mood = value
-        if !wantPlayback, elapsed == 0 { releaseActive(keepAsPrevious: false) }
+        sessionTaste.reset()
+        recentTracks.removeAll()
+        refreshPalette()
+        if let item = active { beginBehavior(item.song) }
         invalidateFill(clearBuffer: true)
         prior = nil
         lastSearch = nil
@@ -257,7 +293,7 @@ import Network
         guard entered, !wantPlayback else { return }
         wantPlayback = true
         if active != nil {
-            if audio.hasFailed { next() }
+            if audio.hasFailed { advance(reason: .unavailable) }
             else { resumeIfReady() }
         } else {
             needsItem = true
@@ -268,10 +304,11 @@ import Network
     }
 
     func pause() {
+        samplePlayback()
         wantPlayback = false
         playing = false
         audio.pause()
-        lastObservedTime = nil
+        evidence.breakContinuity()
         if !foreground { invalidateFill(clearBuffer: false) }
         onPlaybackChanged?()
     }
@@ -280,9 +317,11 @@ import Network
         audio.setVolume(Float(max(0, min(1, value))))
     }
 
-    func next() {
+    func next() { advance(reason: .userSkip) }
+
+    private func advance(reason: WavePlaybackEvidence.End) {
         guard entered else { return }
-        releaseActive(keepAsPrevious: true)
+        releaseActive(keepAsPrevious: reason != .unavailable, reason: reason)
         needsItem = true
         takeNext()
         requestFill()
@@ -293,7 +332,7 @@ import Network
         guard entered, let index = buffer.firstIndex(where: { $0.song.id == id }),
               !isBlocked(buffer[index].song), reachable || buffer[index].file != nil else { return }
         let item = buffer.remove(at: index)
-        releaseActive(keepAsPrevious: true)
+        releaseActive(keepAsPrevious: true, reason: .userSkip)
         publishBuffer()
         // Selecting a concrete queue row or cover is an explicit Play action.
         wantPlayback = true
@@ -303,11 +342,17 @@ import Network
 
     func previous() {
         guard entered else { return }
-        if elapsed > 3 { seek(0); return }
+        if elapsed > 3, let item = active {
+            finishBehavior(.userChange)
+            settleExploration()
+            beginBehavior(item.song)
+            seek(0)
+            return
+        }
         if let prior, !isBlocked(prior.song), reachable || prior.file != nil {
             self.prior = nil
             if let old = active, !isBlocked(old.song) { buffer.insert(old, at: 0) }
-            releaseActive(keepAsPrevious: false)
+            releaseActive(keepAsPrevious: false, reason: .userChange)
             if buffer.count > Self.readyTarget { buffer.removeLast(buffer.count - Self.readyTarget) }
             publishBuffer()
             open(prior)
@@ -317,7 +362,8 @@ import Network
 
     func seek(_ seconds: Double) {
         guard active != nil, seconds.isFinite, duration > 0 else { return }
-        lastObservedTime = nil
+        evidence.markSeek()
+        settleAfterSeek = ProcessInfo.processInfo.systemUptime + 0.6
         elapsed = max(0, min(seconds, duration))
         audio.seek(elapsed)
         onPlaybackChanged?()
@@ -328,14 +374,9 @@ import Network
         clock = Timer.publish(every: 0.3, on: .main, in: .common).autoconnect()
             .sink { [weak self] _ in
                 Task { @MainActor in
-                    guard let self, let active = self.active, self.playing else { return }
-                    let position = self.audio.time
-                    if let before = self.lastObservedTime, position > before, position - before <= 1 {
-                        self.heardSeconds += position - before
-                    }
-                    self.elapsed = position
-                    self.lastObservedTime = position
-                    self.recordListening(active.song)
+                    guard let self, self.entered, self.foreground, self.playing else { return }
+                    self.samplePlayback()
+                    self.elapsed = self.audio.time
                 }
             }
     }
@@ -350,6 +391,7 @@ import Network
             }
             audio.play(volume: Float(min(1, max(0, GamePreferences.volume))))
             playing = true
+            samplePlayback()
             onPlaybackChanged?()
         } catch {
             wantPlayback = false
@@ -364,19 +406,17 @@ import Network
         activeExposure = settledExploration.contains(key(item.song)) ? nil : item.exploration
         needsItem = false
         current = item.song
-        liked = prefs.liked.contains(key(item.song))
+        liked = identities(item.song).contains { prefs.liked.contains($0) }
         retainedEmptyStatus = nil
         setStatus(nil)
         loading = true
         elapsed = 0
         duration = item.song.duration.isFinite ? max(0, item.song.duration) : 0
-        lastObservedTime = nil
-        heardSeconds = 0
-        recordedExposure = false
-        recordedAffinity = false
-        handled.insert(key(item.song))
+        beginBehavior(item.song)
+        handled.formUnion(identities(item.song))
         let revision = UUID()
         playbackRevision = revision
+        loadAudioFeatures(for: item)
         audio.open(item.asset) { [weak self] event in
             guard let self, self.entered, self.playbackRevision == revision else { return }
             switch event {
@@ -386,12 +426,9 @@ import Network
                 self.resumeIfReady()
                 self.onPlaybackChanged?()
             case .ended:
-                self.recordListening(item.song)
-                self.next()
+                self.advance(reason: .natural)
             case .failed:
-                // A failed load is not an implicit dislike or completed listen.
-                self.settleExploration(allowQualifiedPlayback: false)
-                self.releaseActive(keepAsPrevious: false)
+                self.releaseActive(keepAsPrevious: false, reason: .unavailable)
                 self.status = L10n.text("Track unavailable")
                 self.needsItem = true
                 self.takeNext()
@@ -401,8 +438,11 @@ import Network
         onPlaybackChanged?()
     }
 
-    private func releaseActive(keepAsPrevious: Bool) {
-        settleExploration()
+    private func releaseActive(keepAsPrevious: Bool, reason: WavePlaybackEvidence.End) {
+        finishBehavior(reason)
+        settleExploration(allowQualifiedPlayback: reason != .unavailable)
+        audioFeatureTask?.cancel()
+        audioFeatureTask = nil
         playbackRevision = UUID()
         audio.close()
         if keepAsPrevious, let active, !isBlocked(active.song) { prior = active }
@@ -431,33 +471,147 @@ import Network
 
     private func key(_ song: WaveCandidate) -> String {
         let identity = WaveRanking.identity(title: song.title, artist: song.artist)
-        return identity.isEmpty ? song.id : identity
+        return identity.isEmpty ? (WaveRanking.sourceIdentity(song) ?? song.id) : identity
+    }
+
+    private func identities(_ song: WaveCandidate) -> [String] {
+        [key(song), WaveRanking.legacyIdentity(title: song.title, artist: song.artist),
+         song.id, WaveRanking.sourceIdentity(song) ?? song.id].filter { !$0.isEmpty }
+    }
+
+    private func savedID(_ song: WaveCandidate) -> UUID? {
+        identities(song).lazy.compactMap { self.prefs.saved[$0] }.first
     }
 
     private func isBlocked(_ song: WaveCandidate) -> Bool {
-        prefs.blocked.contains(key(song)) || prefs.blocked.contains(song.id)
+        identities(song).contains { prefs.blocked.contains($0) }
     }
 
-    private func recordListening(_ song: WaveCandidate) {
-        var changed = false
-        if !recordedExposure, heardSeconds >= 5 {
+    private func beginBehavior(_ song: WaveCandidate) {
+        behaviorID = UUID()
+        explicitFeedback = false
+        recordedExposure = false
+        evidence.reset()
+        settleAfterSeek = 0
+        rankFactors = WaveRanking.factors(for: song, preferredArtists: rankArtists,
+                                          preferredGenres: rankGenres, taste: longTaste,
+                                          context: rankingContext(for: [song], includeQueue: false))
+        recentTracks = Array((recentTracks + [.init(artist: song.artist, genre: song.genre,
+                                                    mood: song.mood, title: song.title)]).suffix(8))
+    }
+
+    private func samplePlayback() {
+        guard playing, let item = active else { return }
+        let time = ProcessInfo.processInfo.systemUptime
+        guard time >= settleAfterSeek else { return }
+        evidence.observe(position: audio.time, wallTime: time)
+        if !recordedExposure && evidence.seconds >= 5 {
             recordedExposure = true
-            let id = key(song)
-            prefs.recent.removeAll { $0 == id }
-            prefs.recent = Array((prefs.recent + [id]).suffix(160))
-            changed = true
+            for alias in Set(identities(item.song)) { prefs.markPlayed(alias) }
+            prefs.write()
         }
-        let affinityThreshold = duration > 0 ? min(30, max(10, duration * 0.5)) : 30
-        if !recordedAffinity, heardSeconds >= affinityThreshold,
-           !song.artist.isEmpty && song.artist != "Unknown artist" {
-            recordedAffinity = true
-            activeExposure?.note(.qualifiedPlayback)
-            prefs.recordTaste(song, key: key(song), signal: .qualifiedListen)
-            prefs.listenedArtists.removeAll { $0.caseInsensitiveCompare(song.artist) == .orderedSame }
-            prefs.listenedArtists = Array((prefs.listenedArtists + [song.artist]).suffix(12))
-            changed = true
+    }
+
+    private func finishBehavior(_ reason: WavePlaybackEvidence.End) {
+        guard let item = active else { return }
+        if reason != .unavailable { samplePlayback() }
+        guard !explicitFeedback else { return }
+        let id = key(item.song)
+        let replay = prefs.hasPositivePlay(id)
+        guard let signal = evidence.signal(reason: reason, duration: duration, replay: replay) else { return }
+        if signal == .earlySkip { activeExposure?.note(.quickSkip) }
+        else { activeExposure?.note(.qualifiedPlayback) }
+        if signal != .earlySkip && !item.song.artist.isEmpty && item.song.artist != "Unknown artist" {
+            prefs.listenedArtists.removeAll { $0.caseInsensitiveCompare(item.song.artist) == .orderedSame }
+            prefs.listenedArtists = Array((prefs.listenedArtists + [item.song.artist]).suffix(12))
         }
-        if changed { prefs.write(); refreshPalette() }
+        learn(signal, from: item.song)
+    }
+
+    private func learn(_ signal: WaveTasteVector.Seed.Signal, from song: WaveCandidate) {
+        let id = key(song)
+        guard prefs.recordBehavior(song.tasteFeatures, key: id, exposure: behaviorID,
+                                   signal: signal, session: &sessionTaste) else { return }
+        let reward: Double
+        switch signal {
+        case .like: reward = 1
+        case .dislike: reward = -1
+        case .replay: reward = 0.8
+        case .completed: reward = 0.6
+        case .halfListened: reward = 0.2
+        case .earlySkip: reward = -0.4
+        default: reward = 0
+        }
+        if let rankFactors, reward != 0 {
+            rankingAdaptation.observe(reward, factors: rankFactors)
+            if let data = try? JSONEncoder().encode(rankingAdaptation) {
+                UserDefaults.standard.set(data, forKey: Self.adaptationKey)
+            }
+        }
+        if reward > 0.2 {
+            likedAudioKeys = Array((likedAudioKeys.filter { $0 != id } + [id]).suffix(8))
+        } else if signal == .dislike {
+            likedAudioKeys.removeAll { $0 == id }
+        }
+        prefs.write()
+        refreshPalette()
+        if !pool.isEmpty {
+            pool = WaveRanking.rank(pool, mood: mood, known: [], blocked: prefs.blocked,
+                                    preferredArtists: rankArtists, preferredGenres: rankGenres,
+                                    limit: 28, taste: longTaste, context: rankingContext(for: pool))
+        }
+    }
+
+    private func rankingContext(for candidates: [WaveCandidate], includeQueue: Bool = true) -> WaveRanking.Context {
+        let preceding = includeQueue ? buffer.suffix(2).map {
+            WaveRanking.RecentTrack(artist: $0.song.artist, genre: $0.song.genre,
+                                    mood: $0.song.mood, title: $0.song.title)
+        } : []
+        var acoustic: [String: Double] = [:]
+        if !likedAudioKeys.isEmpty {
+            for song in candidates {
+                let id = key(song)
+                guard let features = audioFeatures[id] else { continue }
+                let values = likedAudioKeys.filter { $0 != id }.compactMap { audioFeatures[$0] }
+                    .compactMap { features.similarity(to: $0) }
+                if !values.isEmpty { acoustic[song.id] = values.reduce(0, +) / Double(values.count) }
+            }
+        }
+        return .init(sessionTaste: shortTaste, recent: Array((recentTracks + preceding).suffix(8)),
+                     adaptive: rankingAdaptation, acousticSimilarity: acoustic)
+    }
+
+    private func rememberAudio(_ features: WaveAudioFeatures, key: String) {
+        audioFeatures[key] = features
+        audioFeatureKeys = audioFeatureKeys.filter { $0 != key } + [key]
+        if audioFeatureKeys.count > 64 {
+            let oldest = audioFeatureKeys.removeFirst()
+            audioFeatures.removeValue(forKey: oldest)
+        }
+    }
+
+    private func loadAudioFeatures(for item: Prepared) {
+        audioFeatureTask?.cancel()
+        let id = key(item.song)
+        guard audioFeatures[id] == nil, pendingAudioFeatures[id] == nil, let digest = item.digest else { return }
+        let revision = playbackRevision
+        audioFeatureTask = Task { [weak self] in
+            guard let features = await WaveAudioFeatureCache.shared.features(fingerprint: digest),
+                  !Task.isCancelled, let self, self.playbackRevision == revision else { return }
+            self.rememberAudio(features, key: id)
+        }
+    }
+
+    private func warmAudioFeatures(for song: WaveCandidate, digest: String, revision: UUID) {
+        let id = key(song)
+        guard audioFeatures[id] == nil, pendingAudioFeatures[id] == nil,
+              pendingAudioFeatures.count < Self.readyTarget else { return }
+        pendingAudioFeatures[id] = Task { [weak self] in
+            let features = await WaveAudioFeatureCache.shared.features(fingerprint: digest)
+            guard !Task.isCancelled, let self, self.fillRevision == revision else { return }
+            self.pendingAudioFeatures[id] = nil
+            if let features { self.rememberAudio(features, key: id) }
+        }
     }
 
     private func publishBuffer() {
@@ -480,6 +634,8 @@ import Network
 
     private func invalidateFill(clearBuffer: Bool) {
         fillRevision = UUID()
+        pendingAudioFeatures.values.forEach { $0.cancel() }
+        pendingAudioFeatures.removeAll()
         searchProgress = nil
         preparation = nil
         fillTask?.cancel()
@@ -600,15 +756,19 @@ import Network
                     break // respect errors/cooldowns instead of querying the remaining artists
                 }
             }
-            let known = Set(library.map { WaveRanking.identity(title: $0.displayTitle, artist: $0.artist) })
-                .union(prefs.recent).union(prefs.saved.keys).union(handled).union(attempted)
-                .union(buffer.map { key($0.song) })
-                .union([active, prior].compactMap { $0 }.map { key($0.song) })
+            let libraryLabels = library.map { WaveRanking.LibraryLabel(title: $0.displayTitle, artist: $0.artist) }
+            guard let libraryKeys = await WaveRanking.libraryKeys(libraryLabels), valid() else { return }
+            let known = libraryKeys.union(prefs.cooldownKeys()).union(prefs.saved.keys).union(handled).union(attempted)
+                .union(buffer.flatMap { identities($0.song) })
+                .union([active, prior].compactMap { $0 }.flatMap { identities($0.song) })
             familiarArtistKeys = Set(artists.compactMap(WaveTasteFeatureKey.artist))
             adjacentGenreKeys = Set(prefs.genres.compactMap(WaveTasteFeatureKey.genre))
+            rankArtists = Array(artists.prefix(12))
+            rankGenres = Array(prefs.genres.reversed())
             pool = WaveRanking.rank(found, mood: searchMood, known: known,
-                                    blocked: prefs.blocked, preferredArtists: Array(artists.prefix(12)),
-                                    preferredGenres: Array(prefs.genres.reversed()), limit: 28, taste: prefs.taste())
+                                    blocked: prefs.blocked, preferredArtists: rankArtists,
+                                    preferredGenres: rankGenres, limit: 28, taste: longTaste,
+                                    context: rankingContext(for: found))
             if !lookupFailed {
                 receiveSearchProgress(work.fraction(completedSources: work.sourceCount, ranked: true), revision: revision)
             }
@@ -671,6 +831,7 @@ import Network
               WaveCatalog.fitsDuration(measuredDuration),
               foreground, WaveTelegram.isAutomaticEnabled else { throw Failure.unavailable }
         try Task.checkCancellation()
+        warmAudioFeatures(for: song, digest: hash, revision: revision)
         return Prepared(song: song, asset: asset, file: file, digest: hash)
     }
 
@@ -696,11 +857,13 @@ import Network
     func like() {
         guard let item = active, let game else { return }
         let id = key(item.song)
-        let firstLike = prefs.liked.insert(id).inserted
+        let firstLike = !identities(item.song).contains { prefs.liked.contains($0) }
+        prefs.liked.insert(id)
         prefs.liked.insert(item.song.id)
         if firstLike {
+            explicitFeedback = true
             activeExposure?.note(.like)
-            prefs.recordTaste(item.song, key: id, signal: .like)
+            learn(.like, from: item.song)
         }
         liked = true
         if !item.song.artist.isEmpty && item.song.artist != "Unknown artist" {
@@ -715,7 +878,7 @@ import Network
         prefs.write()
         refreshPalette()
         guard item.song.canSave else { status = L10n.text("Liked · online only"); return }
-        if let saved = prefs.saved[id], game.library.contains(where: { $0.id == saved && $0.unavailable != true }) {
+        if let saved = savedID(item.song), game.library.contains(where: { $0.id == saved && $0.unavailable != true }) {
             game.setFavorite(saved, value: true)
             status = L10n.text("Saved for offline")
             return
@@ -762,14 +925,13 @@ import Network
     func dislike() {
         guard let item = active else { return }
         let id = key(item.song)
+        explicitFeedback = true
         activeExposure?.note(.dislike)
-        prefs.blocked.insert(id)
-        prefs.blocked.insert(item.song.id)
-        prefs.liked.remove(id)
-        prefs.liked.remove(item.song.id)
-        prefs.removeTaste(id)
+        let keys = identities(item.song)
+        prefs.blocked.formUnion(keys)
+        for entry in keys { prefs.liked.remove(entry) }
+        learn(.dislike, from: item.song)
         prefs.write()
-        refreshPalette()
         if !importing.contains(id) { saveJobs[id]?.cancel() }
         buffer.removeAll { isBlocked($0.song) }
         pool.removeAll { isBlocked($0) }

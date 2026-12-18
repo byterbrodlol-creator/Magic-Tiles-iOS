@@ -89,6 +89,56 @@ import Foundation
                                    duration: 180, backend: .telegram(tg), canSave: true)
         precondition(rank([fromTG], known: ["archive:legacy"]) == [fromTG.id])
         precondition(rank([fromTG], mood: .energy).isEmpty)
+        // In the original cold-start all-tied pool the metadata key chose the first.
+        // On the same pool, positive session evidence now tilts it toward calm.
+        let loud = track("loud", "A loud song", "Blue", genre: "Rock", mood: .energy)
+        let quiet = track("quiet", "Z quiet song", "Blue", genre: "Rock", mood: .calm)
+        let tied = [loud, quiet]
+        let oldFirst = tied.min {
+            WaveRanking.legacyIdentity(title: $0.title, artist: $0.artist)
+                < WaveRanking.legacyIdentity(title: $1.title, artist: $1.artist)
+        }?.id
+        let now = Date(timeIntervalSince1970: 123_456)
+        let short = WaveTasteVector(seeds: [.init(at: now, features: .init(mood: .calm), signal: .like)], now: now)
+        let context = WaveRanking.Context(sessionTaste: short)
+        let sessionPick = WaveRanking.rank(tied, mood: .any, known: [], blocked: [],
+                                           preferredArtists: [], preferredGenres: [], limit: 1, context: context).first?.id
+        precondition(oldFirst == "loud" && sessionPick == "quiet")
+        precondition(WaveRanking.identity(title: "Signal ft. Guest", artist: "Blue")
+                     == WaveRanking.identity(title: "Signal (feat. Guest)", artist: "Blüé"))
+        precondition(WaveRanking.identity(title: "Signal (Live)", artist: "Blue")
+                     != WaveRanking.identity(title: "Signal (Remix)", artist: "Blue"))
+        let oldAlias = WaveRanking.legacyIdentity(title: "Signal ft. Guest", artist: "Blue")
+        precondition(rank([track("k", "Signal ft. Guest", "Blue")], known: [oldAlias]).isEmpty)
+        precondition(rank([track("k", "Signal", "Blue")], blocked: [oldAlias]).isEmpty)
+        let following = WaveRanking.Context(recent: [.init(artist: "Blue", genre: "Rock", mood: .energy)])
+        let next = WaveRanking.rank([loud, d], mood: .any, known: [], blocked: [], preferredArtists: [],
+                                    preferredGenres: [], limit: 1, context: following)
+        precondition(next.first?.id == d.id)
+        let neutral = WaveRanking.factors(for: e, preferredArtists: [], preferredGenres: [], taste: nil, context: .init())
+        precondition(neutral.musicalSimilarity == 0.5 && neutral.session == 0.5)
+        var adaptive = WaveRanking.Adaptation()
+        let evidence = WaveRanking.Factors(longTerm: 0.5, musicalSimilarity: 1, session: 0.5, novelty: 0.5)
+        for _ in 0..<11 { adaptive.observe(1, factors: evidence) }
+        precondition(adaptive.weights == [0.40, 0.25, 0.20, 0.15])
+        for _ in 0..<500 { adaptive.observe(1, factors: evidence) }
+        precondition(adaptive.weights[1] > 0.25 && adaptive.weights[1] < 0.31)
+        precondition(abs(adaptive.weights.reduce(0, +) - 1) < 0.000_001)
+        let large = (0..<10_000).map { track("perf-\($0)", "Title \($0)", "Artist \($0 % 800)") }
+        let begin = ContinuousClock.now
+        let largeOutput = rank(large, limit: 28)
+        let elapsed = begin.duration(to: .now)
+        precondition(largeOutput.count == 28 && Set(largeOutput).count == 28)
+        precondition(largeOutput == rank(Array(large.reversed()), limit: 28))
+        print("Wave ranking 10k × 28: \(elapsed)")
+        let labels = large.map { WaveRanking.LibraryLabel(title: $0.title, artist: $0.artist) }
+        let indexed = await WaveRanking.libraryKeys(labels)
+        precondition(indexed?.count == 10_000)
+        let cancelled = await Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return await WaveRanking.libraryKeys(labels)
+        }.value
+        precondition(cancelled == nil)
         print("Wave ranking and transfer progress tests passed")
     }
 }

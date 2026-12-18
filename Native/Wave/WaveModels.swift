@@ -15,6 +15,7 @@ struct WaveCandidate: Identifiable, Sendable {
     let title: String
     let artist: String
     let genre: String?
+    let subgenre: String?
     let mood: WaveMood?
     let artwork: URL?
     let duration: Double
@@ -23,16 +24,17 @@ struct WaveCandidate: Identifiable, Sendable {
     let canSave: Bool
 
     var tasteFeatures: WaveTasteVector.Features {
-        .init(artist: artist, genre: genre, mood: mood, releaseYear: releaseYear)
+        .init(artist: artist, genre: genre, mood: mood, releaseYear: releaseYear, subgenre: subgenre)
     }
 
     init(id: String, title: String, artist: String, genre: String? = nil,
          mood: WaveMood? = nil, artwork: URL? = nil, duration: Double = 0,
-         releaseYear: Int? = nil, backend: WaveBackend, canSave: Bool) {
+         releaseYear: Int? = nil, subgenre: String? = nil, backend: WaveBackend, canSave: Bool) {
         self.id = id
         self.title = title
         self.artist = artist
         self.genre = genre
+        self.subgenre = subgenre
         self.mood = mood
         self.artwork = artwork
         self.duration = duration.isFinite ? max(0, duration) : 0

@@ -102,6 +102,8 @@ Native/Wave/WaveRanking.swift
 Native/Wave/WaveCatalog.swift
 Native/Wave/WaveTelegram.swift
 Native/Wave/WaveSession.swift
+Native/Wave/WavePlaybackEvidence.swift
+Native/Wave/WaveAudioFeatures.swift
 Native/Wave/WaveScreen.swift
 Native/Wave/WaveDiscoveryVisuals.swift
 Native/Wave/WaveControls.swift

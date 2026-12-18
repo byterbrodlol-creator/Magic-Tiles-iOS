@@ -29,15 +29,21 @@ struct WaveExploration: Codable, Equatable, Sendable {
     /// A ceiling, not a quota: two pure discovery picks cannot be queued in
     /// succession when a closer match exists. Commit only playable queue slots.
     struct Budget: Sendable {
-        private(set) var previousWasDiscovery = false
-
+        private var recent: [Arm] = []
+        var previousWasDiscovery: Bool { recent.last == .discovery }
+        // At most two discovery successes in a rolling five-slot window when
+        // a familiar/adjacent option exists. No minimum or fixed alternation.
+        fileprivate var discoveryCapped: Bool {
+            previousWasDiscovery || recent.suffix(4).filter { $0 == .discovery }.count >= 2
+        }
         mutating func commit(_ pick: Pick) {
-            previousWasDiscovery = pick.arm == .discovery
+            recent.append(pick.arm)
+            if recent.count > 4 { recent.removeFirst() }
         }
     }
 
     enum Feedback: Equatable, Sendable {
-        case like, dislike, qualifiedPlayback
+        case like, dislike, qualifiedPlayback, quickSkip
     }
 
     /// Retain the mood and arm that were used to select this exposure.
@@ -54,7 +60,11 @@ struct WaveExploration: Codable, Equatable, Sendable {
 
         mutating func note(_ outcome: Feedback) {
             guard !closed else { return }
-            if feedback == nil || outcome != .qualifiedPlayback { feedback = outcome }
+            switch outcome {
+            case .like, .dislike: feedback = outcome
+            case .qualifiedPlayback, .quickSkip:
+                if feedback == nil { feedback = outcome }
+            }
         }
 
         /// Explicit feedback survives a subsequent infrastructure failure;
@@ -64,7 +74,7 @@ struct WaveExploration: Codable, Equatable, Sendable {
                              allowQualifiedPlayback: Bool = true) -> Bool {
             guard !closed else { return false }
             closed = true
-            guard let feedback, allowQualifiedPlayback || feedback != .qualifiedPlayback else {
+            guard let feedback, allowQualifiedPlayback || (feedback != .qualifiedPlayback && feedback != .quickSkip) else {
                 return false
             }
             policy.observe(feedback, mood: mood, arm: arm)
@@ -111,12 +121,12 @@ struct WaveExploration: Codable, Equatable, Sendable {
         }
 
         mutating func add(_ feedback: Feedback) {
-            let weight = feedback == .qualifiedPlayback ? 1 : 2
+            let weight = feedback == .qualifiedPlayback || feedback == .quickSkip ? 1 : 2
             if positive + negative + weight > Self.cap {
                 positive /= 2
                 negative /= 2
             }
-            if feedback == .dislike { negative += weight }
+            if feedback == .dislike || feedback == .quickSkip { negative += weight }
             else { positive += weight }
         }
     }
@@ -141,7 +151,11 @@ struct WaveExploration: Codable, Equatable, Sendable {
 
     func choose(in rankedArms: [Arm], mood: WaveMood, budget: Budget) -> Pick? {
         var rng = SystemRandomNumberGenerator()
-        return choose(in: rankedArms, mood: mood, budget: budget) { _, posterior in
+        return choose(in: rankedArms, mood: mood, budget: budget, using: &rng)
+    }
+
+    func choose<R: RandomNumberGenerator>(in rankedArms: [Arm], mood: WaveMood, budget: Budget, using rng: inout R) -> Pick? {
+        choose(in: rankedArms, mood: mood, budget: budget) { _, posterior in
             posterior.draw(using: &rng)
         }
     }
@@ -152,7 +166,7 @@ struct WaveExploration: Codable, Equatable, Sendable {
                 draw: (Arm, Posterior) -> Double) -> Pick? {
         var seen = Set<Arm>()
         var options = rankedArms.enumerated().filter { seen.insert($0.element).inserted }
-        if budget.previousWasDiscovery, options.contains(where: { $0.element != .discovery }) {
+        if budget.discoveryCapped, options.contains(where: { $0.element != .discovery }) {
             options.removeAll { $0.element == .discovery }
         }
         guard let first = options.first else { return nil }

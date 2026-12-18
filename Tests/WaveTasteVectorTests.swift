@@ -34,7 +34,7 @@ struct WaveTasteVectorTests {
         likes.append(Seed(at: now, features: oldSong, signal: .like))
         let liked = WaveTasteVector(seeds: likes, now: now)
         precondition(liked.similarity(to: oldSong) > liked.similarity(to: newSong), "explicit likes weigh more")
-        assertNear(liked.effectiveSeedWeight, 4.5, "like strength")
+        assertNear(liked.effectiveSeedWeight, 6.5, "like strength")
 
         let empty = WaveTasteVector(seeds: [
             Seed(at: now.addingTimeInterval(1), features: newSong, signal: .like),
@@ -80,6 +80,87 @@ struct WaveTasteVectorTests {
         let badExploration = Data(#"{"liked":["old-id"],"exploration":"malformed"}"#.utf8)
         let recovered = try JSONDecoder().decode(WaveHistory.self, from: badExploration)
         precondition(recovered.liked == ["old-id"])
-        print("Wave taste vector tests passed")
+        try behaviorFixtures()
+        print("Wave taste vector and behavior tests passed")
     }
+
+    private static func behaviorFixtures() throws {
+        typealias Signal = WaveTasteVector.Seed.Signal
+        let calm = WaveTasteVector.Features(artist: "Ada", genre: "Rock", mood: .calm, subgenre: "Post-rock")
+        let energy = WaveTasteVector.Features(artist: "Ada", genre: "Rock", mood: .energy, subgenre: "Garage rock")
+        let drums = WaveTasteVector.Features(artist: "new artist", mood: .energy)
+        let metadataMissing = WaveTasteVector.Features()
+        var history = WaveHistory()
+        var session = WaveTasteVector.Session()
+        precondition(history.taste(now: now).affinity(to: metadataMissing) == nil)
+        precondition(Signal.playback(listenedSeconds: 54, duration: 60) == .completed)
+        precondition(Signal.playback(listenedSeconds: 30, duration: 60) == .halfListened)
+        precondition(Signal.playback(listenedSeconds: 30, duration: 60, replayed: true) == .replay)
+        precondition(Signal.playback(listenedSeconds: 4, duration: 60) == nil)
+        precondition(Signal.playback(listenedSeconds: 4, duration: 60, explicitSkip: true) == .earlySkip)
+        precondition(Signal.playback(listenedSeconds: 0, duration: 60, explicitSkip: true) == nil)
+        precondition(Signal.playback(listenedSeconds: 4, duration: .nan, explicitSkip: true) == nil)
+
+        let exposure = UUID()
+        precondition(history.recordBehavior(energy, key: "first", exposure: exposure, signal: .halfListened, session: &session, at: now))
+        precondition(!history.recordBehavior(energy, key: "first", exposure: exposure, signal: .halfListened, session: &session, at: now))
+        precondition(history.recordBehavior(energy, key: "first", exposure: exposure, signal: .like, session: &session, at: now))
+        precondition(!history.recordBehavior(energy, key: "first", exposure: exposure, signal: .completed, session: &session, at: now))
+        assertNear(history.taste(now: now).effectiveSeedWeight, 5, "direct feedback replaces playback for the same exposure")
+        assertNear(session.taste(now: now).effectiveSeedWeight, 5, "the current window follows the same precedence")
+        for index in 0..<8 {
+            precondition(history.recordBehavior(energy, key: "established-\(index)", exposure: UUID(),
+                                                signal: .completed, session: &session, at: now.addingTimeInterval(-day)))
+        }
+        session.reset()
+        precondition(session.taste(now: now).isEmpty)
+        for index in 0..<4 {
+            precondition(history.recordBehavior(calm, key: "calm-\(index)", exposure: UUID(), signal: .completed,
+                                                session: &session, at: now))
+        }
+        let long = history.taste(now: now), short = session.taste(now: now)
+        precondition((long.affinity(to: energy) ?? 0) > (long.affinity(to: calm) ?? 1))
+        precondition((short.affinity(to: calm) ?? 0) > (short.affinity(to: energy) ?? 1))
+        precondition(short.affinity(to: WaveTasteVector.Features(genre: "Rock"))! > 0.5)
+        precondition(short.affinity(to: metadataMissing) == nil)
+        precondition(short.affinity(to: drums) == 0.5)
+        precondition(short.effectiveSeedWeight > session.taste(now: now.addingTimeInterval(3600)).effectiveSeedWeight)
+
+        session.reset()
+        var rapid = WaveHistory()
+        for index in 0..<3 {
+            precondition(rapid.recordBehavior(energy, key: "skip-\(index)", exposure: UUID(), signal: .earlySkip,
+                                              session: &session, at: now))
+        }
+        assertNear(session.taste(now: now).effectiveSeedWeight, 7, "the third similar skip replaces -2 with -3")
+        precondition((session.taste(now: now).affinity(to: energy) ?? 1) < 0.5)
+        let positiveReplay = UUID()
+        precondition(rapid.recordBehavior(calm, key: "favorite", exposure: positiveReplay, signal: .replay,
+                                          session: &session, at: now))
+        precondition(rapid.hasPositivePlay("favorite", now: now))
+        precondition(!rapid.hasPositivePlay("favorite", now: now.addingTimeInterval(61 * day)))
+        rapid.markPlayed("cooldown", at: now)
+        precondition(rapid.cooldownKeys(now: now.addingTimeInterval(13 * day)).contains("cooldown"))
+        precondition(!rapid.cooldownKeys(now: now.addingTimeInterval(14 * day)).contains("cooldown"))
+        let old = try JSONDecoder().decode(WaveHistory.self, from: Data(#"{"recent":["legacy"],"liked":["kept"],"behavior":"bad"}"#.utf8))
+        precondition(old.liked.contains("kept"))
+        precondition(old.cooldownKeys().contains("legacy"))
+        let migrated = try JSONDecoder().decode(WaveHistory.self, from: JSONEncoder().encode(old))
+        precondition(migrated.cooldownKeys(now: Date().addingTimeInterval(15 * day)).isEmpty)
+
+        var large = WaveHistory()
+        session.reset()
+        for index in 0..<3_000 {
+            precondition(large.recordBehavior(energy, key: "single repeated song", exposure: UUID(),
+                                               signal: .completed, session: &session, at: now.addingTimeInterval(Double(index) / 10)))
+        }
+        let then = now.addingTimeInterval(400)
+        let payload = try JSONEncoder().encode(large)
+        let restored = try JSONDecoder().decode(WaveHistory.self, from: payload)
+        precondition(payload.count < 250_000)
+        precondition(restored.taste(now: then).effectiveSeedWeight <= 6, "a repeat loop cannot dominate permanent taste")
+        precondition(session.taste(now: then).effectiveSeedWeight <= 72, "24 retained session events")
+        assertNear(restored.taste(now: then).effectiveSeedWeight, large.taste(now: then).effectiveSeedWeight, "round-tripped profile")
+    }
+
 }
