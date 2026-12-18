@@ -103,6 +103,8 @@ Native/Wave/WaveCatalog.swift
 Native/Wave/WaveTelegram.swift
 Native/Wave/WaveSession.swift
 Native/Wave/WaveScreen.swift
+Native/Wave/WaveControls.swift
+Native/Wave/WaveTimeline.swift
 Native/OfflineSeekGeometry.swift
 Native/OfflinePlayerSeek.swift
 Native/OfflineOpticalCoating.swift

@@ -16,9 +16,10 @@ import Foundation
         }
     }
 
-    static func download(_ track: TelegramMusicTrack) async throws -> URL {
+    static func download(_ track: TelegramMusicTrack,
+                         progress: @escaping @MainActor (WaveTrackProgress.Stage, Double?) -> Void) async throws -> URL {
         guard isEnabled else { throw TelegramMusicError.notReady }
-        return try await TelegramMusicSession.shared.waveDownload(track)
+        return try await TelegramMusicSession.shared.waveDownload(track, progress: progress)
     }
 
     nonisolated static func stage(_ cached: URL) async throws -> URL {

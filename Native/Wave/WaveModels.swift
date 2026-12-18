@@ -5,12 +5,11 @@ enum WaveMood: String, CaseIterable, Codable, Hashable, Sendable {
 }
 
 enum WaveBackend: Sendable {
-    case audius(OnlineMusicTrack), archive(ArchiveRecording), telegram(TelegramMusicTrack)
+    case audius(OnlineMusicTrack), telegram(TelegramMusicTrack)
 
     var isPlayable: Bool {
         switch self {
         case .audius(let track): return track.canStream
-        case .archive(let recording): return recording.canStream
         case .telegram: return true
         }
     }
@@ -45,5 +44,40 @@ struct WaveCandidate: Identifiable, Sendable {
         self.releaseYear = releaseYear
         self.backend = backend
         self.canSave = canSave
+    }
+}
+
+/// Describes one real preparation or save operation. Streaming has no byte
+/// denominator; the UI must not present a playable stream as an offline file.
+struct WaveTrackProgress: Equatable, Sendable {
+    enum Stage: Equatable, Sendable { case stream, download, verify, importing }
+    let trackID: String
+    let title: String
+    let stage: Stage
+    let fraction: Double?
+
+    init(trackID: String, title: String, stage: Stage, fraction: Double? = nil) {
+        self.trackID = trackID
+        self.title = title
+        self.stage = stage
+        if stage == .download, let fraction, fraction.isFinite, (0...1).contains(fraction) {
+            self.fraction = fraction
+        } else {
+            self.fraction = nil
+        }
+    }
+
+    /// Avoid waking the whole player on every TDLib chunk. Keep exact fractions;
+    /// emit only a new visible percent and never roll back for late updates.
+    func shouldReplace(_ previous: Self) -> Bool {
+        guard previous.trackID == trackID, previous.stage == stage else { return true }
+        guard let fraction else { return false }
+        guard let old = previous.fraction else { return true }
+        return Int(fraction * 100) > Int(old * 100)
+    }
+
+    static func byteFraction(received: Int64, total: Int64?) -> Double? {
+        guard let total, total > 0, (0...total).contains(received) else { return nil }
+        return Double(received) / Double(total)
     }
 }

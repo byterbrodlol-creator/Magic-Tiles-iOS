@@ -10,6 +10,7 @@ import UIKit
     @State private var music = true
     @State private var ready = false
     @State private var failed = false
+    @State private var surfaceAccent: Color?
     private let scenario = ProcessInfo.processInfo.environment["SPECTRUM_QA_CASE"] ?? "vinyl"
 
     var body: some Scene {
@@ -18,10 +19,13 @@ import UIKit
                 if ready {
                     SpectrumModeHost(
                         musicMode: $music, gameTab: $gameTab, musicTab: $tab,
-                        accent: .cyan,
+                        accent: surfaceAccent ?? .cyan,
                         canSwitch: true, showDock: true,
                         gameScene: { Color.black },
-                        musicScene: { OfflinePlayerView(game: game, close: {}, embeddedTab: $tab) }
+                        musicScene: {
+                            OfflinePlayerView(game: game, close: {}, embeddedTab: $tab,
+                                              reportAccent: { surfaceAccent = $0 })
+                        }
                     )
                     .task {
                         guard scenario == "library" || scenario == "settings" || scenario.hasPrefix("wave-") else { return }

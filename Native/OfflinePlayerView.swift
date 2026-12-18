@@ -28,6 +28,8 @@ import AVFoundation
     @AppStorage("MT.offlinePlayer.lockScreenImmersive") private var lockScreenImmersive = true
     @AppStorage("MT.offlinePlayer.lockScreenMotion") private var lockScreenMotion = true
     @State private var library = false
+    @State private var waveDockAccent: Color?
+    private var visibleDockAccent: Color { (libraryVisible && !settingsVisible ? waveDockAccent : nil) ?? accent }
     @State private var addOnly = false
     @State private var queue = false
     @State private var lyrics = false
@@ -66,7 +68,8 @@ import AVFoundation
                  .allowsHitTesting(!libraryVisible && !queue && !lyrics && !settingsVisible)
                  .accessibilityHidden(libraryVisible || queue || lyrics || settingsVisible)
                 if libraryVisible {
-                    OfflinePlayerLibrary(game: game, player: player, accent: accent, addOnly: addOnly, vinyl: vinylStyle && vinylMotion, vinylStyle: vinylStyle, close: hideLibrary)
+                    OfflinePlayerLibrary(game: game, player: player, accent: accent, addOnly: addOnly, vinyl: vinylStyle && vinylMotion, vinylStyle: vinylStyle, close: hideLibrary,
+                                         waveAccentChanged: { waveDockAccent = $0 })
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .background(playerBackground)
                         .transition(reduced ? .identity : .opacity.combined(with: .offset(x: 12)))
@@ -110,9 +113,11 @@ import AVFoundation
             }
         }.background(playerBackground.ignoresSafeArea()).foregroundStyle(OfflinePlayerPalette.text)
             .preferredColorScheme(.dark)
-            .onAppear { player.attach(game); reportAccent?(accent) }
+            .onAppear { player.attach(game); reportAccent?(visibleDockAccent) }
             .onChange(of: playbackVolume) { player.setVolume($0) }
-            .onChange(of: accent) { reportAccent?($0) }
+            .onChange(of: visibleDockAccent) { color in
+                withAnimation(reduced ? nil : SpectrumStyle.motion(SpectrumStyle.open)) { reportAccent?(color) }
+            }
             .onChange(of: gameplayAudioActive) { active in if active { player.remotePause() } }
             .onChange(of: activeTab) { _ in
                 cancelCoverSettlement()

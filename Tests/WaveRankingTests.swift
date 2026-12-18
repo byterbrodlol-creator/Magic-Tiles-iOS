@@ -42,6 +42,41 @@ import Foundation
         precondition(WaveCatalog.appMood("BPM 128") == nil)
         precondition(WaveCatalog.releaseYear("1998-08-16T00:00:00Z") == 1998)
         precondition(WaveCatalog.releaseYear("1998 radio") == nil)
-        print("Wave ranking tests passed")
+        // An unknown provider length, inconsistent accounting, or validation
+        // work is never advertised as a determinate file download.
+        precondition(WaveTrackProgress.byteFraction(received: 24, total: 96) == 0.25)
+        precondition(WaveTrackProgress.byteFraction(received: 0, total: 96) == 0)
+        precondition(WaveTrackProgress.byteFraction(received: 96, total: 96) == 1)
+        precondition(WaveTrackProgress.byteFraction(received: 10, total: nil) == nil)
+        precondition(WaveTrackProgress.byteFraction(received: 10, total: 0) == nil)
+        precondition(WaveTrackProgress.byteFraction(received: 97, total: 96) == nil)
+        precondition(WaveTrackProgress.byteFraction(received: -1, total: 96) == nil)
+        let nonTransferStages: [WaveTrackProgress.Stage] = [.stream, .verify, .importing]
+        for stage in nonTransferStages {
+            precondition(WaveTrackProgress(trackID: "test", title: "Test", stage: stage, fraction: 1).fraction == nil)
+        }
+        precondition(WaveTrackProgress(trackID: "test", title: "Test", stage: .download, fraction: .nan).fraction == nil)
+        precondition(WaveTrackProgress(trackID: "test", title: "Test", stage: .download, fraction: 0.42).fraction == 0.42)
+
+        let tick = WaveTrackProgress(trackID: "test", title: "Test", stage: .download, fraction: 0.253)
+        func downloadTick(_ fraction: Double?) -> WaveTrackProgress {
+            WaveTrackProgress(trackID: "test", title: "Test", stage: .download, fraction: fraction)
+        }
+        precondition(!downloadTick(0.251).shouldReplace(tick))
+        precondition(!downloadTick(0.258).shouldReplace(tick))
+        precondition(!downloadTick(nil).shouldReplace(tick))
+        precondition(downloadTick(0.27).shouldReplace(tick))
+        precondition(downloadTick(0).shouldReplace(downloadTick(nil)))
+        precondition(WaveTrackProgress(trackID: "test", title: "Test", stage: .verify).shouldReplace(tick))
+
+        // Legacy preferences can only affect affinity/suppression, not supply
+        // candidates. The production backend type has no Archive case.
+        let tg = TelegramMusicTrack(chatID: 1, messageID: 2, fileID: 3, title: "New TG", artist: "Blue",
+                                   duration: 180, size: 96)
+        let fromTG = WaveCandidate(id: "telegram:" + tg.id, title: tg.title, artist: tg.artist,
+                                   duration: 180, backend: .telegram(tg), canSave: true)
+        precondition(rank([fromTG], known: ["archive:legacy"]) == [fromTG.id])
+        precondition(rank([fromTG], mood: .energy).isEmpty)
+        print("Wave ranking and transfer progress tests passed")
     }
 }

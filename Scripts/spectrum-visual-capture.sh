@@ -52,13 +52,15 @@ container=$(xcrun simctl get_app_container "$device" "$id" data)
 marker="$container/Documents/spectrum-visual-state.txt"
 mkdir -p "$(dirname "$marker")"
 wave_marker="$container/Documents/wave-visual-state.txt"
-for mode in vinyl spectrum rail queue library settings prism-all prism-one crosslight optical-border motion wave-energy wave-dark; do
+wave_rail_marker="$container/Documents/wave-rail-verified"
+for mode in vinyl spectrum rail queue library settings prism-all prism-one crosslight optical-border motion wave-energy wave-dark wave-rail wave-loading wave-opening; do
   xcrun simctl terminate "$device" "$id" 2>/dev/null || true
-  rm -f "$marker" "$wave_marker"
+  rm -f "$marker" "$wave_marker" "$wave_rail_marker"
   state="$marker"
   if [[ "$mode" == wave-* ]]; then state="$wave_marker"; fi
-  if [[ "$mode" == motion ]]; then
-    xcrun simctl io "$device" recordVideo --codec=h264 "$root/captures/motion.mp4" &
+  if [[ "$mode" == wave-rail ]]; then state="$wave_rail_marker"; fi
+  if [[ "$mode" == motion || "$mode" == wave-opening ]]; then
+    xcrun simctl io "$device" recordVideo --codec=h264 "$root/captures/$mode.mp4" &
     recorder=$!
     sleep 1
   fi
@@ -71,15 +73,17 @@ for mode in vinyl spectrum rail queue library settings prism-all prism-one cross
   # State marker precedes the final SwiftUI transaction. Wait for its animation.
   sleep 1
   xcrun simctl io "$device" screenshot "$root/captures/$mode.png"
-  if [[ "$mode" == motion ]]; then
+  if [[ "$mode" == motion || "$mode" == wave-opening ]]; then
     kill -INT "$recorder"
     wait "$recorder" || true
-    test -s "$root/captures/motion.mp4"
+    test -s "$root/captures/$mode.mp4"
   fi
   test -s "$root/captures/$mode.png"
   test -s "$state"
   if [[ "$mode" == wave-* ]]; then
-    grep -Fq "mode=$mode" "$state"
+    grep -Fq "mode=$mode" "$wave_marker"
+    if [[ "$mode" == wave-rail ]]; then grep -Eq 'expanded=true peaks=[1-9][0-9]*' "$wave_rail_marker"; fi
+    if [[ "$mode" == wave-loading ]]; then grep -Fq 'ready=2 fraction=0.375' "$state"; fi
     continue
   fi
   grep -Eq 'peaks=[1-9][0-9]*' "$marker"

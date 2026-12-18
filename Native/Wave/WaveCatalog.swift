@@ -4,24 +4,13 @@ import FoundationNetworking
 #endif
 
 enum WaveCatalog {
-    private enum Request: Sendable { case audius(String?), archive(String) }
     private struct Batch: Sendable { let index: Int; let tracks: [WaveCandidate] }
 
     static func search(seeds: [String], mood: WaveMood) async -> [WaveCandidate] {
-        let words = publicSeeds(seeds)
-        var requests: [Request] = [.audius(nil)]
-        requests.append(contentsOf: words.map { .audius($0) })
-        if mood == .any { requests.append(.archive(words.first ?? "music")) }
+        let requests: [String?] = [nil] + publicSeeds(seeds).map { Optional($0) }
         return await withTaskGroup(of: Batch.self) { group in
-            for (index, request) in requests.enumerated() {
-                group.addTask {
-                    let tracks: [WaveCandidate]
-                    switch request {
-                    case .audius(let seed): tracks = await audius(seed: seed, mood: mood)
-                    case .archive(let seed): tracks = await archiveWithinBudget(seed)
-                    }
-                    return Batch(index: index, tracks: tracks)
-                }
+            for (index, seed) in requests.enumerated() {
+                group.addTask { Batch(index: index, tracks: await audius(seed: seed, mood: mood)) }
             }
             var batches = Array(repeating: [WaveCandidate](), count: requests.count)
             for await batch in group { batches[batch.index] = batch.tracks }
@@ -107,38 +96,6 @@ enum WaveCatalog {
             return WaveCandidate(id: track.id, title: track.title, artist: track.artist, genre: genre,
                 mood: mapped, artwork: track.artwork, duration: Double(track.duration),
                 releaseYear: releaseYear(row["release_date"] as? String), backend: .audius(track), canSave: OnlineMusicCatalog.audioURL(track, download: true) != nil)
-        }
-    }
-
-    private static func archiveWithinBudget(_ seed: String) async -> [WaveCandidate] {
-        await withTaskGroup(of: [WaveCandidate].self) { group in
-            group.addTask { await archive(seed) }
-            group.addTask { try? await Task.sleep(nanoseconds: 8_000_000_000); return [] }
-            let first = await group.next() ?? []
-            group.cancelAll()
-            return first
-        }
-    }
-
-    private static func archive(_ seed: String) async -> [WaveCandidate] {
-        let catalog = InternetArchiveCatalog.shared
-        guard !Task.isCancelled, let page = try? await catalog.search(seed) else { return [] }
-        return await withTaskGroup(of: Batch.self) { group in
-            let releases = Array(page.releases.prefix(3))
-            for (index, release) in releases.enumerated() {
-                group.addTask {
-                    let rows = (try? await catalog.recordings(in: release)) ?? []
-                    let tracks = rows.lazy.filter { $0.canStream && $0.media != nil }.prefix(4)
-                    return Batch(index: index, tracks: tracks.map { track in
-                        WaveCandidate(id: track.id, title: track.title, artist: track.artist,
-                            artwork: release.artwork, duration: track.duration ?? 0,
-                            backend: .archive(track), canSave: track.canImport)
-                    })
-                }
-            }
-            var batches = Array(repeating: [WaveCandidate](), count: releases.count)
-            for await batch in group { batches[batch.index] = batch.tracks }
-            return Task.isCancelled ? [] : mingle(batches, limit: 12)
         }
     }
 

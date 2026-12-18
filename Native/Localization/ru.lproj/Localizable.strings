@@ -1749,3 +1749,7 @@
 "Like saved. Try downloading again shortly" = "Лайк сохранён. Попробуйте скачать чуть позже";
 "Saving for offline…" = "Сохраняем для офлайна…";
 "Like saved. Tap again to retry download" = "Лайк сохранён. Нажмите снова, чтобы повторить загрузку";
+"Wave opening stream" = "Открываем поток";
+"Wave peaks unavailable" = "Форма волны недоступна";
+"Wave loading peaks" = "Загружаем форму волны…";
+"Wave timeline hint" = "Свайп вверх или вниз меняет вид дорожки. Влево или вправо — перемотка.";

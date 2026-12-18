@@ -65,6 +65,12 @@ struct WaveTasteVectorTests {
         let oldHistory = Data(#"{"liked":["old-id"],"genres":["Ambient"]}"#.utf8)
         let history = try JSONDecoder().decode(WaveHistory.self, from: oldHistory)
         precondition(history.liked == ["old-id"] && history.genres == ["Ambient"] && history.taste(now: now).isEmpty)
+        var learned = history
+        var event = WaveExploration.Exposure(mood: .calm, arm: .adjacent)
+        event.note(.like)
+        precondition(event.settle(into: &learned.exploration))
+        let restored = try JSONDecoder().decode(WaveHistory.self, from: JSONEncoder().encode(learned))
+        precondition(restored.exploration == learned.exploration, "Wave exploration must survive app restarts")
         let badExploration = Data(#"{"liked":["old-id"],"exploration":"malformed"}"#.utf8)
         let recovered = try JSONDecoder().decode(WaveHistory.self, from: badExploration)
         precondition(recovered.liked == ["old-id"])

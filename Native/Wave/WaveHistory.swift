@@ -32,8 +32,10 @@ struct WaveHistory: Codable {
         listenedArtists = try values.decodeIfPresent([String].self, forKey: .listenedArtists) ?? []
         catalogueArtists = try values.decodeIfPresent([String].self, forKey: .catalogueArtists) ?? []
         tasteSeeds = (try? values.decode([String: WaveTasteVector.Seed].self, forKey: .tasteSeeds)) ?? [:]
+        // A missing/invalid optional exploration field must not discard saved
+        // tracks, likes, dislikes or the taste vector from older app versions.
+        exploration = (try? values.decode(WaveExploration.self, forKey: .exploration)) ?? WaveExploration()
         trimTasteSeeds()
-
     }
 
     func taste(now: Date = Date()) -> WaveTasteVector {

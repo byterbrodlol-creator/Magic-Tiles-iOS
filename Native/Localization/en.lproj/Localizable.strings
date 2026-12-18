@@ -1749,3 +1749,7 @@
 "Like saved. Try downloading again shortly" = "Like saved. Try downloading again shortly";
 "Saving for offline…" = "Saving for offline…";
 "Like saved. Tap again to retry download" = "Like saved. Tap again to retry download";
+"Wave opening stream" = "Opening stream";
+"Wave peaks unavailable" = "Waveform unavailable";
+"Wave loading peaks" = "Loading waveform…";
+"Wave timeline hint" = "Swipe vertically to change the timeline style. Drag sideways to seek.";

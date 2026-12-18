@@ -115,6 +115,7 @@ private enum TelegramCredentialStore {
     private var downloading: Int32?
     private var waveOperation: UUID?
     private var waveDownloadFile: Int32?
+    private var waveFileUpdate: ((Int64, Int64?) -> Void)?
     private var logoutRequested = false
     private static let maxBytes: Int64 = 100 * 1024 * 1024
 
@@ -259,7 +260,11 @@ private enum TelegramCredentialStore {
             let received = TelegramMusicResults.int(local["downloaded_size"]) ?? 0
             if expected > Self.maxBytes || received > Self.maxBytes {
                 run(["@type":"cancelDownloadFile", "file_id":downloading, "only_if_pending":false])
-            } else if expected > 0, waveDownloadFile == nil {
+            } else if waveDownloadFile == downloading {
+                // TDLib expected_size is only an estimate. Only its exact size
+                // can be the denominator of a Wave progress percentage.
+                waveFileUpdate?(received, TelegramMusicResults.int(file["size"]))
+            } else if expected > 0 {
                 downloadProgress = min(1, Double(received) / Double(expected))
             }
         default: break
@@ -892,7 +897,8 @@ extension TelegramMusicSession {
         return matches
     }
 
-    func waveDownload(_ track: TelegramMusicTrack) async throws -> URL {
+    func waveDownload(_ track: TelegramMusicTrack,
+                      progress: @escaping @MainActor (WaveTrackProgress.Stage, Double?) -> Void) async throws -> URL {
         let (token, revision) = try beginWaveOperation()
         defer { waveOperation = nil }
         let bot = try await waveBot(token, revision)
@@ -912,7 +918,11 @@ extension TelegramMusicSession {
         let id = actual.fileID
         downloading = id
         waveDownloadFile = id
-        defer { downloading = nil; waveDownloadFile = nil }
+        progress(.download, nil)
+        waveFileUpdate = { received, total in
+            progress(.download, WaveTrackProgress.byteFraction(received: received, total: total))
+        }
+        defer { downloading = nil; waveDownloadFile = nil; waveFileUpdate = nil }
         // Never evict a byte that existed before this Wave request. If TDLib
         // does not confirm the prior state we leave its managed cache alone.
         let prior = try? await request(["@type":"getFile", "file_id":id], timeout: 4)
@@ -942,6 +952,8 @@ extension TelegramMusicSession {
         let attributes = try url.resourceValues(forKeys:[.fileSizeKey, .isRegularFileKey])
         guard attributes.isRegularFile == true, let size = attributes.fileSize,
               size > 0, Int64(size) <= Self.maxBytes else { throw TelegramMusicError.invalidReply }
+        waveFileUpdate = nil
+        progress(.verify, nil)
         let staged = try await WaveTelegram.stage(url)
         do {
             try checkWaveOperation(token, revision, file: id)

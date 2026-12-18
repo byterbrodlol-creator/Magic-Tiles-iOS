@@ -9,6 +9,18 @@ import Network
     @Published private(set) var mood: WaveMood = .any
     @Published private(set) var current: WaveCandidate?
     @Published private(set) var upcoming: [WaveCandidate] = []
+    static let readyTarget = 3
+    @Published private(set) var preparation: WaveTrackProgress?
+    @Published private(set) var saving: [String: WaveTrackProgress] = [:]
+    /// Only read app-owned local audio, never open a streamed URL to draw a waveform.
+    var waveformFile: URL? {
+#if SPECTRUM_VISUAL_CAPTURE
+        if let fixtureWaveform { return fixtureWaveform }
+#endif
+        if let file = active?.file { return file.url }
+        guard let song = current, let id = prefs.saved[key(song)] else { return nil }
+        return game?.audioURL(for: id)
+    }
     @Published private(set) var elapsed: Double = 0
     @Published private(set) var duration: Double = 0
     @Published private(set) var playing = false
@@ -67,12 +79,22 @@ import Network
     func configure(game: Game) { self.game = game }
 
 #if SPECTRUM_VISUAL_CAPTURE
-    func loadVisualFixture(_ track: WaveCandidate, mood: WaveMood) {
+    private var fixtureWaveform: URL?
+    func loadVisualFixture(_ track: WaveCandidate, mood: WaveMood, showLoading: Bool = false) {
         onExit()
+        fixtureWaveform = Bundle.main.url(forResource: "fixture-0", withExtension: "wav")
         self.mood = mood
         current = track
         duration = track.duration
         elapsed = track.duration * 0.22
+        if showLoading {
+            upcoming = ["Orbit", "Afterglow"].enumerated().map { index, title in
+                WaveCandidate(id: "fixture-ready-" + String(index), title: title, artist: track.artist,
+                              mood: mood, artwork: track.artwork, duration: 45, backend: track.backend, canSave: false)
+            }
+            preparation = WaveTrackProgress(trackID: "fixture-next", title: "Daybreak", stage: .download,
+                                            fraction: WaveTrackProgress.byteFraction(received: 384, total: 1024))
+        }
         onPlaybackChanged?()
     }
 #endif
@@ -113,6 +135,9 @@ import Network
     func onExit() {
         guard entered else {
 #if SPECTRUM_VISUAL_CAPTURE
+            fixtureWaveform = nil
+            preparation = nil
+            upcoming = []
             current = nil
             duration = 0
             elapsed = 0
@@ -208,6 +233,19 @@ import Network
         requestFill()
     }
 
+    /// Play a selected ready item next without losing any of the other suggestions.
+    func selectUpcoming(_ id: String) {
+        guard entered, let index = buffer.firstIndex(where: { $0.song.id == id }),
+              !isBlocked(buffer[index].song), reachable || buffer[index].file != nil else { return }
+        let item = buffer.remove(at: index)
+        releaseActive(keepAsPrevious: true)
+        publishBuffer()
+        // Selecting a concrete queue row or cover is an explicit Play action.
+        wantPlayback = true
+        open(item)
+        requestFill()
+    }
+
     func previous() {
         guard entered else { return }
         if elapsed > 3 { seek(0); return }
@@ -215,7 +253,7 @@ import Network
             self.prior = nil
             if let old = active, !isBlocked(old.song) { buffer.insert(old, at: 0) }
             releaseActive(keepAsPrevious: false)
-            if buffer.count > 3 { buffer.removeLast(buffer.count - 3) }
+            if buffer.count > Self.readyTarget { buffer.removeLast(buffer.count - Self.readyTarget) }
             publishBuffer()
             open(prior)
         } else { seek(0) }
@@ -386,6 +424,7 @@ import Network
 
     private func invalidateFill(clearBuffer: Bool) {
         fillRevision = UUID()
+        preparation = nil
         fillTask?.cancel()
         if clearBuffer {
             pool.removeAll()
@@ -405,7 +444,7 @@ import Network
     private func requestFill() {
         guard entered, foreground || wantPlayback else { return }
         takeNext()
-        guard reachable, buffer.count < 3, fillTask == nil else { return }
+        guard reachable, buffer.count < Self.readyTarget, fillTask == nil else { return }
         let revision = fillRevision
         let searchMood = mood
         fillTask = Task { [weak self] in
@@ -419,13 +458,13 @@ import Network
     private func fill(revision: UUID, mood searchMood: WaveMood) async {
         func valid() -> Bool { entered && reachable && fillRevision == revision && !Task.isCancelled }
         var searched = false
-        while valid(), buffer.count < 3 {
+        while valid(), buffer.count < Self.readyTarget {
             if let selection = prefs.exploration.choose(in: pool.map(explorationArm), mood: searchMood,
                                                        budget: explorationBudget) {
                 let next = pool.remove(at: selection.index)
                 let id = key(next)
                 guard !handled.contains(id), !isBlocked(next), attempted.insert(id).inserted else { continue }
-                if var prepared = try? await prepare(next), valid(), !isBlocked(next) {
+                if var prepared = try? await prepare(next, revision: revision), valid(), !isBlocked(next) {
                     prepared.exploration = .init(mood: searchMood, arm: selection.arm)
                     explorationBudget.commit(selection)
                     buffer.append(prepared)
@@ -467,16 +506,18 @@ import Network
         }
     }
 
-    private func prepare(_ song: WaveCandidate) async throws -> Prepared {
+    private func prepare(_ song: WaveCandidate, revision: UUID) async throws -> Prepared {
+        let trackID = song.id
+        defer {
+            if fillRevision == revision, preparation?.trackID == trackID { preparation = nil }
+        }
         let asset: AVURLAsset
         var lease: WaveTemporaryFile?
         var digest: String?
         switch song.backend {
-        case .archive(let recording):
-            guard recording.canStream, let url = recording.media else { throw Failure.unavailable }
-            asset = AVURLAsset(url: url)
         case .audius(let track):
             guard let url = OnlineMusicCatalog.audioURL(track, download: false) else { throw Failure.unavailable }
+            preparation = WaveTrackProgress(trackID: trackID, title: song.title, stage: .stream)
             asset = AVURLAsset(url: url)
         case .telegram(let track):
             guard allowBulk, WaveTelegram.isEnabled else { throw Failure.unavailable }
@@ -487,7 +528,13 @@ import Network
             // TDLib may write a managed file and the adapter stages a second copy.
             guard track.size > 0, track.size <= remaining,
                   available >= track.size * 2 + Self.spareSpace else { throw Failure.storage }
-            let staged = try await WaveTelegram.download(track)
+            preparation = WaveTrackProgress(trackID: trackID, title: song.title, stage: .verify)
+            let staged = try await WaveTelegram.download(track) { [weak self] stage, fraction in
+                guard let self, self.fillRevision == revision, let previous = self.preparation,
+                      previous.trackID == trackID else { return }
+                let next = WaveTrackProgress(trackID: trackID, title: song.title, stage: stage, fraction: fraction)
+                if next.shouldReplace(previous) { self.preparation = next }
+            }
             let file = WaveTemporaryFile(staged)
             lease = file
             let bytes = Int64((try? staged.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
@@ -544,7 +591,7 @@ import Network
             prefs.artists.append(item.song.artist)
             prefs.artists = Array(prefs.artists.suffix(24))
             switch item.song.backend {
-            case .audius, .archive:
+            case .audius:
                 prefs.catalogueArtists.removeAll { $0.caseInsensitiveCompare(item.song.artist) == .orderedSame }
                 prefs.catalogueArtists.append(item.song.artist)
                 prefs.catalogueArtists = Array(prefs.catalogueArtists.suffix(12))
@@ -570,6 +617,7 @@ import Network
         saveJobs[id] = Task { [weak self, weak game] in
             guard let self else { return }
             defer {
+                self.saving[item.song.id] = nil
                 self.saveJobs[id] = nil
                 self.savePins[id] = nil
                 self.importing.remove(id)
@@ -592,7 +640,6 @@ import Network
 
     private func save(_ item: Prepared, game: Game, identity: String) async throws -> UUID {
         let file: WaveTemporaryFile
-        var credit: ArchiveSourceCredit?
         let source: String
         switch item.song.backend {
         case .telegram:
@@ -601,22 +648,30 @@ import Network
             source = "Telegram"
         case .audius(let track):
             guard track.canDownload else { throw Failure.unavailable }
-            let url = try await OnlineMusicDownload.fetch(track, progress: { _ in })
+            let trackID = item.song.id
+            let title = item.song.title
+            saving[trackID] = WaveTrackProgress(trackID: trackID, title: title, stage: .download)
+            let url = try await OnlineMusicDownload.fetch(track) { [weak self] fraction in
+                await self?.recordSaveProgress(trackID: trackID, title: title, fraction: fraction)
+            }
             file = WaveTemporaryFile(url)
             source = "Audius"
-        case .archive(let recording):
-            guard recording.canImport, let license = recording.license else { throw Failure.unavailable }
-            let url = try await InternetArchiveTransfer.download(recording, onProgress: { _ in })
-            file = WaveTemporaryFile(url)
-            credit = ArchiveSourceCredit(details: recording.release.page, license: license, album: recording.album)
-            source = "Internet Archive"
         }
         try Task.checkCancellation()
         guard !isBlocked(item.song) else { throw CancellationError() }
         importing.insert(identity)
+        saving[item.song.id] = WaveTrackProgress(trackID: item.song.id, title: item.song.title, stage: .importing)
         defer { withExtendedLifetime(file) {} }
         return try await game.importExternalAudio(file.url, title: item.song.title, artist: item.song.artist,
-                                                  archive: credit, sourceName: source)
+                                                  sourceName: source)
+    }
+
+    private func recordSaveProgress(trackID: String, title: String, fraction: Double) {
+        // URLSession delegate callbacks may be delivered after cancellation or import.
+        guard let previous = saving[trackID], previous.stage == .download,
+              fraction.isFinite, (0...1).contains(fraction),
+              previous.fraction.map({ fraction > $0 }) ?? true else { return }
+        saving[trackID] = WaveTrackProgress(trackID: trackID, title: title, stage: .download, fraction: fraction)
     }
 
     func dislike() {
