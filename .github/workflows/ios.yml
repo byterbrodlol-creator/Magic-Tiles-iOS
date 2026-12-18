@@ -186,6 +186,8 @@ jobs:
           /tmp/song-library-fixture-tests
           swiftc -O Native/OfflineQueue.swift Tests/OfflineQueueTests.swift -o /tmp/offline-queue-tests
           /tmp/offline-queue-tests
+          swiftc -O Native/OnlineMusicCatalog.swift Native/InternetArchiveCatalog.swift Native/TelegramMusicResults.swift Native/Wave/WaveModels.swift Native/Wave/WaveRanking.swift Native/Wave/WaveCatalog.swift Tests/WaveRankingTests.swift -o /tmp/wave-ranking-tests
+          /tmp/wave-ranking-tests
           swiftc -O Native/OnlineTransferState.swift Tests/OnlineTransferStateTests.swift -o /tmp/online-transfer-state-tests
           /tmp/online-transfer-state-tests
           swiftc -O Native/OfflineSeekGeometry.swift Tests/OfflineSeekGeometryTests.swift -o /tmp/offline-seek-geometry-tests

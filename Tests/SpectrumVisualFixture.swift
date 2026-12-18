@@ -24,9 +24,9 @@ import UIKit
                         musicScene: { OfflinePlayerView(game: game, close: {}, embeddedTab: $tab) }
                     )
                     .task {
-                        guard scenario == "library" || scenario == "settings" else { return }
+                        guard scenario == "library" || scenario == "settings" || scenario.hasPrefix("wave-") else { return }
                         try? await Task.sleep(nanoseconds: 300_000_000)
-                        if !Task.isCancelled { tab = scenario == "library" ? 0 : 2 }
+                        if !Task.isCancelled { tab = scenario == "settings" ? 2 : 0 }
                     }
                 } else {
                     Text(failed ? "Fixture audio import failed" : "Loading fixture")
@@ -71,6 +71,27 @@ import UIKit
                 failed = true
                 return
             }
+        }
+        if scenario.hasPrefix("wave-") {
+            let rect = CGRect(x: 0, y: 0, width: 400, height: 400)
+            let cover = UIGraphicsImageRenderer(size: rect.size).image { context in
+                UIColor(white: 0.87, alpha: 1).setFill()
+                context.fill(rect)
+                let cg = context.cgContext
+                cg.translateBy(x: 203, y: 206)
+                for i in 0..<18 {
+                    cg.saveGState()
+                    cg.rotate(by: CGFloat(i) * .pi / 9)
+                    UIColor(white: CGFloat(i % 4) * 0.12 + 0.08, alpha: 0.88).setFill()
+                    cg.fillEllipse(in: CGRect(x: -20, y: -127, width: 40, height: 122))
+                    cg.restoreGState()
+                }
+                UIColor(white: 0.02, alpha: 1).setFill()
+                cg.fillEllipse(in: CGRect(x: -58, y: -58, width: 116, height: 116))
+            }
+            let url = URL(fileURLWithPath: NSHomeDirectory())
+                .appendingPathComponent("Documents/wave-reference-cover.jpg")
+            try? cover.jpegData(compressionQuality: 0.9)?.write(to: url, options: .atomic)
         }
         ready = true
     }

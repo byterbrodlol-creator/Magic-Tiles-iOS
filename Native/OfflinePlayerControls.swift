@@ -93,6 +93,7 @@ struct OfflineArrowShape: Shape {
 
 struct OfflinePlayerSettings: View {
     @AppStorage("offline.wordMode") private var wordMode = false
+    @AppStorage("wave.darkness") private var waveDarkness: Double = 0
     @Binding var theme: String
     @Binding var vinylStyle: Bool
     @Binding var vinylMotion: Bool
@@ -207,6 +208,17 @@ struct OfflinePlayerSettings: View {
         case "appearance":
             switchRow("Offline vinyl style", value: $vinylStyle)
             switchRow("Offline vinyl animations", value: $vinylMotion)
+            heading("Wave")
+            HStack {
+                Text(L10n.text("Wave darkness")).font(.subheadline.weight(.semibold))
+                Spacer()
+                Text(waveDarkness, format: .percent.precision(.fractionLength(0)))
+                    .font(.subheadline.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+            }
+            SpectrumValueSlider(value: $waveDarkness, bounds: 0...1, accent: accent,
+                                label: L10n.text("Wave darkness"))
             heading("Theme")
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 3), spacing: 10) {
                 ForEach(ThemeStyle.builtInThemes + ThemeStyle.savedThemes.map(\.key), id: \.self) { key in

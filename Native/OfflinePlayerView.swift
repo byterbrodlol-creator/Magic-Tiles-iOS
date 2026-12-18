@@ -113,7 +113,7 @@ import AVFoundation
             .onAppear { player.attach(game); reportAccent?(accent) }
             .onChange(of: playbackVolume) { player.setVolume($0) }
             .onChange(of: accent) { reportAccent?($0) }
-            .onChange(of: gameplayAudioActive) { active in if active { player.pause() } }
+            .onChange(of: gameplayAudioActive) { active in if active { player.remotePause() } }
             .onChange(of: activeTab) { _ in
                 cancelCoverSettlement()
                 queue = false; lyrics = false; library = false; addOnly = false; settings = false
@@ -147,10 +147,10 @@ import AVFoundation
             .onChange(of: scenePhase) { phase in player.setForeground(phase == .active) }
             .onChange(of: wave) { _ in react(.wave) }
             .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) { event in
-                if (event.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt) == AVAudioSession.InterruptionType.began.rawValue { player.pause() }
+                if (event.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt) == AVAudioSession.InterruptionType.began.rawValue { player.remotePause() }
             }
             .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification)) { event in
-                if (event.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt) == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue { player.pause() }
+                if (event.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt) == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue { player.remotePause() }
             }
             .alert(L10n.text("Offline playback failed"), isPresented: Binding(get: { player.error != nil }, set: { _ in })) {
                 Button(L10n.text("Close")) { player.clearError() }

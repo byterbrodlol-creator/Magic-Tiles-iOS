@@ -23,24 +23,24 @@ import AVFoundation
         self.player = player
         let center = MPRemoteCommandCenter.shared()
         register(center.playCommand) { [weak player] _ in
-            Task { @MainActor in player?.resume() }; return .success
+            Task { @MainActor in player?.remotePlay() }; return .success
         }
         register(center.pauseCommand) { [weak player] _ in
-            Task { @MainActor in player?.pause() }; return .success
+            Task { @MainActor in player?.remotePause() }; return .success
         }
         register(center.togglePlayPauseCommand) { [weak player] _ in
-            Task { @MainActor in player?.toggle() }; return .success
+            Task { @MainActor in player?.remoteToggle() }; return .success
         }
         register(center.nextTrackCommand) { [weak player] _ in
-            Task { @MainActor in player?.skip(1) }; return .success
+            Task { @MainActor in player?.remoteSkip(1) }; return .success
         }
         register(center.previousTrackCommand) { [weak player] _ in
-            Task { @MainActor in player?.skip(-1) }; return .success
+            Task { @MainActor in player?.remoteSkip(-1) }; return .success
         }
         register(center.changePlaybackPositionCommand) { [weak player] event in
             guard let position = (event as? MPChangePlaybackPositionCommandEvent)?.positionTime,
                   position.isFinite else { return .commandFailed }
-            Task { @MainActor in player?.seek(position) }; return .success
+            Task { @MainActor in player?.remoteSeek(position) }; return .success
         }
     }
 
@@ -98,6 +98,30 @@ import AVFoundation
         info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = max(0, min(time, duration))
         info[MPNowPlayingInfoPropertyPlaybackRate] = playing ? 1.0 : 0.0
         info[MPNowPlayingInfoPropertyDefaultPlaybackRate] = 1.0
+        publish()
+    }
+
+    func updateWave(track: WaveCandidate?, duration: Double, time: Double, playing: Bool) {
+        guard active else { return }
+        if artworkID != nil { artworkTask?.cancel(); artworkTask = nil; artworkID = nil; artworkRevision = nil }
+        if favoriteID != nil { clearFavorite() }
+        guard let track else {
+            info.removeAll()
+            MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+            return
+        }
+        let length = duration.isFinite ? max(0, duration) : 0
+        let position = time.isFinite ? max(0, time) : 0
+        info = [
+            MPMediaItemPropertyTitle: track.title,
+            MPMediaItemPropertyArtist: track.artist,
+            MPMediaItemPropertyPlaybackDuration: length,
+            MPNowPlayingInfoPropertyElapsedPlaybackTime: length > 0 ? min(position, length) : position,
+            MPNowPlayingInfoPropertyPlaybackRate: playing ? 1.0 : 0.0,
+            MPNowPlayingInfoPropertyDefaultPlaybackRate: 1.0,
+            MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.audio.rawValue,
+            MPNowPlayingInfoPropertyExternalContentIdentifier: track.id
+        ]
         publish()
     }
 
