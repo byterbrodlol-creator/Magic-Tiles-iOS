@@ -40,6 +40,8 @@ import Foundation
         precondition(calm == ["Peaceful", "Easygoing", "Tender"])
         precondition(WaveCatalog.appMood(" Melancholy ") == .sad)
         precondition(WaveCatalog.appMood("BPM 128") == nil)
+        precondition(WaveCatalog.releaseYear("1998-08-16T00:00:00Z") == 1998)
+        precondition(WaveCatalog.releaseYear("1998 radio") == nil)
         print("Wave ranking tests passed")
     }
 }

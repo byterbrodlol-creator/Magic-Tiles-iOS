@@ -95,6 +95,9 @@ Native/OfflineQueue.swift
 Native/AudioWaveform.swift
 Native/OfflinePlayback.swift
 Native/Wave/WaveModels.swift
+Native/Wave/WaveTasteVector.swift
+Native/Wave/WaveExploration.swift
+Native/Wave/WaveHistory.swift
 Native/Wave/WaveRanking.swift
 Native/Wave/WaveCatalog.swift
 Native/Wave/WaveTelegram.swift

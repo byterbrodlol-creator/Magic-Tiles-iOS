@@ -70,6 +70,14 @@ enum WaveCatalog {
         }
     }
 
+    static func releaseYear(_ value: String?) -> Int? {
+        guard let value,
+              value.range(of: #"^[0-9]{4}-[0-9]{2}-[0-9]{2}(?:$|T| )"#, options: .regularExpression) != nil,
+              let year = Int(value.prefix(4)), year >= 1877,
+              year <= Calendar(identifier: .gregorian).component(.year, from: Date()) + 1 else { return nil }
+        return year
+    }
+
     private static func audius(seed: String?, mood: WaveMood) async -> [WaveCandidate] {
         guard !Task.isCancelled, let url = audiusURL(seed: seed, mood: mood) else { return [] }
         var request = URLRequest(url: url, timeoutInterval: 8)
@@ -98,7 +106,7 @@ enum WaveCatalog {
             let genre = (row["genre"] as? String).map { String($0.prefix(64)) }
             return WaveCandidate(id: track.id, title: track.title, artist: track.artist, genre: genre,
                 mood: mapped, artwork: track.artwork, duration: Double(track.duration),
-                backend: .audius(track), canSave: OnlineMusicCatalog.audioURL(track, download: true) != nil)
+                releaseYear: releaseYear(row["release_date"] as? String), backend: .audius(track), canSave: OnlineMusicCatalog.audioURL(track, download: true) != nil)
         }
     }
 

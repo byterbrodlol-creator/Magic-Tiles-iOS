@@ -22,55 +22,14 @@ import Network
         let asset: AVURLAsset
         let file: WaveTemporaryFile?
         let digest: String?
-    }
-
-    private struct History: Codable {
-        var liked: Set<String> = []
-        var blocked: Set<String> = []
-        var saved: [String: UUID] = [:]
-        var recent: [String] = []
-        var artists: [String] = []
-        var genres: [String] = []
-        var listenedArtists: [String] = []
-        // Only artist names already supplied by a public music catalogue are
-        // eligible as search queries. Local/Telegram favourites rank locally.
-        var catalogueArtists: [String] = []
-        static let key = "MT.wave.history.v1"
-
-        private enum CodingKeys: String, CodingKey {
-            case liked, blocked, saved, recent, artists, genres, listenedArtists, catalogueArtists
-        }
-
-        init() {}
-        init(from decoder: Decoder) throws {
-            let values = try decoder.container(keyedBy: CodingKeys.self)
-            liked = try values.decodeIfPresent(Set<String>.self, forKey: .liked) ?? []
-            blocked = try values.decodeIfPresent(Set<String>.self, forKey: .blocked) ?? []
-            saved = try values.decodeIfPresent([String: UUID].self, forKey: .saved) ?? [:]
-            recent = try values.decodeIfPresent([String].self, forKey: .recent) ?? []
-            artists = try values.decodeIfPresent([String].self, forKey: .artists) ?? []
-            genres = try values.decodeIfPresent([String].self, forKey: .genres) ?? []
-            listenedArtists = try values.decodeIfPresent([String].self, forKey: .listenedArtists) ?? []
-            catalogueArtists = try values.decodeIfPresent([String].self, forKey: .catalogueArtists) ?? []
-        }
-
-        static func load() -> Self {
-            guard let data = UserDefaults.standard.data(forKey: key),
-                  let value = try? JSONDecoder().decode(Self.self, from: data) else { return Self() }
-            return value
-        }
-        func write() {
-            if let data = try? JSONEncoder().encode(self) {
-                UserDefaults.standard.set(data, forKey: Self.key)
-            }
-        }
+        var exploration: WaveExploration.Exposure? = nil
     }
 
     private enum Failure: Error { case unavailable, storage }
     private static let bufferLimit: Int64 = 100 * 1024 * 1024
     private static let spareSpace: Int64 = 32 * 1024 * 1024
     private let audio = InternetArchivePlayback()
-    private var prefs = History.load()
+    private var prefs = WaveHistory.load()
     private weak var game: Game?
     private var buffer: [Prepared] = []
     private var active: Prepared?
@@ -99,6 +58,11 @@ import Network
     private var heardSeconds: Double = 0
     private var recordedExposure = false
     private var recordedAffinity = false
+    private var explorationBudget = WaveExploration.Budget()
+    private var activeExposure: WaveExploration.Exposure?
+    private var settledExploration = Set<String>()
+    private var familiarArtistKeys = Set<String>()
+    private var adjacentGenreKeys = Set<String>()
 
     func configure(game: Game) { self.game = game }
 
@@ -168,6 +132,8 @@ import Network
         releaseActive(keepAsPrevious: false)
         prior = nil
         handled.removeAll()
+        settledExploration.removeAll()
+        explorationBudget = .init()
         lastSearch = nil
         loading = false
         status = nil
@@ -302,6 +268,7 @@ import Network
 
     private func open(_ item: Prepared) {
         active = item
+        activeExposure = settledExploration.contains(key(item.song)) ? nil : item.exploration
         needsItem = false
         current = item.song
         liked = prefs.liked.contains(key(item.song))
@@ -329,6 +296,7 @@ import Network
                 self.next()
             case .failed:
                 // A failed load is not an implicit dislike or completed listen.
+                self.settleExploration(allowQualifiedPlayback: false)
                 self.releaseActive(keepAsPrevious: false)
                 self.status = L10n.text("Track unavailable")
                 self.needsItem = true
@@ -340,6 +308,7 @@ import Network
     }
 
     private func releaseActive(keepAsPrevious: Bool) {
+        settleExploration()
         playbackRevision = UUID()
         audio.close()
         if keepAsPrevious, let active, !isBlocked(active.song) { prior = active }
@@ -350,6 +319,20 @@ import Network
         duration = 0
         playing = false
         loading = false
+    }
+
+    private func settleExploration(allowQualifiedPlayback: Bool = true) {
+        defer { activeExposure = nil }
+        guard var exposure = activeExposure, let song = active?.song,
+              exposure.settle(into: &prefs.exploration, allowQualifiedPlayback: allowQualifiedPlayback) else { return }
+        settledExploration.insert(key(song))
+        prefs.write()
+    }
+
+    private func explorationArm(_ song: WaveCandidate) -> WaveExploration.Arm {
+        let nearArtist = WaveTasteFeatureKey.artist(song.artist).map { familiarArtistKeys.contains($0) } ?? false
+        let nearGenre = song.genre.flatMap(WaveTasteFeatureKey.genre).map { adjacentGenreKeys.contains($0) } ?? false
+        return .classify(preferredArtist: nearArtist, preferredGenre: nearGenre)
     }
 
     private func key(_ song: WaveCandidate) -> String {
@@ -374,6 +357,8 @@ import Network
         if !recordedAffinity, heardSeconds >= affinityThreshold,
            !song.artist.isEmpty && song.artist != "Unknown artist" {
             recordedAffinity = true
+            activeExposure?.note(.qualifiedPlayback)
+            prefs.recordTaste(song, key: key(song), signal: .qualifiedListen)
             prefs.listenedArtists.removeAll { $0.caseInsensitiveCompare(song.artist) == .orderedSame }
             prefs.listenedArtists = Array((prefs.listenedArtists + [song.artist]).suffix(12))
             changed = true
@@ -435,11 +420,14 @@ import Network
         func valid() -> Bool { entered && reachable && fillRevision == revision && !Task.isCancelled }
         var searched = false
         while valid(), buffer.count < 3 {
-            if let next = pool.first {
-                pool.removeFirst()
+            if let selection = prefs.exploration.choose(in: pool.map(explorationArm), mood: searchMood,
+                                                       budget: explorationBudget) {
+                let next = pool.remove(at: selection.index)
                 let id = key(next)
                 guard !handled.contains(id), !isBlocked(next), attempted.insert(id).inserted else { continue }
-                if let prepared = try? await prepare(next), valid(), !isBlocked(next) {
+                if var prepared = try? await prepare(next), valid(), !isBlocked(next) {
+                    prepared.exploration = .init(mood: searchMood, arm: selection.arm)
+                    explorationBudget.commit(selection)
                     buffer.append(prepared)
                     publishBuffer()
                     takeNext()
@@ -464,9 +452,11 @@ import Network
             let known = Set(library.map { WaveRanking.identity(title: $0.displayTitle, artist: $0.artist) })
                 .union(prefs.recent).union(prefs.saved.keys).union(handled).union(attempted)
                 .union(buffer.map { key($0.song) })
+            familiarArtistKeys = Set(artists.compactMap(WaveTasteFeatureKey.artist))
+            adjacentGenreKeys = Set(prefs.genres.compactMap(WaveTasteFeatureKey.genre))
             pool = WaveRanking.rank(candidates + telegram, mood: searchMood, known: known,
                                     blocked: prefs.blocked, preferredArtists: Array(artists.prefix(12)),
-                                    preferredGenres: Array(prefs.genres.reversed()), limit: 28)
+                                    preferredGenres: Array(prefs.genres.reversed()), limit: 28, taste: prefs.taste())
         }
         guard valid() else { return }
         if needsItem && active == nil && buffer.isEmpty {
@@ -542,8 +532,12 @@ import Network
     func like() {
         guard let item = active, let game else { return }
         let id = key(item.song)
-        prefs.liked.insert(id)
+        let firstLike = prefs.liked.insert(id).inserted
         prefs.liked.insert(item.song.id)
+        if firstLike {
+            activeExposure?.note(.like)
+            prefs.recordTaste(item.song, key: id, signal: .like)
+        }
         liked = true
         if !item.song.artist.isEmpty && item.song.artist != "Unknown artist" {
             prefs.artists.removeAll { $0.caseInsensitiveCompare(item.song.artist) == .orderedSame }
@@ -628,10 +622,12 @@ import Network
     func dislike() {
         guard let item = active else { return }
         let id = key(item.song)
+        activeExposure?.note(.dislike)
         prefs.blocked.insert(id)
         prefs.blocked.insert(item.song.id)
         prefs.liked.remove(id)
         prefs.liked.remove(item.song.id)
+        prefs.removeTaste(id)
         prefs.write()
         if !importing.contains(id) { saveJobs[id]?.cancel() }
         buffer.removeAll { isBlocked($0.song) }

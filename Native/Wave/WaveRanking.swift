@@ -1,14 +1,13 @@
 import Foundation
 
 enum WaveRanking {
-    private static let locale = Locale(identifier: "en_US_POSIX")
     private static let guestCredit = #"(?i)\s*[\(\[]\s*(?:feat(?:uring)?|ft)\.?\s+[^\)\]]*[\)\]]"#
 
     private struct Scored {
         let candidate: WaveCandidate
         let alias: String
         let artist: String
-        let score: Int
+        let score: Double
     }
 
     static func identity(title: String, artist: String) -> String {
@@ -17,7 +16,7 @@ enum WaveRanking {
 
     static func rank(_ candidates: [WaveCandidate], mood: WaveMood, known: Set<String>,
                      blocked: Set<String>, preferredArtists: [String],
-                     preferredGenres: [String], limit: Int) -> [WaveCandidate] {
+                     preferredGenres: [String], limit: Int, taste: WaveTasteVector? = nil) -> [WaveCandidate] {
         guard limit > 0 else { return [] }
         let excluded = known.union(blocked)
         let artists = affinities(preferredArtists, transform: artistKey)
@@ -33,7 +32,14 @@ enum WaveRanking {
             let alias = makeIdentity(title: candidate.title, artistKey: artist)
             guard alias.isEmpty || !excluded.contains(alias) else { return nil }
             let genre = candidate.genre.map(genreKey) ?? ""
-            let score = 55 * (artists[artist] ?? 0) + 45 * (genres[genre] ?? 0)
+            let coldStart = Double((artists[artist] ?? 0) + (genres[genre] ?? 0)) / 2_000
+            let score: Double
+            if let taste, !taste.isEmpty {
+                // Very old evidence approaches a neutral score, not a timeless list of favourites.
+                score = min(1, taste.effectiveSeedWeight / 3) * taste.similarity(to: candidate.tasteFeatures)
+            } else {
+                score = coldStart
+            }
             return Scored(candidate: candidate, alias: alias, artist: artist, score: score)
         }
 
@@ -83,33 +89,7 @@ enum WaveRanking {
         return result
     }
 
-    private static func artistKey(_ value: String) -> String {
-        let key = normalized(value)
-        let words = key.split(separator: " ")
-        let creditMarkers: Set<Substring> = ["feat", "ft", "featuring"]
-        let suffix = words.indices.dropFirst().first { creditMarkers.contains(words[$0]) }
-        let primary = suffix.map { words[..<$0].joined(separator: " ") } ?? key
-        switch primary {
-        case "unknown", "unknown artist", "various artists", "неизвестный исполнитель", "неизвестный": return ""
-        default: return primary
-        }
-    }
-
-    private static func genreKey(_ value: String) -> String {
-        let key = normalized(value)
-        switch key {
-        case "hip hop rap", "hip hop", "hiphop", "rap": return "hip hop"
-        case "r b soul", "r b", "rnb": return "r b"
-        default: return key
-        }
-    }
-
-    private static func normalized(_ value: String) -> String {
-        value.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: locale)
-            .replacingOccurrences(of: "'", with: "")
-            .replacingOccurrences(of: "’", with: "")
-            .components(separatedBy: CharacterSet.alphanumerics.inverted)
-            .filter { !$0.isEmpty }
-            .joined(separator: " ")
-    }
+    private static func artistKey(_ value: String) -> String { WaveTasteFeatureKey.artist(value) ?? "" }
+    private static func genreKey(_ value: String) -> String { WaveTasteFeatureKey.genre(value) ?? "" }
+    private static func normalized(_ value: String) -> String { WaveTasteFeatureKey.normalized(value) }
 }
