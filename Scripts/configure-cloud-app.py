@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 
 
-OAUTH_SERVICES = ("Google", "Microsoft", "Yandex", "Dropbox")
+OAUTH_SERVICES = ("Google", "Yandex", "Dropbox")
 
 
 def enabled(env, name):
@@ -47,16 +47,6 @@ def configure(plist, env):
             if not re.fullmatch(r"[a-zA-Z0-9_-]+\.apps\.googleusercontent\.com", value):
                 raise ValueError("Use the iOS client ID from Google Cloud")
             scheme = ".".join(reversed(value.split(".")))
-        if service == "Microsoft":
-            if not re.fullmatch(r"[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}", value):
-                raise ValueError("Use the Microsoft Entra Application (client) ID, a GUID")
-            tenant = env.get("MT_MICROSOFT_TENANT", "").strip().lower() or "common"
-            if tenant not in {"common", "organizations", "consumers"} and not re.fullmatch(
-                r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", tenant
-            ):
-                raise ValueError("MT_MICROSOFT_TENANT must be common, organizations, consumers, or a tenant GUID")
-            plist["CloudMicrosoftTenant"] = tenant
-            scheme = "msauth.com.byterbrod.magictiles"
         plist[f"Cloud{service}ClientID"] = value
         plist.setdefault("CFBundleURLTypes", []).append({
             "CFBundleURLName": "com.byterbrod.magictiles." + service.lower(),

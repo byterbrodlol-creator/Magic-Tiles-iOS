@@ -25,7 +25,7 @@ class CloudConfiguration(unittest.TestCase):
         self.assertEqual(declaration["UTTypeTagSpecification"]["public.filename-extension"], ["spectrum"])
 
     def test_registered(self):
-        clients = {"Google": "test.apps.googleusercontent.com", "Microsoft": "01234567-89ab-cdef-0123-456789abcdef",
+        clients = {"Google": "test.apps.googleusercontent.com",
                    "Yandex": "ya-test", "Dropbox": "db-test"}
         env = {f"MT_{k.upper()}_CLIENT_ID": v for k, v in clients.items()}
         env["MT_MEGA_APP_KEY"] = "test-app-key"
@@ -36,12 +36,12 @@ class CloudConfiguration(unittest.TestCase):
         self.assertEqual(data["CloudMegaAppKey"], env["MT_MEGA_APP_KEY"])
         self.assertNotIn(b"must-stay-out", plistlib.dumps(data))
         schemes = {item["CFBundleURLSchemes"][0] for item in data["CFBundleURLTypes"]}
-        self.assertEqual(schemes, {"com.googleusercontent.apps.test", "msauth.com.byterbrod.magictiles",
+        self.assertEqual(schemes, {"com.googleusercontent.apps.test",
                                    "magictiles-yandex", "magictiles-dropbox"})
 
     def test_reject_invalid_clients(self):
         for service, value in [("GOOGLE", "other.domain"), ("GOOGLE", ".apps.googleusercontent.com"),
-                               ("GOOGLE", "foo..apps.googleusercontent.com"), ("DROPBOX", "invalid://id"), ("MICROSOFT", "not-a-guid")]:
+                               ("GOOGLE", "foo..apps.googleusercontent.com"), ("DROPBOX", "invalid://id")]:
             with self.assertRaises(ValueError):
                 configure({}, {f"MT_{service}_CLIENT_ID": value})
 
@@ -76,12 +76,11 @@ class CloudConfiguration(unittest.TestCase):
     def test_all_oauth_providers_required_reports_missing(self):
         env = {"MT_CLOUD_OAUTH_REQUIRE_BUNDLED": "true",
                "MT_GOOGLE_CLIENT_ID": "test.apps.googleusercontent.com"}
-        with self.assertRaisesRegex(ValueError, "MT_MICROSOFT_CLIENT_ID, MT_YANDEX_CLIENT_ID, MT_DROPBOX_CLIENT_ID"):
+        with self.assertRaisesRegex(ValueError, "MT_YANDEX_CLIENT_ID, MT_DROPBOX_CLIENT_ID"):
             configure({}, env)
 
-        env.update(MT_MICROSOFT_CLIENT_ID="01234567-89ab-cdef-0123-456789abcdef",
-                   MT_YANDEX_CLIENT_ID="example-yandex", MT_DROPBOX_CLIENT_ID="example-dropbox")
-        self.assertEqual(len(configure({}, env)["CFBundleURLTypes"]), 4)
+        env.update(MT_YANDEX_CLIENT_ID="example-yandex", MT_DROPBOX_CLIENT_ID="example-dropbox")
+        self.assertEqual(len(configure({}, env)["CFBundleURLTypes"]), 3)
 
     def test_mega_ipa_optional_and_required_without_registration(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -121,22 +120,12 @@ class CloudConfiguration(unittest.TestCase):
             self.assertEqual(packaged.returncode, 0, packaged.stderr)
             self.assertEqual(plistlib.loads(plist.read_bytes())["CloudMegaAppKey"], env["MT_MEGA_APP_KEY"])
 
-    def test_microsoft_tenant_in_packaged_app(self):
-        env = {"MT_MICROSOFT_CLIENT_ID": "01234567-89ab-cdef-0123-456789abcdef"}
-        with tempfile.TemporaryDirectory() as directory:
-            path = Path(directory) / "Info.plist"
-            cli = [sys.executable, "Scripts/configure-cloud-app.py", str(path)]
-            for value, expected in [("", "common"), ("consumers", "consumers"), ("organizations", "organizations"),
-                                    ("FEDCBA98-7654-3210-FEDC-BA9876543210", "fedcba98-7654-3210-fedc-ba9876543210")]:
-                path.write_bytes(plistlib.dumps({}))
-                result = subprocess.run(cli, env={**env, "MT_MICROSOFT_TENANT": value}, capture_output=True)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(plistlib.loads(path.read_bytes())["CloudMicrosoftTenant"], expected)
-            path.write_bytes(plistlib.dumps({}))
-            result = subprocess.run(cli, env={**env, "MT_MICROSOFT_TENANT": "https://example.invalid"},
-                                    capture_output=True)
-            self.assertNotEqual(result.returncode, 0)
-            self.assertNotIn("CloudMicrosoftClientID", plistlib.loads(path.read_bytes()))
+    def test_removed_onedrive_is_not_packaged(self):
+        env = {"MT_MICROSOFT_CLIENT_ID": "obsolete", "MT_MICROSOFT_TENANT": "obsolete"}
+        data = configure({}, env)
+        self.assertNotIn("CloudMicrosoftClientID", data)
+        self.assertNotIn("CloudMicrosoftTenant", data)
+        self.assertNotIn("CFBundleURLTypes", data)
 
     def test_packed_sources(self):
         manifest = Path("Scripts/ios-swift-sources.txt").read_text(encoding="utf-8").splitlines()

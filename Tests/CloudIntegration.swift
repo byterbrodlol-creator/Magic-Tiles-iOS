@@ -102,7 +102,6 @@ private actor TokenCounter {
             _ = try CloudOAuth.nativeRedirect(kind:.google,client:googleClient,urlTypes:[["CFBundleURLSchemes":["com.googleusercontent.apps.other"]]])
         }
         let nativeClients: [(CloudKind,String,String)] = [
-            (.microsoft,"01234567-89ab-cdef-0123-456789abcdef","msauth.com.byterbrod.magictiles"),
             (.dropbox,"example-dropbox","magictiles-dropbox"),
             (.yandex,"example-yandex","magictiles-yandex")
         ]
@@ -113,10 +112,14 @@ private actor TokenCounter {
                 _ = try CloudOAuth.nativeRedirect(kind:kind,client:client,urlTypes:registered)
             }
         }
-        let orgTenant = "fedcba98-7654-3210-fedc-ba9876543210"
-        try check(try CloudOAuth.microsoftAuthority(nil) == "https://login.microsoftonline.com/common/oauth2/v2.0","common Microsoft audience")
-        try check(try CloudOAuth.microsoftAuthority(orgTenant) == "https://login.microsoftonline.com/" + orgTenant + "/oauth2/v2.0","single-tenant Microsoft endpoint")
-        try await mustFail("untrusted Microsoft tenant URL") { _ = try CloudOAuth.microsoftAuthority("https://example.invalid") }
+        let legacy = try JSONDecoder().decode(CloudKind.self,from:Data("\"OneDrive\"".utf8))
+        try check(legacy == .retiredOneDrive && !legacy.oauth && !CloudKind.allCases.contains(legacy),
+                  "legacy OneDrive identifier is readable but not listed")
+        try check(CloudKind.allCases.contains(.files) && CloudKind.allCases.contains(.yandex),
+                  "Files and Yandex remain in the provider picker")
+        try await mustFail("retired provider cannot connect") {
+            _ = try CloudAccount(kind:legacy,name:"Legacy").provider()
+        }
         mark("Checking independent Keychain sessions and refresh")
         try await auth(slot)
         mark("Checking 10,003 tracks with paginated incremental scans")

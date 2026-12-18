@@ -78,13 +78,6 @@ struct CloudOAuth {
             token = "https://api.dropboxapi.com/oauth2/token"
             scopes = "files.metadata.read files.content.read" + (write ? " files.content.write" : "")
             extra = ["token_access_type":"offline","force_reauthentication":"true"]
-        case .microsoft:
-            prefix = "Microsoft"
-            let authority = try Self.microsoftAuthority(Bundle.main.object(forInfoDictionaryKey:"CloudMicrosoftTenant") as? String)
-            authorize = authority + "/authorize"
-            token = authority + "/token"
-            scopes = write ? "offline_access Files.ReadWrite" : "offline_access Files.Read"
-            extra = ["prompt":"select_account"]
         case .yandex:
             prefix = "Yandex"
             authorize = "https://oauth.yandex.ru/authorize"
@@ -100,15 +93,6 @@ struct CloudOAuth {
         redirect = try Self.nativeRedirect(kind:kind,client:id,urlTypes:urlTypes)
     }
 
-    /// Entra rejects /common for a single-tenant app. The build chooses an audience,
-    /// never a custom host, so both PKCE exchange and refresh use the same authority.
-    static func microsoftAuthority(_ configuredTenant: String?) throws -> String {
-        let tenant = configuredTenant?.lowercased() ?? "common"
-        guard ["common","organizations","consumers"].contains(tenant) || UUID(uuidString:tenant) != nil
-        else { throw CloudError.configuration }
-        return "https://login.microsoftonline.com/" + tenant + "/oauth2/v2.0"
-    }
-
     static func nativeRedirect(kind: CloudKind, client: String, urlTypes: [[String:Any]]) throws -> String {
         let scheme: String
         let suffix: String
@@ -118,10 +102,6 @@ struct CloudOAuth {
                                options:.regularExpression) != nil else { throw CloudError.configuration }
             scheme = client.split(separator:".").reversed().joined(separator:".")
             suffix = ":/oauthredirect"
-        case .microsoft:
-            guard UUID(uuidString:client) != nil else { throw CloudError.configuration }
-            scheme = "msauth.com.byterbrod.magictiles"
-            suffix = "://auth"
         case .dropbox, .yandex:
             scheme = kind == .dropbox ? "magictiles-dropbox" : "magictiles-yandex"
             suffix = "://auth"
@@ -155,7 +135,7 @@ struct CloudOAuth {
             guard permissions.isSuperset(of:required) else { throw CloudError.permission }
         } else if write, let granted = json["scope"] as? String, let required = scopes.split(separator:" ").last.map(String.init) {
             let permissions = granted.split { $0 == " " || $0 == "," }.map(String.init)
-            guard permissions.contains(required) || permissions.contains("https://graph.microsoft.com/" + required) else {
+            guard permissions.contains(required) else {
                 throw CloudError.permission
             }
         }
@@ -178,8 +158,6 @@ struct CloudOAuth {
             return dropboxID
         case .google:
             request = try CloudHTTP.make("https://www.googleapis.com/drive/v3/about",["fields":"user(permissionId)"])
-        case .microsoft:
-            request = try CloudHTTP.make("https://graph.microsoft.com/v1.0/me/drive",["$select":"id"])
         case .yandex:
             request = try CloudHTTP.make("https://cloud-api.yandex.net/v1/disk/resources",["path":"disk:/","fields":"resource_id"])
         default: throw CloudError.configuration
@@ -190,7 +168,6 @@ struct CloudOAuth {
         let subject: String?
         switch kind {
         case .google: subject = (data["user"] as? [String:Any])?["permissionId"] as? String
-        case .microsoft: subject = data["id"] as? String
         case .yandex: subject = data["resource_id"] as? String
         default: throw CloudError.configuration
         }

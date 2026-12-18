@@ -13,7 +13,6 @@ extension CloudKind {
         case .nextcloud: return "CloudNextcloud"
         case .dropbox: return "CloudDropbox"
         case .mega: return "CloudMega"
-        case .microsoft: return UIImage(named:"CloudOneDrive") == nil ? nil : "CloudOneDrive"
         default: return nil
         }
     }
