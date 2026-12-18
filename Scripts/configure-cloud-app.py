@@ -6,9 +6,20 @@ import sys
 from pathlib import Path
 
 
+OAUTH_SERVICES = ("Google", "Microsoft", "Yandex", "Dropbox")
+
+
+def enabled(env, name):
+    return env.get(name, "").strip().lower() in {"1", "true"}
+
+
 def configure(plist, env):
-    google_client = env.get("MT_GOOGLE_CLIENT_ID", "").strip()
-    if env.get("MT_GOOGLE_REQUIRE_BUNDLED", "").strip().lower() in {"1", "true"} and not google_client:
+    variables = [f"MT_{service.upper()}_CLIENT_ID" for service in OAUTH_SERVICES]
+    if enabled(env, "MT_CLOUD_OAUTH_REQUIRE_BUNDLED"):
+        missing = [name for name in variables if not env.get(name, "").strip()]
+        if missing:
+            raise ValueError(f"Missing native cloud OAuth registration: {', '.join(missing)}")
+    if enabled(env, "MT_GOOGLE_REQUIRE_BUNDLED") and not env.get("MT_GOOGLE_CLIENT_ID", "").strip():
         raise ValueError("Google Drive is required: configure MT_GOOGLE_CLIENT_ID with the iOS OAuth client ID for com.byterbrod.magictiles")
     name = "com.byterbrod.magictiles.spectrum"
     plist.setdefault("UTExportedTypeDeclarations", []).append({
@@ -25,7 +36,7 @@ def configure(plist, env):
         "LSHandlerRank": "Owner", "LSItemContentTypes": [name],
     })
     plist["NSLocalNetworkUsageDescription"] = "Read music from your selected NAS or WebDAV server."
-    for service in ("Google", "Microsoft", "Yandex", "Dropbox"):
+    for service in OAUTH_SERVICES:
         value = env.get(f"MT_{service.upper()}_CLIENT_ID", "").strip()
         if not value:
             continue
@@ -37,6 +48,8 @@ def configure(plist, env):
                 raise ValueError("Use the iOS client ID from Google Cloud")
             scheme = ".".join(reversed(value.split(".")))
         if service == "Microsoft":
+            if not re.fullmatch(r"[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}", value):
+                raise ValueError("Use the Microsoft Entra Application (client) ID, a GUID")
             scheme = "msauth.com.byterbrod.magictiles"
         plist[f"Cloud{service}ClientID"] = value
         plist.setdefault("CFBundleURLTypes", []).append({
@@ -53,8 +66,17 @@ if __name__ == "__main__":
     path = Path(sys.argv[1])
     try:
         configured = configure(plistlib.loads(path.read_bytes()), os.environ)
+        if "CloudMegaAppKey" in configured:
+            bridge = path.parent / "Frameworks" / "CloudMega.framework" / "CloudMega"
+            if not bridge.is_file() or bridge.stat().st_size == 0:
+                raise ValueError("MT_MEGA_APP_KEY is set but CloudMega.framework was not packaged")
     except ValueError as exc:
         sys.exit(f"Cloud build configuration error: {exc}")
     path.write_bytes(plistlib.dumps(configured))
-    if "CloudGoogleClientID" not in configured:
-        print("Warning: Google Drive sign-in is disabled in this build. Set MT_GOOGLE_CLIENT_ID to enable it.", file=sys.stderr)
+    for service in OAUTH_SERVICES:
+        if f"Cloud{service}ClientID" not in configured:
+            print(f"Warning: {service} sign-in is disabled in this build. Set MT_{service.upper()}_CLIENT_ID to enable it.",
+                  file=sys.stderr)
+    if "CloudMegaAppKey" not in configured:
+        print("Warning: MEGA sign-in is disabled. This project requires MT_MEGA_APP_KEY and CloudMega.framework.",
+              file=sys.stderr)

@@ -92,13 +92,25 @@ private actor TokenCounter {
         let googleClient = "1234-Example.apps.googleusercontent.com"
         let googleScheme = "com.googleusercontent.apps.1234-Example"
         let registered: [[String:Any]] = [["CFBundleURLSchemes":["existing"]], ["CFBundleURLSchemes":[googleScheme]]]
-        let redirect = try CloudOAuth.googleRedirect(client:googleClient,urlTypes:registered)
+        let redirect = try CloudOAuth.nativeRedirect(kind:.google,client:googleClient,urlTypes:registered)
         try check(redirect == googleScheme + ":/oauthredirect","Google iOS callback")
         try await mustFail("unregistered Google iOS callback") {
-            _ = try CloudOAuth.googleRedirect(client:googleClient,urlTypes:[])
+            _ = try CloudOAuth.nativeRedirect(kind:.google,client:googleClient,urlTypes:[])
         }
         try await mustFail("mismatched Google iOS callback") {
-            _ = try CloudOAuth.googleRedirect(client:googleClient,urlTypes:[["CFBundleURLSchemes":["com.googleusercontent.apps.other"]]])
+            _ = try CloudOAuth.nativeRedirect(kind:.google,client:googleClient,urlTypes:[["CFBundleURLSchemes":["com.googleusercontent.apps.other"]]])
+        }
+        let nativeClients: [(CloudKind,String,String)] = [
+            (.microsoft,"01234567-89ab-cdef-0123-456789abcdef","msauth.com.byterbrod.magictiles"),
+            (.dropbox,"example-dropbox","magictiles-dropbox"),
+            (.yandex,"example-yandex","magictiles-yandex")
+        ]
+        for (kind, client, scheme) in nativeClients {
+            let native = try CloudOAuth.nativeRedirect(kind:kind,client:client,urlTypes:[["CFBundleURLSchemes":[scheme]]])
+            try check(native == scheme + "://auth","configured native cloud callback")
+            try await mustFail("missing native cloud callback") {
+                _ = try CloudOAuth.nativeRedirect(kind:kind,client:client,urlTypes:registered)
+            }
         }
         mark("Checking independent Keychain sessions and refresh")
         try await auth(slot)

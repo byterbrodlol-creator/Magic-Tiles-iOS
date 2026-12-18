@@ -95,23 +95,33 @@ struct CloudOAuth {
         guard let id = Bundle.main.object(forInfoDictionaryKey:"Cloud\(prefix)ClientID") as? String,
               !id.isEmpty else { throw CloudError.configuration }
         client = id
-        if kind == .google {
-            redirect = try Self.googleRedirect(client:id,
-                urlTypes:Bundle.main.object(forInfoDictionaryKey:"CFBundleURLTypes") as? [[String:Any]] ?? [])
-        } else {
-            redirect = kind == .microsoft ? "msauth.com.byterbrod.magictiles://auth" : "magictiles-\(prefix.lowercased())://auth"
-        }
+        let urlTypes = Bundle.main.object(forInfoDictionaryKey:"CFBundleURLTypes") as? [[String:Any]] ?? []
+        redirect = try Self.nativeRedirect(kind:kind,client:id,urlTypes:urlTypes)
     }
 
-    static func googleRedirect(client: String, urlTypes: [[String:Any]]) throws -> String {
-        guard client.range(of:#"^[a-zA-Z0-9_-]+\.apps\.googleusercontent\.com$"#,
-                           options:.regularExpression) != nil else { throw CloudError.configuration }
-        let scheme = client.split(separator:".").reversed().joined(separator:".")
+    static func nativeRedirect(kind: CloudKind, client: String, urlTypes: [[String:Any]]) throws -> String {
+        let scheme: String
+        let suffix: String
+        switch kind {
+        case .google:
+            guard client.range(of:#"^[a-zA-Z0-9_-]+\.apps\.googleusercontent\.com$"#,
+                               options:.regularExpression) != nil else { throw CloudError.configuration }
+            scheme = client.split(separator:".").reversed().joined(separator:".")
+            suffix = ":/oauthredirect"
+        case .microsoft:
+            guard UUID(uuidString:client) != nil else { throw CloudError.configuration }
+            scheme = "msauth.com.byterbrod.magictiles"
+            suffix = "://auth"
+        case .dropbox, .yandex:
+            scheme = kind == .dropbox ? "magictiles-dropbox" : "magictiles-yandex"
+            suffix = "://auth"
+        default: throw CloudError.configuration
+        }
         let registered = urlTypes.contains { entry in
             (entry["CFBundleURLSchemes"] as? [String])?.contains(scheme) == true
         }
         guard registered else { throw CloudError.configuration }
-        return scheme + ":/oauthredirect"
+        return scheme + suffix
     }
 
     static func form(_ fields: [String:String]) -> String {

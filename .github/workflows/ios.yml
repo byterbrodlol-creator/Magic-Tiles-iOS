@@ -11,6 +11,10 @@ on:
         description: Fail if this IPA cannot offer Google Drive sign-in
         type: boolean
         default: false
+      require_cloud_oauth:
+        description: Fail if Google Drive, Dropbox, OneDrive or Yandex Disk has no packaged client
+        type: boolean
+        default: false
       publish:
         description: Publish IPA and deploy the production Worker after all checks
         type: boolean
@@ -227,6 +231,7 @@ jobs:
         env:
           MT_GOOGLE_CLIENT_ID: ${{ vars.MT_GOOGLE_CLIENT_ID }}
           MT_GOOGLE_REQUIRE_BUNDLED: ${{ (inputs.require_google_drive || vars.MT_GOOGLE_REQUIRE_BUNDLED == '1' || vars.MT_GOOGLE_REQUIRE_BUNDLED == 'true') && '1' || '0' }}
+          MT_CLOUD_OAUTH_REQUIRE_BUNDLED: ${{ (inputs.require_cloud_oauth || vars.MT_CLOUD_OAUTH_REQUIRE_BUNDLED == '1' || vars.MT_CLOUD_OAUTH_REQUIRE_BUNDLED == 'true') && '1' || '0' }}
           MT_YANDEX_CLIENT_ID: ${{ vars.MT_YANDEX_CLIENT_ID }}
           MT_MICROSOFT_CLIENT_ID: ${{ vars.MT_MICROSOFT_CLIENT_ID }}
           MT_DROPBOX_CLIENT_ID: ${{ vars.MT_DROPBOX_CLIENT_ID }}
