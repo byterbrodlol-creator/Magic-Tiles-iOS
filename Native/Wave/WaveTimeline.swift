@@ -118,56 +118,16 @@ struct WaveTimeline: View {
     }
 }
 
-/// Never download the full stream to draw the timeline. Audius exposes public,
-/// precomputed peaks; Telegram files are already staged and use the player's DSP.
+/// The downloaded Telegram file supplies real peaks. No second request or
+/// network-based waveform service is needed.
 private enum WavePeaks {
-    private struct Response: Decodable {
-        struct Values: Decodable { let peaks: [Float] }
-        let data: Values
-    }
-
     static func load(track: WaveCandidate, file: URL?) async -> [CGFloat] {
-        if let file, file.isFileURL {
-            let worker = Task.detached(priority: .utility) { () -> [CGFloat] in
-                guard let values = try? AudioWaveform.samples(file, key: "wave|" + track.id) else { return [] }
-                return bins(values)
-            }
-            return await withTaskCancellationHandler(operation: { await worker.value }, onCancel: { worker.cancel() })
+        guard let file, file.isFileURL else { return [] }
+        let worker = Task.detached(priority: .utility) { () -> [CGFloat] in
+            guard let values = try? AudioWaveform.samples(file, key: "wave|" + track.id) else { return [] }
+            return bins(values)
         }
-        guard case .audius(let item) = track.backend, item.canStream,
-              OnlineMusicCatalog.validID(item.remoteID),
-              let base = URL(string: "https://api.audius.co/v1/tracks") else { return [] }
-        let url = base.appendingPathComponent(item.remoteID).appendingPathComponent("waveform")
-        do {
-            var request = URLRequest(url: url, timeoutInterval: 8)
-            request.setValue("application/json", forHTTPHeaderField: "Accept")
-            let (bytes, response) = try await client.bytes(for: request)
-            defer { bytes.task.cancel() }
-            let limit = 192 * 1024
-            guard let http = response as? HTTPURLResponse, http.statusCode == 200,
-                  response.url == url, http.expectedContentLength <= Int64(limit) else { return [] }
-            var data = Data()
-            for try await byte in bytes {
-                guard !Task.isCancelled, data.count < limit else { return [] }
-                data.append(byte)
-            }
-            let peaks = try JSONDecoder().decode(Response.self, from: data).data.peaks
-            guard peaks.count <= 16_384 else { return [] }
-            return bins(peaks)
-        } catch { return [] }
-    }
-
-    private static let client: URLSession = {
-        let config = URLSessionConfiguration.ephemeral
-        config.httpShouldSetCookies = false
-        config.timeoutIntervalForResource = 10
-        return URLSession(configuration: config, delegate: NoRedirect(), delegateQueue: nil)
-    }()
-
-    private final class NoRedirect: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
-        func urlSession(_ session: URLSession, task: URLSessionTask,
-                        willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
-                        completionHandler: @escaping (URLRequest?) -> Void) { completionHandler(nil) }
+        return await withTaskCancellationHandler(operation: { await worker.value }, onCancel: { worker.cancel() })
     }
 
     static func bins(_ values: [Float]) -> [CGFloat] {

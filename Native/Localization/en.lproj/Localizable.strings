@@ -1261,10 +1261,10 @@
 "Wave media library" = "Media Library";
 "Wave darkness" = "Wave darkness";
 "Wave options" = "Wave options";
-"Wave use Telegram" = "Use music from Telegram";
-"Wave enable Telegram?" = "Enable Telegram search?";
+"Wave use Telegram" = "Automatic Telegram search";
+"Wave enable Telegram?" = "Allow automatic Telegram search?";
 "Wave enable Telegram" = "Enable";
-"Wave Telegram confirmation" = "Wave can read the configured music bot’s chat history and temporarily download selected audio. It does not send new messages to the bot automatically. You can turn this off in Wave options.";
+"Wave Telegram confirmation" = "Wave will send artist and track names to the configured DeezLoad bot from your Telegram account and temporarily save selected audio. Requests may appear in the bot chat. Turn this off in Wave options at any time.";
 "WebSocket required" = "WebSocket required";
 "White" = "White";
 "Why Phonon?" = "Why Phonon?";
@@ -1756,3 +1756,9 @@
 "Wave search again" = "Find new tracks";
 "Wave search active" = "Searching";
 "Wave timeline waiting" = "The waveform appears when a track is ready";
+"Wave Telegram setup" = "Open Telegram setup";
+"Wave Telegram connect" = "Enable Telegram search";
+"Wave Telegram permission needed" = "Enable automatic Telegram search to find new tracks.";
+"Wave Telegram Wi-Fi required" = "Connect to unmetered Wi-Fi to download from Telegram.";
+"Wave Telegram artist needed" = "Like or play a track to give Wave an artist to start from.";
+"Wave Telegram mood unverified" = "Telegram doesn’t provide verified moods. Try Any mood.";

@@ -1,10 +1,24 @@
 import Foundation
 
-/// Searches previously sent music in the verified bot chat. Search does not
-/// send messages to the bot or disclose the user's Wave query or mood.
+/// Telegram-only Wave adapter. Sending new bot requests requires separate,
+/// explicit consent; history remains read-only.
 @MainActor enum WaveTelegram {
     static let enabledKey = "wave.telegram.enabled"
     static var isEnabled: Bool { UserDefaults.standard.bool(forKey: enabledKey) }
+    static let automaticEnabledKey = "wave.telegram.automatic.enabled"
+    static var isAutomaticEnabled: Bool {
+        isEnabled && UserDefaults.standard.bool(forKey: automaticEnabledKey)
+    }
+
+    static func suggest(query: String) async throws -> [WaveTelegramSuggestion] {
+        try await TelegramMusicSession.shared.waveSuggest(query)
+    }
+
+    static func resolve(_ suggestion: WaveTelegramSuggestion) async throws -> WaveCandidate {
+        let track = try await TelegramMusicSession.shared.waveResolve(suggestion)
+        return WaveCandidate(id: "telegram:" + track.id, title: track.title, artist: track.artist,
+                             duration: Double(track.duration), backend: .telegram(track), canSave: true)
+    }
 
     static func search(query: String, mood: WaveMood) async -> [WaveCandidate] {
         await searchResult(query: query, mood: mood) ?? []

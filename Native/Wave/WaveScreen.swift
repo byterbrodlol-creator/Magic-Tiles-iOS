@@ -7,6 +7,7 @@ import ImageIO
 @MainActor struct WaveScreen: View {
     @ObservedObject var model: WaveSession
     var darkness: Double
+    var enableTelegram: (() -> Void)? = nil
     var openQueue: () -> Void = {}
     @Environment(\.accessibilityReduceMotion) private var reduced
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -110,7 +111,9 @@ import ImageIO
                 .accessibilityIdentifier("wave.poster")
             WaveNoticePanel(message: model.preparation == nil && model.saving.isEmpty ? model.status : nil,
                             empty: model.current == nil, progress: model.searchProgress,
-                            canSearch: model.canForceSearch, colors: colors, search: model.forceSearch)
+                            canSearch: model.canForceSearch || enableTelegram != nil, colors: colors,
+                            actionLabel: enableTelegram == nil ? "Wave search again" : "Wave Telegram connect",
+                            search: enableTelegram ?? model.forceSearch)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             if let mood = model.current?.mood {
                 Text(WaveMoodLabel.title(mood).uppercased())
@@ -518,16 +521,10 @@ private struct WavePhoto: View {
             }
         }
         .task(id: url) {
-            guard let url else { photo = nil; loadedURL = nil; return }
-            let bytes: Data?
-            if url.isFileURL { bytes = nil }
-            else { bytes = await WaveArtworkRequest.shared.image(url) }
-            guard !Task.isCancelled else { return }
+            guard let url, url.isFileURL else { photo = nil; loadedURL = nil; return }
             let maximum = poster ? 960 : 240
             let source = await Task.detached(priority: .utility) { () -> CGImage? in
-                let imageSource = url.isFileURL
-                    ? CGImageSourceCreateWithURL(url as CFURL, nil)
-                    : bytes.flatMap { CGImageSourceCreateWithData($0 as CFData, nil) }
+                let imageSource = CGImageSourceCreateWithURL(url as CFURL, nil)
                 guard let imageSource else { return nil }
                 let options: [CFString: Any] = [
                     kCGImageSourceCreateThumbnailFromImageAlways: true,
@@ -540,49 +537,5 @@ private struct WavePhoto: View {
             photo = source.map { UIImage(cgImage: $0) }
             loadedURL = url
         }
-    }
-}
-
-/// Metadata can point at arbitrary hosts. Never request an unapproved host or
-/// follow its redirects; collect no more than 2 MiB per visible artwork.
-private final class WaveArtworkRequest: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
-    static let shared = WaveArtworkRequest()
-    private static let limit = 2 * 1024 * 1024
-    private static let session: URLSession = {
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.timeoutIntervalForRequest = 7
-        configuration.timeoutIntervalForResource = 10
-        configuration.httpShouldSetCookies = false
-        return URLSession(configuration: configuration, delegate: shared, delegateQueue: nil)
-    }()
-
-    private static func permits(_ url: URL) -> Bool {
-        guard url.scheme?.lowercased() == "https", url.user == nil, url.password == nil,
-              url.port == nil || url.port == 443, let host = url.host?.lowercased() else { return false }
-        return host == "audius.co" || host.hasSuffix(".audius.co")
-    }
-
-    func image(_ url: URL) async -> Data? {
-        guard Self.permits(url), !Task.isCancelled else { return nil }
-        var request = URLRequest(url: url)
-        request.setValue("image/*", forHTTPHeaderField: "Accept")
-        do {
-            let (bytes, response) = try await Self.session.bytes(for: request)
-            defer { bytes.task.cancel() }
-            guard let http = response as? HTTPURLResponse, http.statusCode == 200,
-                  http.url.map(Self.permits) == true, http.mimeType?.hasPrefix("image/") == true,
-                  http.expectedContentLength <= Int64(Self.limit) else { return nil }
-            var data = Data()
-            for try await byte in bytes {
-                if data.count >= Self.limit || Task.isCancelled { return nil }
-                data.append(byte)
-            }
-            return data.isEmpty ? nil : data
-        } catch { return nil }
-    }
-
-    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
-                    newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
-        completionHandler(request.url.map(Self.permits) == true ? request : nil)
     }
 }

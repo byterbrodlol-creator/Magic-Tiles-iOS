@@ -23,10 +23,13 @@ private enum OfflineLibrarySource: String, CaseIterable, Hashable {
     var vinylStyle = false
     var close: () -> Void
     var waveAccentChanged: ((Color?) -> Void)? = nil
+    var openTelegramSetup: (() -> Void)? = nil
     @State private var source: OfflineLibrarySource = .music
     @StateObject private var waveSession = WaveSession()
     @AppStorage("wave.darkness") private var waveDarkness: Double = 0
-    @AppStorage("wave.telegram.enabled") private var waveTelegramEnabled = false
+    @AppStorage(WaveTelegram.enabledKey) private var waveTelegramEnabled = false
+    @AppStorage(WaveTelegram.automaticEnabledKey) private var waveTelegramAutomatic = false
+    private var allowsWaveTelegram: Bool { waveTelegramEnabled && waveTelegramAutomatic }
     @State private var waveActive = false
     @State private var waveQueue = false
     @State private var confirmWaveTelegram = false
@@ -111,6 +114,7 @@ private enum OfflineLibrarySource: String, CaseIterable, Hashable {
             stopWave()
         }
         .onChange(of: reportedWaveAccent) { value in waveAccentChanged?(value) }
+        .onChange(of: allowsWaveTelegram) { _ in waveSession.telegramPermissionChanged() }
         .onChange(of: addOnly) { adding in
             if adding && source == .wave { selectSource(.music) }
         }
@@ -385,12 +389,11 @@ private enum OfflineLibrarySource: String, CaseIterable, Hashable {
         }
         let cover = documents.appendingPathComponent("wave-reference-cover.jpg")
         let artwork = FileManager.default.fileExists(atPath: cover.path) ? cover : nil
-        let recording = OnlineMusicTrack(source: .audius, remoteID: "magic-tiles-visual-fixture",
-                                        title: "Backspin", artist: "Noma", artwork: artwork, page: nil,
-                                        duration: 45, canDownload: false, canStream: true)
-        let track = WaveCandidate(id: recording.id, title: recording.title, artist: recording.artist,
+        let recording = TelegramMusicTrack(chatID: 1, messageID: 1, fileID: 1,
+                                           title: "Backspin", artist: "Noma", duration: 45, size: 1024)
+        let track = WaveCandidate(id: "telegram:" + recording.id, title: recording.title, artist: recording.artist,
                                   mood: .energy, artwork: artwork, duration: 45,
-                                  backend: .audius(recording), canSave: false)
+                                  backend: .telegram(recording), canSave: false)
         waveSession.loadVisualFixture(track, mood: .energy, showLoading: mode == "wave-loading")
         let fraction = waveSession.preparation?.fraction ?? -1
         let marker = "mode=\(mode) mood=\(waveSession.mood.rawValue) darkness=\(displayedWaveDarkness) ready=\(waveSession.upcoming.count) fraction=\(fraction)\n"
@@ -404,23 +407,38 @@ private enum OfflineLibrarySource: String, CaseIterable, Hashable {
             waveQueueContent(waveColors)
                 .transition(.opacity)
         } else {
-            WaveScreen(model: waveSession, darkness: displayedWaveDarkness) {
+            WaveScreen(model: waveSession, darkness: displayedWaveDarkness,
+                       enableTelegram: waveConsentAction, openQueue: {
                 withAnimation(reduced ? nil : SpectrumStyle.motion(0.22)) { waveQueue = true }
-            }
+            })
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 .transition(.opacity)
         }
     }
 
+    private var waveConsentAction: (() -> Void)? {
+#if SPECTRUM_VISUAL_CAPTURE
+        if waveCaptureMode != nil { return nil }
+#endif
+        if allowsWaveTelegram { return nil }
+        return { confirmWaveTelegram = true }
+    }
+
     private var waveTelegramMenu: some View {
         Menu {
             Toggle(L10n.text("Wave use Telegram"), isOn: Binding(
-                get: { waveTelegramEnabled },
+                get: { allowsWaveTelegram },
                 set: { enabled in
                     if enabled { confirmWaveTelegram = true }
-                    else { waveTelegramEnabled = false }
+                    else {
+                        waveTelegramAutomatic = false
+                        waveTelegramEnabled = false
+                    }
                 }
             ))
+            if let openTelegramSetup {
+                Button(L10n.text("Wave Telegram setup"), action: openTelegramSetup)
+            }
         } label: {
             OfflineGlyph("ellipsis", size: 20)
                 .frame(width: 44, height: 44)
@@ -428,7 +446,10 @@ private enum OfflineLibrarySource: String, CaseIterable, Hashable {
         }
         .accessibilityLabel(L10n.text("Wave options"))
         .alert(L10n.text("Wave enable Telegram?"), isPresented: $confirmWaveTelegram) {
-            Button(L10n.text("Wave enable Telegram")) { waveTelegramEnabled = true }
+            Button(L10n.text("Wave enable Telegram")) {
+                waveTelegramEnabled = true
+                waveTelegramAutomatic = true
+            }
             Button(L10n.text("Cancel"), role: .cancel) {}
         } message: {
             Text(L10n.text("Wave Telegram confirmation"))

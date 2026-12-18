@@ -1261,10 +1261,10 @@
 "Wave media library" = "Медиатека";
 "Wave darkness" = "Затемнение Волны";
 "Wave options" = "Настройки Волны";
-"Wave use Telegram" = "Использовать музыку из Telegram";
-"Wave enable Telegram?" = "Включить поиск в Telegram?";
+"Wave use Telegram" = "Автопоиск через Telegram";
+"Wave enable Telegram?" = "Разрешить автопоиск через Telegram?";
 "Wave enable Telegram" = "Включить";
-"Wave Telegram confirmation" = "Волна сможет читать историю настроенного музыкального бота и временно загружать выбранные аудиозаписи. Новые сообщения боту автоматически не отправляются. Доступ можно отключить в настройках Волны.";
+"Wave Telegram confirmation" = "«Волна» будет отправлять имена артистов и названия треков боту DeezLoad от вашего аккаунта Telegram и временно сохранять выбранное аудио. Запросы могут появляться в чате с ботом. Автопоиск можно отключить в меню «Волны».";
 "WebSocket required" = "Для подключения требуется WebSocket";
 "White" = "Белый";
 "Why Phonon?" = "Почему Phonon?";
@@ -1756,3 +1756,9 @@
 "Wave search again" = "Найти треки";
 "Wave search active" = "Идёт поиск";
 "Wave timeline waiting" = "Форма волны появится, когда трек будет готов";
+"Wave Telegram setup" = "Открыть настройки Telegram";
+"Wave Telegram connect" = "Включить поиск через Telegram";
+"Wave Telegram permission needed" = "Включите автоматический поиск через Telegram, чтобы найти новые треки.";
+"Wave Telegram Wi-Fi required" = "Для загрузки из Telegram подключитесь к Wi-Fi без ограничения трафика.";
+"Wave Telegram artist needed" = "Лайкните или включите трек, чтобы «Волна» узнала, с какого артиста начать.";
+"Wave Telegram mood unverified" = "У треков Telegram нет подтверждённых настроений. Попробуйте «Любое настроение».";

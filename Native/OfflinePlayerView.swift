@@ -69,7 +69,7 @@ import AVFoundation
                  .accessibilityHidden(libraryVisible || queue || lyrics || settingsVisible)
                 if libraryVisible {
                     OfflinePlayerLibrary(game: game, player: player, accent: accent, addOnly: addOnly, vinyl: vinylStyle && vinylMotion, vinylStyle: vinylStyle, close: hideLibrary,
-                                         waveAccentChanged: { waveDockAccent = $0 })
+                                         waveAccentChanged: { waveDockAccent = $0 }, openTelegramSetup: { telegram = true })
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .background(playerBackground)
                         .transition(reduced ? .identity : .opacity.combined(with: .offset(x: 12)))

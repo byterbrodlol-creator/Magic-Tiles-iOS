@@ -8,8 +8,8 @@ struct WaveHistory: Codable {
     var artists: [String] = []
     var genres: [String] = []
     var listenedArtists: [String] = []
-    // Only artist names already supplied by a public music catalogue are
-    // eligible as search queries. Local/Telegram favourites rank locally.
+    // Legacy persisted catalogue affinity, retained for migration only.
+    // Telegram discovery no longer uses a previously connected catalogue.
     var catalogueArtists: [String] = []
     var exploration = WaveExploration()
     private var tasteSeeds: [String: WaveTasteVector.Seed] = [:]

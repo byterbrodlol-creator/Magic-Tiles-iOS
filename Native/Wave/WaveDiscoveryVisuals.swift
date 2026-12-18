@@ -8,17 +8,19 @@ struct WaveNoticePanel: View {
     let progress: Double?
     let canSearch: Bool
     let colors: WaveVisualColors
+    let actionLabel: String
     let search: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduced
     @State private var displayed: String?
 
     init(message: String?, empty: Bool, progress: Double?, canSearch: Bool,
-         colors: WaveVisualColors, search: @escaping () -> Void) {
+         colors: WaveVisualColors, actionLabel: String = "Wave search again", search: @escaping () -> Void) {
         self.message = message?.isEmpty == false ? message : nil
         self.empty = empty
         self.progress = progress
         self.canSearch = canSearch
         self.colors = colors
+        self.actionLabel = actionLabel
         self.search = search
         _displayed = State(initialValue: self.message)
     }
@@ -87,7 +89,7 @@ struct WaveNoticePanel: View {
         .buttonStyle(OfflineArtworkPressStyle())
         .disabled(!canSearch)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(L10n.text(active ? "Wave search active" : "Wave search again"))
+        .accessibilityLabel(L10n.text(active ? "Wave search active" : actionLabel))
         .accessibilityValue(Text(verbatim: active ? "\(percent)%" : ""))
         .accessibilityIdentifier("wave.force-search")
     }
@@ -95,7 +97,7 @@ struct WaveNoticePanel: View {
     private func face(ink: Color) -> some View {
         HStack(spacing: 6) {
             SpectrumIcon(symbol: "magnifyingglass", size: 12)
-            Text(L10n.text(active ? "Wave search active" : "Wave search again").uppercased())
+            Text(L10n.text(active ? "Wave search active" : actionLabel).uppercased())
                 .lineLimit(1).minimumScaleFactor(0.70)
             if active { Text("\(percent)%").monospacedDigit() }
         }

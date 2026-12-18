@@ -5,14 +5,9 @@ enum WaveMood: String, CaseIterable, Codable, Hashable, Sendable {
 }
 
 enum WaveBackend: Sendable {
-    case audius(OnlineMusicTrack), telegram(TelegramMusicTrack)
-
-    var isPlayable: Bool {
-        switch self {
-        case .audius(let track): return track.canStream
-        case .telegram: return true
-        }
-    }
+    /// Shortlisted metadata; the bot must resolve this exact title before download.
+    case telegramQuery
+    case telegram(TelegramMusicTrack)
 }
 
 struct WaveCandidate: Identifiable, Sendable {

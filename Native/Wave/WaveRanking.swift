@@ -22,7 +22,7 @@ enum WaveRanking {
         let artists = affinities(preferredArtists, transform: artistKey)
         let genres = affinities(preferredGenres, transform: genreKey)
         let scored: [Scored] = candidates.compactMap { candidate in
-            guard candidate.backend.isPlayable,
+            guard (candidate.duration == 0 || WaveCatalog.fitsDuration(candidate.duration)),
                   !candidate.id.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                   !candidate.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                   !excluded.contains(candidate.id),
