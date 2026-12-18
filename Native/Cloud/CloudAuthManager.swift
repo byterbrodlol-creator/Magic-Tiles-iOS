@@ -95,9 +95,25 @@ struct CloudOAuth {
         guard let id = Bundle.main.object(forInfoDictionaryKey:"Cloud\(prefix)ClientID") as? String,
               !id.isEmpty else { throw CloudError.configuration }
         client = id
-        redirect = kind == .google ? id.split(separator:".").reversed().joined(separator:".") + ":/oauthredirect" :
-            (kind == .microsoft ? "msauth.com.byterbrod.magictiles://auth" : "magictiles-\(prefix.lowercased())://auth")
+        if kind == .google {
+            redirect = try Self.googleRedirect(client:id,
+                urlTypes:Bundle.main.object(forInfoDictionaryKey:"CFBundleURLTypes") as? [[String:Any]] ?? [])
+        } else {
+            redirect = kind == .microsoft ? "msauth.com.byterbrod.magictiles://auth" : "magictiles-\(prefix.lowercased())://auth"
+        }
     }
+
+    static func googleRedirect(client: String, urlTypes: [[String:Any]]) throws -> String {
+        guard client.range(of:#"^[a-zA-Z0-9_-]+\.apps\.googleusercontent\.com$"#,
+                           options:.regularExpression) != nil else { throw CloudError.configuration }
+        let scheme = client.split(separator:".").reversed().joined(separator:".")
+        let registered = urlTypes.contains { entry in
+            (entry["CFBundleURLSchemes"] as? [String])?.contains(scheme) == true
+        }
+        guard registered else { throw CloudError.configuration }
+        return scheme + ":/oauthredirect"
+    }
+
     static func form(_ fields: [String:String]) -> String {
         fields.map { $0.key.cloudEncoded + "=" + $0.value.cloudEncoded }.sorted().joined(separator:"&")
     }
@@ -108,7 +124,11 @@ struct CloudOAuth {
         request.httpBody = Data(Self.form(fields.merging(["client_id":client]) { a,_ in a }).utf8)
         let json = try await CloudHTTP.json(request)
         guard let access = json["access_token"] as? String, !access.isEmpty else { throw CloudError.login }
-        if write, let granted = json["scope"] as? String, let required = scopes.split(separator:" ").last.map(String.init) {
+        if kind == .google, let granted = json["scope"] as? String {
+            let permissions = Set(granted.split(whereSeparator: { $0.isWhitespace }).map(String.init))
+            let required = scopes.split(separator:" ").map(String.init)
+            guard permissions.isSuperset(of:required) else { throw CloudError.permission }
+        } else if write, let granted = json["scope"] as? String, let required = scopes.split(separator:" ").last.map(String.init) {
             let permissions = granted.split { $0 == " " || $0 == "," }.map(String.init)
             guard permissions.contains(required) || permissions.contains("https://graph.microsoft.com/" + required) else {
                 throw CloudError.permission

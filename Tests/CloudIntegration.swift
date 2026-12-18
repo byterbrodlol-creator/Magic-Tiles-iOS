@@ -88,6 +88,18 @@ private actor TokenCounter {
         let remote = CloudTrack(account:slot.id,folder:root.id,file:file)
         let bytes = try Data(contentsOf:Bundle.main.bundleURL.appendingPathComponent("cloud.wav"))
         try check(CloudHash.hex(SHA256.hash(data:bytes)) == fixture.hash,"reference audio")
+        mark("Checking packaged Google Drive callback configuration")
+        let googleClient = "1234-Example.apps.googleusercontent.com"
+        let googleScheme = "com.googleusercontent.apps.1234-Example"
+        let registered: [[String:Any]] = [["CFBundleURLSchemes":["existing"]], ["CFBundleURLSchemes":[googleScheme]]]
+        let redirect = try CloudOAuth.googleRedirect(client:googleClient,urlTypes:registered)
+        try check(redirect == googleScheme + ":/oauthredirect","Google iOS callback")
+        try await mustFail("unregistered Google iOS callback") {
+            _ = try CloudOAuth.googleRedirect(client:googleClient,urlTypes:[])
+        }
+        try await mustFail("mismatched Google iOS callback") {
+            _ = try CloudOAuth.googleRedirect(client:googleClient,urlTypes:[["CFBundleURLSchemes":["com.googleusercontent.apps.other"]]])
+        }
         mark("Checking independent Keychain sessions and refresh")
         try await auth(slot)
         mark("Checking 10,003 tracks with paginated incremental scans")

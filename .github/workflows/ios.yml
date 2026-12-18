@@ -7,6 +7,10 @@ on:
         description: Revalidate Phonon 3 from scratch
         type: boolean
         default: true
+      require_google_drive:
+        description: Fail if this IPA cannot offer Google Drive sign-in
+        type: boolean
+        default: false
       publish:
         description: Publish IPA and deploy the production Worker after all checks
         type: boolean
@@ -222,6 +226,7 @@ jobs:
       - name: Compile native SwiftUI application
         env:
           MT_GOOGLE_CLIENT_ID: ${{ vars.MT_GOOGLE_CLIENT_ID }}
+          MT_GOOGLE_REQUIRE_BUNDLED: ${{ (inputs.require_google_drive || vars.MT_GOOGLE_REQUIRE_BUNDLED == '1' || vars.MT_GOOGLE_REQUIRE_BUNDLED == 'true') && '1' || '0' }}
           MT_YANDEX_CLIENT_ID: ${{ vars.MT_YANDEX_CLIENT_ID }}
           MT_MICROSOFT_CLIENT_ID: ${{ vars.MT_MICROSOFT_CLIENT_ID }}
           MT_DROPBOX_CLIENT_ID: ${{ vars.MT_DROPBOX_CLIENT_ID }}
