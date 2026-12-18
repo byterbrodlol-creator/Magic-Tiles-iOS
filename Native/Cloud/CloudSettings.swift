@@ -3,7 +3,7 @@ import UniformTypeIdentifiers
 
 extension CloudKind {
     var configured: Bool {
-        if self == .mega { return MegaConfiguration.appKey != nil }
+        if self == .mega { return MegaConfiguration.available }
         return !oauth || (try? CloudOAuth(self,write:false)) != nil
     }
     var logo: String? {

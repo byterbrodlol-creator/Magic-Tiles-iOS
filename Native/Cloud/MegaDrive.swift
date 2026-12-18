@@ -1,15 +1,21 @@
 import Foundation
 
 enum MegaConfiguration {
-    static var appKey: String? {
+    static var available: Bool {
         #if canImport(CloudMega)
-        guard let value = Bundle.main.object(forInfoDictionaryKey:"CloudMegaAppKey") as? String else { return nil }
-        let key = value.trimmingCharacters(in:.whitespacesAndNewlines)
-        return key.isEmpty ? nil : key
+        return true
         #else
-        return nil
+        return false
         #endif
     }
+
+    // The pinned SDK ignores the legacy app key. Keep a project-owned override
+    // for compatibility, but use an empty key rather than borrowing someone else's.
+    static var appKey: String {
+        (Bundle.main.object(forInfoDictionaryKey:"CloudMegaAppKey") as? String)?
+            .trimmingCharacters(in:.whitespacesAndNewlines) ?? ""
+    }
+
     static func login(_ account: CloudAccount, email: String, password: String, code: String, write: Bool) async throws {
         #if canImport(CloudMega)
         try await MegaSessions.shared.login(account,email:email,password:password,code:code,write:write)
@@ -54,7 +60,7 @@ private actor MegaSessions {
     private var restoring: [UUID:Task<CMDrive,Error>] = [:]
 
     private func open(session: String? = nil, email: String = "", password: String = "", code: String = "") async throws -> (CMDrive,String) {
-        guard let key = MegaConfiguration.appKey, let drive = CMDrive(key:key) else { throw CloudError.configuration }
+        guard let drive = CMDrive(key:MegaConfiguration.appKey) else { throw CloudError.configuration }
         let token: String? = await withCheckedContinuation { result in
             drive.open(session:session,email:email,password:password,code:code) { result.resume(returning:$0) }
         }

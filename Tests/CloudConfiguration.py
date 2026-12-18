@@ -82,7 +82,7 @@ class CloudConfiguration(unittest.TestCase):
         env.update(MT_YANDEX_CLIENT_ID="example-yandex", MT_DROPBOX_CLIENT_ID="example-dropbox")
         self.assertEqual(len(configure({}, env)["CFBundleURLTypes"]), 3)
 
-    def test_mega_ipa_optional_and_required_without_registration(self):
+    def test_mega_ipa_requires_bridge_not_a_key(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "Info.plist"
             original = plistlib.dumps({"CFBundleIdentifier": "com.byterbrod.magictiles"})
@@ -97,8 +97,16 @@ class CloudConfiguration(unittest.TestCase):
                         self.assertNotIn("CloudMegaAppKey", plistlib.loads(path.read_bytes()))
                     else:
                         self.assertNotEqual(result.returncode, 0)
-                        self.assertIn("MT_MEGA_APP_KEY", result.stderr)
+                        self.assertIn("CloudMega.framework was not packaged", result.stderr)
                         self.assertEqual(path.read_bytes(), original)
+            bridge = path.parent / "Frameworks" / "CloudMega.framework" / "CloudMega"
+            bridge.parent.mkdir(parents=True)
+            bridge.write_bytes(b"fixture, not an actual framework")
+            env = {"MT_MEGA_REQUIRE_BUNDLED": "1"}
+            packaged = subprocess.run(cli, env=env, capture_output=True, text=True)
+            self.assertEqual(packaged.returncode, 0, packaged.stderr)
+            self.assertNotIn("MEGA sign-in is disabled", packaged.stderr)
+            self.assertNotIn("CloudMegaAppKey", plistlib.loads(path.read_bytes()))
 
     def test_mega_ipa_requires_bridge_if_key_set(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -106,7 +114,7 @@ class CloudConfiguration(unittest.TestCase):
             plist = app / "Info.plist"
             plist.write_bytes(plistlib.dumps({}))
             cli = [sys.executable, "Scripts/configure-cloud-app.py", str(plist)]
-            env = {"MT_MEGA_REQUIRE_BUNDLED": "1", "MT_MEGA_APP_KEY": "example-app-key"}
+            env = {"MT_MEGA_APP_KEY": "example-app-key"}
             missing = subprocess.run(cli, env=env, capture_output=True, text=True)
             self.assertNotEqual(missing.returncode, 0)
             self.assertIn("CloudMega.framework was not packaged", missing.stderr)
@@ -119,6 +127,16 @@ class CloudConfiguration(unittest.TestCase):
             packaged = subprocess.run(cli, env=env, capture_output=True, text=True)
             self.assertEqual(packaged.returncode, 0, packaged.stderr)
             self.assertEqual(plistlib.loads(plist.read_bytes())["CloudMegaAppKey"], env["MT_MEGA_APP_KEY"])
+
+    def test_explicit_mega_opt_out_ignores_unused_key(self):
+        env = {"MT_MEGA_ENABLED": "0", "MT_MEGA_APP_KEY": "example-app-key"}
+        self.assertNotIn("CloudMegaAppKey", configure({}, env))
+        result = subprocess.run(
+            ["bash", "-eu", "-c", 'source Scripts/mega-build-flags.sh; printf "%s\\n" "${mega_swift_flags[@]}"'],
+            env={**os.environ, **env}, capture_output=True, text=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout.splitlines(), ["-D", "CLOUD_MUSIC"])
 
     def test_removed_onedrive_is_not_packaged(self):
         env = {"MT_MICROSOFT_CLIENT_ID": "obsolete", "MT_MICROSOFT_TENANT": "obsolete"}

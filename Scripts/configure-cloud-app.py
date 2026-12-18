@@ -53,9 +53,7 @@ def configure(plist, env):
             "CFBundleURLSchemes": [scheme],
         })
     key = env.get("MT_MEGA_APP_KEY", "").strip()
-    if enabled(env, "MT_MEGA_REQUIRE_BUNDLED") and not key:
-        raise ValueError("MEGA is required: configure MT_MEGA_APP_KEY with the registered application key")
-    if key:
+    if key and env.get("MT_MEGA_ENABLED") != "0":
         plist["CloudMegaAppKey"] = key
     return plist
 
@@ -64,10 +62,10 @@ if __name__ == "__main__":
     path = Path(sys.argv[1])
     try:
         configured = configure(plistlib.loads(path.read_bytes()), os.environ)
-        if "CloudMegaAppKey" in configured:
-            bridge = path.parent / "Frameworks" / "CloudMega.framework" / "CloudMega"
-            if not bridge.is_file() or bridge.stat().st_size == 0:
-                raise ValueError("MT_MEGA_APP_KEY is set but CloudMega.framework was not packaged")
+        bridge = path.parent / "Frameworks" / "CloudMega.framework" / "CloudMega"
+        bundled = bridge.is_file() and bridge.stat().st_size > 0
+        if not bundled and (enabled(os.environ, "MT_MEGA_REQUIRE_BUNDLED") or "CloudMegaAppKey" in configured):
+            raise ValueError("CloudMega.framework was not packaged. Enable MEGA in the native build.")
     except ValueError as exc:
         sys.exit(f"Cloud build configuration error: {exc}")
     path.write_bytes(plistlib.dumps(configured))
@@ -75,6 +73,5 @@ if __name__ == "__main__":
         if f"Cloud{service}ClientID" not in configured:
             print(f"Warning: {service} sign-in is disabled in this build. Set MT_{service.upper()}_CLIENT_ID to enable it.",
                   file=sys.stderr)
-    if "CloudMegaAppKey" not in configured:
-        print("Warning: MEGA sign-in is disabled. This project requires MT_MEGA_APP_KEY and CloudMega.framework.",
-              file=sys.stderr)
+    if not bundled:
+        print("Warning: MEGA sign-in is disabled because CloudMega.framework was not packaged.", file=sys.stderr)
