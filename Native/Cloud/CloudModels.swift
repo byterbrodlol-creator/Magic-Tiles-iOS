@@ -2,12 +2,15 @@ import Foundation
 import CryptoKit
 
 enum CloudKind: String, Codable, CaseIterable, Identifiable {
-    case google = "Google Drive", yandex = "Yandex Disk", dropbox = "Dropbox", microsoft = "OneDrive"
+    case google = "Google Drive", yandex = "Yandex Disk", dropbox = "Dropbox"
     case iCloud = "iCloud Drive", mega = "MEGA", nextcloud = "Nextcloud", dav = "WebDAV / NAS"
     case s3 = "S3 / R2", files = "Files"
+    // Decode old slots without exposing the discontinued connector in settings.
+    case retiredOneDrive = "OneDrive"
+    static let allCases: [Self] = [.google,.yandex,.dropbox,.iCloud,.mega,.nextcloud,.dav,.s3,.files]
     var id: String { rawValue }
     var system: Bool { self == .iCloud || self == .files }
-    var oauth: Bool { [.google,.yandex,.dropbox,.microsoft].contains(self) }
+    var oauth: Bool { [.google,.yandex,.dropbox].contains(self) }
     var server: Bool { [.nextcloud,.dav,.s3].contains(self) }
 }
 
@@ -24,7 +27,7 @@ struct CloudAccount: Identifiable, Codable, Equatable {
     var sync = false
     var root: String {
         switch kind {
-        case .google, .microsoft: return "root"
+        case .google: return "root"
         case .yandex: return "disk:/"
         default: return ""
         }
@@ -38,7 +41,7 @@ struct CloudAccount: Identifiable, Codable, Equatable {
     var hasSafeAddress: Bool {
         if kind.system { return true }
         if kind.server { return (try? endpoint()) != nil }
-        if address.isEmpty { return kind.oauth }
+        if address.isEmpty { return kind.oauth || kind == .retiredOneDrive }
         let components = address.split(separator:"@",omittingEmptySubsequences:false)
         return components.count == 2 && !components.contains(where:\.isEmpty) && address.utf8.count <= 320 &&
             address.rangeOfCharacter(from:.whitespacesAndNewlines.union(.init(charactersIn:"/?#:&=%\\"))) == nil

@@ -1564,7 +1564,6 @@
 "Google Drive" = "Google Drive";
 "Yandex Disk" = "Yandex Disk";
 "Dropbox" = "Dropbox";
-"OneDrive" = "OneDrive";
 "MEGA" = "MEGA";
 "Nextcloud" = "Nextcloud";
 "WebDAV / NAS" = "WebDAV / NAS";
@@ -1665,6 +1664,8 @@
 "Cloud scan" = "Scan now";
 "Cloud settings data" = "Themes and settings";
 "Cloud setup required" = "Build configuration required";
+"Cloud browse Files fallback" = "Browse folders in Files";
+"Cloud Files fallback detail" = "If your service appears under Locations in Files and allows folder selection, choose a music folder there. This is separate from direct sign-in. iOS may download the whole track.";
 "Cloud OAuth setup" = "This build has no registered OAuth client for this service. A native client ID and redirect must be configured by the developer.";
 "Cloud MEGA setup" = "This build needs the official MEGA SDK and a registered MEGA app key.";
 "Cloud sign in" = "Sign in again or check access rights";
@@ -1706,3 +1707,18 @@
 "Cloud unpin detached" = "Unpin old offline copies";
 "Cloud detached count %lld" = "Offline copies outside the library · %lld";
 "Cloud detached explanation" = "Copies of deleted or replaced songs will move to the temporary cache and may be removed. Songs still in your library will stay pinned.";
+"Cloud track storage" = "Track storage";
+"Cloud offline quality" = "Offline copy quality";
+"Cloud quality kbps %lld" = "AAC · %lld kbps";
+"Cloud storage help" = "Originals stay in the cloud. Compact copies are optional and play without an internet connection. Changing quality does not replace existing copies.";
+"Cloud estimated bytes %@" = "Approx. %@";
+"Cloud example bytes %@" = "3 min ≈ %@";
+"Cloud actual bytes %@" = "Offline copy: %@";
+"Cloud stream only" = "Cloud only";
+"Cloud original offline" = "Original saved offline";
+"Cloud not saved offline" = "Not saved offline";
+"Cloud save compact" = "Save compact copy";
+"Cloud storage options" = "Storage options";
+"Cloud stream only removal" = "The app’s offline copy is removed when it is no longer in use. The original, favorites and lyrics will stay. Internet is required for playback.";
+"Cloud compact not smaller" = "The compact copy was not smaller. Try a lower quality. Any existing offline copy was kept.";
+"Compressing offline copy" = "Compressing offline copy";

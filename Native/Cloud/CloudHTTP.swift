@@ -56,9 +56,51 @@ class CloudHTTP: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     }
 }
 
+// A Yandex public client can exchange a PKCE code without an application secret.
+// Never log provider response bodies or preserve partial grants as usable sessions.
+enum YandexTokenResponse {
+    static func load(_ request: URLRequest, refresh: Bool, write: Bool) async throws -> [String:Any] {
+        let (file,response) = try await CloudHTTP.session.download(for:request)
+        defer { try? FileManager.default.removeItem(at:file) }
+        guard let http = response as? HTTPURLResponse else { throw CloudError.corrupt }
+        guard http.statusCode == 400 || http.statusCode == 401 || (200...299).contains(http.statusCode)
+        else { throw CloudError.http(http.statusCode) }
+        guard let length = try file.resourceValues(forKeys:[.fileSizeKey]).fileSize,
+              length <= 64 * 1024 else { throw CloudError.tooLarge }
+        let bytes = try Data(contentsOf:file)
+        return try decode(bytes,status:http.statusCode,refresh:refresh,write:write)
+    }
+
+    static func decode(_ bytes: Data, status: Int, refresh: Bool, write: Bool) throws -> [String:Any] {
+        let json = (try? JSONSerialization.jsonObject(with:bytes)) as? [String:Any]
+        if !(200...299).contains(status) {
+            if status == 400 || status == 401, let reason = json?["error"] as? String {
+                switch reason {
+                case "invalid_grant": throw CloudError.login
+                // Some registrations require confidential-client authentication for refresh.
+                // Reopen the public sign-in flow; never ship a secret to satisfy that policy.
+                case "invalid_client" where refresh: throw CloudError.login
+                case "invalid_client", "unauthorized_client": throw CloudError.configuration
+                case "invalid_scope": throw (write ? CloudError.permission : CloudError.login)
+                default: break
+                }
+            }
+            throw CloudError.http(status)
+        }
+        guard let json else { throw CloudError.corrupt }
+        // Yandex may omit "scope" on a full grant. A present field is authoritative.
+        if let scope = json["scope"] {
+            guard let text = scope as? String else { throw CloudError.corrupt }
+            let rights = Set(text.split(whereSeparator:{ $0.isWhitespace }).map(String.init))
+            guard rights.contains("cloud_api:disk.read") else { throw CloudError.login }
+            guard !write || rights.contains("cloud_api:disk.write") else { throw CloudError.permission }
+        }
+        return json
+    }
+}
+
 struct RESTDrive: CloudMusicProvider {
     let account: CloudAccount
-    private let graph = "https://graph.microsoft.com/v1.0/me/drive"
     private let drive = "https://www.googleapis.com/drive/v3/files"
     private let disk = "https://cloud-api.yandex.net/v1/disk/resources"
     private let box = "https://api.dropboxapi.com/2/files/"
@@ -98,13 +140,6 @@ struct RESTDrive: CloudMusicProvider {
             items = embedded?["items"]
             let count = (items as? [Any])?.count ?? 0
             if count > 0 && offset + count < (embedded?["total"] as? Int ?? 0) { next = String(offset + count) }
-        case .microsoft:
-            guard path.safeLeaf else { throw CloudError.address }
-            let url = cursor ?? graph + (path == "root" ? "/root" : "/items/" + path.cloudEncoded) + "/children"
-            guard URL(string:url)?.host == "graph.microsoft.com", URL(string:url)?.port == nil else { throw CloudError.address }
-            let data = try await CloudHTTP.json(authorized(url,auth))
-            items = data["value"]
-            next = data["@odata.nextLink"] as? String
         case .dropbox:
             let api = box + (cursor == nil ? "list_folder" : "list_folder/continue")
             let data = try await CloudHTTP.json(authorized(api,auth,body:cursor.map { ["cursor":$0] } ?? ["path":path]))
@@ -131,7 +166,7 @@ struct RESTDrive: CloudMusicProvider {
         .http(try await request(file,refresh:refresh))
     }
     private func request(_ file: CloudFile, refresh: Bool) async throws -> URLRequest {
-        if account.kind == .google || account.kind == .microsoft {
+        if account.kind == .google {
             guard file.id.safeLeaf else { throw CloudError.address }
         }
         let auth = try await CloudAuthManager.shared.credentials(account,refresh:refresh)
@@ -145,9 +180,6 @@ struct RESTDrive: CloudMusicProvider {
         case .dropbox:
             lookup = try authorized(box + "get_temporary_link",auth,body:["path":file.id])
             key = "link"
-        case .microsoft:
-            lookup = try authorized(graph + "/items/" + file.id.cloudEncoded,auth,query:["$select":"id,@microsoft.graph.downloadUrl"])
-            key = "@microsoft.graph.downloadUrl"
         default: throw CloudError.unsupported
         }
         guard let link = try await CloudHTTP.json(lookup)[key] as? String else { throw CloudError.missing }
@@ -174,14 +206,6 @@ struct RESTDrive: CloudMusicProvider {
             let start = try authorized(disk + "/upload",auth,query:["path":"disk:/" + name,"overwrite":"false"])
             guard let link = try await CloudHTTP.json(start)["href"] as? String else { throw CloudError.address }
             upload = try CloudHTTP.make(link)
-        case .microsoft:
-            if size > 10 << 20 {
-                let item = ["@microsoft.graph.conflictBehavior":"fail","name":name]
-                let start = try authorized(graph + "/root:/" + name.cloudEncoded + ":/createUploadSession",auth,body:["item":item])
-                guard let location = try await CloudHTTP.json(start)["uploadUrl"] as? String else { throw CloudError.address }
-                return try await uploadRanges(url,size:size,to:CloudHTTP.make(location))
-            }
-            upload = try authorized(graph + "/root:/" + name.cloudEncoded + ":/content",auth)
         case .dropbox:
             if size > 16 << 20 { return try await uploadDropbox(url,name:name,size:size) }
             upload = try authorized("https://content.dropboxapi.com/2/files/upload",auth)
@@ -219,15 +243,6 @@ extension RESTDrive {
             }
             let json = try await CloudHTTP.json(authorized(box + "list_folder/get_latest_cursor",auth,body:["path":"","recursive":true]))
             return (json["cursor"] as? String).map { ($0,true) }
-        case .microsoft:
-            if let current, URL(string:current)?.host == "graph.microsoft.com", URL(string:current)?.port == nil {
-                let check = try await CloudHTTP.json(authorized(current,auth))
-                if let rows = check["value"] as? [Any], rows.isEmpty, let token = check["@odata.deltaLink"] as? String {
-                    return (token,false)
-                }
-            }
-            let json = try await CloudHTTP.json(authorized(graph + "/root/delta",auth,query:["token":"latest"]))
-            return (json["@odata.deltaLink"] as? String).map { ($0,true) }
         default: return nil
         }
     }

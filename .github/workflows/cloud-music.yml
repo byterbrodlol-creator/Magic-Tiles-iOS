@@ -54,15 +54,20 @@ jobs:
         with:
           path: ${{ runner.temp }}/CloudMega/SourcePackages
           key: mega-${{ runner.os }}-${{ hashFiles('Scripts/CloudMega/Package.swift') }}
-      - name: Compile the official MEGA SDK and bridge without login
+      - name: Build and verify keyless MEGA packaging without login
         run: |
           set -euo pipefail
-          export CHECK_MEGA_SDK=1
+          unset MT_MEGA_APP_KEY MT_MEGA_ENABLED
+          export MT_MEGA_REQUIRE_BUNDLED=1
           source Scripts/mega-build-flags.sh
           framework=Payload/MagicTiles.app/Frameworks/CloudMega.framework/CloudMega
           test -s "$framework"
           xcrun otool -D "$framework" | grep '@rpath/CloudMega.framework/CloudMega'
-          printf '%s\n' 'import CloudMega' 'print(CMDrive.self)' > "$RUNNER_TEMP/CheckMEGA.swift"
+          plist=Payload/MagicTiles.app/Info.plist
+          python3 -c 'import plistlib,sys; open(sys.argv[1],"wb").write(plistlib.dumps({}))' "$plist"
+          python3 Scripts/configure-cloud-app.py "$plist"
+          python3 -c 'import plistlib,sys; assert "CloudMegaAppKey" not in plistlib.loads(open(sys.argv[1],"rb").read())' "$plist"
+          printf '%s\n' 'import CloudMega' 'precondition(CMDrive(key: "") != nil)' > "$RUNNER_TEMP/CheckMEGA.swift"
           xcrun --sdk iphoneos swiftc -target arm64-apple-ios16.0 -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" \
             "${mega_swift_flags[@]}" "$RUNNER_TEMP/CheckMEGA.swift" -o "$RUNNER_TEMP/CheckMEGA"
           xcrun otool -L "$RUNNER_TEMP/CheckMEGA" | grep '@rpath/CloudMega.framework/CloudMega'

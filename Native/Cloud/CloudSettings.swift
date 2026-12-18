@@ -3,7 +3,7 @@ import UniformTypeIdentifiers
 
 extension CloudKind {
     var configured: Bool {
-        if self == .mega { return MegaConfiguration.appKey != nil }
+        if self == .mega { return MegaConfiguration.available }
         return !oauth || (try? CloudOAuth(self,write:false)) != nil
     }
     var logo: String? {
@@ -13,7 +13,6 @@ extension CloudKind {
         case .nextcloud: return "CloudNextcloud"
         case .dropbox: return "CloudDropbox"
         case .mega: return "CloudMega"
-        case .microsoft: return UIImage(named:"CloudOneDrive") == nil ? nil : "CloudOneDrive"
         default: return nil
         }
     }
@@ -127,7 +126,7 @@ struct CloudAction: View {
         ForEach(CloudKind.allCases) { kind in
             let accounts = manager.accounts.filter { $0.kind == kind }
             NavigationLink {
-                CloudServicePage(kind:kind,accent:accent)
+                CloudServicePage(kind:kind,game:game,accent:accent)
             } label: {
                 CloudRow(title:L10n.text(kind.rawValue),accent:accent,symbol:kind.symbol,
                          detail:!kind.configured ? L10n.text("Cloud setup required") :
@@ -162,6 +161,7 @@ struct CloudAction: View {
 
 @MainActor private struct CloudServicePage: View {
     let kind: CloudKind
+    @ObservedObject var game: Game
     let accent: Color
     @ObservedObject private var manager = CloudAccountManager.shared
     @Environment(\.accessibilityReduceMotion) private var reduced
@@ -172,6 +172,15 @@ struct CloudAction: View {
         CloudPageView(title:kind.rawValue,accent:accent) {
             if !kind.configured {
                 Text(L10n.text(kind == .mega ? "Cloud MEGA setup" : "Cloud OAuth setup")).font(.subheadline)
+                if kind.oauth || kind == .mega {
+                    NavigationLink {
+                        // Reuse the Files list and picker; merely navigating creates no slot.
+                        CloudServicePage(kind:.files,game:game,accent:accent)
+                    } label: {
+                        CloudRow(title:L10n.text("Cloud browse Files fallback"),accent:accent,symbol:"folder")
+                    }.buttonStyle(MenuMotionButtonStyle())
+                    Text(L10n.text("Cloud Files fallback detail")).font(.footnote).foregroundStyle(.secondary)
+                }
             }
             if kind.system { Text(L10n.text("Cloud system access")).font(.footnote).foregroundStyle(.secondary) }
             ForEach(slots) { slot in
@@ -184,6 +193,11 @@ struct CloudAction: View {
                              busy:manager.scanning.contains(slot.id))
                 }.buttonStyle(MenuMotionButtonStyle())
                     .transition(reduced ? .opacity : .move(edge:.leading).combined(with:.opacity))
+            }
+            if !slots.isEmpty {
+                NavigationLink { CloudStoragePage(game:game,accent:accent,kind:kind) } label: {
+                    CloudRow(title:L10n.text("Cloud track storage"),accent:accent,symbol:"externaldrive")
+                }.buttonStyle(MenuMotionButtonStyle())
             }
             if kind.configured {
                 NavigationLink {

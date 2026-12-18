@@ -102,7 +102,8 @@ extension CloudAccount {
             #else
             throw CloudError.configuration
             #endif
-        default: return RESTDrive(account:self)
+        case .retiredOneDrive: throw CloudError.unsupported
+        case .google,.yandex,.dropbox: return RESTDrive(account:self)
         }
     }
 }

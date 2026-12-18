@@ -37,6 +37,7 @@ private struct TestDrive: CloudMusicProvider {
         return CloudPage(items:items,cursor:end < total ? String(end) : nil)
     }
     func source(_ file: CloudFile, refresh: Bool) async throws -> CloudSource {
+        if path == "short-sdk" { return .sdk { _,_ in Data([1]) } }
         guard let url = URL(string:"http://127.0.0.1:\(fixture.port)/\(path)") else { throw Failure("fixture URL") }
         var request = URLRequest(url:url)
         request.setValue(refresh ? "Bearer refreshed" : "Bearer expired",forHTTPHeaderField:"Authorization")
@@ -88,6 +89,37 @@ private actor TokenCounter {
         let remote = CloudTrack(account:slot.id,folder:root.id,file:file)
         let bytes = try Data(contentsOf:Bundle.main.bundleURL.appendingPathComponent("cloud.wav"))
         try check(CloudHash.hex(SHA256.hash(data:bytes)) == fixture.hash,"reference audio")
+        mark("Checking packaged Google Drive callback configuration")
+        let googleClient = "1234-Example.apps.googleusercontent.com"
+        let googleScheme = "com.googleusercontent.apps.1234-Example"
+        let registered: [[String:Any]] = [["CFBundleURLSchemes":["existing"]], ["CFBundleURLSchemes":[googleScheme]]]
+        let redirect = try CloudOAuth.nativeRedirect(kind:.google,client:googleClient,urlTypes:registered)
+        try check(redirect == googleScheme + ":/oauthredirect","Google iOS callback")
+        try await mustFail("unregistered Google iOS callback") {
+            _ = try CloudOAuth.nativeRedirect(kind:.google,client:googleClient,urlTypes:[])
+        }
+        try await mustFail("mismatched Google iOS callback") {
+            _ = try CloudOAuth.nativeRedirect(kind:.google,client:googleClient,urlTypes:[["CFBundleURLSchemes":["com.googleusercontent.apps.other"]]])
+        }
+        let nativeClients: [(CloudKind,String,String)] = [
+            (.dropbox,"example-dropbox","magictiles-dropbox"),
+            (.yandex,"example-yandex","magictiles-yandex")
+        ]
+        for (kind, client, scheme) in nativeClients {
+            let native = try CloudOAuth.nativeRedirect(kind:kind,client:client,urlTypes:[["CFBundleURLSchemes":[scheme]]])
+            try check(native == scheme + "://auth","configured native cloud callback")
+            try await mustFail("missing native cloud callback") {
+                _ = try CloudOAuth.nativeRedirect(kind:kind,client:client,urlTypes:registered)
+            }
+        }
+        let legacy = try JSONDecoder().decode(CloudKind.self,from:Data("\"OneDrive\"".utf8))
+        try check(legacy == .retiredOneDrive && !legacy.oauth && !CloudKind.allCases.contains(legacy),
+                  "legacy OneDrive identifier is readable but not listed")
+        try check(CloudKind.allCases.contains(.files) && CloudKind.allCases.contains(.yandex),
+                  "Files and Yandex remain in the provider picker")
+        try await mustFail("retired provider cannot connect") {
+            _ = try CloudAccount(kind:legacy,name:"Legacy").provider()
+        }
         mark("Checking independent Keychain sessions and refresh")
         try await auth(slot)
         mark("Checking 10,003 tracks with paginated incremental scans")
@@ -106,7 +138,31 @@ private actor TokenCounter {
         try await gameplay(provider,remote)
     }
 
+    private func yandexGrants() throws {
+        func decode(_ json: [String:Any], _ status: Int, refresh: Bool = false, write: Bool = false) throws {
+            let bytes = try JSONSerialization.data(withJSONObject:json)
+            _ = try YandexTokenResponse.decode(bytes,status:status,refresh:refresh,write:write)
+        }
+        func expect(_ error: CloudError, _ operation: () throws -> Void) throws {
+            do { try operation() }
+            catch let failure as CloudError {
+                try check(failure == error,"wrong Yandex token recovery")
+                return
+            }
+            throw Failure("Yandex token response unexpectedly accepted")
+        }
+        try decode(["access_token":"fixture"],200)
+        try decode(["scope":"cloud_api:disk.write cloud_api:disk.read"],200,write:true)
+        try expect(.login) { try decode(["scope":"login:info"],200) }
+        try expect(.permission) { try decode(["scope":"cloud_api:disk.read"],200,write:true) }
+        try expect(.login) { try decode(["error":"invalid_client"],400,refresh:true) }
+        try expect(.configuration) { try decode(["error":"invalid_client"],400) }
+        try expect(.login) { try decode(["error":"invalid_grant"],400,refresh:true) }
+        try expect(.http(503)) { try decode([:],503,refresh:true) }
+    }
+
     private func auth(_ slot: CloudAccount) async throws {
+        try yandexGrants()
         let count = TokenCounter()
         let auth = CloudAuthManager { _,token,write in try await count.exchange(token,write) }
         let other = CloudAccount(kind:slot.kind,name:"Second")
@@ -139,6 +195,23 @@ private actor TokenCounter {
         try await auth.store(.init(secret:"expired",expires:.distantPast),other)
         try await mustFail("expired session") { _ = try await auth.credentials(other) }
         await auth.clear(other)
+        try await googleReconnect(auth)
+    }
+
+    private func googleReconnect(_ auth: CloudAuthManager) async throws {
+        let slot = CloudAccount(kind:.google,name:"Google reconnect fixture")
+        try await auth.store(.init(secret:"original",refresh:"grant-one",subject:"account-a"),slot)
+        try await auth.store(.init(secret:"replacement",expires:.distantPast,subject:"account-a"),slot)
+        try check(try await auth.credentials(slot).secret == "new-grant-one","Google reconnect preserves renewable session")
+        try await mustFail("Google reconnect must not cross accounts") {
+            try await auth.store(.init(secret:"unrelated",subject:"account-b"),slot)
+        }
+        try await auth.store(.init(secret:"elevated",write:true,subject:"account-a"),slot)
+        try check(try await auth.credentials(slot).refresh == nil,"never reuse a read-only refresh token as writable")
+        try await auth.store(.init(secret:"renewed",refresh:"grant-two",write:true,subject:"account-a"),slot)
+        try await auth.store(.init(secret:"rotation",refresh:"grant-three",write:true,subject:"account-a"),slot)
+        try check(try await auth.credentials(slot).refresh == "grant-three","new Google refresh token wins")
+        await auth.clear(slot)
     }
 
     private func indexing(_ drive: TestDrive) async throws {
@@ -283,6 +356,7 @@ private actor TokenCounter {
         let seek = try await first.read(offset:size - 99,count:99)
         try check(seek == bytes.suffix(99),"seek to uncached end")
         let engine = try CloudStreamingEngine(reader:first,length:size,local:nil)
+        mark("Checking AVURLAsset duration and seek")
         let duration = try await engine.asset.load(.duration)
         try check(abs(duration.seconds - 24) < 0.02,"AVURLAsset duration")
         let item = AVPlayerItem(asset:engine.asset)
@@ -313,6 +387,71 @@ private actor TokenCounter {
         try check(await cache.detachedPins(in:[]) == [ref.key],"orphan pin")
         try check(try await cache.unpinDetached([ref.key],in:[]) == [ref.key],"explicit detached unpin")
         try await verifyEviction(cache,ref)
+        mark("Checking compressed offline audio")
+        try await offlineQuality(drive,ref,bytes)
+
+    }
+
+    private func offlineQuality(_ drive: TestDrive, _ original: CloudTrack, _ bytes: Data) async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at:folder) }
+        let cache = CloudAudioCache(root:folder)
+        var ref = original
+        ref.file.id = UUID().uuidString
+        let stub = AudioRangeFetcher(file:ref.file,provider:drive)
+        var broken = drive
+        broken.path = "short-sdk"
+        let badTransport = AudioRangeFetcher(file:ref.file,provider:broken)
+        let badReader = try await CloudAudioReader.open(ref,account:drive.account,cache:cache,
+                                                        streamingOnly:true,transport:badTransport)
+        try await mustFail("incomplete SDK range does not qualify as a streaming source") { _ = try await badReader.prime() }
+        let expected = CloudOfflineAudio.estimatedBytes(seconds:24,kbps:128)
+        try check(expected == 397_952,"AAC estimate")
+        try check(CloudOfflineAudio.estimatedBytes(seconds:.infinity,kbps:128) == nil,"invalid duration")
+        do {
+            let input = try await CloudAudioReader.open(ref,account:drive.account,cache:cache,transport:stub)
+            let local = try await input.materialize()
+            try await cache.pin(ref,enabled:true)
+            mark("Encoding bounded PCM reads to AAC")
+            let temp = try await CloudOfflineAudio.transcode(local,kbps:128)
+            defer { try? FileManager.default.removeItem(at:temp) }
+            try await mustFail("do not replace original with larger derivative") {
+                _ = try await cache.installCompact(temp,track:ref,smallerThan:1)
+            }
+            try check(await cache.pinned(ref),"old pin survives failed conversion")
+            try check(try await cache.verified(ref)?.digest == drive.fixture.hash,"failure preserves original")
+            let corrupt = folder.appendingPathComponent("invalid.m4a")
+            try Data(repeating:0x55,count:2048).write(to:corrupt)
+            try await mustFail("reject undecodable compact file before switching pins") {
+                _ = try await cache.installCompact(corrupt,track:ref,smallerThan:local.audio.bytes)
+            }
+            try FileManager.default.removeItem(at:corrupt)
+            try check(try await cache.verified(ref)?.digest == drive.fixture.hash,"invalid compact preserves playable original")
+            mark("Installing validated AAC copy")
+            let size = try await cache.installCompact(temp,track:ref,smallerThan:local.audio.bytes)
+            let copy = try await cache.compactAudio(ref)
+            try check(copy?.audio.bytes == size && size < local.audio.bytes,"only derivative is smaller")
+            try check(copy?.audio.digest == "","derived audio has no original fingerprint")
+            if let copy {
+                mark("Checking AAC playback duration")
+                let duration = try await AVURLAsset(url:copy.audio.url).load(.duration)
+                try check(abs(duration.seconds - 24) < 0.1,"AAC copy has the same playback duration")
+            } else { throw Failure("compact copy missing") }
+            try await cache.keepCloudOnly(ref)
+            try check(try await cache.verified(ref) != nil,"active originals keep their lease")
+            try check(try await cache.compactAudio(ref) == nil,"cloud-only does not open a stale copy")
+        }
+        mark("Checking cloud-only playback after removing the AAC copy")
+        let streaming = try await CloudAudioReader.open(ref,account:drive.account,cache:cache,
+                                                        streamingOnly:true,transport:stub)
+        try check(try await streaming.prime() == bytes.count,"cloud-only prime")
+        try check(try await streaming.read(offset:Int64(bytes.count - 32),count:32) == bytes.suffix(32),"cloud-only range seek")
+        try await mustFail("cloud-only forbids materialization") { _ = try await streaming.materialize() }
+        for _ in 0..<40 {
+            if try await cache.usage() == CloudAudioCache.Usage() { break }
+            try await Task.sleep(nanoseconds:25_000_000)
+        }
+        try check(try await cache.usage() == CloudAudioCache.Usage(),"cloud-only leaves no permanent audio bytes")
     }
 
     private func verifyEviction(_ cache: CloudAudioCache, _ ref: CloudTrack) async throws {

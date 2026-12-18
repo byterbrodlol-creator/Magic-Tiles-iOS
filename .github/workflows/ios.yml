@@ -7,6 +7,18 @@ on:
         description: Revalidate Phonon 3 from scratch
         type: boolean
         default: true
+      require_google_drive:
+        description: Fail if this IPA cannot offer Google Drive sign-in
+        type: boolean
+        default: false
+      require_cloud_oauth:
+        description: Fail if Google Drive, Dropbox or Yandex Disk has no packaged client
+        type: boolean
+        default: false
+      require_mega:
+        description: Fail if this IPA cannot offer MEGA sign-in
+        type: boolean
+        default: false
       publish:
         description: Publish IPA and deploy the production Worker after all checks
         type: boolean
@@ -133,12 +145,17 @@ jobs:
       contents: read
       actions: read
     runs-on: ${{ github.head_ref == 'codex/spectrum-v19' && 'macos-15' || 'macos-latest' }}
-    # Full native tests, Core ML and optimized SwiftUI compilation need headroom.
-    timeout-minutes: 45
+    # Full native tests, Core ML, the MEGA SDK and optimized SwiftUI compilation need headroom.
+    timeout-minutes: 55
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      - uses: actions/cache@v4
+        if: ${{ vars.MT_MEGA_ENABLED != '0' }}
+        with:
+          path: ${{ runner.temp }}/CloudMega/SourcePackages
+          key: mega-${{ runner.os }}-${{ hashFiles('Scripts/CloudMega/Package.swift') }}
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
@@ -222,11 +239,13 @@ jobs:
       - name: Compile native SwiftUI application
         env:
           MT_GOOGLE_CLIENT_ID: ${{ vars.MT_GOOGLE_CLIENT_ID }}
+          MT_GOOGLE_REQUIRE_BUNDLED: ${{ (inputs.require_google_drive || vars.MT_GOOGLE_REQUIRE_BUNDLED == '1' || vars.MT_GOOGLE_REQUIRE_BUNDLED == 'true') && '1' || '0' }}
+          MT_CLOUD_OAUTH_REQUIRE_BUNDLED: ${{ (inputs.require_cloud_oauth || vars.MT_CLOUD_OAUTH_REQUIRE_BUNDLED == '1' || vars.MT_CLOUD_OAUTH_REQUIRE_BUNDLED == 'true') && '1' || '0' }}
           MT_YANDEX_CLIENT_ID: ${{ vars.MT_YANDEX_CLIENT_ID }}
-          MT_MICROSOFT_CLIENT_ID: ${{ vars.MT_MICROSOFT_CLIENT_ID }}
           MT_DROPBOX_CLIENT_ID: ${{ vars.MT_DROPBOX_CLIENT_ID }}
+          MT_MEGA_REQUIRE_BUNDLED: ${{ (inputs.require_mega || vars.MT_MEGA_REQUIRE_BUNDLED == '1' || vars.MT_MEGA_REQUIRE_BUNDLED == 'true') && '1' || '0' }}
+          MT_MEGA_ENABLED: ${{ vars.MT_MEGA_ENABLED }}
           MT_MEGA_APP_KEY: ${{ vars.MT_MEGA_APP_KEY }}
-          MT_ONEDRIVE_BRANDING_LICENSED: ${{ vars.MT_ONEDRIVE_BRANDING_LICENSED }}
           MT_TELEGRAM_REQUIRE_BUNDLED: ${{ (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/codex/telegram-bundled-config' || github.head_ref == 'codex/spectrum-v19') && '1' || '0' }}
           MT_TELEGRAM_API_ID: ${{ secrets.MT_TELEGRAM_API_ID }}
           MT_TELEGRAM_API_HASH: ${{ secrets.MT_TELEGRAM_API_HASH }}

@@ -30,7 +30,8 @@ struct CloudLog: Codable, Identifiable {
     private var saving = DispatchQueue(label:"cloud.accounts",qos:.utility)
 
     private init() {
-        accounts = LocalProgressStore.read(Self.accountKey,fallback:[])
+        let stored = LocalProgressStore.read(Self.accountKey,fallback:[CloudAccount]())
+        accounts = stored.filter { $0.kind != .retiredOneDrive }
         logs = LocalProgressStore.read("MT.cloud.log",fallback:[])
         hidden = LocalProgressStore.read(Self.deletedKey,fallback:[])
     }
@@ -67,6 +68,7 @@ struct CloudLog: Codable, Identifiable {
         NotificationCenter.default.post(name:SongLibrary.changed,object:nil)
     }
     func save(_ value: CloudAccount, rescan: Bool = false) {
+        guard value.kind != .retiredOneDrive else { return }
         if let index = accounts.firstIndex(where:{ $0.id == value.id }) { accounts[index] = value }
         else { accounts.append(value) }
         persist()
@@ -112,7 +114,7 @@ struct CloudLog: Codable, Identifiable {
         // Credentials and bookmarks on this device survive only for the same slot and endpoint.
         var existing = Dictionary(uniqueKeysWithValues:accounts.map { ($0.id,$0) })
         var restored = [CloudAccount]()
-        for item in list {
+        for item in list where item.kind != .retiredOneDrive {
             if let local = existing.removeValue(forKey:item.id) {
                 guard local.kind == item.kind, local.address == item.address else {
                     // A portable reference cannot retarget or erase a live local credential.

@@ -1,7 +1,7 @@
 import Foundation
 
 struct CloudProgress: Equatable {
-    enum Phase: String { case caching = "Caching audio", downloading = "Downloading audio", verifying = "Verifying audio", preparing = "Preparing audio", retrying = "Retrying connection" }
+    enum Phase: String { case caching = "Caching audio", downloading = "Downloading audio", verifying = "Verifying audio", preparing = "Preparing audio", retrying = "Retrying connection", compressing = "Compressing offline copy" }
     var phase: Phase
     var bytes: Int64 = 0
     var total: Int64?
@@ -108,15 +108,25 @@ actor AudioRangeFetcher {
                     }
                 case .sdk(let read):
                     guard let total = file.bytes, total > 0, let requested,
-                          requested.start >= 0, requested.start < total else { throw CloudError.range }
+                          requested.start >= 0, requested.start < total, requested.end >= requested.start else { throw CloudError.range }
                     let length = min(requested.end,total - 1) - requested.start + 1
-                    return .bytes(try await read(requested.start,Int(length)),total:total)
+                    guard let count = Int(exactly:length) else { throw CloudError.range }
+                    let data = try await read(requested.start,count)
+                    guard data.count == count else { throw CloudError.range }
+                    return .bytes(data,total:total)
                 case .http(var request):
                     request.allowsCellularAccess = cellular
                     request.setValue("identity",forHTTPHeaderField:"Accept-Encoding")
                     request.setValue(requested?.header,forHTTPHeaderField:"Range")
                     if let etag, !etag.hasPrefix("W/") { request.setValue(etag,forHTTPHeaderField:"If-Match") }
-                    let observer = CloudDownloadObserver(limit:limit,fallback:fallback,report:progress)
+                    var transferLimit = limit
+                    if !fallback, let requested, requested.start >= 0, requested.end >= requested.start {
+                        let span = requested.end - requested.start
+                        if span < Int64.max { transferLimit = min(limit, span + 1) }
+                    }
+                    // In strict mode only the requested block may touch temp storage,
+                    // even if a server sends a malformed oversized 206 response.
+                    let observer = CloudDownloadObserver(limit:transferLimit,fallback:fallback,report:progress)
                     let (temp,raw) = try await session.download(for:request,delegate:observer)
                     var keep = false
                     defer { if !keep { try? FileManager.default.removeItem(at:temp) } }

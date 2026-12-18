@@ -16,29 +16,31 @@ actor CloudAudioReader {
     private let fetcher: AudioRangeFetcher?
     private let progress: CloudProgressHandler
     private let onComplete: @Sendable (CloudLocalAudio) -> Void
-    private let lease: CloudLease
+    private let lease: CloudLease?
+    private var memoryBlock: (index: Int64, data: Data)?
     private(set) var local: CloudLocalAudio?
     private(set) var total: Int64?
 
     static func open(_ track: CloudTrack, account: CloudAccount?, cache: CloudAudioCache = .shared,
-                     cellular: Bool = true, transport: AudioRangeFetcher? = nil,
+                     cellular: Bool = true, streamingOnly: Bool = false, limit: Int64 = Int64.max, transport: AudioRangeFetcher? = nil,
                      progress: @escaping CloudProgressHandler = { _ in },
                      onComplete: @escaping @Sendable (CloudLocalAudio) -> Void = { _ in }) async throws -> CloudAudioReader {
-        let lease = try await cache.acquire(track)
-        let hit = try await cache.verified(track)
+        let lease = streamingOnly ? nil : try await cache.acquire(track)
+        let hit = streamingOnly ? nil : try await cache.verified(track)
         let fetcher: AudioRangeFetcher?
         if let transport { fetcher = transport }
         else if hit != nil { fetcher = nil }
         else {
             guard let account, account.id == track.account, account.enabled, !track.missing,
                   account.folders.contains(where:{ $0.id == track.folder }) else { throw CloudError.missing }
-            fetcher = AudioRangeFetcher(file:track.file,provider:try account.provider(),cellular:cellular)
+            fetcher = AudioRangeFetcher(file:track.file,provider:try account.provider(),cellular:cellular,limit:limit)
         }
+        guard (hit?.bytes ?? track.file.bytes ?? 0) <= limit else { throw CloudError.tooLarge }
         try Task.checkCancellation()
         return CloudAudioReader(track,cache:cache,fetcher:fetcher,lease:lease,hit:hit,progress:progress,onComplete:onComplete)
     }
 
-    private init(_ track: CloudTrack, cache: CloudAudioCache, fetcher: AudioRangeFetcher?, lease: CloudLease,
+    private init(_ track: CloudTrack, cache: CloudAudioCache, fetcher: AudioRangeFetcher?, lease: CloudLease?,
                  hit: CachedAudio?, progress: @escaping CloudProgressHandler,
                  onComplete: @escaping @Sendable (CloudLocalAudio) -> Void) {
         self.track = track
@@ -46,13 +48,13 @@ actor CloudAudioReader {
         self.fetcher = fetcher
         self.lease = lease
         self.total = hit?.bytes ?? track.file.bytes
-        self.local = hit.map { CloudLocalAudio($0,lease:lease) }
+        if let hit, let lease { self.local = CloudLocalAudio(hit,lease:lease) }
         self.progress = progress
         self.onComplete = onComplete
     }
 
     private func ready(_ audio: CachedAudio) {
-        guard local == nil else { return }
+        guard local == nil, let lease else { return }
         let value = CloudLocalAudio(audio,lease:lease)
         local = value
         total = audio.bytes
@@ -62,14 +64,19 @@ actor CloudAudioReader {
     /// Aligned chunks allow a seek and the subsequent full-game preparation to share bytes.
     private func block(_ index: Int64, fallback: Bool = true) async throws -> Data {
         try Task.checkCancellation()
-        if let total, let hit = try await cache.read(track,index:index,total:total) { return hit }
+        if let memoryBlock, memoryBlock.index == index { return memoryBlock.data }
+        if lease != nil, let total, let hit = try await cache.read(track,index:index,total:total) { return hit }
         guard let fetcher else { throw CloudError.missing }
         let offset = index * CloudAudioCache.chunk
         let last = min((total ?? Int64.max) - 1,offset + CloudAudioCache.chunk - 1)
         guard offset <= last else { throw CloudError.range }
         let range = HTTPByteRange(start:offset,end:last)
-        switch try await fetcher.fetch(range,fallback:fallback,progress:progress) {
+        switch try await fetcher.fetch(range,fallback:fallback && lease != nil,progress:progress) {
         case .whole(let temp):
+            guard lease != nil else {
+                try? FileManager.default.removeItem(at:temp)
+                throw CloudError.range
+            }
             progress(.init(phase:.verifying,bytes:total ?? 0,total:total))
             ready(try await cache.install(temp,track:track))
             guard let data = try await cache.read(track,index:index,total:total) else { throw CloudError.corrupt }
@@ -78,6 +85,10 @@ actor CloudAudioReader {
             try Task.checkCancellation()
             if let total, total != length { throw CloudError.conflict }
             total = length
+            if lease == nil {
+                memoryBlock = (index,data)
+                return data
+            }
             if try await cache.store(data,index:index,total:length,track:track) {
                 progress(.init(phase:.verifying,bytes:length,total:length))
                 ready(try await cache.assemble(track,total:length))
@@ -101,6 +112,7 @@ actor CloudAudioReader {
     }
 
     func materialize() async throws -> CloudLocalAudio {
+        guard lease != nil else { throw CloudError.range }
         if let local { return local }
         var written: Int64 = 0
         repeat {
@@ -135,6 +147,8 @@ final class CloudPrefetcher: @unchecked Sendable {
                 let network = path.currentPath
                 guard network.status == .satisfied, !network.isConstrained,
                       allow || (!network.usesInterfaceType(.cellular) && !network.isExpensive) else { return }
+                guard !(await CloudAudioCache.shared.isCloudOnly(track)),
+                      await CloudAudioCache.shared.compactBytes(track) == nil else { return }
                 let reader = try await CloudAudioReader.open(track,account:account,cellular:allow)
                 _ = try await reader.prime(prefetch:true)
             } catch {

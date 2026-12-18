@@ -78,12 +78,6 @@ struct CloudOAuth {
             token = "https://api.dropboxapi.com/oauth2/token"
             scopes = "files.metadata.read files.content.read" + (write ? " files.content.write" : "")
             extra = ["token_access_type":"offline","force_reauthentication":"true"]
-        case .microsoft:
-            prefix = "Microsoft"
-            authorize = "https://login.microsoftonline.com/common/oauth2/v2.0/authorize"
-            token = "https://login.microsoftonline.com/common/oauth2/v2.0/token"
-            scopes = write ? "offline_access Files.ReadWrite" : "offline_access Files.Read"
-            extra = ["prompt":"select_account"]
         case .yandex:
             prefix = "Yandex"
             authorize = "https://oauth.yandex.ru/authorize"
@@ -95,9 +89,31 @@ struct CloudOAuth {
         guard let id = Bundle.main.object(forInfoDictionaryKey:"Cloud\(prefix)ClientID") as? String,
               !id.isEmpty else { throw CloudError.configuration }
         client = id
-        redirect = kind == .google ? id.split(separator:".").reversed().joined(separator:".") + ":/oauthredirect" :
-            (kind == .microsoft ? "msauth.com.byterbrod.magictiles://auth" : "magictiles-\(prefix.lowercased())://auth")
+        let urlTypes = Bundle.main.object(forInfoDictionaryKey:"CFBundleURLTypes") as? [[String:Any]] ?? []
+        redirect = try Self.nativeRedirect(kind:kind,client:id,urlTypes:urlTypes)
     }
+
+    static func nativeRedirect(kind: CloudKind, client: String, urlTypes: [[String:Any]]) throws -> String {
+        let scheme: String
+        let suffix: String
+        switch kind {
+        case .google:
+            guard client.range(of:#"^[a-zA-Z0-9_-]+\.apps\.googleusercontent\.com$"#,
+                               options:.regularExpression) != nil else { throw CloudError.configuration }
+            scheme = client.split(separator:".").reversed().joined(separator:".")
+            suffix = ":/oauthredirect"
+        case .dropbox, .yandex:
+            scheme = kind == .dropbox ? "magictiles-dropbox" : "magictiles-yandex"
+            suffix = "://auth"
+        default: throw CloudError.configuration
+        }
+        let registered = urlTypes.contains { entry in
+            (entry["CFBundleURLSchemes"] as? [String])?.contains(scheme) == true
+        }
+        guard registered else { throw CloudError.configuration }
+        return scheme + suffix
+    }
+
     static func form(_ fields: [String:String]) -> String {
         fields.map { $0.key.cloudEncoded + "=" + $0.value.cloudEncoded }.sorted().joined(separator:"&")
     }
@@ -106,11 +122,20 @@ struct CloudOAuth {
         request.httpMethod = "POST"
         request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField:"Content-Type")
         request.httpBody = Data(Self.form(fields.merging(["client_id":client]) { a,_ in a }).utf8)
-        let json = try await CloudHTTP.json(request)
+        let json: [String:Any]
+        if kind == .yandex {
+            json = try await YandexTokenResponse.load(request,refresh:fields["grant_type"] == "refresh_token",write:write)
+        } else {
+            json = try await CloudHTTP.json(request)
+        }
         guard let access = json["access_token"] as? String, !access.isEmpty else { throw CloudError.login }
-        if write, let granted = json["scope"] as? String, let required = scopes.split(separator:" ").last.map(String.init) {
+        if kind == .google, let granted = json["scope"] as? String {
+            let permissions = Set(granted.split(whereSeparator: { $0.isWhitespace }).map(String.init))
+            let required = scopes.split(separator:" ").map(String.init)
+            guard permissions.isSuperset(of:required) else { throw CloudError.permission }
+        } else if write, let granted = json["scope"] as? String, let required = scopes.split(separator:" ").last.map(String.init) {
             let permissions = granted.split { $0 == " " || $0 == "," }.map(String.init)
-            guard permissions.contains(required) || permissions.contains("https://graph.microsoft.com/" + required) else {
+            guard permissions.contains(required) else {
                 throw CloudError.permission
             }
         }
@@ -133,8 +158,6 @@ struct CloudOAuth {
             return dropboxID
         case .google:
             request = try CloudHTTP.make("https://www.googleapis.com/drive/v3/about",["fields":"user(permissionId)"])
-        case .microsoft:
-            request = try CloudHTTP.make("https://graph.microsoft.com/v1.0/me/drive",["$select":"id"])
         case .yandex:
             request = try CloudHTTP.make("https://cloud-api.yandex.net/v1/disk/resources",["path":"disk:/","fields":"resource_id"])
         default: throw CloudError.configuration
@@ -145,7 +168,6 @@ struct CloudOAuth {
         let subject: String?
         switch kind {
         case .google: subject = (data["user"] as? [String:Any])?["permissionId"] as? String
-        case .microsoft: subject = data["id"] as? String
         case .yandex: subject = data["resource_id"] as? String
         default: throw CloudError.configuration
         }
@@ -257,11 +279,18 @@ actor CloudAuthManager {
 
     func store(_ credentials: CloudCredentials, _ account: CloudAccount) throws {
         try Task.checkCancellation()
+        var bound = credentials
         if account.kind.oauth, let data = try CloudVault(account).readIfPresent() {
             let current = try JSONDecoder().decode(CloudCredentials.self,from:data)
             if let subject = current.subject, subject != credentials.subject { throw CloudError.conflict }
+            // Google may omit refresh_token on a repeat consent. Keep a working slot
+            // renewable, never reusing an old token across identities or grant levels.
+            if account.kind == .google, bound.refresh?.isEmpty != false,
+               let subject = current.subject, !subject.isEmpty, subject == bound.subject,
+               current.write == bound.write, let refresh = current.refresh, !refresh.isEmpty {
+                bound.refresh = refresh
+            }
         }
-        var bound = credentials
         if account.kind.server { _ = try account.endpoint() }
         if account.kind.server || account.kind == .mega { bound.endpoint = account.address }
         try CloudVault(account).save(JSONEncoder().encode(bound))
