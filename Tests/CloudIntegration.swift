@@ -325,6 +325,53 @@ private actor TokenCounter {
         try check(await cache.detachedPins(in:[]) == [ref.key],"orphan pin")
         try check(try await cache.unpinDetached([ref.key],in:[]) == [ref.key],"explicit detached unpin")
         try await verifyEviction(cache,ref)
+        try await offlineQuality(drive,ref,bytes)
+
+    }
+
+    private func offlineQuality(_ drive: TestDrive, _ original: CloudTrack, _ bytes: Data) async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at:folder) }
+        let cache = CloudAudioCache(root:folder)
+        var ref = original
+        ref.file.id = UUID().uuidString
+        let stub = AudioRangeFetcher(file:ref.file,provider:drive)
+        let expected = CloudOfflineAudio.estimatedBytes(seconds:24,kbps:128)
+        try check(expected == 397_952,"AAC estimate")
+        try check(CloudOfflineAudio.estimatedBytes(seconds:.infinity,kbps:128) == nil,"invalid duration")
+        do {
+            let input = try await CloudAudioReader.open(ref,account:drive.account,cache:cache,transport:stub)
+            let local = try await input.materialize()
+            try await cache.pin(ref,enabled:true)
+            let temp = try await CloudOfflineAudio.transcode(local,kbps:128)
+            defer { try? FileManager.default.removeItem(at:temp) }
+            try await mustFail("do not replace original with larger derivative") {
+                _ = try await cache.installCompact(temp,track:ref,smallerThan:1)
+            }
+            try check(await cache.pinned(ref),"old pin survives failed conversion")
+            try check(try await cache.verified(ref)?.digest == drive.fixture.hash,"failure preserves original")
+            let size = try await cache.installCompact(temp,track:ref,smallerThan:local.audio.bytes)
+            let copy = try await cache.compactAudio(ref)
+            try check(copy?.audio.bytes == size && size < local.audio.bytes,"only derivative is smaller")
+            try check(copy?.audio.digest == "","derived audio has no original fingerprint")
+            if let copy {
+                let duration = try await AVURLAsset(url:copy.audio.url).load(.duration)
+                try check(abs(duration.seconds - 24) < 0.1,"AAC copy has the same playback duration")
+            } else { throw Failure("compact copy missing") }
+            try await cache.keepCloudOnly(ref)
+            try check(try await cache.verified(ref) != nil,"active originals keep their lease")
+            try check(try await cache.compactAudio(ref) == nil,"cloud-only does not open a stale copy")
+        }
+        let streaming = try await CloudAudioReader.open(ref,account:drive.account,cache:cache,
+                                                        streamingOnly:true,transport:stub)
+        try check(try await streaming.prime() == bytes.count,"cloud-only prime")
+        try check(try await streaming.read(offset:Int64(bytes.count - 32),count:32) == bytes.suffix(32),"cloud-only range seek")
+        try await mustFail("cloud-only forbids materialization") { _ = try await streaming.materialize() }
+        for _ in 0..<40 {
+            if try await cache.usage() == CloudAudioCache.Usage() { break }
+            try await Task.sleep(nanoseconds:25_000_000)
+        }
+        try check(try await cache.usage() == CloudAudioCache.Usage(),"cloud-only leaves no permanent audio bytes")
     }
 
     private func verifyEviction(_ cache: CloudAudioCache, _ ref: CloudTrack) async throws {

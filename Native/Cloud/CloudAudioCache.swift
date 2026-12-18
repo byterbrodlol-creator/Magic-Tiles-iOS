@@ -1,5 +1,7 @@
 import Foundation
 import CryptoKit
+import AVFoundation
+import AudioToolbox
 
 struct CachedAudio: Equatable {
     let url: URL
@@ -25,6 +27,10 @@ actor CloudAudioCache {
     static let chunk: Int64 = 512 * 1024
     static let limitKey = "MT.cloud.cacheMB"
     static let cellularKey = "MT.cloud.cellularPrefetch"
+    static let qualityKey = "MT.cloud.offlineAAC"
+    static let qualities = [64, 96, 128, 160, 192, 256, 320]
+    private static let cloudOnlyKey = "MT.cloud.streamOnly.v1"
+    private var streamOnly = Set(UserDefaults.standard.stringArray(forKey: CloudAudioCache.cloudOnlyKey) ?? [])
     private let root: URL
     private let disk = FileManager.default
     private var active: [String:Int] = [:]
@@ -54,6 +60,7 @@ actor CloudAudioCache {
         try location.setResourceValues(flags)
         try disk.setAttributes([.modificationDate:Date()],ofItemAtPath:dir.path)
         if active[key] == nil {
+            try cleanModeFiles(key,removeOriginal:isCloudOnly(track))
             let names = try disk.contentsOfDirectory(atPath:dir.path)
             for name in names where name.hasSuffix(".assembling") {
                 try? disk.removeItem(at:dir.appendingPathComponent(name))
@@ -61,6 +68,7 @@ actor CloudAudioCache {
             received[key] = Set(names.filter { $0.hasSuffix(".part") }.compactMap { Int64($0.dropLast(5)) })
         }
         active[key,default:0] += 1
+        if isCloudOnly(track) { pendingOriginalCleanup.insert(key) }
         return CloudLease(key,cache:self)
     }
     fileprivate func release(_ key: String) {
@@ -68,6 +76,7 @@ actor CloudAudioCache {
         if count > 0 { active[key] = count; return }
         active[key] = nil
         received[key] = nil
+        try? cleanModeFiles(key)
         if writesSinceTrim > 0 { try? trim() }
     }
 
@@ -167,6 +176,81 @@ actor CloudAudioCache {
         for index in received[key] ?? [] { try? disk.removeItem(at:part(key,index)) }
         received[key] = []
     }
+    func isCloudOnly(_ track: CloudTrack) -> Bool { streamOnly.contains(track.stableID.uuidString) }
+
+    private func cloudOnly(_ track: CloudTrack, _ enabled: Bool) {
+        if enabled { streamOnly.insert(track.stableID.uuidString) }
+        else { streamOnly.remove(track.stableID.uuidString) }
+        UserDefaults.standard.set(Array(streamOnly), forKey: Self.cloudOnlyKey)
+    }
+
+    private func compactName(_ key: String) -> String? {
+        guard let name = try? String(contentsOf: marker(key), encoding: .utf8), name.safeLeaf,
+              name.hasPrefix("compact-"), name.hasSuffix(".m4a") else { return nil }
+        return name
+    }
+
+    func compactBytes(_ track: CloudTrack) -> Int64? {
+        guard let name = compactName(track.key) else { return nil }
+        let url = directory(track.key).appendingPathComponent(name)
+        return (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init).flatMap { $0 > 0 ? $0 : nil }
+    }
+
+    func compactAudio(_ track: CloudTrack) throws -> CloudLocalAudio? {
+        guard !isCloudOnly(track), let name = compactName(track.key), let bytes = compactBytes(track) else { return nil }
+        let lease = try acquire(track)
+        let url = directory(track.key).appendingPathComponent(name)
+        // The derivative never carries the verified original's identity or checksum.
+        return CloudLocalAudio(CachedAudio(url:url,digest:"",bytes:bytes),lease:lease)
+    }
+
+    func keepCloudOnly(_ track: CloudTrack) throws {
+        try Task.checkCancellation()
+        if pinned(track) { try disk.removeItem(at:marker(track.key)) }
+        cloudOnly(track,true)
+        try cleanModeFiles(track.key, removeOriginal: true)
+    }
+
+    private func cleanModeFiles(_ key: String, removeOriginal: Bool = false) throws {
+        guard active[key] == nil else {
+            if removeOriginal { pendingOriginalCleanup.insert(key) }
+            return
+        }
+        let pending = pendingOriginalCleanup.remove(key) != nil
+        let remove = removeOriginal || pending
+        let folder = directory(key)
+        guard disk.fileExists(atPath:folder.path) else { return }
+        let kept = compactName(key)
+        for file in try disk.contentsOfDirectory(at:folder,includingPropertiesForKeys:nil) {
+            let name = file.lastPathComponent
+            let original = name.hasPrefix("cloud-" + key + ".") || name == "sha256" ||
+                name.hasSuffix(".part") || name.hasSuffix(".assembling")
+            if (name.hasPrefix("compact-") && name != kept) || ((remove || kept != nil) && original) {
+                try disk.removeItem(at:file)
+            }
+        }
+    }
+
+    func installCompact(_ temp: URL, track: CloudTrack, smallerThan sourceBytes: Int64) throws -> Int64 {
+        let size = Int64(try temp.resourceValues(forKeys:[.fileSizeKey]).fileSize ?? 0)
+        guard size > 0, size < sourceBytes else { throw CloudOfflineAudio.NotSmaller() }
+        try Task.checkCancellation()
+        let name = "compact-" + UUID().uuidString + ".m4a"
+        let target = directory(track.key).appendingPathComponent(name)
+        try disk.moveItem(at:temp,to:target)
+        do {
+            try name.write(to:marker(track.key),atomically:true,encoding:.utf8)
+        } catch {
+            try? disk.removeItem(at:target)
+            throw error
+        }
+        cloudOnly(track,false)
+        try? cleanModeFiles(track.key, removeOriginal:true)
+        return size
+    }
+
+    private var pendingOriginalCleanup = Set<String>()
+
     func pinnedKeys() -> Set<String> {
         let names = (try? disk.contentsOfDirectory(atPath:root.path)) ?? []
         return Set(names.filter { $0.isSHA256 && disk.fileExists(atPath:marker($0).path) })
@@ -187,7 +271,7 @@ actor CloudAudioCache {
     func unpinDetached(_ requested: Set<String>, in tracks: [SavedTrack]) throws -> Set<String> {
         // A rescan or restore may have relinked an item while the dialog was open.
         let releasable = requested.intersection(detachedPins(in:tracks))
-        for key in releasable { try disk.removeItem(at:marker(key)) }
+        for key in releasable { try disk.removeItem(at:marker(key)); try cleanModeFiles(key) }
         if !releasable.isEmpty { try trim() }
         return releasable
     }
@@ -196,8 +280,11 @@ actor CloudAudioCache {
         if enabled {
             guard try verified(track) != nil else { throw CloudError.missing }
             try Data().write(to:marker(track.key),options:.atomic)
+            cloudOnly(track,false)
+            pendingOriginalCleanup.remove(track.key)
         } else if pinned(track) {
             try disk.removeItem(at:marker(track.key))
+            try cleanModeFiles(track.key)
             try trim()
         }
     }
@@ -241,6 +328,62 @@ actor CloudAudioCache {
             guard active[item.url.lastPathComponent] == nil else { writesSinceTrim = 1; continue }
             try disk.removeItem(at:item.url)
             bytes -= item.bytes
+        }
+    }
+}
+
+enum CloudOfflineAudio {
+    struct NotSmaller: Error {}
+
+    static func estimatedBytes(seconds: Double, kbps: Int) -> Int64? {
+        guard seconds.isFinite, (0..<1_000_000).contains(seconds), seconds > 0,
+              CloudAudioCache.qualities.contains(kbps) else { return nil }
+        return Int64((seconds * Double(kbps) * 125 * 1.015).rounded()) + 8_192
+    }
+
+    // A materialization can briefly hold both downloaded parts and the original.
+    // The encoder also writes a separate derivative before publishing it.
+    static func sourceLimit() -> Int64 {
+        let home = URL(fileURLWithPath:NSHomeDirectory(),isDirectory:true)
+        let free = (try? home.resourceValues(forKeys:[.volumeAvailableCapacityForImportantUsageKey])
+                         .volumeAvailableCapacityForImportantUsage) ?? (1 << 30)
+        return min(512 << 20,max(0,free - (64 << 20)) / 3)
+    }
+
+    // One bounded PCM buffer at a time; the cloud original remains untouched.
+    static func transcode(_ source: CloudLocalAudio, kbps: Int) async throws -> URL {
+        guard CloudAudioCache.qualities.contains(kbps) else { throw CloudError.unsupported }
+        let worker = Task.detached(priority:.utility) {
+            let temp = source.audio.url.deletingLastPathComponent()
+                .appendingPathComponent("compact-tmp-" + UUID().uuidString + ".m4a")
+            do {
+                try encode(source.audio.url, to:temp, kbps:kbps)
+                return temp
+            } catch {
+                try? FileManager.default.removeItem(at:temp)
+                throw error
+            }
+        }
+        return try await withTaskCancellationHandler(operation: { try await worker.value },
+                                                     onCancel: { worker.cancel() })
+    }
+
+    private static func encode(_ source: URL, to destination: URL, kbps: Int) throws {
+        let input = try AVAudioFile(forReading:source,commonFormat:.pcmFormatFloat32,interleaved:false)
+        let format = input.processingFormat
+        guard (1...2).contains(format.channelCount),
+              let buffer = AVAudioPCMBuffer(pcmFormat:format,frameCapacity:8_192) else { throw CloudError.unsupported }
+        let output = try AVAudioFile(forWriting:destination,settings:[
+            AVFormatIDKey: kAudioFormatMPEG4AAC,
+            AVSampleRateKey: format.sampleRate,
+            AVNumberOfChannelsKey: format.channelCount,
+            AVEncoderBitRateKey: kbps * 1_000
+        ],commonFormat:.pcmFormatFloat32,interleaved:false)
+        while true {
+            try Task.checkCancellation()
+            try input.read(into:buffer)
+            if buffer.frameLength == 0 { break }
+            try output.write(from:buffer)
         }
     }
 }

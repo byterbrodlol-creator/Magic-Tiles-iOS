@@ -1,7 +1,7 @@
 import Foundation
 
 struct CloudProgress: Equatable {
-    enum Phase: String { case caching = "Caching audio", downloading = "Downloading audio", verifying = "Verifying audio", preparing = "Preparing audio", retrying = "Retrying connection" }
+    enum Phase: String { case caching = "Caching audio", downloading = "Downloading audio", verifying = "Verifying audio", preparing = "Preparing audio", retrying = "Retrying connection", compressing = "Compressing offline copy" }
     var phase: Phase
     var bytes: Int64 = 0
     var total: Int64?

@@ -127,7 +127,7 @@ struct CloudAction: View {
         ForEach(CloudKind.allCases) { kind in
             let accounts = manager.accounts.filter { $0.kind == kind }
             NavigationLink {
-                CloudServicePage(kind:kind,accent:accent)
+                CloudServicePage(kind:kind,game:game,accent:accent)
             } label: {
                 CloudRow(title:L10n.text(kind.rawValue),accent:accent,symbol:kind.symbol,
                          detail:!kind.configured ? L10n.text("Cloud setup required") :
@@ -162,6 +162,7 @@ struct CloudAction: View {
 
 @MainActor private struct CloudServicePage: View {
     let kind: CloudKind
+    @ObservedObject var game: Game
     let accent: Color
     @ObservedObject private var manager = CloudAccountManager.shared
     @Environment(\.accessibilityReduceMotion) private var reduced
@@ -184,6 +185,11 @@ struct CloudAction: View {
                              busy:manager.scanning.contains(slot.id))
                 }.buttonStyle(MenuMotionButtonStyle())
                     .transition(reduced ? .opacity : .move(edge:.leading).combined(with:.opacity))
+            }
+            if !slots.isEmpty {
+                NavigationLink { CloudStoragePage(game:game,accent:accent,kind:kind) } label: {
+                    CloudRow(title:L10n.text("Cloud track storage"),accent:accent,symbol:"externaldrive")
+                }.buttonStyle(MenuMotionButtonStyle())
             }
             if kind.configured {
                 NavigationLink {

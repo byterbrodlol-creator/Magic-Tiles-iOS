@@ -2,6 +2,7 @@ import AVFoundation
 
 extension CloudProgress {
     var label: String {
+        if phase == .compressing { return L10n.text(phase.rawValue) }
         let amount = Double(bytes) / 1_000_000
         let formatted = String(format:"%.1f",amount)
         let size = total.map { " / " + String(format:"%.1f",Double($0) / 1_000_000) } ?? ""

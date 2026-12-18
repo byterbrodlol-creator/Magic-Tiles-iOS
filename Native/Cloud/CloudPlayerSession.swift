@@ -8,6 +8,8 @@ import AVFoundation
         case failure(String)
         case metadata(CloudMetadata)
     }
+    private var compact: CloudLocalAudio?
+    private var streamingOnly = false
     private var engine: CloudStreamingEngine?
     private var load: Task<Void,Never>?
     private var tags: Task<Void,Never>?
@@ -29,7 +31,16 @@ import AVFoundation
         load = Task { [weak self] in
             guard let self else { return }
             do {
-                let reader = try await CloudAudioReader.open(ref,account:account,progress:{ [weak self] value in
+                streamingOnly = await CloudAudioCache.shared.isCloudOnly(ref)
+                if !streamingOnly, let copy = try await CloudAudioCache.shared.compactAudio(ref) {
+                    try Task.checkCancellation()
+                    guard !closed else { return }
+                    compact = copy
+                    event(.status(nil))
+                    event(.open(AVURLAsset(url:copy.audio.url)))
+                    return
+                }
+                let reader = try await CloudAudioReader.open(ref,account:account,streamingOnly:streamingOnly,progress:{ [weak self] value in
                     Task { @MainActor in
                         guard let self, !self.closed, self.engine == nil || self.fallingBack else { return }
                         self.event(.status(value.label))
@@ -76,7 +87,7 @@ import AVFoundation
     }
 
     func fallback() -> Bool {
-        guard let engine, engine.streaming, !closed, !fallingBack else { return false }
+        guard !streamingOnly, let engine, engine.streaming, !closed, !fallingBack else { return false }
         fallingBack = true
         tags?.cancel()
         engine.cancel()
@@ -102,6 +113,7 @@ import AVFoundation
         wave?.cancel()
         engine?.cancel()
         engine = nil
+        compact = nil
     }
 }
 
