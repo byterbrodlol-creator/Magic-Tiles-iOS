@@ -491,7 +491,7 @@ import Network
         case .telegram(let track):
             guard allowBulk, WaveTelegram.isEnabled else { throw Failure.unavailable }
             let available = (try? FileManager.default.temporaryDirectory
-                .resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsage])
+                .resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
                 .volumeAvailableCapacityForImportantUsage) ?? 0
             let remaining = Self.bufferLimit - retainedBytes()
             // TDLib may write a managed file and the adapter stages a second copy.
