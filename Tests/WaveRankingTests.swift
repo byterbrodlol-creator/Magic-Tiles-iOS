@@ -37,6 +37,30 @@ import Foundation
         precondition(WaveCatalog.artistSeeds(["Blue", "Amber", "Slate", "Red"], startAt: 3)
                      == ["Red", "Blue", "Amber"])
         precondition(WaveCatalog.artistSeeds(["Blue", "Amber"], startAt: 4) == ["Blue", "Amber"])
+        let firstSeeds = WaveCatalog.discoverySeeds(["Ricky Montgomery"], fallback: ["Daft Punk"], startAt: 0)
+        precondition(firstSeeds == ["Ricky Montgomery", "Cavetown", "mxmtoon"])
+        let nextSeeds = WaveCatalog.discoverySeeds(["Ricky Montgomery", "Rícky Montgomery"], fallback: ["Daft Punk"], startAt: 3)
+        precondition(nextSeeds.count == 3 && nextSeeds.first == "Ricky Montgomery" && nextSeeds != firstSeeds)
+        precondition(!WaveCatalog.permitsArtist("Rícky Montgomery", active: "Ricky Montgomery", upcoming: []))
+        precondition(WaveCatalog.permitsArtist("Cavetown", active: "Ricky Montgomery", upcoming: []))
+        precondition(!WaveCatalog.permitsArtist("Ricky Montgomery feat. Guest", active: "Cavetown",
+                                                 upcoming: ["Ricky Montgomery", "mxmtoon"]))
+        precondition(WaveCatalog.permitsArtist("Wallows", active: "Ricky Montgomery",
+                                                upcoming: ["Cavetown", "mxmtoon"]))
+        let knownArtists = ["Ricky Montgomery", "Cavetown", "Wallows", "boy pablo"]
+        let varied = WaveCatalog.discoverySeeds(knownArtists, related: ["Cavetown", "Dayglow"],
+                                               fallback: ["Daft Punk"], startAt: 0)
+        precondition(varied == ["Ricky Montgomery", "Cavetown", "Dayglow"])
+        let rotatingNeighbors = ["Dayglow", "Fazerdaze", "Soccer Mommy"]
+        let firstRelated = WaveCatalog.discoverySeeds(knownArtists, related: rotatingNeighbors, fallback: [], startAt: 0)
+        let nextRelated = WaveCatalog.discoverySeeds(knownArtists, related: rotatingNeighbors, fallback: [], startAt: 3)
+        precondition(firstRelated.last == "Dayglow" && nextRelated.last == "Fazerdaze")
+        let singletonPool = ["Ricky Montgomery", "Rícky Montgomery", "Ricky Montgomery feat. Guest"]
+        var simulatedQueue: [String] = []
+        for artist in singletonPool + ["mxmtoon", "Cavetown"] {
+            if WaveCatalog.permitsArtist(artist, active: nil, upcoming: simulatedQueue) { simulatedQueue.append(artist) }
+        }
+        precondition(simulatedQueue == ["Ricky Montgomery", "mxmtoon", "Cavetown"])
         for invalid in [0.0, 29, 481, 600, .infinity, .nan] {
             precondition(!WaveCatalog.fitsDuration(invalid))
             precondition(WaveCatalog.suggestion(title: "Signal", artist: "Blue",

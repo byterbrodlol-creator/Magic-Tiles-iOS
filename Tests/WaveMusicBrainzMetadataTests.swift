@@ -2,6 +2,29 @@ import Foundation
 
 @main struct WaveMusicBrainzMetadataTests {
     static func main() {
+        precondition(WaveMusicBrainzMetadata.discoveryTag(for: ["rock", "indie pop"]) == "indie pop")
+        precondition(WaveMusicBrainzMetadata.discoveryTag(for: ["happy", "unknown"]) == nil)
+        let artists: [MusicBrainzArtist] = [
+            .init(id: "a", name: "Related artist", disambiguation: nil, tags: ["Indie Pop"]),
+            .init(id: "b", name: "Other", disambiguation: nil, tags: ["indie rock"]),
+            .init(id: "c", name: "Untagged", disambiguation: nil, tags: [])
+        ]
+        precondition(WaveMusicBrainzMetadata.relatedNames(artists, tagged: "indie pop") == ["Related artist"])
+        precondition(WaveMusicBrainzMetadata.curatedMoodCandidates(for: .any, startAt: 0).isEmpty)
+        for mood in WaveMood.allCases where mood != .any {
+            let first = WaveMusicBrainzMetadata.curatedMoodCandidates(for: mood, startAt: 0)
+            let next = WaveMusicBrainzMetadata.curatedMoodCandidates(for: mood, startAt: 5)
+            precondition(first.count == 8 && Set(first.map(\.artist)).count == 8)
+            precondition(first.allSatisfy {
+                guard case .telegramQuery = $0.backend else { return false }
+                return $0.mood == mood && !$0.canSave
+            })
+            precondition(!Set(next.map(\.id)).subtracting(first.map(\.id)).isEmpty)
+            let ranked = WaveRanking.rank(first, mood: mood, known: Set(first.dropFirst().map(\.id)),
+                                          blocked: [], preferredArtists: [], preferredGenres: [], limit: 3)
+            precondition(ranked.count == 1 && ranked.first?.id == first.first?.id)
+        }
+
         let recordingID = "7da22bd0-dc6b-4691-a10c-b27190a5468c"
         let artistID = "1b0ce841-9fb5-4db4-bf6c-030572baecfb"
         let track = WaveTelegramSuggestion(artist: "Known Artist", title: "Known Song", duration: 185)

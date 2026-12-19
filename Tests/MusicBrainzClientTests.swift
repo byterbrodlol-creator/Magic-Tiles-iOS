@@ -38,10 +38,11 @@ import FoundationNetworking
                 precondition(request.url?.absoluteString.contains("%2B") == true)
                 precondition(query == #"artistname:"Tricky + \" OR \\ X""#)
             }
-            if query?.contains("tag:") == true {
+            if query?.contains("tag:") == true, request.url?.path.hasSuffix("/recording") == true {
                 precondition(query == #"artistname:"The Artist" AND (tag:"calm" OR tag:"high energy")"#)
             }
             if request.url?.path.hasSuffix("/artist") == true {
+                precondition(query == #"artist:"The Artist""# || query == #"tag:"indie pop""#)
                 return .init(data: Data("""
                 {"artists":[{"id":"\(mbid)","name":"The Artist","tags":[]}]}
                 """.utf8), status: 200)
@@ -109,8 +110,10 @@ import FoundationNetworking
         _ = try await moodClient.recordings(artist: "The Artist", offset: 16)
         _ = try await moodClient.recordings(artist: "The Artist", offset: 16)
         _ = try await moodClient.recordings(artist: "The Artist", offset: 32)
+        _ = try await moodClient.artists(tagged: "indie pop")
+        _ = try await moodClient.artists(tagged: "indie pop")
         let moodTimings = await moodServer.requests()
-        precondition(moodTimings.count == 4 && zip(moodTimings, moodTimings.dropFirst()).allSatisfy { $1 - $0 >= 1_000_000_000 })
+        precondition(moodTimings.count == 5 && zip(moodTimings, moodTimings.dropFirst()).allSatisfy { $1 - $0 >= 1_000_000_000 })
         print("MusicBrainz metadata, quoted search, concurrent rate cap, persistent offline cache, backoff and cancellation passed")
     }
 

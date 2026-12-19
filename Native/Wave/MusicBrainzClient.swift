@@ -96,6 +96,12 @@ actor MusicBrainzClient {
         }
     }
 
+    func artists(tagged tag: String, limit: Int = 12) async throws -> [MusicBrainzArtist] {
+        try await search("artist", fields: [("tag", tag)], limit: limit, offline: false) { bytes in
+            try JSONDecoder().decode(ArtistPage.self, from: bytes).artists.compactMap(\.value)
+        }
+    }
+
     func albums(named name: String, artist: String? = nil, limit: Int = 12,
                 offline: Bool = false) async throws -> [MusicBrainzAlbum] {
         let fields = [("releasegroup", name)] + (artist.map { [("artistname", $0)] } ?? [])

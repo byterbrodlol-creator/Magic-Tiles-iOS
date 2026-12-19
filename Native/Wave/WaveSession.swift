@@ -94,7 +94,7 @@ import Network
         if fixtureEmpty { return searchProgress == nil }
 #endif
         return entered && foreground && allowBulk && WaveTelegram.isAutomaticEnabled
-            && (mood == .any || musicBrainzEnabled) && current == nil && buffer.isEmpty && fillTask == nil
+            && current == nil && buffer.isEmpty && fillTask == nil
     }
 
     /// The empty-state button owns a single real discovery. Don't evict active
@@ -202,6 +202,7 @@ import Network
     private var settledExploration = Set<String>()
     private var familiarArtistKeys = Set<String>()
     private var adjacentGenreKeys = Set<String>()
+    private var adjacentArtistKeys = Set<String>()
 
     func configure(game: Game) {
         let next = WaveHistory.storageKey(owner: game.accountOwner)
@@ -216,7 +217,7 @@ import Network
         rankingAdaptation = Self.loadAdaptation(adaptationKey)
         sessionTaste.reset(); recentTracks.removeAll(); likedAudioKeys.removeAll()
         rankArtists.removeAll(); rankGenres.removeAll()
-        familiarArtistKeys.removeAll(); adjacentGenreKeys.removeAll()
+        familiarArtistKeys.removeAll(); adjacentGenreKeys.removeAll(); adjacentArtistKeys.removeAll()
         cataloguePages.removeAll()
         analyzedMusicTrackCount = prefs.libraryAnalysis?.trackCount
         retainedEmptyStatus = nil
@@ -553,7 +554,8 @@ import Network
     private func explorationArm(_ song: WaveCandidate) -> WaveExploration.Arm {
         let nearArtist = WaveTasteFeatureKey.artist(song.artist).map { familiarArtistKeys.contains($0) } ?? false
         let nearGenre = song.genre.flatMap(WaveTasteFeatureKey.genre).map { adjacentGenreKeys.contains($0) } ?? false
-        return .classify(preferredArtist: nearArtist, preferredGenre: nearGenre)
+        let adjacentArtist = WaveTasteFeatureKey.artist(song.artist).map { adjacentArtistKeys.contains($0) } ?? false
+        return .classify(preferredArtist: nearArtist, preferredGenre: nearGenre || adjacentArtist)
     }
 
     private func key(_ song: WaveCandidate) -> String {
@@ -756,7 +758,6 @@ import Network
         }
         guard reachable else { return }
         guard allowBulk else { showEmptyStatus("Wave Telegram Wi-Fi required"); return }
-        guard mood == .any || musicBrainzEnabled else { showEmptyStatus("Wave MusicBrainz mood required"); return }
         let revision = fillRevision
         let searchMood = mood
         fillTask = Task { [weak self] in
@@ -793,9 +794,14 @@ import Network
         var searched = false, lookupFailed = false, playabilityFailed = false, deferred = false
         var sendAttempts = 0
         while valid(), buffer.count < Self.readyTarget, sendAttempts < WaveCatalog.maximumRequestsPerFill {
-            if let selection = prefs.exploration.choose(in: pool.map(explorationArm), mood: searchMood,
+            let activeArtist = active?.song.artist ?? prior?.song.artist
+            let queuedArtists = buffer.map(\.song.artist)
+            let eligible = pool.indices.filter {
+                WaveCatalog.permitsArtist(pool[$0].artist, active: activeArtist, upcoming: queuedArtists)
+            }
+            if let selection = prefs.exploration.choose(in: eligible.map { explorationArm(pool[$0]) }, mood: searchMood,
                                                        budget: explorationBudget) {
-                let next = pool.remove(at: selection.index)
+                let next = pool.remove(at: eligible[selection.index])
                 let id = key(next)
                 guard !handled.contains(id), !isBlocked(next), attempted.insert(id).inserted else { continue }
                 sendAttempts += 1
@@ -840,11 +846,19 @@ import Network
             guard !searched, lastSearch.map({ Date().timeIntervalSince($0) >= 20 }) ?? true else { break }
             let includeMusicBrainz = musicBrainzEnabled
             let discoveryOffset = prefs.discoveryOffset(for: searchMood)
-            let personalizedSeeds = WaveCatalog.artistSeeds(artists, startAt: discoveryOffset)
-            let seeds = personalizedSeeds.isEmpty && includeMusicBrainz
-                ? WaveCatalog.artistSeeds(WaveMusicBrainzMetadata.starterArtists, startAt: discoveryOffset)
-                : personalizedSeeds
-            guard !seeds.isEmpty else { showEmptyStatus("Wave Telegram artist needed"); return }
+            var related: [String] = []
+            if includeMusicBrainz, searchMood == .any,
+               let tag = WaveMusicBrainzMetadata.discoveryTag(for: Array(prefs.genres.reversed())) {
+                // One cached public genre lookup. Telegram is still available
+                // if MusicBrainz has no matching artists or is unreachable.
+                let matches = try? await MusicBrainzClient.shared.artists(tagged: tag)
+                guard valid() else { return }
+                related = WaveMusicBrainzMetadata.relatedNames(matches ?? [], tagged: tag)
+            }
+            let seeds = WaveCatalog.discoverySeeds(artists, related: related,
+                                                   fallback: WaveMusicBrainzMetadata.starterArtists,
+                                                   startAt: discoveryOffset)
+            guard searchMood != .any || !seeds.isEmpty else { showEmptyStatus("Wave Telegram artist needed"); return }
             searched = true
             lastSearch = Date()
             let anyMood = searchMood == .any
@@ -853,7 +867,7 @@ import Network
             var found: [WaveCandidate] = []
             var completed = 0
             var readSource = false
-            for seed in seeds {
+            for seed in seeds where anyMood || includeMusicBrainz {
                 guard valid() else { return }
                 // A public lookup carries one literal artist name, not the
                 // profile or listening history. Audio stays Telegram-only.
@@ -881,6 +895,9 @@ import Network
                 }
                 let recordings = await recordingLookup
                 guard valid() else { return }
+                // A failed metadata request must not serially delay a named
+                // mode: the local recording list still works with Telegram.
+                if !anyMood && includeMusicBrainz && recordings == nil { break }
                 if let recordings {
                     readSource = true
                     if anyMood {
@@ -895,8 +912,21 @@ import Network
                     receiveSearchProgress(work.fraction(completedSources: completed), revision: revision)
                 }
             }
+            if !anyMood {
+                // Named modes do not require permission for MusicBrainz or
+                // depend on its sparse mood tags. Prefer provider metadata
+                // for identical recordings, then blend in editorial seeds.
+                // Keep room for the locally curated alternatives in the
+                // bounded rank pool even when the public result is large.
+                found = Array(found.prefix(20))
+                var candidateIDs = Set(found.map(\.id))
+                found += WaveMusicBrainzMetadata.curatedMoodCandidates(
+                    for: searchMood, startAt: prefs.discoveryOffset(for: searchMood)
+                ).filter { candidateIDs.insert($0.id).inserted }
+                readSource = true
+            }
             if readSource {
-                prefs.advanceDiscovery(for: searchMood, by: seeds.count)
+                prefs.advanceDiscovery(for: searchMood, by: anyMood ? seeds.count : 5)
                 prefs.write(storageKey: profileKey)
             } else {
                 lookupFailed = true
@@ -908,6 +938,7 @@ import Network
                 .union([active, prior].compactMap { $0 }.flatMap { identities($0.song) })
             familiarArtistKeys = Set(artists.compactMap(WaveTasteFeatureKey.artist))
             adjacentGenreKeys = Set(prefs.genres.compactMap(WaveTasteFeatureKey.genre))
+            adjacentArtistKeys = Set((related + WaveCatalog.adjacentArtists(to: artists)).compactMap(WaveTasteFeatureKey.artist))
             rankArtists = Array(artists.prefix(12))
             rankGenres = Array(prefs.genres.reversed())
             pool = WaveRanking.rank(found, mood: searchMood, known: known,
@@ -924,11 +955,11 @@ import Network
             wantPlayback = false
             if playabilityFailed { showEmptyStatus("Track unavailable") }
             else if lookupFailed {
-                showEmptyStatus(searchMood == .any ? "Telegram provider response unavailable" : "Wave MusicBrainz unavailable")
+                showEmptyStatus("Telegram provider response unavailable")
             }
             else if deferred { showEmptyStatus("Wave Telegram searches limited") }
             else if searched { showEmptyStatus(searchMood == .any ? "No new playable tracks" : "No new tracks for this mood") }
-            else { onPlaybackChanged?() }
+            else { showEmptyStatus(searchMood == .any ? "No new playable tracks" : "No new tracks for this mood") }
         }
     }
 
