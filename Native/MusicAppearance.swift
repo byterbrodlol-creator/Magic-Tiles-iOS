@@ -335,7 +335,8 @@ private enum MusicPane { case artwork, lyrics, queue }
     }
 
     private func dismissDrag(allowsTrackSkip: Bool) -> some Gesture {
-        DragGesture(minimumDistance: 12)
+        // The player moves during this gesture; measure against the stationary screen.
+        DragGesture(minimumDistance: 12, coordinateSpace: .global)
             .updating($drag) { value, offset, transaction in
                 transaction.animation = nil
                 let dy = value.translation.height
