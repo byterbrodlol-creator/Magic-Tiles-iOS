@@ -102,6 +102,9 @@ Native/OfflineTransportMotion.swift
 Native/OfflinePlayerControls.swift
 Native/OfflinePlayerLibrary.swift
 Native/OfflinePlayerLyrics.swift
+Native/PlayerArtistCatalog.swift
+Native/PlayerArtistImports.swift
+Native/PlayerArtistScreen.swift
 Native/OfflinePlayerView.swift
 Native/OfflinePlayerLayout.swift
 Native/OfflineNowPlaying.swift
