@@ -1,0 +1,26 @@
+name: Wave checks
+on:
+  push:
+    branches: [codex/wave-personalization]
+  pull_request:
+    branches: [codex/native-wave-spectrum]
+permissions:
+  contents: read
+jobs:
+  wave:
+    runs-on: macos-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Run standalone Wave suites
+        run: |
+          set -euo pipefail
+          awk '/swiftc .*Tests\/(Wave|MusicBrainz)/ { print; getline; print }' .github/workflows/ios.yml | bash -e
+      - name: Typecheck iOS
+        run: |
+          set -euo pipefail
+          sources=()
+          while IFS= read -r src; do sources+=("$src"); done < Scripts/ios-swift-sources.txt
+          xcrun --sdk iphoneos swiftc -typecheck -swift-version 5 -D DEBUG -D PHONON_PREVIEW -module-name MagicTiles -target arm64-apple-ios16.0 -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" -I PhononCore/include "${sources[@]}"
