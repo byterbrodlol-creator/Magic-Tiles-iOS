@@ -432,6 +432,18 @@ private enum OfflineLibrarySource: String, CaseIterable, Hashable {
 
     private var waveTelegramMenu: some View {
         Menu {
+            Button {
+                waveSession.analyzeMusicTaste()
+            } label: {
+                Label(L10n.text(waveSession.isAnalyzingMusicTaste ? "Wave analyzing music taste" : "Wave analyze music taste"),
+                      systemImage: "waveform")
+            }
+            .disabled(waveSession.isAnalyzingMusicTaste)
+            .accessibilityIdentifier("wave.analyze-taste")
+            if let count = waveSession.analyzedMusicTrackCount, !waveSession.isAnalyzingMusicTaste {
+                Text(String(format: L10n.text("Wave music taste result"), count))
+            }
+            Divider()
             Toggle(L10n.text("Wave use Telegram"), isOn: Binding(
                 get: { allowsWaveTelegram },
                 set: { enabled in

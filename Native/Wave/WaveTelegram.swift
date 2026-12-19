@@ -36,7 +36,7 @@ import Foundation
     }
 
     static func download(_ track: TelegramMusicTrack, maximumBytes: Int64 = 100 * 1024 * 1024,
-                         progress: @escaping @MainActor (WaveTrackProgress.Stage, Double?) -> Void) async throws -> URL {
+                         progress: @escaping @MainActor (WaveTrackProgress.Stage, Double?) -> Void) async throws -> (audio: URL, cover: Data?) {
         guard isEnabled else { throw TelegramMusicError.notReady }
         return try await TelegramMusicSession.shared.waveDownload(track, maximumBytes: maximumBytes, progress: progress)
     }

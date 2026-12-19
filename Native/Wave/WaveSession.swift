@@ -29,7 +29,56 @@ import Network
     @Published private(set) var searchProgress: Double?
     @Published private(set) var paletteMoods: [WaveMood] = []
     private var retainedEmptyStatus: String?
-    private var seedOffset = 0
+    @Published private(set) var isAnalyzingMusicTaste = false
+    @Published private(set) var analyzedMusicTrackCount: Int?
+    private var tasteAnalysisTask: Task<Void, Never>?
+    private var cataloguePages: [String: Int] = [:]
+
+    func analyzeMusicTaste() {
+        guard entered, tasteAnalysisTask == nil, let game else { return }
+        let epoch = profileEpoch
+        let guest = profileKey == WaveHistory.key
+        let ownTracks = Set(prefs.saved.values)
+        // The global library can contain other accounts' downloads. Never
+        // use their metadata or favorites to build a signed-in taste profile.
+        let tracks = game.library
+        isAnalyzingMusicTaste = true
+        tasteAnalysisTask = Task { [weak self] in
+            var labels: [WaveHistory.LibraryTrack] = []
+            for (index, track) in tracks.enumerated() {
+                if index.isMultiple(of: 256) {
+                    await Task.yield()
+                    guard !Task.isCancelled else { return }
+                }
+                guard guest || ownTracks.contains(track.id), track.unavailable != true else { continue }
+                labels.append(.init(title: track.displayTitle, artist: track.artist,
+                                    favorite: guest ? track.favorite == true : true,
+                                    playCount: guest ? track.completions : 0))
+            }
+            let input = labels
+            let worker = Task.detached(priority: .utility) { WaveHistory.LibraryAnalysis.scan(input) }
+            let result = await withTaskCancellationHandler(operation: { await worker.value }, onCancel: { worker.cancel() })
+            guard let self, self.profileEpoch == epoch, !Task.isCancelled else { return }
+            self.tasteAnalysisTask = nil
+            self.isAnalyzingMusicTaste = false
+            guard let result else { return }
+            self.prefs.libraryAnalysis = result
+            self.prefs.write(storageKey: self.profileKey)
+            self.analyzedMusicTrackCount = result.trackCount
+            self.refreshPalette()
+            // Don't interrupt the current track or lose downloaded audio.
+            self.invalidateFill(clearBuffer: false)
+            self.pool.removeAll()
+            self.lastSearch = nil
+            self.requestFill()
+        }
+    }
+
+    private func cancelTasteAnalysis() {
+        tasteAnalysisTask?.cancel()
+        tasteAnalysisTask = nil
+        isAnalyzingMusicTaste = false
+    }
 
     private var musicBrainzEnabled: Bool { UserDefaults.standard.bool(forKey: MusicBrainzClient.enabledKey) }
 
@@ -52,7 +101,6 @@ import Network
     /// audio, bypass source opt-in, or race a canceled Telegram operation.
     func forceSearch() {
         guard canForceSearch, entered else { return }
-        seedOffset += WaveCatalog.maximumArtistLookups
         attempted.removeAll() // allow retrying a transient failed transfer
         lastSearch = nil
         needsItem = true
@@ -86,6 +134,7 @@ import Network
         let file: WaveTemporaryFile?
         let digest: String?
         var exploration: WaveExploration.Exposure? = nil
+        var cover: WaveTemporaryFile? = nil
     }
 
     private enum Failure: Error { case unavailable, storage }
@@ -168,7 +217,8 @@ import Network
         sessionTaste.reset(); recentTracks.removeAll(); likedAudioKeys.removeAll()
         rankArtists.removeAll(); rankGenres.removeAll()
         familiarArtistKeys.removeAll(); adjacentGenreKeys.removeAll()
-        seedOffset = 0
+        cataloguePages.removeAll()
+        analyzedMusicTrackCount = prefs.libraryAnalysis?.trackCount
         retainedEmptyStatus = nil
         setStatus(nil)
         self.game = game
@@ -211,6 +261,7 @@ import Network
     func onEnter() {
         guard !entered else { return }
         entered = true
+        analyzedMusicTrackCount = prefs.libraryAnalysis?.trackCount
         sessionTaste.reset()
         recentTracks.removeAll()
         refreshPalette()
@@ -259,6 +310,7 @@ import Network
             return
         }
         entered = false
+        cancelTasteAnalysis()
         invalidateFill(clearBuffer: true)
         monitor?.cancel()
         monitor = nil
@@ -735,9 +787,10 @@ import Network
         let favorites = library.filter {
             $0.favorite == true && (profileKey == WaveHistory.key || ownFavorites.contains($0.id))
         }.map(\.artist)
-        let artists = Array(prefs.artists.suffix(5).reversed()) + Array(favorites.prefix(5))
-            + Array(prefs.listenedArtists.suffix(3).reversed()) + Array(library.prefix(12).map(\.artist))
-        var searched = false, lookupFailed = false, playabilityFailed = false
+        let recentArtists = prefs.discoveryArtists()
+        let ownLibrary = profileKey == WaveHistory.key ? library : library.filter { ownFavorites.contains($0.id) }
+        let artists = recentArtists + Array(favorites.prefix(24)) + Array(ownLibrary.prefix(48).map(\.artist))
+        var searched = false, lookupFailed = false, playabilityFailed = false, deferred = false
         var sendAttempts = 0
         while valid(), buffer.count < Self.readyTarget, sendAttempts < WaveCatalog.maximumRequestsPerFill {
             if let selection = prefs.exploration.choose(in: pool.map(explorationArm), mood: searchMood,
@@ -762,24 +815,34 @@ import Network
                     takeNext()
                 } catch {
                     guard valid() else { return }
-                    playabilityFailed = true
                     // Authentication and rate-limit failures are not song misses.
                     if let telegram = error as? TelegramMusicError {
                         switch telegram {
-                        case .notReady, .channelVerification, .server(_, _), .timeout, .invalidBot, .unavailable:
-                            showEmptyStatus("Online source unavailable")
+                        case .waveRequestDeferred:
+                            deferred = true
+                            continue
+                        case .notReady:
+                            showEmptyStatus("Telegram sign-in required")
+                            return
+                        case .channelVerification:
+                            showEmptyStatus("Telegram channel verification failed.")
+                            return
+                        case .server(_, _), .timeout, .invalidBot, .unavailable:
+                            showEmptyStatus("Telegram provider response unavailable")
                             return
                         default: break
                         }
                     }
+                    playabilityFailed = true
                 }
                 continue
             }
             guard !searched, lastSearch.map({ Date().timeIntervalSince($0) >= 20 }) ?? true else { break }
             let includeMusicBrainz = musicBrainzEnabled
-            let personalizedSeeds = WaveCatalog.artistSeeds(artists, startAt: seedOffset)
+            let discoveryOffset = prefs.discoveryOffset(for: searchMood)
+            let personalizedSeeds = WaveCatalog.artistSeeds(artists, startAt: discoveryOffset)
             let seeds = personalizedSeeds.isEmpty && includeMusicBrainz
-                ? WaveCatalog.artistSeeds(WaveMusicBrainzMetadata.starterArtists, startAt: seedOffset)
+                ? WaveCatalog.artistSeeds(WaveMusicBrainzMetadata.starterArtists, startAt: discoveryOffset)
                 : personalizedSeeds
             guard !seeds.isEmpty else { showEmptyStatus("Wave Telegram artist needed"); return }
             searched = true
@@ -794,8 +857,12 @@ import Network
                 guard valid() else { return }
                 // A public lookup carries one literal artist name, not the
                 // profile or listening history. Audio stays Telegram-only.
+                let pageKey = searchMood.rawValue + ":" + (WaveTasteFeatureKey.artist(seed) ?? seed)
+                let offset = anyMood ? (cataloguePages[pageKey] ?? 0) : 0
                 async let recordingLookup: [MusicBrainzRecording]? = includeMusicBrainz
-                    ? (try? await MusicBrainzClient.shared.recordings(artist: seed, limit: 16)) : nil
+                    ? (try? await MusicBrainzClient.shared.recordings(artist: seed,
+                                                                         moodTags: WaveMusicBrainzMetadata.searchTags(for: searchMood),
+                                                                         limit: anyMood ? 16 : 24, offset: offset)) : nil
                 var telegram: [WaveTelegramSuggestion] = []
                 if anyMood {
                     do {
@@ -814,7 +881,13 @@ import Network
                 }
                 let recordings = await recordingLookup
                 guard valid() else { return }
-                if recordings != nil { readSource = true }
+                if let recordings {
+                    readSource = true
+                    if anyMood {
+                        if cataloguePages.count >= 128 && cataloguePages[pageKey] == nil { cataloguePages.removeAll(keepingCapacity: true) }
+                        cataloguePages[pageKey] = recordings.count >= 16 && offset < 48 ? offset + 16 : 0
+                    }
+                }
                 found += WaveMusicBrainzMetadata.shortlisted(telegram: telegram, recordings: recordings ?? [],
                                                               preferredArtist: seed, mood: searchMood)
                 if includeMusicBrainz {
@@ -822,7 +895,12 @@ import Network
                     receiveSearchProgress(work.fraction(completedSources: completed), revision: revision)
                 }
             }
-            if !readSource { lookupFailed = true }
+            if readSource {
+                prefs.advanceDiscovery(for: searchMood, by: seeds.count)
+                prefs.write(storageKey: profileKey)
+            } else {
+                lookupFailed = true
+            }
             let libraryLabels = library.map { WaveRanking.LibraryLabel(title: $0.displayTitle, artist: $0.artist) }
             guard let libraryKeys = await WaveRanking.libraryKeys(libraryLabels), valid() else { return }
             let known = libraryKeys.union(prefs.cooldownKeys()).union(prefs.saved.keys).union(handled).union(attempted)
@@ -845,7 +923,10 @@ import Network
             loading = false
             wantPlayback = false
             if playabilityFailed { showEmptyStatus("Track unavailable") }
-            else if lookupFailed { showEmptyStatus("Online source unavailable") }
+            else if lookupFailed {
+                showEmptyStatus(searchMood == .any ? "Telegram provider response unavailable" : "Wave MusicBrainz unavailable")
+            }
+            else if deferred { showEmptyStatus("Wave Telegram searches limited") }
             else if searched { showEmptyStatus(searchMood == .any ? "No new playable tracks" : "No new tracks for this mood") }
             else { onPlaybackChanged?() }
         }
@@ -873,12 +954,13 @@ import Network
         let budget = min(Int64(100 * 1024 * 1024), remaining, max(0, available - Self.spareSpace) / 2)
         guard budget > 0, track.size <= budget else { throw Failure.storage }
         preparation = WaveTrackProgress(trackID: trackID, title: song.title, stage: .verify)
-        let staged = try await WaveTelegram.download(track, maximumBytes: budget) { [weak self] stage, fraction in
+        let transfer = try await WaveTelegram.download(track, maximumBytes: budget) { [weak self] stage, fraction in
             guard let self, self.fillRevision == revision, let previous = self.preparation,
                   previous.trackID == trackID else { return }
             let next = WaveTrackProgress(trackID: trackID, title: song.title, stage: stage, fraction: fraction)
             if next.shouldReplace(previous) { self.preparation = next }
         }
+        let staged = transfer.audio
         let file = WaveTemporaryFile(staged)
         let bytes = Int64((try? staged.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
         guard bytes > 0, bytes <= remaining, bytes <= Self.bufferLimit - retainedBytes(),
@@ -900,7 +982,33 @@ import Network
               foreground, WaveTelegram.isAutomaticEnabled else { throw Failure.unavailable }
         try Task.checkCancellation()
         warmAudioFeatures(for: song, digest: hash, revision: revision)
-        return Prepared(song: song, asset: asset, file: file, digest: hash)
+        let artwork = await Self.coverJPEG(audio: staged, thumbnail: transfer.cover)
+        try Task.checkCancellation()
+        var cover: WaveTemporaryFile?
+        if let artwork, artwork.count <= min(remaining - bytes, Self.bufferLimit - retainedBytes() - bytes) {
+            let image = WaveTemporaryFile(FileManager.default.temporaryDirectory
+                .appendingPathComponent(UUID().uuidString).appendingPathExtension("jpg"))
+            if (try? artwork.write(to: image.url, options: .atomic)) != nil {
+                image.bytes = Int64(artwork.count)
+                cover = image
+            }
+        }
+        return Prepared(song: cover.map { song.withArtwork($0.url) } ?? song,
+                        asset: asset, file: file, digest: hash, cover: cover)
+    }
+
+    private nonisolated static func coverJPEG(audio: URL, thumbnail: Data?) async -> Data? {
+        let task = Task.detached(priority: .utility) {
+            guard !Task.isCancelled else { return nil as Data? }
+            let asset = AVURLAsset(url: audio)
+            if let metadata = try? await asset.load(.commonMetadata),
+               let item = metadata.first(where: { $0.identifier == .commonIdentifierArtwork }),
+               let data = try? await item.load(.dataValue),
+               data.count <= 4 * 1024 * 1024, let jpeg = CoverCache.jpeg(data) { return jpeg }
+            guard !Task.isCancelled, let thumbnail else { return nil }
+            return CoverCache.jpeg(thumbnail)
+        }
+        return await withTaskCancellationHandler(operation: { await task.value }, onCancel: { task.cancel() })
     }
 
     private func isKnownAudio(_ digest: String, bytes: Int64) -> Bool {
@@ -917,7 +1025,7 @@ import Network
     }
 
     private func retainedBytes() -> Int64 {
-        let files = (buffer + [active, prior].compactMap { $0 } + Array(savePins.values)).compactMap(\.file)
+        let files = (buffer + [active, prior].compactMap { $0 } + Array(savePins.values)).flatMap { [$0.file, $0.cover].compactMap { $0 } }
         var used = Set<URL>()
         return files.filter { used.insert($0.url).inserted }.reduce(0) { $0 + $1.bytes }
     }
@@ -990,8 +1098,11 @@ import Network
         importing.insert(identity)
         saving[item.song.id] = WaveTrackProgress(trackID: item.song.id, title: item.song.title, stage: .importing)
         defer { withExtendedLifetime(file) {} }
+        let coverURL = item.cover?.url
+        let image = await Task.detached(priority: .utility) { coverURL.flatMap { try? Data(contentsOf: $0) } }.value
+        try Task.checkCancellation()
         return try await game.importExternalAudio(file.url, title: item.song.title, artist: item.song.artist,
-                                                  sourceName: "Telegram")
+                                                  fallbackCover: image, sourceName: "Telegram")
     }
 
     func dislike() {

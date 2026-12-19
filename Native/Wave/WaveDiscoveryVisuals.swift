@@ -6,6 +6,7 @@ struct WaveNoticePanel: View {
     let message: String?
     let empty: Bool
     let progress: Double?
+    let searching: Bool
     let canSearch: Bool
     let colors: WaveVisualColors
     let actionLabel: String
@@ -13,11 +14,12 @@ struct WaveNoticePanel: View {
     @Environment(\.accessibilityReduceMotion) private var reduced
     @State private var displayed: String?
 
-    init(message: String?, empty: Bool, progress: Double?, canSearch: Bool,
+    init(message: String?, empty: Bool, progress: Double?, searching: Bool, canSearch: Bool,
          colors: WaveVisualColors, actionLabel: String = "Wave search again", search: @escaping () -> Void) {
         self.message = message?.isEmpty == false ? message : nil
         self.empty = empty
         self.progress = progress
+        self.searching = searching
         self.canSearch = canSearch
         self.colors = colors
         self.actionLabel = actionLabel
@@ -45,10 +47,14 @@ struct WaveNoticePanel: View {
             .transition(.identity)
             .accessibilityIdentifier("wave.notice")
             .allowsHitTesting(false)
-            if empty || progress != nil {
-                searchButton
-                    .transition(.identity)
-            }
+            // Reserve the action's position even when status text disappears
+            // between phases. Background refills do not flash an action over art.
+            .frame(minHeight: 44, alignment: .bottom)
+            searchButton
+                .opacity(empty ? 1 : 0)
+                .allowsHitTesting(empty)
+                .accessibilityHidden(!empty)
+                .transition(.identity)
         }
         .padding(.horizontal, 14)
         .onChange(of: message) { next in
@@ -61,7 +67,7 @@ struct WaveNoticePanel: View {
         guard let progress, progress.isFinite else { return 0 }
         return CGFloat(min(1, max(0, progress)))
     }
-    private var active: Bool { progress != nil }
+    private var active: Bool { searching || progress != nil }
     private var percent: Int { Int(floor(Double(fraction) * 100 + 0.00001)) }
 
     private var searchButton: some View {
@@ -90,7 +96,7 @@ struct WaveNoticePanel: View {
         .disabled(!canSearch)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(L10n.text(active ? "Wave search active" : actionLabel))
-        .accessibilityValue(Text(verbatim: active ? "\(percent)%" : ""))
+        .accessibilityValue(Text(verbatim: progress != nil ? "\(percent)%" : ""))
         .accessibilityIdentifier("wave.force-search")
     }
 
@@ -99,7 +105,7 @@ struct WaveNoticePanel: View {
             SpectrumIcon(symbol: "magnifyingglass", size: 12)
             Text(L10n.text(active ? "Wave search active" : actionLabel).uppercased())
                 .lineLimit(1).minimumScaleFactor(0.70)
-            if active { Text("\(percent)%").monospacedDigit() }
+            if progress != nil { Text("\(percent)%").monospacedDigit() }
         }
         .padding(.horizontal, 6)
         .font(.system(.caption2, design: .monospaced, weight: .bold))

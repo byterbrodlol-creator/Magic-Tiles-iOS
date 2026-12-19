@@ -1,6 +1,6 @@
 import Foundation
 
-struct WaveHistory: Codable {
+struct WaveHistory: Codable, Sendable {
     var liked: Set<String> = []
     var blocked: Set<String> = []
     var saved: [String: UUID] = [:]
@@ -11,6 +11,8 @@ struct WaveHistory: Codable {
     // Legacy persisted catalogue affinity; maintain compatibility only.
     var catalogueArtists: [String] = []
     var exploration = WaveExploration()
+    var libraryAnalysis: LibraryAnalysis?
+    private var discoveryOffsets: [String: Int] = [:]
 
     private struct Behavior: Codable {
         let key: String
@@ -30,7 +32,7 @@ struct WaveHistory: Codable {
 
     private enum CodingKeys: String, CodingKey {
         case liked, blocked, saved, recent, artists, genres, listenedArtists, catalogueArtists, tasteSeeds, exploration
-        case feedback, behavior, recentAt
+        case feedback, behavior, recentAt, libraryAnalysis, discoveryOffsets
     }
 
     init() {}
@@ -64,6 +66,10 @@ struct WaveHistory: Codable {
             recentAt = Dictionary(recent.filter(Self.validKey).map { ($0, migrationTime) },
                                   uniquingKeysWith: { first, _ in first })
         }
+        libraryAnalysis = (try? values.decode(LibraryAnalysis.self, forKey: .libraryAnalysis))
+            .flatMap { $0.trackCount >= 0 && $0.seeds.count <= 64 && $0.artists.count <= 64 ? $0 : nil }
+        let storedOffsets = (try? values.decode([String: Int].self, forKey: .discoveryOffsets)) ?? [:]
+        discoveryOffsets = storedOffsets.filter { WaveMood(rawValue: $0.key) != nil && (0..<1_000_000).contains($0.value) }
         trimTasteSeeds()
         trimFeedback()
         trimRecent()
@@ -73,6 +79,90 @@ struct WaveHistory: Codable {
 
     private static func valid(_ event: Behavior) -> Bool {
         validKey(event.key) && event.seed.at.timeIntervalSinceReferenceDate.isFinite
+    }
+
+    func discoveryOffset(for mood: WaveMood) -> Int { discoveryOffsets[mood.rawValue] ?? 0 }
+
+    mutating func advanceDiscovery(for mood: WaveMood, by count: Int) {
+        discoveryOffsets[mood.rawValue] = (discoveryOffset(for: mood) + max(0, min(64, count))) % 1_000_000
+    }
+
+    struct LibraryTrack: Sendable {
+        let title: String
+        let artist: String
+        let favorite: Bool
+        let playCount: Int
+    }
+
+    struct LibraryAnalysis: Codable, Sendable {
+        let trackCount: Int
+        let artists: [String]
+        fileprivate let seeds: [WaveTasteVector.Seed]
+
+        /// One weak vote per artist, not per file: an imported discography
+        /// can't drown out real listening behavior. No audio or HTTP reads.
+        static func scan(_ tracks: [LibraryTrack], now: Date = Date()) -> Self? {
+            struct Artist {
+                var name: String
+                var count = 0
+                var favorites = 0
+                var plays = 0
+            }
+            struct DistinctTrack {
+                let key: String
+                var name: String
+                var favorite: Bool
+                var plays: Int
+            }
+            var unique: [String: DistinctTrack] = [:]
+            for (index, track) in tracks.enumerated() {
+                if index.isMultiple(of: 64), Task.isCancelled { return nil }
+                let name = String(track.artist.trimmingCharacters(in: .whitespacesAndNewlines).prefix(120))
+                let title = WaveTasteFeatureKey.normalized(String(track.title.prefix(250)))
+                guard let key = WaveTasteFeatureKey.artist(name), !title.isEmpty else { continue }
+                let id = key + ":" + title
+                let plays = min(5, max(0, track.playCount))
+                if var earlier = unique[id] {
+                    earlier.name = min(earlier.name, name)
+                    earlier.favorite = earlier.favorite || track.favorite
+                    earlier.plays = max(earlier.plays, plays)
+                    unique[id] = earlier
+                } else {
+                    unique[id] = DistinctTrack(key: key, name: name, favorite: track.favorite, plays: plays)
+                }
+            }
+            var artists: [String: Artist] = [:]
+            for (index, track) in unique.values.enumerated() {
+                if index.isMultiple(of: 64), Task.isCancelled { return nil }
+                var item = artists[track.key] ?? Artist(name: track.name)
+                item.name = min(item.name, track.name)
+                item.count += 1
+                if track.favorite { item.favorites += 1 }
+                item.plays += track.plays
+                artists[track.key] = item
+            }
+            guard !Task.isCancelled else { return nil }
+            let sorted = artists.sorted {
+                func strength(_ item: Artist) -> Int {
+                    8 * min(item.favorites, 3) + 2 * min(item.plays, 8) + min(item.count, 5)
+                }
+                let left = strength($0.value), right = strength($1.value)
+                return left == right ? $0.key < $1.key : left > right
+            }.prefix(64).map(\.value)
+            return Self(trackCount: unique.count, artists: sorted.map(\.name), seeds: sorted.map {
+                .init(at: now, features: .init(artist: $0.name),
+                      signal: $0.favorites > 0 || $0.plays >= 3 ? .libraryFavorite : .libraryAffinity)
+            })
+        }
+    }
+
+    /// Keep a mix of recent behavior and the wider library. Normalization
+    /// and request validation happen in WaveCatalog before any lookup.
+    func discoveryArtists() -> [String] {
+        let preferred = Array(artists.reversed()) + Array(listenedArtists.reversed())
+        let wider = libraryAnalysis?.artists ?? []
+        let split = min(3, preferred.count)
+        return Array(preferred.prefix(split)) + wider + Array(preferred.dropFirst(split))
     }
 
     func taste(now: Date = Date()) -> WaveTasteVector {
@@ -94,6 +184,7 @@ struct WaveHistory: Codable {
             playback.append(event.seed)
         }
         signals += playback.reversed()
+        signals += libraryAnalysis?.seeds ?? []
         return WaveTasteVector(seeds: signals, now: now)
     }
 

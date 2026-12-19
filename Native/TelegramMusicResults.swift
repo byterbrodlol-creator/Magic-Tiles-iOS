@@ -337,6 +337,24 @@ extension TelegramMusicResults {
             return bytes > 0 && bytes <= 4 * 1024 * 1024 ? id : nil
         }.first
     }
+    static func wavePhotoCover(_ message: JSON, track: TelegramMusicTrack, botID: Int64) -> Int32? {
+        guard accepts(message, chatID: track.chatID, senderID: botID, after: track.messageID),
+              let reply = message["reply_to"] as? JSON,
+              type(reply) == "messageReplyToMessage",
+              int(reply["message_id"]) == track.messageID,
+              !(reply["origin"] is JSON),
+              [0, track.chatID].contains(int(reply["chat_id"]) ?? 0),
+              !normalized(track.artist).isEmpty,
+              let content = message["content"] as? JSON,
+              let caption = (content["caption"] as? JSON)?["text"] as? String,
+              let artist = metadataValue(caption, key: "Artist"),
+              normalized(artist) == normalized(track.artist) else { return nil }
+        // The caption must match both artist and title; a nearby bot image
+        // or album search result isn't necessarily this track's cover.
+        let selection = TelegramInlineMusicItem(queryID: 0, resultID: "", title: track.title, detail: "")
+        return photoCover(message, selection: selection)
+    }
+
     static func audioCover(_ message: JSON) -> Int32? {
         guard let content = message["content"] as? JSON, type(content) == "messageAudio",
               let audio = content["audio"] as? JSON,

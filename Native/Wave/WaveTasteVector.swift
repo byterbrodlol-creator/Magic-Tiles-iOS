@@ -74,6 +74,7 @@ struct WaveTasteVector: Sendable {
     struct Seed: Codable, Equatable, Sendable {
         enum Signal: String, Codable, Equatable, Sendable {
             case qualifiedListen, like, dislike, completed, halfListened, replay, earlySkip, skipStreak
+            case libraryAffinity, libraryFavorite
 
             var strength: Double {
                 switch self {
@@ -84,6 +85,8 @@ struct WaveTasteVector: Sendable {
                 case .earlySkip: return -2
                 case .skipStreak: return -3
                 case .qualifiedListen, .halfListened: return 1
+                case .libraryAffinity: return 0.30
+                case .libraryFavorite: return 0.75
                 }
             }
 

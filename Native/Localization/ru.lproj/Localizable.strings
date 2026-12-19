@@ -1260,6 +1260,9 @@
 "Seek" = "Перемотка";
 "Wave media library" = "Медиатека";
 "Wave darkness" = "Затемнение Волны";
+"Wave analyze music taste" = "Проанализировать музыкальный вкус";
+"Wave analyzing music taste" = "Анализируем музыкальный вкус…";
+"Wave music taste result" = "Треков проанализировано: %d";
 "Wave options" = "Настройки Волны";
 "Wave use Telegram" = "Автопоиск через Telegram";
 "Wave enable Telegram?" = "Разрешить автопоиск через Telegram?";
@@ -1764,4 +1767,6 @@
 "Wave Telegram mood unverified" = "У треков Telegram нет подтверждённых настроений. Попробуйте «Любое настроение».";
 "Wave MusicBrainz metadata" = "Метаданные MusicBrainz";
 "Wave MusicBrainz permission" = "MusicBrainz получает только одно имя артиста за запрос для поиска общедоступных сведений. Аккаунт, лайки и история не передаются.";
+"Wave MusicBrainz unavailable" = "MusicBrainz не отвечает. Попробуйте «Любое настроение» или повторите поиск.";
 "Wave MusicBrainz mood required" = "Для рекомендаций по настроению включите метаданные MusicBrainz в меню «Волны».";
+"Wave Telegram searches limited" = "Поиск в Telegram временно ограничен. Попробуй позже.";

@@ -26,6 +26,13 @@ struct WaveCandidate: Identifiable, Sendable {
     let backend: WaveBackend
     let canSave: Bool
 
+    func withArtwork(_ url: URL) -> Self {
+        .init(id: id, title: title, artist: artist, genre: genre, mood: mood, artwork: url,
+              duration: duration, releaseYear: releaseYear, subgenre: subgenre, album: album,
+              musicBrainzRecordingID: musicBrainzRecordingID, musicBrainzArtistID: musicBrainzArtistID,
+              backend: backend, canSave: canSave)
+    }
+
     var tasteFeatures: WaveTasteVector.Features {
         .init(artist: artist, genre: genre, mood: mood, releaseYear: releaseYear, subgenre: subgenre)
     }

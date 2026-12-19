@@ -10,6 +10,7 @@ struct WaveTasteVectorTests {
     }
 
     static func main() throws {
+        try libraryAnalysisFixtures()
         typealias Features = WaveTasteVector.Features
         typealias Seed = WaveTasteVector.Seed
         let axis = SparseVector(["a": 3, "b": 4])
@@ -101,6 +102,34 @@ struct WaveTasteVectorTests {
         precondition(WaveHistory.load(storageKey: guest, defaults: defaults).liked == ["guest-track"])
         precondition(WaveHistory.load(storageKey: accountA, defaults: defaults).liked == ["account-a-track"])
         print("Wave taste vector and behavior tests passed")
+    }
+
+    private static func libraryAnalysisFixtures() throws {
+        let now = Date()
+        let tracks: [WaveHistory.LibraryTrack] = [
+            .init(title: "Song", artist: "Sade", favorite: false, playCount: 0),
+            .init(title: "song!", artist: "Sadé", favorite: true, playCount: 5),
+            .init(title: "Ignored", artist: "Unknown artist", favorite: true, playCount: 99)
+        ] + (0..<3_000).map {
+            .init(title: "Track " + String($0), artist: "Imported discography", favorite: false, playCount: 0)
+        }
+        let analysis = WaveHistory.LibraryAnalysis.scan(tracks, now: now)
+        let reversed = WaveHistory.LibraryAnalysis.scan(Array(tracks.reversed()), now: now)
+        precondition(analysis?.trackCount == 3_001 && analysis?.artists.first == "Sade")
+        precondition(analysis?.artists == reversed?.artists)
+        var profile = WaveHistory()
+        profile.libraryAnalysis = analysis
+        let favorite = WaveTasteVector.Features(artist: "Sade")
+        let imported = WaveTasteVector.Features(artist: "Imported discography")
+        precondition(profile.taste(now: now).affinity(to: favorite)! > profile.taste(now: now).affinity(to: imported)!)
+        var session = WaveTasteVector.Session()
+        _ = profile.recordBehavior(favorite, key: "blocked", exposure: UUID(), signal: .dislike, session: &session, at: now)
+        precondition(profile.taste(now: now).affinity(to: favorite)! < 0.5)
+        profile.advanceDiscovery(for: .any, by: 3)
+        profile.advanceDiscovery(for: .joy, by: 6)
+        let restored = try JSONDecoder().decode(WaveHistory.self, from: JSONEncoder().encode(profile))
+        precondition(restored.discoveryOffset(for: .any) == 3 && restored.discoveryOffset(for: .joy) == 6)
+        precondition(restored.discoveryOffset(for: .calm) == 0 && restored.libraryAnalysis?.trackCount == 3_001)
     }
 
     private static func behaviorFixtures() throws {

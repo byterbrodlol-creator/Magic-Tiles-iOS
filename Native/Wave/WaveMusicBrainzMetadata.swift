@@ -8,17 +8,22 @@ enum WaveMusicBrainzMetadata {
                                  "Kendrick Lamar", "The Beatles", "Massive Attack", "Björk",
                                  "The Cure", "Marvin Gaye", "Radiohead", "Stevie Wonder"]
 
+    static func searchTags(for mood: WaveMood) -> [String] {
+        switch mood {
+        case .any: return []
+        case .calm: return ["calm", "relaxing", "peaceful", "soothing"]
+        case .energy: return ["energetic", "high energy", "high-energy"]
+        case .joy: return ["happy", "joyful", "cheerful"]
+        case .sad: return ["sad", "melancholic", "sorrowful"]
+        }
+    }
+
     static func mood(for tags: [String]) -> WaveMood? {
         // Only positive, literal recording tags from the catalogue. An artist
         // tag, genre, BPM or album title is not evidence of recording mood.
         let moods = Set(tags.compactMap { tag -> WaveMood? in
-            switch normalized(tag) {
-            case "calm", "relaxing", "peaceful", "soothing": return .calm
-            case "energetic", "high energy", "high-energy": return .energy
-            case "happy", "joyful", "cheerful": return .joy
-            case "sad", "melancholic", "sorrowful": return .sad
-            default: return nil
-            }
+            let label = normalized(tag)
+            return [WaveMood.calm, .energy, .joy, .sad].first { searchTags(for: $0).contains(label) }
         })
         return moods.count == 1 ? moods.first : nil
     }

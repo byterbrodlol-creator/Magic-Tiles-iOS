@@ -1260,6 +1260,9 @@
 "Seek" = "Seek";
 "Wave media library" = "Media Library";
 "Wave darkness" = "Wave darkness";
+"Wave analyze music taste" = "Analyze music taste";
+"Wave analyzing music taste" = "Analyzing music taste…";
+"Wave music taste result" = "Tracks analyzed: %d";
 "Wave options" = "Wave options";
 "Wave use Telegram" = "Automatic Telegram search";
 "Wave enable Telegram?" = "Allow automatic Telegram search?";
@@ -1764,4 +1767,6 @@
 "Wave Telegram mood unverified" = "Telegram doesn’t provide verified moods. Try Any mood.";
 "Wave MusicBrainz metadata" = "MusicBrainz metadata";
 "Wave MusicBrainz permission" = "MusicBrainz receives one artist name at a time for public metadata. Your account, likes and listening history are not sent.";
+"Wave MusicBrainz unavailable" = "MusicBrainz is not responding. Try Any mood or try again.";
 "Wave MusicBrainz mood required" = "Enable MusicBrainz metadata in Wave options for mood recommendations.";
+"Wave Telegram searches limited" = "Telegram search is temporarily limited. Try again later.";

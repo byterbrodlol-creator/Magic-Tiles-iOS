@@ -29,7 +29,7 @@ import ImageIO
                 VStack(spacing: 0) {
                     artwork(artworkHeight)
                     caption(w)
-                    WaveTimeline(elapsed: model.elapsed, duration: model.duration, color: colors.ink,
+                    WaveTimeline(elapsed: model.elapsed, duration: model.duration, color: colors.ink, playing: model.playing,
                                  track: model.current, file: model.waveformFile, seek: model.seek)
                         .padding(.horizontal, w * 0.0455)
                     transport(w)
@@ -111,6 +111,7 @@ import ImageIO
                 .accessibilityIdentifier("wave.poster")
             WaveNoticePanel(message: model.preparation == nil && model.saving.isEmpty ? model.status : nil,
                             empty: model.current == nil, progress: model.searchProgress,
+                            searching: model.loading && enableTelegram == nil,
                             canSearch: model.canForceSearch || enableTelegram != nil, colors: colors,
                             actionLabel: enableTelegram == nil ? "Wave search again" : "Wave Telegram connect",
                             search: enableTelegram ?? model.forceSearch)

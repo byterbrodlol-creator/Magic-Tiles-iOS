@@ -82,10 +82,10 @@ actor MusicBrainzClient {
         self.transport = transport ?? { try await Self.fetch($0) }
     }
 
-    func recordings(artist: String, title: String? = nil, limit: Int = 16,
+    func recordings(artist: String, title: String? = nil, moodTags: [String] = [], limit: Int = 16, offset: Int = 0,
                     offline: Bool = false) async throws -> [MusicBrainzRecording] {
         let fields = [("artistname", artist)] + (title.map { [("recording", $0)] } ?? [])
-        return try await search("recording", fields: fields, limit: limit, offline: offline) { bytes in
+        return try await search("recording", fields: fields, anyTags: moodTags, limit: limit, offset: offset, offline: offline) { bytes in
             try JSONDecoder().decode(RecordingPage.self, from: bytes).recordings.compactMap(\.value)
         }
     }
@@ -104,24 +104,35 @@ actor MusicBrainzClient {
         }
     }
 
-    private func search<T: Sendable>(_ endpoint: String, fields: [(String, String)], limit: Int,
+    private func search<T: Sendable>(_ endpoint: String, fields: [(String, String)],
+                                     anyTags: [String] = [], limit: Int, offset: Int = 0,
                                      offline: Bool, decode: (Data) throws -> [T]) async throws -> [T] {
         try Task.checkCancellation()
         let limit = min(25, max(1, limit))
-        let query = try fields.map { key, text in
+        let offset = min(48, max(0, offset))
+        var query = try fields.map { key, text in
             guard let phrase = Self.phrase(text) else { throw Failure.invalidQuery }
             return key + ":" + phrase
         }.joined(separator: " AND ")
+        let tags = Array(Set(anyTags)).sorted().prefix(12)
+        if !tags.isEmpty {
+            let alternatives = try tags.map { tag in
+                guard let phrase = Self.phrase(tag) else { throw Failure.invalidQuery }
+                return "tag:" + phrase
+            }
+            query += " AND (" + alternatives.joined(separator: " OR ") + ")"
+        }
         guard var url = URLComponents(string: "https://musicbrainz.org/ws/2/" + endpoint) else {
             throw Failure.invalidQuery
         }
         url.queryItems = [.init(name: "fmt", value: "json"), .init(name: "limit", value: String(limit)),
                           .init(name: "query", value: query)]
+        if offset > 0 { url.queryItems?.append(.init(name: "offset", value: String(offset))) }
         // URI query components allow literal +; form-style servers treat it
         // as a space unless encoded, which would change real artist titles.
         url.percentEncodedQuery = url.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
         guard let address = url.url else { throw Failure.invalidQuery }
-        let cacheKey = endpoint + "|" + String(limit) + "|" + query.lowercased()
+        let cacheKey = endpoint + "|" + String(limit) + (offset > 0 ? "|page=" + String(offset) : "") + "|" + query.lowercased()
         loadCache()
         func cached(maxAge: TimeInterval) -> [T]? {
             guard let entry = cache[cacheKey], (0...maxAge).contains(timing.date().timeIntervalSince(entry.saved)),

@@ -56,6 +56,8 @@ struct OfflineSeekRail: View {
     var idleInk: Color = .white
     var closedHeight: CGFloat = 40
     var openHeight: CGFloat = 64
+    var liveWave = false
+    var compactWaveStyle = false
     @Binding var expanded: Bool
     let seek: (Double) -> Void
     let previewChanged: (Double?) -> Void
@@ -63,6 +65,7 @@ struct OfflineSeekRail: View {
     @GestureState private var touching = false
     @State private var drag: SeekAxis?
     @State private var preview: Double?
+    @State private var interactiveMorph: CGFloat?
 
     private enum SeekAxis {
         case vertical
@@ -79,10 +82,12 @@ struct OfflineSeekRail: View {
 
     var body: some View {
         GeometryReader { geo in
-            let pad: CGFloat = waveformVisible && !peaks.isEmpty ? 0 : OfflineSeekGeometry.railPadding
+            let pad: CGFloat = waveformVisible && (!peaks.isEmpty || compactWaveStyle) ? 0 : OfflineSeekGeometry.railPadding
             let width = max(1, geo.size.width - pad * 2)
             OfflineSeekGraphic(peaks: peaks, centered: centered, tint: accent, idleInk: idleInk,
-                               progress: progress, morph: waveformVisible ? 1 : 0)
+                               progress: progress, morph: interactiveMorph ?? (waveformVisible ? 1 : 0), liveWave: liveWave,
+                               compactWaveStyle: compactWaveStyle)
+                .animation(motion, value: waveformVisible)
                 .animation(reduced ? nil : OfflineAccentMotion.transition, value: accent)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .contentShape(Rectangle())
@@ -93,6 +98,10 @@ struct OfflineSeekRail: View {
                             if drag == nil {
                                 drag = abs(value.translation.height) > abs(value.translation.width)
                                     ? .vertical : .horizontal(pad: pad, width: width)
+                            }
+                            if case .vertical = drag, compactWaveStyle, !reduced {
+                                let change = -value.translation.height / 39
+                                interactiveMorph = min(1, max(0, (waveformVisible ? 1 : 0) + change))
                             }
                             if case .horizontal(let p, let w) = drag, canSeek {
                                 let t = duration * OfflineSeekGeometry.fraction(value.location.x, pad: p, width: w)
@@ -124,7 +133,10 @@ struct OfflineSeekRail: View {
         .onChange(of: touching) { if !$0 { reset() } }
     }
 
-    private func reset() { drag = nil; preview = nil; previewChanged(nil) }
+    private func reset() {
+        drag = nil; preview = nil; previewChanged(nil)
+        if interactiveMorph != nil { withAnimation(motion) { interactiveMorph = nil } }
+    }
 }
 
 /// One geometry throughout: touching bars form the rail at zero and separate
@@ -134,14 +146,20 @@ private struct OfflineSeekGraphic: View, Animatable {
     let centered: Bool
     let idleInk: Color
     let progress: CGFloat
+    let liveWave: Bool
+    let compactWaveStyle: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @Environment(\.scenePhase) private var scene
     var morph: CGFloat
     var channels: OfflineAccentMotion.Channels
 
-    init(peaks: [CGFloat], centered: Bool, tint: Color, idleInk: Color, progress: CGFloat, morph: CGFloat) {
+    init(peaks: [CGFloat], centered: Bool, tint: Color, idleInk: Color, progress: CGFloat, morph: CGFloat, liveWave: Bool, compactWaveStyle: Bool) {
         self.peaks = peaks
         self.centered = centered
         self.idleInk = idleInk
         self.progress = progress
+        self.liveWave = liveWave
+        self.compactWaveStyle = compactWaveStyle
         self.morph = morph
         channels = OfflineAccentMotion.components(tint)
     }
@@ -152,9 +170,17 @@ private struct OfflineSeekGraphic: View, Animatable {
     }
 
     var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0,
+                                paused: !liveWave || reduced || scene != .active || peaks.isEmpty || morph <= 0)) { frame in
+            graphic(phase: liveWave && !reduced && scene == .active ? frame.date.timeIntervalSinceReferenceDate : nil)
+        }
+    }
+
+    private func graphic(phase: Double?) -> some View {
         Canvas { context, size in
             let tint = OfflineAccentMotion.color(channels)
-            let amount = peaks.isEmpty ? 0 : min(1, max(0, morph))
+            let available = !peaks.isEmpty
+            let amount = available || compactWaveStyle ? min(1, max(0, morph)) : 0
             let pad = OfflineSeekGeometry.railPadding * (1 - amount)
             let width = max(1, size.width - pad * 2)
             let x = pad + width * progress
@@ -163,11 +189,20 @@ private struct OfflineSeekGraphic: View, Animatable {
             let step = width / CGFloat(barCount)
             let gap = min(1.4, step * 0.55) * amount
             var path = Path()
-            if amount == 0 {
+            if amount == 0 || !available {
                 path.addRect(CGRect(x: pad, y: midpoint - 1.5, width: width, height: 3))
             } else {
                 for (index, peak) in peaks.enumerated() {
-                    let (y, h) = OfflineSeekGeometry.barYAndHeight(peak: peak, height: size.height, morph: amount, centered: centered)
+                    let base = OfflineSeekGeometry.barYAndHeight(peak: peak, height: size.height, morph: amount, centered: centered)
+                    let h: CGFloat
+                    if let phase {
+                        let distance = Double(index) - Double(progress) * Double(barCount - 1)
+                        let pulse = 0.5 + 0.5 * sin(phase * 9)
+                        let near = exp(-distance * distance / 46)
+                        let bounce = 5 * near * pulse + sin(Double(index) * 0.45 - phase * 7) * (1 + near)
+                        h = min(size.height, max(1, base.height + CGFloat(bounce) * amount))
+                    } else { h = base.height }
+                    let y = centered ? midpoint - h / 2 : base.y
                     path.addRect(CGRect(x: pad + CGFloat(index) * step, y: y, width: step - gap, height: h))
                 }
             }
@@ -179,8 +214,22 @@ private struct OfflineSeekGraphic: View, Animatable {
                 let dot = CGRect(x: x - 6, y: midpoint - 6, width: 12, height: 12)
                 context.fill(Path(ellipseIn: dot), with: .color(idleInk.opacity(Double(1 - amount))))
             }
-            if centered && amount > 0 && progress > 0 {
-                let cursor = CGRect(x: min(size.width - 1, x), y: 0, width: 1, height: size.height)
+            if compactWaveStyle && !available && amount > 0 {
+                // A quiet split rail indicates the open state without invented
+                // peaks, a placeholder label, or a box underneath.
+                let separation = 6 * amount
+                let marks = Path { path in
+                    for y in [midpoint - separation, midpoint + separation] {
+                        path.move(to: CGPoint(x: pad, y: y))
+                        path.addLine(to: CGPoint(x: pad + width, y: y))
+                    }
+                }
+                context.stroke(marks, with: .color(tint.opacity(Double(0.55 * amount))),
+                               style: StrokeStyle(lineWidth: 1, dash: [2, 4]))
+            }
+            if centered && available && amount > 0 && progress > 0 {
+                let cursorHeight = compactWaveStyle ? 3 + amount * 31 : size.height
+                let cursor = CGRect(x: min(size.width - 1, x), y: midpoint - cursorHeight / 2, width: 1, height: cursorHeight)
                 context.fill(Path(cursor), with: .color(tint.opacity(Double(amount))))
             }
         }

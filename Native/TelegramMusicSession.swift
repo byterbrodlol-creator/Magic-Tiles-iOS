@@ -7,12 +7,13 @@ import TDLibFramework
 #endif
 
 enum TelegramMusicError: LocalizedError {
-    case unavailable, invalidCredentials, notReady, invalidBot, invalidReply, timeout, protectedAudio, tooLarge, invalidPhone, channelVerification, server(Int, String?)
+    case unavailable, invalidCredentials, notReady, waveRequestDeferred, invalidBot, invalidReply, timeout, protectedAudio, tooLarge, invalidPhone, channelVerification, server(Int, String?)
     var errorDescription: String? {
         switch self {
         case .unavailable: return "Telegram is not included in this build."
         case .invalidCredentials: return "Enter a valid Telegram API ID and hash."
         case .notReady: return "Connect Telegram first."
+        case .waveRequestDeferred: return "Automatic requests are temporarily limited."
         case .invalidBot: return "The selected account is not a public Telegram bot."
         case .invalidReply: return "Telegram did not return a usable audio file."
         case .timeout: return "Telegram did not respond in time."
@@ -1000,7 +1001,7 @@ extension TelegramMusicSession {
             let now = ContinuousClock.now
             waveLastTitleRequests = waveLastTitleRequests.filter { $0.value.duration(to: now) < .seconds(600) }
             guard waveLastTitleRequests[key] == nil, waveLastTitleRequests.count < 12 else {
-                throw TelegramMusicError.notReady
+                throw TelegramMusicError.waveRequestDeferred
             }
             // Reserve before send: a local timeout must not make us duplicate a received request.
             waveLastTitleRequests[key] = now
@@ -1141,7 +1142,7 @@ extension TelegramMusicSession {
     }
 
     func waveDownload(_ track: TelegramMusicTrack, maximumBytes: Int64,
-                      progress: @escaping @MainActor (WaveTrackProgress.Stage, Double?) -> Void) async throws -> URL {
+                      progress: @escaping @MainActor (WaveTrackProgress.Stage, Double?) -> Void) async throws -> (audio: URL, cover: Data?) {
         let ceiling = min(Self.maxBytes, maximumBytes)
         guard ceiling > 0, track.size <= ceiling else { throw TelegramMusicError.tooLarge }
         let (token, revision) = try beginWaveOperation()
@@ -1222,10 +1223,87 @@ extension TelegramMusicSession {
                 _ = try? await request(["@type":"deleteFile", "file_id":id], timeout: 4)
             }
             try checkWaveOperation(token, revision, file: id)
-            return staged
+            let coverLimit = min(Int64(4 * 1024 * 1024), ceiling - Int64(size))
+            var cover: Data?
+            if coverLimit > 0, WaveTelegram.isAutomaticEnabled {
+                if let coverID = TelegramMusicResults.audioCover(message), coverID != id {
+                    cover = await waveCover(coverID, token: token, limit: coverLimit, folder: folder)
+                } else if let coverID = try? await waveReplyCover(actual, botID: bot.sender,
+                                                                  token: token, revision: revision), coverID != id {
+                    cover = await waveCover(coverID, token: token, limit: coverLimit, folder: folder)
+                }
+            }
+            try checkWaveOperation(token, revision, file: id)
+            return (staged, cover)
         } catch {
             try? FileManager.default.removeItem(at: staged)
             throw error
         }
+    }
+
+    private func waveReplyCover(_ track: TelegramMusicTrack, botID: Int64,
+                                token: UUID, revision: UUID) async throws -> Int32? {
+        try checkWaveOperation(token, revision, file: track.fileID)
+        guard WaveTelegram.isAutomaticEnabled else { return nil }
+        // A single short lookup, never poll or send to the bot for artwork.
+        let history = try await request(["@type":"getChatHistory", "chat_id":track.chatID,
+                                         "from_message_id":0, "offset":0, "limit":8,
+                                         "only_local":false], timeout: 3)
+        try checkWaveOperation(token, revision, file: track.fileID)
+        guard WaveTelegram.isAutomaticEnabled, let rows = history["messages"] as? [JSON] else { return nil }
+        let matches = rows.prefix(8).compactMap { row -> (Int64, Int32)? in
+            guard let messageID = TelegramMusicResults.int(row["id"]),
+                  let coverID = TelegramMusicResults.wavePhotoCover(row, track: track, botID: botID)
+            else { return nil }
+            return (messageID, coverID)
+        }
+        guard matches.count == 1, let (messageID, coverID) = matches.first else { return nil }
+        let properties = try await request(["@type":"getMessageProperties", "chat_id":track.chatID,
+                                            "message_id":messageID], timeout: 3)
+        try checkWaveOperation(token, revision, file: track.fileID)
+        guard WaveTelegram.isAutomaticEnabled, properties["can_be_saved"] as? Bool == true,
+              properties["has_protected_content_by_other_user"] as? Bool != true else { return nil }
+        return coverID
+    }
+
+    private func waveCover(_ id: Int32, token: UUID, limit: Int64, folder: URL) async -> Data? {
+        // This is the thumbnail attached to the already verified audio
+        // message, not a separate bot request or an unassociated image.
+        let result: JSON?
+        do {
+            result = try await withTaskCancellationHandler(operation: {
+                try Task.checkCancellation()
+                return try await request(["@type":"downloadFile", "file_id":id, "priority":8,
+                                          "offset":0, "limit":limit, "synchronous":true], timeout: 5)
+            }, onCancel: { [weak self] in
+                Task { @MainActor in
+                    guard let self, self.waveOperation == token else { return }
+                    _ = try? await self.request(["@type":"cancelDownloadFile", "file_id":id,
+                                                "only_if_pending":false], timeout: 4)
+                }
+            })
+        } catch {
+            if !Task.isCancelled {
+                _ = try? await request(["@type":"cancelDownloadFile", "file_id":id,
+                                        "only_if_pending":false], timeout: 3)
+            }
+            return nil
+        }
+        guard !Task.isCancelled, WaveTelegram.isAutomaticEnabled,
+              TelegramMusicResults.int(result?["id"]) == Int64(id),
+              let local = result?["local"] as? JSON,
+              local["is_downloading_completed"] as? Bool == true,
+              let path = local["path"] as? String, !path.isEmpty else { return nil }
+        return await Task.detached(priority: .utility) {
+            let url = URL(fileURLWithPath:path).resolvingSymlinksInPath()
+            guard url.path.hasPrefix(folder.path + "/"),
+                  let info = try? url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey]),
+                  info.isRegularFile == true, let size = info.fileSize, size > 0, size <= limit,
+                  let handle = try? FileHandle(forReadingFrom: url) else { return nil as Data? }
+            defer { try? handle.close() }
+            guard let data = try? handle.read(upToCount: Int(limit) + 1),
+                  !data.isEmpty, data.count <= limit else { return nil }
+            return data
+        }.value
     }
 }

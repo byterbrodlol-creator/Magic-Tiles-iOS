@@ -90,6 +90,39 @@ import Foundation
         photo["content"] = ["@type":"messagePhoto","caption":["text":"🎧 Track: Test song\n👤 Artist: Test artist"],"photo":["sizes":[["photo":["id":77,"size":1000]]]]]
         precondition(TelegramMusicResults.photoCover(photo,selection:selection) == 77)
         precondition(TelegramMusicResults.photoCover(photo,selection:other) == nil)
+        func withThumbnail(fileID: Int, bytes: Int) -> [String: Any] {
+            var result = message
+            var content = message["content"] as! [String: Any]
+            var audio = content["audio"] as! [String: Any]
+            audio["album_cover_thumbnail"] = ["file": ["id": fileID, "expected_size": bytes]]
+            content["audio"] = audio
+            result["content"] = content
+            return result
+        }
+        precondition(TelegramMusicResults.audioCover(withThumbnail(fileID: 73, bytes: 42_000)) == 73)
+        precondition(TelegramMusicResults.audioCover(withThumbnail(fileID: 73, bytes: 0)) == nil)
+        precondition(TelegramMusicResults.audioCover(withThumbnail(fileID: 73, bytes: 4 * 1024 * 1024 + 1)) == nil)
+        precondition(TelegramMusicResults.audioCover(withThumbnail(fileID: -1, bytes: 42_000)) == nil)
+        precondition(TelegramMusicResults.audioCover(photo) == nil)
+        let verifiedAudio = TelegramMusicResults.track(message)!
+        let verifiedBot: Int64 = 123
+        var replyPhoto = photo
+        replyPhoto["id"] = verifiedAudio.messageID + 10
+        replyPhoto["is_outgoing"] = false
+        replyPhoto["sender_id"] = ["@type":"messageSenderUser", "user_id":verifiedBot] as [String:Any]
+        replyPhoto["reply_to"] = ["@type":"messageReplyToMessage", "chat_id":verifiedAudio.chatID,
+                                  "message_id":verifiedAudio.messageID] as [String:Any]
+        precondition(TelegramMusicResults.wavePhotoCover(replyPhoto, track: verifiedAudio, botID: verifiedBot) == 77)
+        precondition(TelegramMusicResults.wavePhotoCover(replyPhoto, track: verifiedAudio, botID: 567) == nil)
+        var wrongPhoto = replyPhoto
+        wrongPhoto["reply_to"] = ["@type":"messageReplyToMessage", "chat_id":verifiedAudio.chatID,
+                                  "message_id":verifiedAudio.messageID + 1] as [String:Any]
+        precondition(TelegramMusicResults.wavePhotoCover(wrongPhoto, track: verifiedAudio, botID: verifiedBot) == nil)
+        wrongPhoto = replyPhoto
+        var wrongContent = photo["content"] as! [String: Any]
+        wrongContent["caption"] = ["text":"Track: Test song\nArtist: Wrong artist"]
+        wrongPhoto["content"] = wrongContent
+        precondition(TelegramMusicResults.wavePhotoCover(wrongPhoto, track: verifiedAudio, botID: verifiedBot) == nil)
         var originalInline = message
         originalInline["is_outgoing"] = true
         originalInline["content"] = ["@type":"messageText","text":["text":"Loading..."]]
