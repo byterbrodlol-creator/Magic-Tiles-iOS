@@ -152,11 +152,13 @@ struct FailurePanel:View {
 }
 
 struct ReferenceCard:ViewModifier {
+    @Environment(\.musicAppearance) private var skin
     @AppStorage("MT.theme") private var theme="Classic"
     var radius:CGFloat=13
     func body(content:Content)->some View {
-        content.background(ThemeStyle.card(theme),in:RoundedRectangle(cornerRadius:radius))
-            .overlay{RoundedRectangle(cornerRadius:radius).strokeBorder(.white.opacity(0.10),lineWidth:1).allowsHitTesting(false)}
+        if skin.apple { content.musicPanel(skin, radius: radius) }
+        else { content.background(ThemeStyle.card(theme),in:RoundedRectangle(cornerRadius:radius))
+            .overlay{RoundedRectangle(cornerRadius:radius).strokeBorder(.white.opacity(0.10),lineWidth:1).allowsHitTesting(false)} }
     }
 }
 extension View {

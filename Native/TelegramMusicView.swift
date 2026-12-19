@@ -310,7 +310,15 @@ import UIKit
             Text(L10n.text("Telegram chat settings scope")).font(.caption2).foregroundStyle(.secondary)
         }
     }
-    private func chatSetting(_ title:String,detail:String,glyph:String,value:Binding<Bool>) -> some View {
+    @ViewBuilder private func chatSetting(_ title:String,detail:String,glyph:String,value:Binding<Bool>) -> some View {
+        if skin.apple {
+            Toggle(isOn:value) {
+                VStack(alignment:.leading,spacing:4) {
+                    Text(L10n.text(title)).font(.body)
+                    Text(L10n.text(detail)).font(.caption).foregroundStyle(.secondary)
+                }
+            }.toggleStyle(.switch).tint(tone).padding(12).musicPanel(skin)
+        } else {
         Button {
             withAnimation(reduced ? nil:SpectrumStyle.motion(0.24)) { value.wrappedValue.toggle() }
         } label: {
@@ -331,6 +339,7 @@ import UIKit
         }.buttonStyle(.plain)
             .accessibilityLabel(L10n.text(title))
             .accessibilityValue(L10n.text(value.wrappedValue ? "On" : "Off"))
+        }
     }
 
     private var footer:some View {

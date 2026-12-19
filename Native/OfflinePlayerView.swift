@@ -19,7 +19,12 @@ import AVFoundation
     @State private var captionDirection = 1
     @AppStorage(MusicAppearance.key) private var appearance = MusicAppearance.spectrum
     private var skin: MusicAppearance { appearance.effective }
-    private var chromeHeight: CGFloat { (skin.glass ? 72 : 52) + (player.track == nil ? 0 : skin.glass ? 68 : 64) }
+    @State private var appleWave = false
+    @State private var compactDock = false
+    private var compactBar: Bool { compactDock && skin.glass && activeTab == 0 && !appleWave }
+    private var chromeHeight: CGFloat {
+        (skin.glass ? 72 : 52) + (player.track == nil || appleWave || compactBar ? 0 : skin.glass ? 68 : 64)
+    }
     private var activeTab: Int { embeddedTab?.wrappedValue ?? 1 }
     private var libraryVisible: Bool { library || activeTab == 0 }
     private var settingsVisible: Bool { settings || activeTab == 2 }
@@ -143,6 +148,7 @@ import AVFoundation
             }
             .onChange(of: gameplayAudioActive) { active in if active { player.remotePause() } }
             .onChange(of: activeTab) { _ in
+                compactDock = false
                 artistName = nil; artistPath = []
                 cancelCoverSettlement()
                 queue = false; lyrics = false; library = false; addOnly = false; settings = false
@@ -190,19 +196,22 @@ import AVFoundation
                 Button(L10n.text("Close")) { player.clearError() }
             } message: { Text(L10n.text(player.error ?? "Offline playback failed")) }
             .environment(\.musicAppearance, skin)
-
     }
 
     @ViewBuilder private var appleScene: some View {
         let expanded = activeTab == 1 && player.track != nil
         OfflinePlayerLibrary(game: game, player: player, imports: artistImports, accent: accent,
-            close: hideLibrary, openTelegramSetup: { telegram = true })
-            .padding(.bottom, chromeHeight)
+            close: hideLibrary, waveAccentChanged: { appleWave = $0 != nil }, openTelegramSetup: { telegram = true },
+            inactive: expanded || settingsVisible, minimizeDock: { compact in
+                withAnimation(reduced ? nil : .spring(response: 0.32, dampingFraction: 0.9)) { compactDock = compact }
+            })
+            .safeAreaInset(edge: .bottom, spacing: 0) { Color.clear.frame(height: chromeHeight).allowsHitTesting(false) }
             .opacity(settingsVisible ? 0 : 1)
             .allowsHitTesting(!expanded && !settingsVisible && artistName == nil)
             .accessibilityHidden(expanded || settingsVisible || artistName != nil)
         MusicPlayerChrome(game: game, player: player, imports: artistImports,
-            tab: embeddedTab ?? .constant(1), artist: { artistName = $0 }, exit: close, telegram: { telegram = true })
+            tab: embeddedTab ?? .constant(1), waveActive: appleWave, compact: compactBar,
+            restoreBar: { compactDock = false }, artist: { artistName = $0 }, exit: close, telegram: { telegram = true })
             .zIndex(5)
     }
 

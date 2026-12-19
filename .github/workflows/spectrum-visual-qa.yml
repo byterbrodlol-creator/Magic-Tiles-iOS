@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
     paths:
+      - 'Native/MusicAppearance.swift'
       - 'Native/OfflineOpticalCoating.swift'
       - 'Native/OfflinePlayerMotion.swift'
       - 'Native/OfflineTransportMotion.swift'

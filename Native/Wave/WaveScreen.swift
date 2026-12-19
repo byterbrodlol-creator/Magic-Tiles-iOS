@@ -5,6 +5,7 @@ import ImageIO
 
 /// The reference's Offset layout, rendered by SwiftUI. The library owns its outer header and tabs.
 @MainActor struct WaveScreen: View {
+    @Environment(\.musicAppearance) private var skin
     @ObservedObject var model: WaveSession
     var darkness: Double
     var enableTelegram: (() -> Void)? = nil
@@ -28,6 +29,8 @@ import ImageIO
             ScrollView(showsIndicators: false) {
                 VStack(spacing: 0) {
                     artwork(artworkHeight)
+                        .clipShape(RoundedRectangle(cornerRadius: skin.glass ? 24 : skin.apple ? 12 : 0))
+                        .padding(.horizontal, skin.apple ? 24 : 0)
                     caption(w)
                     WaveTimeline(elapsed: model.elapsed, duration: model.duration, color: colors.ink, playing: model.playing,
                                  track: model.current, file: model.waveformFile, seek: model.seek)
@@ -37,6 +40,7 @@ import ImageIO
                         .padding(.top, w * 0.017)
                         .padding(.bottom, w * 0.033)
                     moods(w)
+                        .clipShape(RoundedRectangle(cornerRadius: skin.apple ? 28 : 0))
                         .padding(.horizontal, w * 0.03)
                         .padding(.bottom, w * 0.03)
                 }
@@ -177,8 +181,8 @@ import ImageIO
         HStack(spacing: width * 0.03) {
             VStack(alignment: .leading, spacing: width * 0.008) {
                 Text(model.current?.title ?? L10n.text("Wave"))
-                    .font(.system(size: max(20, width * 0.08), weight: .heavy))
-                    .tracking(-width * 0.0044)
+                    .font(skin.apple ? .title2.bold() : .system(size: max(20, width * 0.08), weight: .heavy))
+                    .tracking(skin.apple ? 0 : -width * 0.0044)
                     .lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
                     .minimumScaleFactor(0.65)
                     .accessibilityAddTraits(.isHeader)
@@ -225,7 +229,10 @@ import ImageIO
                     .foregroundStyle(colors.plateInk)
                     .offset(x: model.playing ? 0 : 2)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background { WaveSlant(lead: 0.10, trail: 0.10).fill(colors.plate) }
+                    .background {
+                        if skin.apple { Circle().fill(colors.plate) }
+                        else { WaveSlant(lead: 0.10, trail: 0.10).fill(colors.plate) }
+                    }
                     .contentShape(Rectangle())
             }
             .frame(width: width * 0.31)

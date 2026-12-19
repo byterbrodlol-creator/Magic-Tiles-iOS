@@ -25,6 +25,8 @@ private enum OfflineLibrarySource: String, CaseIterable, Hashable {
     var close: () -> Void
     var waveAccentChanged: ((Color?) -> Void)? = nil
     var openTelegramSetup: (() -> Void)? = nil
+    var inactive = false
+    var minimizeDock: ((Bool) -> Void)? = nil
     @Environment(\.musicAppearance) private var skin
     @State private var source: OfflineLibrarySource = .music
     @StateObject private var waveSession = WaveSession()
@@ -156,6 +158,12 @@ private enum OfflineLibrarySource: String, CaseIterable, Hashable {
             catalog.close()
             stopWave()
         }
+        .onChange(of: inactive) { leaving in
+            if leaving {
+                if showingWave { selectSource(.music) }
+                if source == .online { catalog.stopAudio() }
+            }
+        }
         .onChange(of: reportedWaveAccent) { value in waveAccentChanged?(value) }
         .onChange(of: allowsWaveTelegram) { _ in waveSession.telegramPermissionChanged() }
         .onChange(of: waveListenBrainz) { _ in waveSession.cataloguePermissionChanged() }
@@ -262,6 +270,7 @@ private enum OfflineLibrarySource: String, CaseIterable, Hashable {
                         }
                     }.padding(.vertical, 6)
                 }.scrollDismissesKeyboard(.interactively)
+                    .modifier(MusicScrollObserver(minimize: skin.glass ? minimizeDock : nil))
             }
             if !skin.apple, let current = player.track {
                 OfflinePanelMini(track: current, player: player, accent: accent, vinyl: vinyl,
@@ -689,11 +698,12 @@ private enum OfflineLibrarySource: String, CaseIterable, Hashable {
             } else {
                 HStack(spacing: 6) {
                     TextField(L10n.text("Search track, artist or album"), text: $onlineQuery)
-                        .padding(12).background(SpectrumStyle.surface)
+                        .padding(12).musicPanel(skin)
                         .submitLabel(.search).onSubmit(performOnlineSearch)
                     Button(action: performOnlineSearch) {
                         TelegramVectorIcon(glyph: .search, size: 20).frame(width: 44, height: 44)
                             .foregroundStyle(SpectrumStyle.ink(accent)).background(accent)
+                            .clipShape(RoundedRectangle(cornerRadius: skin.apple ? 22 : 0))
                             .contentShape(Rectangle())
                     }.buttonStyle(OfflineArtworkPressStyle()).accessibilityLabel(L10n.text("Search"))
                 }
@@ -715,6 +725,7 @@ private enum OfflineLibrarySource: String, CaseIterable, Hashable {
             }.padding(.horizontal, 8).frame(maxWidth: .infinity, minHeight: 55)
                 .foregroundStyle(selected ? accent : .white)
                 .background(selected ? accent.opacity(0.15) : SpectrumStyle.surface)
+                .clipShape(RoundedRectangle(cornerRadius: skin.apple ? 16 : 0))
                 .contentShape(Rectangle())
         }.buttonStyle(OfflineArtworkPressStyle())
             .accessibilityAddTraits(selected ? .isSelected : [])

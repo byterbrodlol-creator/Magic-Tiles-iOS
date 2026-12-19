@@ -178,7 +178,7 @@ struct OfflinePlayerSettings: View {
             heading("System")
             category("launch", "Startup", startup == "music" ? "Open music player" : "Open game menu")
             category("lockScreen", "Lock Screen", "Cover artwork and favorites")
-            category("performance", "Performance", "Animation and motion")
+            if !skin.apple { category("performance", "Performance", "Animation and motion") }
             category("cloud", "CLOUD", "Cloud menu summary")
             category("telegram", "Telegram", "Connect music source")
             category("help", "Help", "Controls and mode switching")
@@ -214,6 +214,11 @@ struct OfflinePlayerSettings: View {
         }
     }
 
+    @ViewBuilder private func level(_ value: Binding<Double>, label: String) -> some View {
+        if skin.apple { Slider(value: value).tint(accent).accessibilityLabel(L10n.text(label)) }
+        else { SpectrumValueSlider(value: value, bounds: 0...1, accent: accent, label: L10n.text(label)) }
+    }
+
     @ViewBuilder private var detail: some View {
         switch page {
         case "appearance":
@@ -231,8 +236,7 @@ struct OfflinePlayerSettings: View {
                     .foregroundStyle(.secondary)
                     .accessibilityHidden(true)
             }
-            SpectrumValueSlider(value: $waveDarkness, bounds: 0...1, accent: accent,
-                                label: L10n.text("Wave darkness"))
+            level($waveDarkness, label: "Wave darkness")
             if !skin.apple {
             heading("Theme")
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 3), spacing: 10) {
@@ -253,9 +257,9 @@ struct OfflinePlayerSettings: View {
 #endif
         case "audio":
             heading("Volume")
-            SpectrumValueSlider(value: $volume, bounds: 0...1, accent: accent, label: L10n.text("Volume"))
+            level($volume, label: "Volume")
             heading("Vibration")
-            SpectrumValueSlider(value: $vibration, bounds: 0...1, accent: accent, label: L10n.text("Vibration"))
+            level($vibration, label: "Vibration")
         case "lyrics": switchRow("Sync to word timestamps", value: $wordMode)
         case "performance": switchRow("Offline vinyl animations", value: $vinylMotion)
         case "timer":

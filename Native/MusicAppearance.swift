@@ -79,6 +79,9 @@ private enum MusicPane { case artwork, lyrics, queue }
     @ObservedObject var player: OfflinePlayback
     @ObservedObject var imports: PlayerArtistImports
     @Binding var tab: Int
+    var waveActive: Bool
+    var compact: Bool
+    var restoreBar: () -> Void
     var artist: (String) -> Void
     var exit: () -> Void
     var telegram: () -> Void
@@ -116,6 +119,9 @@ private enum MusicPane { case artwork, lyrics, queue }
             }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
         }
         .foregroundStyle(.white).buttonStyle(.plain)
+        .onChange(of: player.track?.id) { id in
+            if id == nil && tab == 1 { collapse() }
+        }
         .onChange(of: tab) { if $0 != 1 { previousTab = $0 } }
         .onAppear { if tab != 1 { previousTab = tab } }
         .sheet(isPresented: $add) {
@@ -137,8 +143,15 @@ private enum MusicPane { case artwork, lyrics, queue }
     private func collapse() { withAnimation(motion) { tab = previousTab } }
 
     private var dock: some View {
-        VStack(spacing: style.glass ? 8 : 0) {
-            if let track = player.track {
+        let layout = compact ? AnyLayout(HStackLayout(spacing: 8)) : AnyLayout(VStackLayout(spacing: style.glass ? 8 : 0))
+        return layout {
+            if compact {
+                Button(action: restoreBar) {
+                    Image(systemName: "music.note.list").font(.title2).foregroundStyle(tint)
+                        .frame(width: 56, height: 56).musicBubble(style)
+                }.accessibilityLabel(L10n.text("Music library"))
+            }
+            if !waveActive, let track = player.track {
                 HStack(spacing: 0) {
                     Button(action: open) {
                         HStack(spacing: 12) {
@@ -159,11 +172,13 @@ private enum MusicPane { case artwork, lyrics, queue }
                     })
                     .contextMenu { actions(track) }
             }
+            if !compact {
             HStack(spacing: 0) {
                 dockItem("music.note.list", "Music library", selected: tab != 2) { tab = 0 }
                 dockItem("gearshape.fill", "Settings", selected: tab == 2) { tab = 2 }
                 dockItem("gamecontroller.fill", "Offline back to game", selected: false, action: exit)
             }.padding(4).modifier(MiniSurface(glass: style.glass))
+            }
         }.padding(.horizontal, style.glass ? 14 : 0).padding(.bottom, style.glass ? 6 : 0)
     }
 
@@ -250,7 +265,7 @@ private enum MusicPane { case artwork, lyrics, queue }
                         if pane == .queue { upcoming }
                         else {
                             OfflinePlayerLyrics(raw: track.displayLyrics, accent: .white, clock: player.clock,
-                                full: true, vinyl: false, seek: player.seek, expand: {})
+                                full: true, vinyl: true, seek: player.seek, expand: {})
                                 .id(track.id).padding(.horizontal, 24)
                         }
                     }.frame(height: max(150, size.height - (compact ? 318 : 382)))
@@ -281,7 +296,7 @@ private enum MusicPane { case artwork, lyrics, queue }
                     .padding(.bottom, compact ? 4 : 14)
             }.frame(width: width).frame(minHeight: size.height)
                 .frame(maxWidth: .infinity)
-        }.scrollDisabled(size.height >= 480 && pane == .artwork)
+        }.scrollDisabled(size.height >= 520 && pane == .artwork)
             .background(backdrop(track, size: size))
             .clipShape(RoundedRectangle(cornerRadius: min(32, drag / 4)))
             .animation(motion, value: drag == 0)
@@ -318,6 +333,9 @@ private enum MusicPane { case artwork, lyrics, queue }
             Link(L10n.text("Online open source"), destination: source.release.page)
             if let url = source.license { Link(L10n.text("Archive license"), destination: url) }
         } else {
+            Button { withAnimation(motion) { player.shuffleUpcoming() } } label: {
+                Label(L10n.text("Offline shuffle queue"), systemImage: "shuffle")
+            }.disabled(player.queue.upcoming.count < 2)
             Button { playlist = track } label: { Label(L10n.text("Add to playlist"), systemImage: "text.badge.plus") }
             Button { game.toggleFavorite(track) } label: {
                 Label(L10n.text("Favorites"), systemImage: track.favorite == true ? "star.slash" : "star")
@@ -358,12 +376,12 @@ private enum MusicPane { case artwork, lyrics, queue }
                 Button { player.toggleShuffle() } label: {
                     Image(systemName: "shuffle").frame(width: 40, height: 40)
                         .background(.white.opacity(player.queue.shuffle ? 0.28 : 0), in: Circle())
-                }.accessibilityLabel(L10n.text("Offline shuffle"))
+                }.accessibilityLabel(L10n.text("Offline shuffle")).disabled(player.archiveRecording != nil)
                 Button { player.cycleRepeat() } label: {
                     Image(systemName: player.queue.repeatMode == .one ? "repeat.1" : "repeat")
                         .frame(width: 40, height: 40)
                         .background(.white.opacity(player.queue.repeatMode != .off ? 0.28 : 0), in: Circle())
-                }.accessibilityLabel(L10n.text("Offline repeat"))
+                }.accessibilityLabel(L10n.text("Offline repeat")).disabled(player.archiveRecording != nil)
                 Button { add = true } label: { Image(systemName: "plus").frame(width: 40, height: 40) }
                     .accessibilityLabel(L10n.text("Offline add to queue"))
             }.padding(.horizontal, 24)
@@ -475,5 +493,19 @@ private struct MusicBar: View {
             .accessibilityAdjustableAction { direction in
                 value = min(1, max(0, value + (direction == .increment ? 0.05 : -0.05)))
             }
+    }
+}
+
+struct MusicScrollObserver: ViewModifier {
+    let minimize: ((Bool) -> Void)?
+    @ViewBuilder func body(content: Content) -> some View {
+        if #available(iOS 26, *), let minimize {
+            content.onScrollGeometryChange(for: Int.self) { geometry in
+                let y = geometry.contentOffset.y + geometry.contentInsets.top
+                return Int(max(0, y) / 42)
+            } action: { old, new in
+                minimize(new > old && new > 1)
+            }.onDisappear { minimize(false) }
+        } else { content }
     }
 }

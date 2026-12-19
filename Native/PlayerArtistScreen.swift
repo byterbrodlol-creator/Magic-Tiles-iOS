@@ -164,7 +164,7 @@ import ImageIO
                 }
                 LinearGradient(colors: [.clear,.black.opacity(0.15),SpectrumStyle.base], startPoint: .top, endPoint: .bottom)
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("ARTIST PROFILE").font(.caption2.bold()).tracking(1.7).foregroundStyle(accent)
+                    if !skin.apple { Text("ARTIST PROFILE").font(.caption2.bold()).tracking(1.7).foregroundStyle(accent) }
                     title
                     if let genre = songs.first?.primaryGenreName { Text(genre).font(.subheadline) }
                 }.padding(16).shadow(color: .black.opacity(0.6), radius: 5)
@@ -175,7 +175,8 @@ import ImageIO
     @ViewBuilder private var title: some View {
         let words = name.uppercased().split(separator: " ").map(String.init)
         Group {
-            if words.count <= 2 && name.count <= 18 {
+            if skin.apple { Text(name).lineLimit(3) }
+            else if words.count <= 2 && name.count <= 18 {
                 VStack(alignment: .leading,spacing: -6) {
                     ForEach(words.indices,id: \.self) { line in
                         HStack(spacing: -1) {

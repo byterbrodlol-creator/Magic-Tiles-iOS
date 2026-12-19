@@ -3,6 +3,7 @@ import PhotosUI
 import UIKit
 
 struct SongMetadataEditor: View {
+    @Environment(\.musicAppearance) private var skin
     @ObservedObject var game: Game
     let track: SavedTrack
     let spectrum: Bool
@@ -309,6 +310,7 @@ struct SongMetadataEditor: View {
             catch{lookupStatus="Original lyrics kept. "+error.localizedDescription}
         }
     }
+    private var editorTint: Color { skin.apple ? MusicAppearance.tint : ThemeStyle.current.accent }
     private var legacyEditor: some View {
             NavigationStack{
                 ScrollView {
@@ -336,17 +338,17 @@ struct SongMetadataEditor: View {
                                 Button("Use alternate LRC · check timing"){
                                     lyrics=candidate.text;alternateLyrics=nil
                                     lookupStatus="Alternate timestamps loaded. Review before saving."
-                                }.buttonStyle(RippleButtonStyle()).foregroundStyle(ThemeStyle.current.accent).padding(.vertical,10).disabled(editorBusy)
+                                }.buttonStyle(RippleButtonStyle()).foregroundStyle(editorTint).padding(.vertical,10).disabled(editorBusy)
                             }
                             Picker("Lyrics source",selection:$lyricSource){
                                 ForEach(TrackLookup.lyricSources,id:\.self){Text($0).tag($0)}
-                            }.tint(ThemeStyle.current.accent).disabled(editorBusy)
+                            }.tint(editorTint).disabled(editorBusy)
                             Button{findLyrics()}label:{Label("Find lyrics online",systemImage:"magnifyingglass").frame(maxWidth:.infinity,alignment:.leading).padding(.vertical,10)}
-                                .buttonStyle(RippleButtonStyle()).foregroundStyle(ThemeStyle.current.accent).disabled(editorBusy)
+                                .buttonStyle(RippleButtonStyle()).foregroundStyle(editorTint).disabled(editorBusy)
                             Divider()
                             if let search=webSearch("lyrics / текст песни"){
                                 Link(destination:search){Label("Search lyrics in browser",systemImage:"safari").frame(maxWidth:.infinity,alignment:.leading).padding(.vertical,10)}
-                                    .foregroundStyle(ThemeStyle.current.accent)
+                                    .foregroundStyle(editorTint)
                             }
                             Divider()
                             Picker("Recognition language",selection:$speechLanguage){
@@ -360,7 +362,7 @@ struct SongMetadataEditor: View {
                                 Text("Korean").tag("ko-KR")
                             }.disabled(editorBusy)
                             Button{transcribe()}label:{Label(lyrics.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty ? "Recognize lyrics with Phonon · Beta":"Synchronize lyrics with Phonon · Beta",systemImage:"waveform.path").frame(maxWidth:.infinity,alignment:.leading).padding(.vertical,10)}
-                                .buttonStyle(RippleButtonStyle()).foregroundStyle(ThemeStyle.current.accent)
+                                .buttonStyle(RippleButtonStyle()).foregroundStyle(editorTint)
                                 .disabled(editorBusy || game.audioURL(for:trackID)==nil)
                             Text("Phonon isolates vocals before on-device speech recognition when supported. Existing lyrics are preserved and aligned; an empty editor can generate a timestamped draft for review. Weak matches are rejected. No audio is uploaded.").font(.caption).foregroundStyle(.secondary).padding(.bottom,12)
                             Divider()
@@ -370,21 +372,21 @@ struct SongMetadataEditor: View {
                             }
                             Picker("Cover source",selection:$coverSource){
                                 ForEach(TrackLookup.coverSources,id:\.self){Text($0).tag($0)}
-                            }.tint(ThemeStyle.current.accent).disabled(editorBusy)
+                            }.tint(editorTint).disabled(editorBusy)
                             Button{findCover()}label:{Label("Find cover online",systemImage:"magnifyingglass").frame(maxWidth:.infinity,alignment:.leading).padding(.vertical,12)}
-                                .buttonStyle(RippleButtonStyle()).foregroundStyle(ThemeStyle.current.accent).disabled(editorBusy)
+                                .buttonStyle(RippleButtonStyle()).foregroundStyle(editorTint).disabled(editorBusy)
                             Divider()
                             if let search=webSearch("album cover"){
                                 Link(destination:search){Label("Search cover in browser",systemImage:"safari").frame(maxWidth:.infinity,alignment:.leading).padding(.vertical,10)}
-                                    .foregroundStyle(ThemeStyle.current.accent)
+                                    .foregroundStyle(editorTint)
                             }
                             Divider()
                             PhotosPicker(selection:$artwork,matching:.images){
                                 Label("Choose cover from Photos",systemImage:"photo").frame(maxWidth:.infinity,alignment:.leading).padding(.vertical,16)
-                            }.buttonStyle(RippleButtonStyle()).foregroundStyle(ThemeStyle.accent(GamePreferences.theme)).disabled(editorBusy)
+                            }.buttonStyle(RippleButtonStyle()).foregroundStyle(skin.apple ? MusicAppearance.tint : ThemeStyle.accent(GamePreferences.theme)).disabled(editorBusy)
                             Divider()
                             Button("Restore embedded cover"){pendingCover=nil;removeCover=true;artwork=nil}
-                                .buttonStyle(RippleButtonStyle()).foregroundStyle(ThemeStyle.accent(GamePreferences.theme)).padding(.vertical,16).disabled(editorBusy)
+                                .buttonStyle(RippleButtonStyle()).foregroundStyle(skin.apple ? MusicAppearance.tint : ThemeStyle.accent(GamePreferences.theme)).padding(.vertical,16).disabled(editorBusy)
                             Divider()
                             if lookupBusy{HStack{ProgressView();Text(L10n.notice(lookupStatus)).font(.caption);Spacer();Button("Cancel"){metadataTask?.cancel()}}.padding(.vertical,10)}
                             else if !lookupStatus.isEmpty{Text(L10n.notice(lookupStatus)).font(.caption).foregroundStyle(.secondary).padding(.top,10)}
@@ -393,7 +395,7 @@ struct SongMetadataEditor: View {
                             Text("Online lookups send only song title, artist, album and duration to metadata services. Review the match before saving. Local edits do not change the original audio file.").font(.footnote).foregroundStyle(.secondary).padding(.vertical,15)
                         }.padding(.horizontal,17).referenceCard(16)
                     }.padding(17)
-                }.background((spectrum ? SpectrumStyle.base:ThemeStyle.current.screen).ignoresSafeArea()).navigationTitle("Edit song").navigationBarTitleDisplayMode(.large).toolbar{
+                }.background((skin.apple ? Color.black : spectrum ? SpectrumStyle.base:ThemeStyle.current.screen).ignoresSafeArea()).navigationTitle("Edit song").navigationBarTitleDisplayMode(.large).toolbar{
                     ToolbarItem(placement:.cancellationAction){Button("Cancel"){cancelLookup();close()}}
                     ToolbarItem(placement:.confirmationAction){Button("Save"){
                         error=game.updateSongInfo(trackID,title:name,artist:artist,cover:pendingCover,restoreCover:removeCover,lyrics:lyrics)
