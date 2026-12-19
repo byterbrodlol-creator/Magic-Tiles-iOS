@@ -1,4 +1,5 @@
 import Foundation
+import AVFoundation
 
 @main struct WaveAudioFeaturesTests {
     static func main() async throws {
@@ -35,6 +36,19 @@ import Foundation
             return WaveAudioFeatures.decodeCache(input, mode: "Hybrid")
         }.value
         precondition(cancelled == nil)
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".caf")
+        defer { try? FileManager.default.removeItem(at: url) }
+        do {
+            let format = AVAudioFormat(standardFormatWithSampleRate: 44100, channels: 1)!
+            let file = try AVAudioFile(forWriting: url, settings: format.settings)
+            let pcm = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 44100)!
+            pcm.frameLength = 44100
+            for i in 0..<44100 { pcm.floatChannelData![0][i] = Float(0.5 * sin(2 * Double.pi * 110 * Double(i) / 44100)) }
+            try file.write(from: pcm)
+        }
+        let spectral = await WaveAudioFeatureCache.shared.probe(file: url, fingerprint: String(repeating: "b", count: 64))
+        precondition((spectral?.bass ?? 0) > 0.95 && spectral?.mfcc?.count == 12 && spectral?.silence == 0)
+        precondition(spectral?.chroma?.count == 12 && spectral?.contour?.count == 3)
         print("Wave audio cache and similarity fixtures passed")
     }
 

@@ -1,6 +1,6 @@
 import Foundation
 
-/// Audio traits derived solely from the app's completed Phonon analysis.
+/// Cached Phonon traits and bounded probes of downloaded local audio.
 /// Nil is unknown. Phonon event intensity is not a calibrated loudness measure.
 struct WaveAudioFeatures: Codable, Equatable, Sendable {
     var bpm: Double? = nil
@@ -10,6 +10,15 @@ struct WaveAudioFeatures: Codable, Equatable, Sendable {
     var vocalRMS: Double? = nil
     var drumRMS: Double? = nil
     var sectionRate: Double? = nil
+
+    var brightness: Double? = nil
+    var bass: Double? = nil
+    var silence: Double? = nil
+    var dynamicRange: Double? = nil
+    var contour: [Double]? = nil
+    var chroma: [Double]? = nil
+    var mfcc: [Double]? = nil
+    var rhythmVariation: Double? = nil
 
     func similarity(to other: Self) -> Double? {
         var distance = 0.0, count = 0.0
@@ -25,6 +34,22 @@ struct WaveAudioFeatures: Codable, Equatable, Sendable {
         add(vocalRMS, other.vocalRMS, 0.14) { sqrt(min(1, $0)) }
         add(drumRMS, other.drumRMS, 0.10) { sqrt(min(1, $0)) }
         add(sectionRate, other.sectionRate, 0.08) { $0 / 4 }
+        add(brightness, other.brightness, 0.13) { sqrt($0) }
+        add(bass, other.bass, 0.15) { $0 }
+        add(dynamicRange, other.dynamicRange, 0.09) { $0 }
+        add(rhythmVariation, other.rhythmVariation, 0.08) { $0 }
+        if let a = contour, let b = other.contour, a.count == 3, b.count == 3 {
+            for i in a.indices { add(a[i], b[i], 0.03) { $0 } }
+        }
+        if let a = chroma, let b = other.chroma, a.count == 12, b.count == 12 {
+            for i in a.indices { add(a[i], b[i], 0.01) { $0 * 6 } }
+        }
+        if let a = mfcc, let b = other.mfcc, a.count == 12, b.count == 12 {
+            for i in a.indices where a[i].isFinite && b[i].isFinite {
+                distance += 0.02 * min(1, abs(a[i] - b[i]) / 0.75)
+                count += 0.02
+            }
+        }
         return count > 0 ? 1 - distance / count : nil
     }
 
@@ -74,6 +99,7 @@ struct WaveAudioFeatures: Codable, Equatable, Sendable {
         if let bpm = analysis.bpm, bpm.isFinite, (35...260).contains(bpm) { result.bpm = bpm }
         let seconds = Double(map.duration) / 1_000_000
         var attacks = 0, percussion = 0, sections = 0, intensity = 0.0
+        var lastAttack: Int64 = -1, intervals = 0, mean = 0.0, squared = 0.0
         var lastSection: Int64 = -1
         for (index, event) in map.events.enumerated() {
             if index.isMultiple(of: 1024), Task.isCancelled { return nil }
@@ -82,6 +108,14 @@ struct WaveAudioFeatures: Codable, Equatable, Sendable {
             // phonon.h: 0...4 are acoustic attacks, 1 percussion, 8 structural boundary.
             // Beat/downbeat grid events do not count as attacks.
             if (0...4).contains(event.kind) {
+                if lastAttack >= 0, event.time > lastAttack {
+                    let delta = Double(event.time - lastAttack) / 1_000_000
+                    intervals += 1
+                    let diff = delta - mean
+                    mean += diff / Double(intervals)
+                    squared += diff * (delta - mean)
+                }
+                lastAttack = max(event.time, lastAttack)
                 attacks += 1
                 intensity += event.intensity
                 if event.kind == 1 { percussion += 1 }
@@ -91,6 +125,9 @@ struct WaveAudioFeatures: Codable, Equatable, Sendable {
             }
         }
         guard !Task.isCancelled else { return nil }
+        if intervals >= 8, mean > 0 {
+            result.rhythmVariation = min(1, sqrt(max(0, squared) / Double(intervals)) / mean)
+        }
         if attacks > 0, seconds >= 10 {
             result.attackRate = min(24, Double(attacks) / seconds)
             result.percussionShare = Double(percussion) / Double(attacks)
@@ -160,3 +197,87 @@ actor WaveAudioFeatureCache {
     }
 #endif
 }
+
+/// Short local probes only. Never fetch a remote asset or run separation to rank a song.
+#if canImport(AVFoundation) && canImport(Accelerate)
+import AVFoundation
+import Accelerate
+
+extension WaveAudioFeatureCache {
+    func probe(file: URL, fingerprint: String) async -> WaveAudioFeatures? {
+        var result = await features(fingerprint: fingerprint) ?? WaveAudioFeatures()
+        guard file.isFileURL, WaveAudioFeatures.validFingerprint(fingerprint), !Task.isCancelled,
+              let input = try? AVAudioFile(forReading: file, commonFormat: .pcmFormatFloat32, interleaved: false),
+              (1...8).contains(input.processingFormat.channelCount),
+              (8000...192000).contains(input.processingFormat.sampleRate), input.length >= 4096,
+              let buffer = AVAudioPCMBuffer(pcmFormat: input.processingFormat, frameCapacity: 4096),
+              let plan = vDSP_DFT_zop_CreateSetupD(nil, 4096, .FORWARD) else {
+            return result.similarity(to: result) == nil ? nil : result
+        }
+        defer { vDSP_DFT_DestroySetupD(plan) }
+        let n = 4096
+        let frequency = input.processingFormat.sampleRate / Double(n)
+        let zero = [Double](repeating: 0, count: n)
+        var samples = zero, real = zero, imag = zero
+        var energy: [Double] = [], spectrum = [Double](repeating: 0, count: n / 2)
+        let window = (0..<n).map { 0.5 - 0.5 * cos(2 * Double.pi * Double($0) / Double(n)) }
+        for i in 0..<18 {
+            guard !Task.isCancelled else { return nil }
+            input.framePosition = (input.length - Int64(n)) * Int64(2 * i + 1) / 36
+            do { try input.read(into: buffer, frameCount: 4096) } catch { continue }
+            guard buffer.frameLength == 4096, let channel = buffer.floatChannelData?[0] else { continue }
+            var power = 0.0
+            for j in 0..<n {
+                let x = Double(channel[j])
+                samples[j] = window[j] * x
+                power += x * x
+            }
+            guard power.isFinite else { continue }
+            energy.append(10 * log10(max(1e-10, power / Double(n))))
+            vDSP_DFT_ExecuteD(plan, samples, zero, &real, &imag)
+            for k in 1..<spectrum.count { spectrum[k] += real[k] * real[k] + imag[k] * imag[k] }
+        }
+        guard energy.count >= 6 else { return result.similarity(to: result) == nil ? nil : result }
+        result.silence = Double(energy.filter { $0 < -65 }.count) / Double(energy.count)
+        let sorted = energy.sorted()
+        result.dynamicRange = (sorted[sorted.count * 9 / 10] - sorted[sorted.count / 10]) / 60
+        let peak = sorted.last ?? 0
+        result.contour = (0..<3).map { section in
+            let part = energy[(section * energy.count / 3)..<((section + 1) * energy.count / 3)]
+            return exp((part.reduce(0, +) / Double(part.count) - peak) / 20)
+        }
+        let total = spectrum.reduce(0, +)
+        guard total > 1e-8, total.isFinite else { return result }
+        var chroma = [Double](repeating: 0, count: 12)
+        var mel = [Double](repeating: 0, count: 26)
+        var bass = 0.0, centroid = 0.0
+        let ceiling = log1p(min(12000, input.processingFormat.sampleRate / 2) / 700)
+        for k in 1..<spectrum.count {
+            let hz = Double(k) * frequency, power = spectrum[k] / total
+            if hz < 180 { bass += power }
+            centroid += power * hz
+            if (100...2200).contains(hz) {
+                let note = Int((69 + 12 * log2(hz / 440)).rounded())
+                chroma[note % 12] += sqrt(power)
+            }
+            let band = 27 * log1p(hz / 700) / ceiling
+            let low = Int(band), fraction = band - Double(low)
+            if (1...26).contains(low) { mel[low - 1] += power * (1 - fraction) }
+            if low < 26 { mel[low] += power * fraction }
+        }
+        result.bass = bass
+        result.brightness = min(1, centroid / 5000)
+        let sum = chroma.reduce(0, +)
+        if sum > 0 { result.chroma = chroma.map { $0 / sum } }
+        result.mfcc = (1...12).map { index -> Double in
+            var value = 0.0
+            for j in mel.indices {
+                let angle = Double.pi * (Double(j) + 0.5) * Double(index) / 26
+                value += log(max(1e-10, mel[j])) * cos(angle)
+            }
+            return value / 26
+        }
+        return result
+    }
+}
+#endif

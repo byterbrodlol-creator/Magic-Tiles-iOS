@@ -191,7 +191,7 @@ import Network
         for item in buffer {
             audio[item.song.id] = audioFeatures[key(item.song)]
             origins[item.song.id] = item.source
-            quality[item.song.id] = item.quality
+            quality[item.song.id] = item.quality - 0.12 * (audio[item.song.id]?.silence ?? 0)
         }
         let order = radio.plan(buffer.map(\.song), sources: origins, features: audio,
                                previous: active.flatMap { audioFeatures[key($0.song)] },
@@ -793,15 +793,18 @@ import Network
         }
     }
 
-    private func warmAudioFeatures(for song: WaveCandidate, digest: String, revision: UUID) {
+    private func warmAudioFeatures(for song: WaveCandidate, digest: String, file: URL, revision: UUID) {
         let id = key(song)
         guard audioFeatures[id] == nil, pendingAudioFeatures[id] == nil,
               pendingAudioFeatures.count < Self.readyTarget else { return }
         pendingAudioFeatures[id] = Task { [weak self] in
-            let features = await WaveAudioFeatureCache.shared.features(fingerprint: digest)
+            let features = await WaveAudioFeatureCache.shared.probe(file: file, fingerprint: digest)
             guard !Task.isCancelled, let self, self.fillRevision == revision else { return }
             self.pendingAudioFeatures[id] = nil
-            if let features { self.rememberAudio(features, key: id) }
+            if let features {
+                self.rememberAudio(features, key: id)
+                self.reorderReady()
+            }
         }
     }
 
@@ -937,6 +940,7 @@ import Network
                     prepared.exploration = .init(mood: searchMood, arm: selection.arm)
                     explorationBudget.commit(selection)
                     buffer.append(prepared)
+                    reorderReady()
                     publishBuffer()
                     takeNext()
                 } catch {
@@ -1163,7 +1167,7 @@ import Network
               WaveMusicBrainzMetadata.compatibleDuration(expectedDuration, measuredDuration),
               foreground, WaveTelegram.isAutomaticEnabled else { throw Failure.unavailable }
         try Task.checkCancellation()
-        warmAudioFeatures(for: song, digest: hash, revision: revision)
+        warmAudioFeatures(for: song, digest: hash, file: staged, revision: revision)
         let artwork = await Self.coverJPEG(audio: staged, thumbnail: transfer.cover)
         try Task.checkCancellation()
         var cover: WaveTemporaryFile?
