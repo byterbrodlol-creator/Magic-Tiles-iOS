@@ -9,6 +9,12 @@ import Foundation
     }
 
     static func main() async {
+        precondition(WaveCatalog.permitsNetwork(online: true, constrained: false, expensive: true, cellular: true))
+        precondition(WaveCatalog.permitsNetwork(online: true, constrained: false, expensive: false, cellular: false))
+        precondition(!WaveCatalog.permitsNetwork(online: true, constrained: true, expensive: true, cellular: true))
+        precondition(!WaveCatalog.permitsNetwork(online: true, constrained: true, expensive: false, cellular: false))
+        precondition(!WaveCatalog.permitsNetwork(online: true, constrained: false, expensive: true, cellular: false))
+        precondition(!WaveCatalog.permitsNetwork(online: false, constrained: false, expensive: true, cellular: true))
         let a = track("a", "Alpha", "Blue", genre: "Hip-Hop/Rap", mood: .energy)
         let b = track("b", "Beta", "Blue feat. Guest", genre: "rap", mood: .calm)
         let c = track("c", "Alpha (feat. Guest)", "BLUE", genre: "Hip-Hop", mood: .energy)

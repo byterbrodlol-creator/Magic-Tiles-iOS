@@ -274,10 +274,11 @@ import Network
         monitor = network
         network.pathUpdateHandler = { [weak self, weak network] path in
             let online = path.status == .satisfied
-            let bulk = online && !path.isExpensive && !path.isConstrained
+            let bulk = WaveCatalog.permitsNetwork(online: online, constrained: path.isConstrained,
+                                                  expensive: path.isExpensive, cellular: path.usesInterfaceType(.cellular))
             Task { @MainActor in
                 guard let self, let network, self.entered, self.monitor === network else { return }
-                let recovered = online && !self.reachable
+                let recovered = (online && !self.reachable) || (bulk && !self.allowBulk)
                 let reduced = !online || (!bulk && self.allowBulk)
                 self.reachable = online
                 self.allowBulk = bulk
@@ -757,7 +758,7 @@ import Network
             return
         }
         guard reachable else { return }
-        guard allowBulk else { showEmptyStatus("Wave Telegram Wi-Fi required"); return }
+        guard allowBulk else { showEmptyStatus("Wave Telegram network limited"); return }
         let revision = fillRevision
         let searchMood = mood
         fillTask = Task { [weak self] in

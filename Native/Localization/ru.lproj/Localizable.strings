@@ -1762,7 +1762,7 @@
 "Wave Telegram setup" = "Открыть настройки Telegram";
 "Wave Telegram connect" = "Включить поиск через Telegram";
 "Wave Telegram permission needed" = "Включите автоматический поиск через Telegram, чтобы найти новые треки.";
-"Wave Telegram Wi-Fi required" = "Для загрузки из Telegram подключитесь к Wi-Fi без ограничения трафика.";
+"Wave Telegram network limited" = "Для загрузки из Telegram используйте мобильную сеть или Wi-Fi без лимита трафика. Отключите режим экономии данных.";
 "Wave Telegram artist needed" = "Лайкните или включите трек, чтобы «Волна» узнала, с какого артиста начать.";
 "Wave Telegram mood unverified" = "У треков Telegram нет подтверждённых настроений. Попробуйте «Любое настроение».";
 "Wave MusicBrainz metadata" = "Метаданные MusicBrainz";

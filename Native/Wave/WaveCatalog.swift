@@ -8,6 +8,12 @@ enum WaveCatalog {
     static let maximumArtistLookups = 3
     static let maximumRequestsPerFill = 5
 
+    /// A mobile path is normally marked expensive. Allow it explicitly,
+    /// but respect Low Data Mode and non-cellular metered connections.
+    static func permitsNetwork(online: Bool, constrained: Bool, expensive: Bool, cellular: Bool) -> Bool {
+        online && !constrained && (!expensive || cellular)
+    }
+
     static func fitsDuration(_ seconds: Double) -> Bool {
         seconds.isFinite && (minimumDuration...maximumDuration).contains(seconds)
     }

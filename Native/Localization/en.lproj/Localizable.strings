@@ -1762,7 +1762,7 @@
 "Wave Telegram setup" = "Open Telegram setup";
 "Wave Telegram connect" = "Enable Telegram search";
 "Wave Telegram permission needed" = "Enable automatic Telegram search to find new tracks.";
-"Wave Telegram Wi-Fi required" = "Connect to unmetered Wi-Fi to download from Telegram.";
+"Wave Telegram network limited" = "Use mobile data or unmetered Wi-Fi with Low Data Mode off to download from Telegram.";
 "Wave Telegram artist needed" = "Like or play a track to give Wave an artist to start from.";
 "Wave Telegram mood unverified" = "Telegram doesn’t provide verified moods. Try Any mood.";
 "Wave MusicBrainz metadata" = "MusicBrainz metadata";
