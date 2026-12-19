@@ -18,6 +18,25 @@ struct WaveAudioFeatures: Codable, Equatable, Sendable {
     var contour: [Double]? = nil
     var chroma: [Double]? = nil
     var mfcc: [Double]? = nil
+    var contrast: Double? = nil
+    // Pitch class 0...11 for major, 12...23 for minor. Leave ambiguous probes unset.
+    var tonalKey: Int? = nil
+    static func estimateKey(_ pitch: [Double]) -> Int? {
+        guard pitch.count == 12, pitch.allSatisfy({ $0.isFinite && $0 >= 0 }) else { return nil }
+        var values: [(Int, Double)] = []
+        for root in 0..<12 {
+            for third in [3, 4] {
+                let tones = [pitch[root], pitch[(root + third) % 12], pitch[(root + 7) % 12]]
+                guard let weakest = tones.min(), weakest > 0.06 else { continue }
+                values.append((root + (third == 3 ? 12 : 0), tones.reduce(0, +)))
+            }
+        }
+        values.sort { $0.1 > $1.1 }
+        guard let best = values.first, best.1 >= 0.42,
+              best.1 - (values.dropFirst().first?.1 ?? 0) > 0.045 else { return nil }
+        return best.0
+    }
+
     var rhythmVariation: Double? = nil
 
     func similarity(to other: Self) -> Double? {
@@ -34,6 +53,13 @@ struct WaveAudioFeatures: Codable, Equatable, Sendable {
         add(vocalRMS, other.vocalRMS, 0.14) { sqrt(min(1, $0)) }
         add(drumRMS, other.drumRMS, 0.10) { sqrt(min(1, $0)) }
         add(sectionRate, other.sectionRate, 0.08) { $0 / 4 }
+        if let a = tonalKey, let b = other.tonalKey {
+            let fifths = abs((a % 12) * 7 - (b % 12) * 7) % 12
+            distance += 0.06 * Double(min(fifths, 12 - fifths)) / 6
+            if (a < 12) != (b < 12) { distance += 0.04 }
+            count += 0.10
+        }
+        add(contrast, other.contrast, 0.08) { $0 }
         add(brightness, other.brightness, 0.13) { sqrt($0) }
         add(bass, other.bass, 0.15) { $0 }
         add(dynamicRange, other.dynamicRange, 0.09) { $0 }
@@ -220,7 +246,9 @@ extension WaveAudioFeatureCache {
         let zero = [Double](repeating: 0, count: n)
         var samples = zero, real = zero, imag = zero
         var energy: [Double] = [], spectrum = [Double](repeating: 0, count: n / 2)
-        let window = (0..<n).map { 0.5 - 0.5 * cos(2 * Double.pi * Double($0) / Double(n)) }
+        let phase = (2.0 * Double.pi) / Double(n)
+        var window = zero
+        for j in 0..<n { window[j] = 0.5 - 0.5 * cos(phase * Double(j)) }
         for i in 0..<18 {
             guard !Task.isCancelled else { return nil }
             input.framePosition = (input.length - Int64(n)) * Int64(2 * i + 1) / 36
@@ -242,10 +270,14 @@ extension WaveAudioFeatureCache {
         let sorted = energy.sorted()
         result.dynamicRange = (sorted[sorted.count * 9 / 10] - sorted[sorted.count / 10]) / 60
         let peak = sorted.last ?? 0
-        result.contour = (0..<3).map { section in
-            let part = energy[(section * energy.count / 3)..<((section + 1) * energy.count / 3)]
-            return exp((part.reduce(0, +) / Double(part.count) - peak) / 20)
+        var levels: [Double] = []
+        for section in 0..<3 {
+            let start = section * energy.count / 3
+            let end = (section + 1) * energy.count / 3
+            let average = energy[start..<end].reduce(0.0, +) / Double(end - start)
+            levels.append(exp((average - peak) / 20.0))
         }
+        result.contour = levels
         let total = spectrum.reduce(0, +)
         guard total > 1e-8, total.isFinite else { return result }
         var chroma = [Double](repeating: 0, count: 12)
@@ -269,6 +301,17 @@ extension WaveAudioFeatureCache {
         result.brightness = min(1, centroid / 5000)
         let sum = chroma.reduce(0, +)
         if sum > 0 { result.chroma = chroma.map { $0 / sum } }
+        if let pitch = result.chroma { result.tonalKey = WaveAudioFeatures.estimateKey(pitch) }
+        var contrasts: [Double] = []
+        for lower in [100, 200, 400, 800, 1600, 3200] {
+            let start = Int(Double(lower) / frequency)
+            let end = min(spectrum.count, Int(Double(lower * 2) / frequency))
+            guard end - start >= 5 else { continue }
+            let band = spectrum[start..<end].sorted()
+            let low = band[band.count / 10], high = band[band.count * 9 / 10]
+            contrasts.append(min(1, log10((high + 1e-10) / (low + 1e-10)) / 6))
+        }
+        if !contrasts.isEmpty { result.contrast = contrasts.reduce(0, +) / Double(contrasts.count) }
         result.mfcc = (1...12).map { index -> Double in
             var value = 0.0
             for j in mel.indices {

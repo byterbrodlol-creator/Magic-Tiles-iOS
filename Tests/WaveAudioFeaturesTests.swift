@@ -36,6 +36,9 @@ import AVFoundation
             return WaveAudioFeatures.decodeCache(input, mode: "Hybrid")
         }.value
         precondition(cancelled == nil)
+        precondition(WaveAudioFeatures.estimateKey([0.4,0,0,0,0.3,0,0,0.3,0,0,0,0]) == 0)
+        precondition(WaveAudioFeatures.estimateKey([0.4,0,0,0.3,0,0,0,0.3,0,0,0,0]) == 12)
+        precondition(WaveAudioFeatures.estimateKey(Array(repeating: 1.0 / 12, count: 12)) == nil)
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".caf")
         defer { try? FileManager.default.removeItem(at: url) }
         do {

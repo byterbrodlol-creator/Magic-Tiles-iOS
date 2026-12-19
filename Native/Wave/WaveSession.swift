@@ -169,7 +169,7 @@ import Network
 
     func guide(_ choice: WavePersonalization.Choice) {
         guard let song = active?.song else { return }
-        radio.feedback(choice, for: song)
+        radio.feedback(choice, for: song, audio: audioFeatures[key(song)])
         if choice == .sound {
             let id = key(song)
             likedAudioKeys = Array((likedAudioKeys.filter { $0 != id } + [id]).suffix(8))
@@ -178,6 +178,7 @@ import Network
         reorderReady()
         rerankPool()
         if choice == .later || choice == .tired {
+            explicitFeedback = true
             // Temporary feedback is not a permanent skip or an exploration failure.
             advance(reason: .userChange)
         }
@@ -882,6 +883,16 @@ import Network
         onPlaybackChanged?()
     }
 
+    private func gameArtists(in library: [SavedTrack]) -> [String] {
+        if profileKey == WaveHistory.key {
+            return library.filter { $0.completions > 0 || $0.lastPlayed != nil }
+                .sorted { $0.completions > $1.completions }.prefix(24).map(\.artist)
+        }
+        let played = UserDefaults.standard.stringArray(forKey: profileKey + ".gameIDs") ?? []
+        let artists = Dictionary(library.map { ($0.id.uuidString, $0.artist) }, uniquingKeysWith: { first, _ in first })
+        return played.reversed().compactMap { artists[$0] }
+    }
+
     private func fill(revision: UUID, mood searchMood: WaveMood) async {
         func valid() -> Bool {
             entered && foreground && allowBulk && WaveTelegram.isAutomaticEnabled
@@ -895,9 +906,7 @@ import Network
         let recentArtists = prefs.discoveryArtists()
         let ownLibrary = profileKey == WaveHistory.key ? library : library.filter { ownFavorites.contains($0.id) }
         // Signed-in profiles use only their own saved rows, never device-wide play counts.
-        let played = ownLibrary.filter { $0.completions > 0 || $0.lastPlayed != nil }
-            .sorted { $0.completions > $1.completions }.prefix(24).map(\.artist)
-        let gameSeeds = gameMix ? played : []
+        let gameSeeds = gameMix ? gameArtists(in: ownLibrary) : []
         radio.setGameArtists(gameSeeds)
         var artists = gameSeeds + recentArtists
         artists += favorites.prefix(24)
@@ -918,7 +927,27 @@ import Network
                 return min(1, max(0, posterior.draw(using: &rng) + shift))
             }
             if let selection = pick {
-                let next = pool.remove(at: eligible[selection.index])
+                // Sample source reliability only among close alternatives from the chosen arm.
+                // Keep the first pool row as a strong prior and never override the arm ceiling.
+                let first = eligible[selection.index]
+                let nearby = eligible.filter { explorationArm(pool[$0]) == selection.arm }.prefix(5)
+                var originDraw: [WavePersonalization.Source: Double] = [:]
+                var winner = first, best = -Double.infinity
+                for (offset, index) in nearby.enumerated() {
+                    let source = sources[pool[index].id] ?? .telegram
+                    if originDraw[source] == nil {
+                        let observations = radio.ledger.events.suffix(96).filter {
+                            !$0.chosen && $0.source == source && $0.game == gameMix
+                        }
+                        let positive = observations.filter { $0.reward > 0 }.count
+                        let posterior = WaveExploration.Posterior(positive: positive + 3,
+                                                                  negative: observations.count - positive + 3)
+                        originDraw[source] = observations.count < 4 ? 0.5 : posterior.draw(using: &rng)
+                    }
+                    let score = (originDraw[source] ?? 0.5) - 0.13 * Double(offset)
+                    if score > best { best = score; winner = index }
+                }
+                let next = pool.remove(at: winner)
                 let id = key(next)
                 guard !handled.contains(id), !isBlocked(next), attempted.insert(id).inserted else { continue }
                 let origin = sources[next.id] ?? .telegram
@@ -971,7 +1000,20 @@ import Network
             let includeMusicBrainz = musicBrainzEnabled
             let discoveryOffset = prefs.discoveryOffset(for: searchMood)
             var related: [String] = []
-            if includeMusicBrainz, searchMood == .any,
+            let useRadio = includeMusicBrainz && searchMood == .any &&
+                UserDefaults.standard.bool(forKey: ListenBrainzClient.enabledKey)
+            // Share the existing single artist lookup slot with genre discovery.
+            if useRadio, radio.anchors.count < 3, let name = radio.unresolved.first,
+               !WaveCatalog.artistSeeds([name]).isEmpty {
+                let matches = try? await MusicBrainzClient.shared.artists(named: name)
+                guard valid() else { return }
+                let exact = (matches ?? []).filter {
+                    WaveTasteFeatureKey.normalized($0.name) == WaveTasteFeatureKey.normalized(name)
+                }
+                if exact.count == 1, let row = exact.first, let id = UUID(uuidString: row.id) {
+                    radio.resolve(name, id: id)
+                }
+            } else if includeMusicBrainz, searchMood == .any,
                let tag = WaveMusicBrainzMetadata.discoveryTag(for: Array(prefs.genres.reversed())) {
                 // One cached public genre lookup. Telegram is still available
                 // if MusicBrainz has no matching artists or is unreachable.
@@ -979,8 +1021,7 @@ import Network
                 guard valid() else { return }
                 related = WaveMusicBrainzMetadata.relatedNames(matches ?? [], tagged: tag)
             }
-            if includeMusicBrainz, searchMood == .any,
-               UserDefaults.standard.bool(forKey: ListenBrainzClient.enabledKey) {
+            if useRadio {
                 let seeds = radio.anchors
                 if !seeds.isEmpty {
                     let anchor = seeds[discoveryOffset / WaveCatalog.maximumArtistLookups % seeds.count]

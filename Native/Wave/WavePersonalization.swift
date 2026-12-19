@@ -61,7 +61,9 @@ struct WavePersonalization {
 
     private(set) var ledger = Ledger()
     private(set) var session = UUID()
+    private var soundReference: WaveAudioFeatures?
     private var suppressed = Set<String>()
+    private var resolvedIDs: [String: UUID] = [:]
     private var graph: [UUID: [String]] = [:]
     private(set) var gameArtists = Set<String>()
     var gaming = false
@@ -102,6 +104,7 @@ struct WavePersonalization {
     mutating func resetSession() {
         session = UUID()
         suppressed.removeAll()
+        soundReference = nil
         manual = false
         rewound = false
     }
@@ -119,11 +122,12 @@ struct WavePersonalization {
         ledger.events = Array(ledger.events.suffix(256))
     }
 
-    mutating func feedback(_ choice: Choice, for song: WaveCandidate, now: Date = Date()) {
+    mutating func feedback(_ choice: Choice, for song: WaveCandidate, audio: WaveAudioFeatures? = nil, now: Date = Date()) {
         let item = Item(song)
         switch choice {
         case .artist: ledger.directives["a:" + item.artist] = now
         case .sound:
+            soundReference = audio
             for tag in item.tags where !tag.hasPrefix("a:") { ledger.directives[tag] = now }
         case .lessGenre:
             if let genre = item.genre { ledger.directives["less:" + genre] = now }
@@ -136,21 +140,36 @@ struct WavePersonalization {
     }
 
     // Only positive, identified artists seed public searches. Never query an arbitrary library label.
+    var unresolved: [String] {
+        var seen = Set<String>()
+        return ledger.events.reversed().compactMap { event in
+            guard event.game == gaming, seen.insert(event.item.artist).inserted, event.reward >= 0.6,
+                  event.item.mbid == nil, resolvedIDs[event.item.artist] == nil else { return nil }
+            return event.item.name
+        }
+    }
+
+    mutating func resolve(_ artist: String, id: UUID) {
+        guard let key = WaveTasteFeatureKey.artist(artist), resolvedIDs.count < 24 else { return }
+        resolvedIDs[key] = id
+    }
+
     var anchors: [UUID] {
         var seen = Set<UUID>()
         var artists = Set<String>()
         return Array(ledger.events.reversed().compactMap { event -> UUID? in
             guard event.game == gaming, artists.insert(event.item.artist).inserted,
-                  event.reward >= 0.6, let id = event.item.mbid, seen.insert(id).inserted else { return nil }
+                  event.reward >= 0.6, let id = event.item.mbid ?? resolvedIDs[event.item.artist], seen.insert(id).inserted else { return nil }
             return id
         }.prefix(12))
     }
 
     mutating func connect(_ seed: UUID, names: [String]) {
-        graph = graph.filter { anchors.contains($0.key) }
+        let valid = Set(anchors)
+        graph = graph.filter { valid.contains($0.key) }
         graph[seed] = Array(names.prefix(12))
     }
-    mutating func forgetGraph() { graph.removeAll() }
+    mutating func forgetGraph() { graph.removeAll(); resolvedIDs.removeAll() }
 
     var neighbors: [String] {
         let all = anchors.flatMap { graph[$0] ?? [] }
@@ -219,6 +238,7 @@ struct WavePersonalization {
         var trend: [String: Double] = [:], sourceVotes: [Source: Double] = [:], sourceCount: [Source: Double] = [:]
         var daily: [String: Int] = [:]
         var clusters: [[String: Double]] = []
+        var norms: [Double] = []
         var links: [String: Int] = [:]
         for seed in anchors {
             for artist in Set((graph[seed] ?? []).compactMap(WaveTasteFeatureKey.artist)) { links[artist, default: 0] += 1 }
@@ -241,15 +261,29 @@ struct WavePersonalization {
             }
             guard event.reward >= 0.6, !tags.isEmpty else { continue }
             // Online spherical clustering over artist, genre, microgenre and mood.
-            let vector = SparseVector(Dictionary(uniqueKeysWithValues: tags.map { ($0, 1.0) }))
-            let fits = clusters.map { vector.cosine(to: SparseVector($0)) }
-            var index = fits.indices.max { fits[$0] < fits[$1] } ?? 0
-            if clusters.isEmpty || (fits[index] < 0.28 && clusters.count < 8) {
+            var index = 0, best = 0.0
+            for i in clusters.indices where norms[i] > 0 {
+                let dot = tags.reduce(0.0) { $0 + (clusters[i][$1] ?? 0) }
+                let cosine = dot / sqrt(norms[i] * Double(tags.count))
+                if cosine > best { index = i; best = cosine }
+            }
+            if best < 0.28 && clusters.count < 8 {
                 index = clusters.count
                 clusters.append([:])
+                norms.append(0)
             }
-            for tag in tags { clusters[index][tag, default: 0] += weight }
+            guard best > 0 || norms[index] == 0 else { continue }
+            for tag in tags {
+                let old = clusters[index][tag] ?? 0
+                norms[index] += weight * (2 * old + weight)
+                clusters[index][tag] = old + weight
+            }
         }
+        let hour = Calendar.current.component(.hour, from: now)
+        let samePeriod = history.suffix(80).filter {
+            $0.reward >= 0.6 && Calendar.current.component(.hour, from: $0.at) / 6 == hour / 6
+        }
+        let periodTags = Dictionary(grouping: samePeriod.flatMap { $0.item.tags }, by: { $0 })
         let activeTags = recent.suffix(4).filter { $0.reward > 0 }.flatMap { $0.item.tags }
         let query = SparseVector(Dictionary(grouping: activeTags, by: { $0 }).mapValues { Double($0.count) })
         let centroids = clusters.map(SparseVector.init)
@@ -267,6 +301,10 @@ struct WavePersonalization {
             let vector = SparseVector(Dictionary(uniqueKeysWithValues: tags.map { ($0, 1.0) }))
             if let active, recovery < 3 {
                 value.add(0.10 * active.cosine(to: vector) * query.cosine(to: active), "Wave cluster reason")
+            }
+            if samePeriod.count >= 4 {
+                let hits = tags.map { periodTags[$0]?.count ?? 0 }.max() ?? 0
+                value.add(0.03 * Double(hits) / Double(samePeriod.count), "Wave history reason")
             }
             let affinity = tags.reduce(0.0) { $0 + (totals[$1] ?? 0) / (3 + (counts[$1] ?? 0)) }
             value.add((recovery >= 4 ? 0.28 : 0.13) * affinity / Double(max(1, tags.count)), "Wave history reason")
@@ -320,6 +358,9 @@ extension WavePersonalization {
                 let id = songs[index].id
                 var score = (adjustments[id]?.score ?? 0) + (quality[id] ?? 0) - 0.022 * Double(index)
                 if let audio = features[id] {
+                    if let reference = soundReference, let similarity = audio.similarity(to: reference) {
+                        score += 0.22 * (similarity - 0.5)
+                    }
                     let match = liked.compactMap { audio.similarity(to: $0) }.max() ?? 0.5
                     score += 0.12 * (match - 0.5)
                     if let last, let similarity = audio.similarity(to: last) { score += 0.10 * (similarity - 0.5) }
