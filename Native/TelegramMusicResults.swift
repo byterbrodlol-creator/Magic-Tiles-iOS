@@ -400,6 +400,28 @@ extension TelegramMusicResults {
         return query
     }
 
+    /// Rank exact replies before sending anything. Keep server order for equal evidence.
+    static func bestWaveItem(_ rows: [TelegramInlineMusicItem], target: WaveTelegramSuggestion) -> TelegramInlineMusicItem? {
+        let artist = normalized(target.artist), title = normalized(target.title)
+        guard !artist.isEmpty, !title.isEmpty else { return nil }
+        var best: TelegramInlineMusicItem?
+        var distance = Double.infinity
+        for row in rows {
+            guard let candidate = waveSuggestion(row), normalized(candidate.artist) == artist,
+                  normalized(candidate.title) == title else { continue }
+            let delta: Double
+            if let seconds = candidate.duration {
+                guard (30...480).contains(seconds) else { continue }
+                delta = target.duration.map { abs(seconds - $0) } ?? 0
+                guard delta <= 12 else { continue }
+            } else {
+                delta = 13
+            }
+            if delta < distance { distance = delta; best = row }
+        }
+        return best
+    }
+
     static func matchesWave(_ track: TelegramMusicTrack, _ target: WaveTelegramSuggestion) -> Bool {
         guard normalized(track.title) == normalized(target.title),
               normalized(track.artist) == normalized(target.artist), !normalized(track.title).isEmpty,

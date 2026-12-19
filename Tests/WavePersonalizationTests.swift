@@ -30,6 +30,10 @@ import Foundation
         add(one, 1)
         precondition(model.continuations()["a:beta"] == 1)
         precondition(model.rediscover().count == 2)
+        var replay = model
+        replay.record(two, exposure: UUID(), source: .telegram, reward: 0.6, audio: nil, discovered: false)
+        let measured = replay.replay()
+        precondition(measured.eligible == 2 && measured.predictions == 1 && measured.hits == 1)
         let exposure = UUID()
         add(three, 1, exposure)
         add(three, -1, exposure)

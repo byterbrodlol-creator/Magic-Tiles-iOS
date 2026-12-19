@@ -375,6 +375,28 @@ extension WavePersonalization {
         return result
     }
 
+    /// Walk forward chronologically. Score only observed continuations for which
+    /// a prior session supplied votes. This measures coverage, not causal lift.
+    func replay() -> (eligible: Int, predictions: Int, hits: Int) {
+        var prefix = Self()
+        var eligible = 0, predictions = 0, hits = 0
+        for event in ledger.events where event.game == gaming {
+            prefix.gaming = gaming
+            prefix.session = event.session
+            if event.reward > 0, prefix.current.contains(where: { $0.reward > 0 }) {
+                eligible += 1
+                let votes = prefix.continuations().filter { $0.key.hasPrefix("a:") }
+                    .sorted { $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value }
+                if !votes.isEmpty {
+                    predictions += 1
+                    if votes.prefix(5).contains(where: { $0.key == "a:" + event.item.artist }) { hits += 1 }
+                }
+            }
+            prefix.ledger.events.append(event)
+        }
+        return (eligible, predictions, hits)
+    }
+
     #if DEBUG
     /// Counterfactual reranking, without modifying the live queue or recording synthetic likes.
     func simulate(_ candidates: [WaveCandidate], sources: [String: Source], skips: Int) -> String {

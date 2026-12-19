@@ -35,6 +35,7 @@ private enum OfflineLibrarySource: String, CaseIterable, Hashable {
 #if DEBUG
     @State private var waveDebug = false
     @State private var debugSkips = 0
+    @State private var debugReplay = ""
 #endif
     @State private var confirmWaveMusicBrainz = false
     private var allowsWaveTelegram: Bool { waveTelegramEnabled && waveTelegramAutomatic }
@@ -512,6 +513,8 @@ private enum OfflineLibrarySource: String, CaseIterable, Hashable {
         .sheet(isPresented: $waveDebug) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
+                    Text(verbatim: debugReplay)
+                        .task { debugReplay = await waveSession.replayReport() }
                     Stepper("Simulated skips \(debugSkips)", value: $debugSkips, in: 0...6)
                     Text(verbatim: waveSession.diagnostics(skips: debugSkips)).font(.system(.footnote, design: .monospaced))
                 }.padding()

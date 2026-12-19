@@ -209,11 +209,19 @@ import Network
     }
 
 #if DEBUG
+    func replayReport() async -> String {
+        let copy = radio
+        let stats = await Task.detached(priority: .utility) { copy.replay() }.value
+        return "Next artist · top 5 hits \(stats.hits) / \(stats.predictions) predictions · \(stats.eligible) possible"
+    }
+
     func diagnostics(skips: Int) -> String {
         let songs = buffer.map(\.song) + pool
+        var origins = sources
+        for item in buffer { origins[item.song.id] = item.source }
         return "Offered → attempted → ready · last 256 outcomes (*completion signal)\n" + radio.report +
             "\n\nPool \(pool.count) · ready \(buffer.count) · streak \(radio.streak)\n" +
-            "Simulated skips \(skips) · score adjustments\n" + radio.simulate(songs, sources: sources, skips: skips)
+            "Simulated skips \(skips) · score adjustments\n" + radio.simulate(songs, sources: origins, skips: skips)
     }
 #endif
 
@@ -743,7 +751,7 @@ import Network
         }
         prefs.write(storageKey: profileKey)
         refreshPalette()
-        if radio.streak == 5 {
+        if radio.streak == 5 && !buffer.isEmpty {
             // Drop stale queries, retain playable audio and the existing network throttle.
             pool.removeAll()
         }
@@ -1003,7 +1011,10 @@ import Network
             let useRadio = includeMusicBrainz && searchMood == .any &&
                 UserDefaults.standard.bool(forKey: ListenBrainzClient.enabledKey)
             // Share the existing single artist lookup slot with genre discovery.
-            if useRadio, radio.anchors.count < 3, let name = radio.unresolved.first,
+            let unresolved = useRadio ? radio.unresolved : []
+            let batchIndex = discoveryOffset / WaveCatalog.maximumArtistLookups
+            if useRadio, radio.anchors.count < 3, !unresolved.isEmpty,
+               case let name = unresolved[batchIndex % unresolved.count],
                !WaveCatalog.artistSeeds([name]).isEmpty {
                 let matches = try? await MusicBrainzClient.shared.artists(named: name)
                 guard valid() else { return }

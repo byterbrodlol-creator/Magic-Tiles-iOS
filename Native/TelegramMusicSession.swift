@@ -980,13 +980,9 @@ extension TelegramMusicSession {
             let rows = try await automaticWaveItems(term, bot: bot, token: token, revision: revision)
             let artist = TelegramMusicResults.normalized(target.artist)
             let title = TelegramMusicResults.normalized(target.title)
-            guard let item = rows.first(where: { row in
-                guard let song = TelegramMusicResults.waveSuggestion(row),
-                      TelegramMusicResults.normalized(song.artist) == artist,
-                      TelegramMusicResults.normalized(song.title) == title else { return false }
-                if let a = song.duration, let b = target.duration { return abs(a - b) <= 12 }
-                return true
-            }) else { throw TelegramMusicError.invalidReply }
+            guard let item = TelegramMusicResults.bestWaveItem(rows, target: target) else {
+                throw TelegramMusicError.invalidReply
+            }
 
             let chat = try await request(["@type":"getChat", "chat_id":bot.chat], timeout: 8)
             try checkAutomaticWave(token, revision)

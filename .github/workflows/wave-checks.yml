@@ -28,6 +28,11 @@ jobs:
         run: |
           set -euo pipefail
           awk '/swiftc .*Tests\/(Wave|MusicBrainz)/ && !/Wave(AudioFeatures|Personalization)Tests/ { print; getline; print }' .github/workflows/ios.yml | bash -e
+      - name: Telegram matching and localization
+        run: |
+          swiftc Native/TelegramMusicResults.swift Tests/TelegramMusicResultsTests.swift -o /tmp/telegram-tests
+          /tmp/telegram-tests
+          python3 Scripts/check-ios-localization.py
       - name: Typecheck iOS
         run: |
           set -euo pipefail

@@ -169,6 +169,15 @@ import Foundation
         precondition(discovered.map(\.artist) == ["Fixture", "Fixture artist"])
         precondition(TelegramMusicResults.waveQuery("   \n\t   ") == nil)
         let requested = WaveTelegramSuggestion(artist: "Test artist", title: "Test song", duration: nil)
+        func option(_ title: String, _ seconds: Double?) -> TelegramInlineMusicItem {
+            .init(queryID: 1, resultID: UUID().uuidString, title: title, detail: "",
+                  audioPerformer: "Test artist", audioDuration: seconds)
+        }
+        let target = WaveTelegramSuggestion(artist: "Test artist", title: "Test song", duration: 220)
+        let close = option("Test song", 221)
+        let variants = [option("Test song", nil), option("Test song", 210), option("Test song remix", 220), close]
+        precondition(TelegramMusicResults.bestWaveItem(variants, target: target) == close)
+        precondition(TelegramMusicResults.bestWaveItem([option("Test song", 233)], target: target) == nil)
         var waveAudio: [String:Any] = ["chat_id": 191, "id": 222, "is_outgoing": true, "via_bot_user_id": 21,
             "content": ["@type":"messageAudio", "audio":["title":"Test song", "performer":"Test artist",
                 "duration":220, "audio":["id":77,"size":128]]]]
