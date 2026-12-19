@@ -56,7 +56,7 @@ wave_marker="$container/Documents/wave-visual-state.txt"
 wave_rail_marker="$container/Documents/wave-rail-verified"
 library_playlist_marker="$container/Documents/library-playlist-verified"
 artist_album_marker="$container/Documents/artist-album-verified"
-for mode in classic library-classic liquid library-liquid artist-album-empty vinyl spectrum rail queue library library-playlist settings prism-all prism-one crosslight optical-border motion lyrics-words lyrics-lines wave-energy wave-dark wave-rail wave-loading wave-opening wave-empty wave-search wave-rail-empty; do
+for mode in classic library-classic liquid library-liquid artist-liquid wave-search-liquid artist-album-empty vinyl spectrum rail queue library library-playlist settings prism-all prism-one crosslight optical-border motion lyrics-words lyrics-lines wave-energy wave-dark wave-rail wave-loading wave-opening wave-empty wave-search wave-rail-empty; do
   xcrun simctl terminate "$device" "$id" 2>/dev/null || true
   rm -f "$marker" "$wave_marker" "$wave_rail_marker" "$library_playlist_marker" "$artist_album_marker"
   state="$marker"
@@ -91,6 +91,9 @@ for mode in classic library-classic liquid library-liquid artist-album-empty vin
   fi
   test -s "$root/captures/$mode.png"
   test -s "$state"
+  if [[ "$mode" == library-classic || "$mode" == library-liquid ]]; then
+    grep -Fq 'miniTransport=passed' "$state"
+  fi
   if [[ "$mode" == wave-* ]]; then
     grep -Fq "mode=$mode" "$wave_marker"
     if [[ "$mode" == wave-rail ]]; then grep -Eq 'expanded=true peaks=[1-9][0-9]*' "$wave_rail_marker"; fi

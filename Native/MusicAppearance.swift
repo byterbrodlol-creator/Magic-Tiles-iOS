@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 
 enum MusicAppearance: String, CaseIterable {
@@ -88,11 +89,10 @@ private enum MusicPane { case artwork, lyrics, queue }
     @Environment(\.musicAppearance) private var style
     @Environment(\.accessibilityReduceMotion) private var reduced
     @AppStorage("MT.volume") private var volume = 1.0
-    @Namespace private var transition
     @State private var pane = MusicPane.artwork
     @State private var holdingPlayer = false
     @State private var previousTab = 0
-    @GestureState private var drag: CGFloat = 0
+    @GestureState(resetTransaction: Transaction(animation: .spring(response: 0.36, dampingFraction: 0.9))) private var drag: CGFloat = 0
     @State private var add = false
     @State private var playlist: SavedTrack?
     @State private var edit: SavedTrack?
@@ -102,7 +102,7 @@ private enum MusicPane { case artwork, lyrics, queue }
     @State private var drift = false
 
     private var motion: Animation? {
-        reduced ? nil : .spring(response: style.glass ? 0.4 : 0.35, dampingFraction: 0.84)
+        reduced ? nil : .spring(response: 0.46, dampingFraction: 0.92)
     }
     private var tint: Color { MusicAppearance.tint }
     private var expanded: Bool { tab == 1 && player.track != nil }
@@ -113,11 +113,32 @@ private enum MusicPane { case artwork, lyrics, queue }
                 if expanded, let track = player.track {
                     full(track, size: geo.size)
                         .offset(y: drag)
-                        .transition(reduced ? .opacity : .move(edge: .bottom))
+                        .transition(reduced ? .opacity : .opacity.combined(with: .offset(y: 36)))
+                        .zIndex(1)
                 } else {
-                    dock
+                    dock.transition(.opacity)
                 }
             }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+        }
+        .overlayPreferenceValue(MusicCoverAnchors.self) { anchors in
+            GeometryReader { geo in
+                let slot: CoverSlot = expanded ? (pane == .artwork ? .large : .small) : .mini
+                if let anchor = anchors[slot], let track = player.track {
+                    let rect = geo[anchor]
+                    let paused = slot == .large && !player.artworkPlaying && !reduced
+                    let side = rect.width * (paused ? 0.78 : 1)
+                    let radius: CGFloat = slot == .large ? 12 : 7
+                    coverImage(track, side: 420)
+                        .id(track.id).transition(.opacity)
+                        .clipShape(RoundedRectangle(cornerRadius: radius * 420 / max(1, side), style: .continuous))
+                        .scaleEffect(side / 420)
+                        .shadow(color: .black.opacity(0.28), radius: side * 0.055, y: side * 0.04)
+                        .position(x: rect.midX, y: rect.midY)
+                        .animation(motion, value: slot)
+                        .animation(motion, value: paused)
+                        .animation(reduced ? nil : .easeInOut(duration: 0.24), value: track.id)
+                }
+            }.allowsHitTesting(false).accessibilityHidden(true)
         }
         .foregroundStyle(.white).buttonStyle(.plain)
         .onChange(of: player.track?.id) { id in
@@ -156,22 +177,22 @@ private enum MusicPane { case artwork, lyrics, queue }
                 HStack(spacing: 0) {
                     Button(action: open) {
                         HStack(spacing: 12) {
-                            art(track, side: style.glass ? 34 : 42)
+                            coverSpace(.mini, side: style.glass ? 34 : 42)
                             title(track, size: 16)
                             Spacer(minLength: 0)
-                        }.contentShape(Rectangle())
+                        }.frame(maxWidth: .infinity, minHeight: 50, alignment: .leading).contentShape(Rectangle())
                     }
-                    playButton(23)
-                    skipButton(1, size: 21)
-                }.padding(.leading, style.glass ? 15 : 18).padding(.trailing, 10)
-                    .frame(height: style.glass ? 56 : 64)
-                    .modifier(MiniSurface(glass: style.glass))
+                    .clipped().contentShape(Rectangle())
                     .simultaneousGesture(DragGesture(minimumDistance: 16).onEnded { v in
                         if abs(v.translation.width) > abs(v.translation.height) {
                             if abs(v.translation.width) > 46 { player.skip(v.translation.width < 0 ? 1 : -1) }
                         } else if v.translation.height < -30 { open() }
                     })
                     .contextMenu { actions(track) }
+                    MiniTransport(player: player)
+                }.padding(.leading, style.glass ? 15 : 18).padding(.trailing, 10)
+                    .frame(height: style.glass ? 56 : 64)
+                    .modifier(MiniSurface(glass: style.glass))
             }
             if !compact {
             HStack(spacing: 0) {
@@ -210,15 +231,13 @@ private enum MusicPane { case artwork, lyrics, queue }
             SongArtwork(track: track, size: side, cornerRadius: 0, compactScrolling: true)
         }
     }
-    private func art(_ track: SavedTrack, side: CGFloat) -> some View {
-        coverImage(track, side: side)
-            .clipShape(RoundedRectangle(cornerRadius: side < 80 ? 7 : style.glass ? 20 : 10, style: .continuous))
-            .shadow(color: .black.opacity(0.3), radius: side * 0.055, y: side * 0.035)
-            .matchedGeometryEffect(id: "art", in: transition, properties: reduced ? [] : .frame)
+    private func coverSpace(_ slot: CoverSlot, side: CGFloat) -> some View {
+        Color.clear.frame(width: side, height: side)
+            .anchorPreference(key: MusicCoverAnchors.self, value: .bounds) { [slot: $0] }
     }
     private func title(_ track: SavedTrack, size: CGFloat) -> some View {
         Text(track.displayTitle).font(.system(size: size, weight: size > 17 ? .bold : .medium))
-            .lineLimit(1).matchedGeometryEffect(id: "title", in: transition, properties: reduced ? [] : .position)
+            .lineLimit(1).truncationMode(.tail)
     }
 
     private func backdrop(_ track: SavedTrack, size: CGSize) -> some View {
@@ -253,7 +272,7 @@ private enum MusicPane { case artwork, lyrics, queue }
     private func full(_ track: SavedTrack, size: CGSize) -> some View {
         let compact = size.height < 670
         let width = min(size.width, 540)
-        let side: CGFloat = max(80, min(width - 50, size.height - (compact ? 320 : 385)))
+        let side: CGFloat = max(80, min(width - 64, size.height - (compact ? 320 : 385)))
         return ScrollView(showsIndicators: false) {
             VStack(spacing: 0) {
                 Button(action: collapse) {
@@ -261,10 +280,8 @@ private enum MusicPane { case artwork, lyrics, queue }
                         .frame(maxWidth: .infinity).frame(height: 40).contentShape(Rectangle())
                 }.accessibilityLabel(L10n.text("Back")).simultaneousGesture(dismissDrag)
                 if pane == .artwork {
-                    Spacer(minLength: 0)
-                    art(track, side: side)
-                        .scaleEffect(player.artworkPlaying || reduced ? 1 : 0.78)
-                        .animation(motion, value: player.artworkPlaying)
+                    Spacer(minLength: 0).frame(maxHeight: 22)
+                    coverSpace(.large, side: side)
                         .frame(maxWidth: .infinity).contentShape(Rectangle()).gesture(dismissDrag)
                     Spacer(minLength: compact ? 12 : 26)
                 }
@@ -277,8 +294,8 @@ private enum MusicPane { case artwork, lyrics, queue }
                                 full: true, vinyl: true, seek: player.seek, expand: {})
                                 .id(track.id).padding(.horizontal, 24)
                         }
-                    }.frame(height: max(150, size.height - (compact ? 318 : 382)))
-                        .padding(.top, 12).transition(.opacity)
+                    }.frame(height: max(135, size.height - (compact ? 338 : 390)))
+                        .padding(.top, 12).clipped().transition(.opacity)
                 }
                 Spacer(minLength: 10)
                 MusicTimeline(clock: player.clock, duration: player.duration, peaks: player.seekPeaks, seek: player.seek)
@@ -287,7 +304,7 @@ private enum MusicPane { case artwork, lyrics, queue }
                     skipButton(-1, size: compact ? 28 : 34)
                     playButton(compact ? 42 : 52)
                     skipButton(1, size: compact ? 28 : 34)
-                }.frame(height: compact ? 68 : 94)
+                }.frame(height: compact ? 68 : 94).buttonStyle(TransportPress())
                 Spacer(minLength: 2)
                 HStack(spacing: 12) {
                     Image(systemName: "speaker.fill")
@@ -295,45 +312,42 @@ private enum MusicPane { case artwork, lyrics, queue }
                     Image(systemName: "speaker.wave.3.fill")
                 }.font(.caption).foregroundStyle(.white.opacity(0.72)).padding(.horizontal, 30)
                 Spacer(minLength: 4)
-                HStack(spacing: 36) {
+                HStack(spacing: compact ? 40 : 58) {
                     paneButton(.lyrics, "quote.bubble", "Lyrics")
                     Button { tab = 0 } label: { Image(systemName: "music.note.list").font(.title2).frame(width: 44, height: 44) }
                         .accessibilityLabel(L10n.text("Music library"))
                     paneButton(.queue, "list.bullet", "Queue")
                 }.padding(.horizontal, 15).padding(.vertical, 4)
-                    .modifier(MiniSurface(glass: style.glass, flat: true))
                     .padding(.bottom, compact ? 4 : 14)
             }.frame(width: width).frame(minHeight: size.height)
                 .frame(maxWidth: .infinity)
         }.scrollDisabled(size.height >= 520 && pane == .artwork)
             .background(backdrop(track, size: size).allowsHitTesting(false))
-            .animation(motion, value: drag == 0)
             .accessibilityAction(.escape, collapse)
     }
 
     private func metadata(_ track: SavedTrack) -> some View {
         HStack(spacing: 8) {
-            if pane != .artwork { art(track, side: 52) }
+            if pane != .artwork { coverSpace(.small, side: 52) }
             VStack(alignment: .leading, spacing: 3) {
-                title(track, size: pane == .artwork ? 22 : 17)
+                title(track, size: pane == .artwork ? 21 : 17)
                 Button { artist(track.artist) } label: {
                     HStack(spacing: 5) {
                         Text(player.cloudStatus ?? L10n.artist(track)).lineLimit(1)
-                        if !track.artist.isEmpty { Image(systemName: "chevron.right").font(.caption.bold()) }
                     }.font(.system(size: pane == .artwork ? 20 : 15)).foregroundStyle(.white.opacity(0.72))
                 }.disabled(track.artist.isEmpty || player.archiveRecording != nil)
             }.frame(maxWidth: .infinity, alignment: .leading)
             if player.archiveRecording == nil {
                 Button { game.toggleFavorite(track) } label: {
                     Image(systemName: track.favorite == true ? "star.fill" : "star")
-                        .frame(width: 34, height: 34).musicBubble(style)
+                        .font(.title2.weight(.medium)).frame(width: 44, height: 44).contentShape(Rectangle())
                 }.accessibilityLabel(L10n.text("Favorites"))
                     .accessibilityAddTraits(track.favorite == true ? .isSelected : [])
             }
             Menu { actions(track) } label: {
-                Image(systemName: "ellipsis").font(.body.bold()).frame(width: 34, height: 34).musicBubble(style)
+                Image(systemName: "ellipsis").font(.title2.bold()).frame(width: 44, height: 44).contentShape(Rectangle())
             }.accessibilityLabel(track.displayTitle)
-        }.padding(.horizontal, 25).frame(minHeight: 55)
+        }.padding(.leading, 32).padding(.trailing, 22).frame(minHeight: 55)
     }
     @ViewBuilder private func actions(_ track: SavedTrack) -> some View {
         if let source = player.archiveRecording {
@@ -360,7 +374,8 @@ private enum MusicPane { case artwork, lyrics, queue }
             withAnimation(motion) { pane = pane == target ? .artwork : target }
         } label: {
             Image(systemName: icon).font(.title2).frame(width: 44, height: 44)
-                .background(.white.opacity(pane == target ? 0.25 : 0), in: RoundedRectangle(cornerRadius: style.glass ? 22 : 10))
+                .foregroundStyle(.white.opacity(pane == target ? 1 : 0.7)).contentShape(Rectangle())
+                .symbolVariant(pane == target ? .fill : .none)
         }.accessibilityLabel(L10n.text(key)).accessibilityAddTraits(pane == target ? .isSelected : [])
     }
     private func playButton(_ size: CGFloat) -> some View {
@@ -515,5 +530,68 @@ struct MusicScrollObserver: ViewModifier {
                 minimize(new > old && new > 1)
             }.onDisappear { minimize(false) }
         } else { content }
+    }
+}
+
+// Only the leading title region owns the drag and context-menu recognizers.
+// Native buttons keep their entire hit regions, even when the title truncates.
+struct MiniTransportButton: UIViewRepresentable {
+    let icon: String
+    let label: String
+    let identifier: String
+    let action: () -> Void
+
+    final class Control: UIButton {
+        var invoke: () -> Void = {}
+        @objc func activate() { invoke() }
+    }
+
+    func makeUIView(context: Context) -> Control {
+        let control = Control(frame: .zero)
+        control.tintColor = .white
+        control.addTarget(control, action: #selector(Control.activate), for: .touchUpInside)
+        control.setContentCompressionResistancePriority(.required, for: .horizontal)
+        return control
+    }
+
+    func updateUIView(_ control: Control, context: Context) {
+        control.invoke = action
+        control.accessibilityIdentifier = identifier
+        control.accessibilityLabel = label
+        let config = UIImage.SymbolConfiguration(pointSize: 21, weight: .semibold)
+        control.setImage(UIImage(systemName: icon, withConfiguration: config), for: .normal)
+    }
+}
+
+@MainActor struct MiniTransport: View {
+    @ObservedObject var player: OfflinePlayback
+    var body: some View {
+        HStack(spacing: 0) {
+            MiniTransportButton(icon: player.artworkPlaying ? "pause.fill" : "play.fill",
+                label: L10n.text(player.artworkPlaying ? "Pause" : "Play"), identifier: "music.mini.toggle") {
+                    player.toggle()
+                }.frame(width: 50, height: 50)
+            MiniTransportButton(icon: "forward.fill", label: L10n.text("Next"), identifier: "music.mini.next") {
+                player.skip(1)
+            }.frame(width: 50, height: 50)
+        }.fixedSize()
+    }
+}
+
+private enum CoverSlot: Hashable { case mini, large, small }
+private struct MusicCoverAnchors: PreferenceKey {
+    static var defaultValue: [CoverSlot: Anchor<CGRect>] { [:] }
+    static func reduce(value: inout [CoverSlot: Anchor<CGRect>], nextValue: () -> [CoverSlot: Anchor<CGRect>]) {
+        value.merge(nextValue(), uniquingKeysWith: { _, latest in latest })
+    }
+}
+
+private struct TransportPress: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .opacity(configuration.isPressed ? 0.6 : 1)
+            .scaleEffect(configuration.isPressed && !reduced ? 0.88 : 1)
+            .animation(reduced ? nil : .spring(response: 0.26, dampingFraction: 0.78), value: configuration.isPressed)
     }
 }

@@ -35,6 +35,7 @@ struct WaveReadyLabel: View {
 }
 
 struct WaveTransferLabel: View {
+    @Environment(\.musicAppearance) private var skin
     let progress: WaveTrackProgress
     let colors: WaveVisualColors
     @Environment(\.accessibilityReduceMotion) private var reduced
@@ -50,6 +51,16 @@ struct WaveTransferLabel: View {
         progress.fraction.flatMap { value in value.isFinite ? Int((min(1, max(0, value)) * 100).rounded(.down)) : nil }
     }
     var body: some View {
+        if skin.apple {
+            VStack(spacing: 4) {
+                Text(title).font(.caption.bold())
+                Text(progress.title).font(.caption).lineLimit(1)
+                if let percent { ProgressView(value: Double(percent), total: 100).tint(.white) }
+                else { ProgressView().tint(.white) }
+            }
+        } else { spectrumLabel }
+    }
+    private var spectrumLabel: some View {
         HStack(spacing: 7) {
             TimelineView(.animation(minimumInterval: 0.18, paused: reduced || percent != nil)) { clock in
                 let beat = !reduced && percent == nil ? Int(clock.date.timeIntervalSinceReferenceDate / 0.18) % 7 : 3

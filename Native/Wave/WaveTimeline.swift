@@ -3,6 +3,7 @@ import SwiftUI
 
 /// Wave reuses the offline gestures while keeping a compact, stable touch rail.
 struct WaveTimeline: View {
+    @Environment(\.musicAppearance) private var skin
     let elapsed: Double, duration: Double
     let color: Color
     let playing: Bool
@@ -28,7 +29,7 @@ struct WaveTimeline: View {
             Text(stamp(position)).frame(minWidth: 36, alignment: .leading).accessibilityHidden(true)
             OfflineSeekRail(elapsed: elapsed, duration: length, peaks: visibleBins,
                             accent: color, centered: true, expectsSamples: true,
-                            idleInk: color, closedHeight: 44, openHeight: 44, liveWave: playing, compactWaveStyle: true,
+                            idleInk: color, closedHeight: 44, openHeight: 44, liveWave: playing, compactWaveStyle: true, musicStyle: skin.apple,
                             expanded: modeBinding, seek: seek, previewChanged: { preview = $0 })
                 .accessibilityElement(children: .ignore)
                 .accessibilityIdentifier("wave.seek")
@@ -47,7 +48,7 @@ struct WaveTimeline: View {
             Text(stamp(length)).frame(minWidth: 36, alignment: .trailing).accessibilityHidden(true)
         }
         .foregroundStyle(color)
-        .font(.system(.caption, design: .monospaced, weight: .medium)).monospacedDigit()
+        .font(skin.apple ? .caption.weight(.medium) : .system(.caption, design: .monospaced, weight: .medium)).monospacedDigit()
         .onChange(of: sampleKey) { _ in
             bins = []; preparedID = nil; preview = nil
         }

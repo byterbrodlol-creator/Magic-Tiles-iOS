@@ -23,6 +23,127 @@ import ImageIO
     private var colors: WaveVisualColors { WaveVisualColors(mood: visualMood, darkness: darkness) }
 
     var body: some View {
+        if skin.apple { appleWave } else { spectrumWave }
+    }
+
+    private var appleWave: some View {
+        GeometryReader { geo in
+            let width = min(geo.size.width, 500)
+            let side = max(150, min(width - 62, geo.size.height - 310))
+            ScrollView(showsIndicators: false) {
+                VStack(spacing: 0) {
+                    artwork(side)
+                        .frame(width: side, height: side)
+                        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .shadow(color: .black.opacity(0.25), radius: 16, y: 8)
+                        .padding(.top, 16)
+                    HStack(spacing: 12) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(model.current?.title ?? WaveMoodLabel.title(model.mood)).font(.title2.bold())
+                            if let artist = model.current?.artist {
+                                Text(artist).font(.title3).foregroundStyle(.secondary)
+                            }
+                        }.lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                        Button(action: openQueue) {
+                            HStack(spacing: 6) {
+                                Image(systemName: "list.bullet")
+                                Text(verbatim: "\(model.upcoming.count)/\(WaveSession.readyTarget)").monospacedDigit()
+                            }.font(.subheadline.weight(.medium)).frame(minHeight: 44).contentShape(Rectangle())
+                        }.accessibilityLabel(L10n.text("Queue")).accessibilityValue(Text("\(model.upcoming.count)"))
+                    }.frame(minHeight: 58).padding(.top, 22)
+                    WaveTimeline(elapsed: model.elapsed, duration: model.duration, color: .white, playing: model.playing,
+                        track: model.current, file: model.waveformFile, seek: model.seek)
+                    HStack(spacing: 0) {
+                        waveButton("hand.thumbsdown", "Dislike", 21) { model.dislike() }
+                        Spacer(minLength: 0)
+                        waveButton("backward.fill", "Previous", 26) { move(forward: false) }
+                        Spacer(minLength: 0)
+                        waveButton(model.playing ? "pause.fill" : "play.fill", model.playing ? "Pause" : "Play", 38) { model.togglePlayback() }
+                        Spacer(minLength: 0)
+                        waveButton("forward.fill", "Next", 26) { move(forward: true) }
+                        Spacer(minLength: 0)
+                        waveButton(model.liked ? "heart.fill" : "heart", "Like", 21) { model.like() }
+                    }.frame(height: 76)
+                    Picker(L10n.text("Filter by mood"), selection: Binding(get: { model.mood }, set: { model.setMood($0) })) {
+                        ForEach(WaveMood.allCases, id: \.self) { mood in
+                            Text(WaveMoodLabel.title(mood)).tag(mood)
+                        }
+                    }.pickerStyle(.segmented).padding(.vertical, 12).padding(.horizontal, -10)
+                    ForEach(Array(model.upcoming.prefix(2)), id: \.id) { song in
+                        Button { select(song) } label: {
+                            HStack(spacing: 12) {
+                                WavePhoto(url: song.artwork, poster: false, fallbackTitle: song.title)
+                                    .frame(width: 40, height: 40).clipShape(RoundedRectangle(cornerRadius: 6))
+                                VStack(alignment: .leading) {
+                                    Text(song.title).font(.body)
+                                    Text(song.artist).font(.subheadline).foregroundStyle(.secondary)
+                                }.lineLimit(1)
+                                Spacer()
+                                Image(systemName: "play.fill").font(.caption)
+                            }.frame(minHeight: 56).contentShape(Rectangle())
+                        }
+                    }
+                }.buttonStyle(.plain).padding(.horizontal, 26).frame(width: width)
+                    .frame(maxWidth: .infinity).padding(.bottom, 16)
+            }
+        }.foregroundStyle(.white)
+            .background {
+                LinearGradient(colors: [colors.accent.opacity(0.42 * (1 - darkness)), .black.opacity(0.12)],
+                               startPoint: .topLeading, endPoint: .bottomTrailing)
+                    .background(Color(white: 0.065)).ignoresSafeArea()
+            }
+            .animation(reduced ? nil : .easeInOut(duration: 0.45), value: visualMood)
+    }
+
+    private func waveButton(_ symbol: String, _ key: String, _ size: CGFloat, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol).font(.system(size: size, weight: .medium))
+                .frame(minWidth: 44, minHeight: 52).contentShape(Rectangle())
+        }.disabled(model.current == nil).accessibilityLabel(L10n.text(key))
+    }
+
+    @ViewBuilder private var applePoster: some View {
+        if let track = model.current {
+            WavePhoto(url: track.artwork, poster: false, fallbackTitle: track.title, fullResolution: true)
+        } else {
+            ZStack {
+                LinearGradient(colors: [colors.accent.opacity(0.46), Color(white: 0.09)], startPoint: .topLeading, endPoint: .bottomTrailing)
+                Image(systemName: "waveform").font(.system(size: 74, weight: .medium)).foregroundStyle(.white.opacity(0.92))
+                    .offset(y: -38)
+            }
+        }
+    }
+
+    private var appleNotice: some View {
+        VStack(spacing: 8) {
+            if let transfer = model.preparation {
+                WaveTransferLabel(progress: transfer, colors: colors)
+            }
+            ForEach(model.saving.keys.sorted(), id: \.self) { key in
+                if let transfer = model.saving[key] { WaveTransferLabel(progress: transfer, colors: colors) }
+            }
+            if model.preparation == nil && model.saving.isEmpty, let message = model.status, !message.isEmpty {
+                Text(message).font(.subheadline.weight(.medium)).multilineTextAlignment(.center)
+                    .foregroundStyle(.white).shadow(radius: 3).lineLimit(4)
+            }
+            if model.current == nil {
+                if model.loading && enableTelegram == nil {
+                    if let progress = model.searchProgress, progress.isFinite {
+                        ProgressView(value: min(1, max(0, progress))).tint(.white).frame(maxWidth: 190)
+                        Text(progress, format: .percent.precision(.fractionLength(0))).font(.caption.monospacedDigit())
+                    } else { ProgressView().tint(.white) }
+                } else if model.canForceSearch || enableTelegram != nil {
+                    Button(L10n.text(enableTelegram == nil ? "Wave search again" : "Wave Telegram connect"),
+                           action: enableTelegram ?? model.forceSearch)
+                        .buttonStyle(.borderedProminent).tint(.white.opacity(0.18))
+                }
+            }
+        }.padding(16).frame(maxWidth: .infinity).foregroundStyle(.white)
+            .background(LinearGradient(colors: [.clear, .black.opacity(model.current == nil ? 0 : 0.55)], startPoint: .top, endPoint: .bottom))
+    }
+
+
+    private var spectrumWave: some View {
         GeometryReader { geo in
             let w = min(540, max(1, geo.size.width))
             let artworkHeight = max(w * 0.52, min(w * 0.78, geo.size.height - w * 0.67 - 60))
@@ -62,11 +183,14 @@ import ImageIO
     private func artwork(_ height: CGFloat) -> some View {
         ZStack(alignment: .bottomTrailing) {
             ZStack {
-                WavePrintPoster(url: model.current?.artwork, colors: colors,
+                Group {
+                    if skin.apple { applePoster }
+                    else { WavePrintPoster(url: model.current?.artwork, colors: colors,
                                 multicolor: model.mood == .any, empty: model.current == nil,
                                 taste: model.paletteMoods, darkness: darkness,
                                 title: model.current?.title ?? L10n.text("Wave"))
-                    .equatable()
+                    .equatable() }
+                }
                     .id(model.current?.id)
                     .offset(x: reduced ? 0 : posterOffset)
                     .transition(.opacity)
@@ -113,6 +237,8 @@ import ImageIO
                 .accessibilityAddTraits(.isButton)
                 .accessibilityAction { model.togglePlayback() }
                 .accessibilityIdentifier("wave.poster")
+            if skin.apple { appleNotice }
+            else {
             WaveNoticePanel(message: model.preparation == nil && model.saving.isEmpty ? model.status : nil,
                             empty: model.current == nil, progress: model.searchProgress,
                             searching: model.loading && enableTelegram == nil,
@@ -154,6 +280,7 @@ import ImageIO
             }
             .padding(.leading, 14).padding(.bottom, 12).padding(.trailing, 50)
             .frame(maxWidth: .infinity, alignment: .leading)
+            }
         }
         .frame(height: height)
         .clipped()
@@ -511,6 +638,7 @@ private struct WavePhoto: View {
     var url: URL?
     var poster: Bool
     var fallbackTitle: String = ""
+    var fullResolution = false
     @State private var photo: UIImage?
     @State private var loadedURL: URL?
 
@@ -530,7 +658,7 @@ private struct WavePhoto: View {
         }
         .task(id: url) {
             guard let url, url.isFileURL else { photo = nil; loadedURL = nil; return }
-            let maximum = poster ? 960 : 240
+            let maximum = (poster || fullResolution) ? 960 : 240
             let source = await Task.detached(priority: .utility) { () -> CGImage? in
                 let imageSource = CGImageSourceCreateWithURL(url as CFURL, nil)
                 guard let imageSource else { return nil }

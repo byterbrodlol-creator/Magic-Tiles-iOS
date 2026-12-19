@@ -85,7 +85,7 @@ private enum OfflineLibrarySource: String, CaseIterable, Hashable {
 
     private var showingWave: Bool { source == .wave && !addOnly }
     private var waveColors: WaveVisualColors {
-        WaveVisualColors(mood: waveSession.current?.mood ?? waveSession.mood, darkness: displayedWaveDarkness)
+        WaveVisualColors(mood: waveSession.current?.mood ?? waveSession.mood, darkness: skin.apple ? 0.93 : displayedWaveDarkness)
     }
     private var shellPaper: Color {
         showingWave ? waveColors.paper : skin.apple ? Color.black : (vinylStyle ? OfflinePlayerPalette.background : SpectrumStyle.base)
@@ -185,7 +185,7 @@ private enum OfflineLibrarySource: String, CaseIterable, Hashable {
                 do { try await Task.sleep(nanoseconds: 600_000_000) } catch { return }
             }
             guard !Task.isCancelled else { return }
-            selectSource(.wave)
+            if skin.apple { pages = [.wave] } else { selectSource(.wave) }
         }
 #endif
         .onDisappear {
@@ -479,14 +479,14 @@ private enum OfflineLibrarySource: String, CaseIterable, Hashable {
     private var waveCaptureMode: String? {
         guard let mode = ProcessInfo.processInfo.environment["SPECTRUM_QA_CASE"],
               ["wave-energy", "wave-dark", "wave-opening", "wave-loading", "wave-rail",
-               "wave-empty", "wave-search", "wave-rail-empty"].contains(mode) else { return nil }
+               "wave-empty", "wave-search", "wave-search-liquid", "wave-rail-empty"].contains(mode) else { return nil }
         return mode
     }
 
     private func loadWaveVisualFixture(_ mode: String) {
         let documents = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Documents", isDirectory: true)
-        if ["wave-empty", "wave-search", "wave-rail-empty"].contains(mode) {
-            waveSession.loadDiscoveryVisualFixture(showSearch: mode == "wave-search")
+        if ["wave-empty", "wave-search", "wave-search-liquid", "wave-rail-empty"].contains(mode) {
+            waveSession.loadDiscoveryVisualFixture(showSearch: mode.hasPrefix("wave-search"))
             let marker = "mode=\(mode) mood=\(waveSession.mood.rawValue) ready=\(waveSession.upcoming.count) current=\(waveSession.current != nil) search=\(waveSession.searchProgress != nil)\n"
             try? marker.write(to: documents.appendingPathComponent("wave-visual-state.txt"),
                               atomically: true, encoding: .utf8)
@@ -931,6 +931,8 @@ private struct LibraryWaveAperture: Shape {
                     }.frame(maxWidth: .infinity, alignment: .leading)
                 }.frame(minHeight: 44).contentShape(Rectangle())
             }.buttonStyle(.plain)
+            if skin.apple { MiniTransport(player: player) }
+            else {
             Button { player.toggle() } label: {
                 OfflinePlayMorph(playing: player.artworkPlaying, size: 23)
                     .frame(width: 44, height: 44).contentShape(Rectangle())
@@ -938,7 +940,8 @@ private struct LibraryWaveAperture: Shape {
             Button { player.skip(1) } label: {
                 OfflineGlyph("forward.end.fill", size: 23).frame(width: 44, height: 44).contentShape(Rectangle())
             }.buttonStyle(.plain).accessibilityLabel(L10n.text("Next"))
-        }.padding(6).background(skin.apple ? Color.clear : vinylStyle ? OfflinePlayerPalette.surface : SpectrumStyle.surface)
+            }
+        }.padding(.horizontal, skin.apple ? 13 : 6).padding(.vertical, skin.apple ? 3 : 6).background(skin.apple ? Color.clear : vinylStyle ? OfflinePlayerPalette.surface : SpectrumStyle.surface)
          .modifier(MiniSurface(glass: skin.glass, flat: !skin.apple))
          .overlay(alignment: .top) {
             if !skin.apple { OfflineMiniProgress(clock: player.clock, duration: player.duration, accent: accent) }
@@ -1142,12 +1145,12 @@ private extension OfflinePlayerLibrary {
     @ViewBuilder func destination(_ page: MusicPage) -> some View {
         switch page {
         case .wave:
-            waveContent.background(waveColors.paper).foregroundStyle(waveColors.ink)
+            waveContent.background(Color.black).foregroundStyle(.white).tint(.white)
                 .navigationTitle(L10n.text("Wave")).navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItemGroup(placement: .primaryAction) {
                         waveTelegramMenu
-                        Button { waveQueue.toggle() } label: { Image(systemName: waveQueue ? "xmark" : "list.bullet") }
+                        Button { withAnimation(reduced ? nil : .easeInOut(duration: 0.25)) { waveQueue.toggle() } } label: { Image(systemName: waveQueue ? "xmark" : "list.bullet") }
                     }
                 }
         case .online:
@@ -1163,10 +1166,16 @@ private extension OfflinePlayerLibrary {
                     .padding(20)
             }.navigationTitle(L10n.text("Albums"))
         case .artists:
-            let artists = Set(game.library.map(\.artist)).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
-            List(artists, id: \.self) { name in
+            let artists = Dictionary(grouping: game.library, by: \.artist)
+            let names = artists.keys.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+            List(names, id: \.self) { name in
                 NavigationLink(value: MusicPage.artist(name)) {
-                    Label(name, systemImage: "music.mic").frame(minHeight: 44)
+                    HStack(spacing: 14) {
+                        if let first = artists[name]?.first {
+                            SongArtwork(track: first, size: 48, cornerRadius: 24, compactScrolling: true)
+                        }
+                        Text(name).font(.body).lineLimit(2)
+                    }.frame(minHeight: 54)
                 }
             }.listStyle(.plain).navigationTitle(L10n.text("Artists"))
         case .search:

@@ -211,11 +211,49 @@ import AVFoundation
             .accessibilityHidden(expanded || settingsVisible || artistName != nil)
         MusicPlayerChrome(game: game, player: player, imports: artistImports,
             tab: embeddedTab ?? .constant(1), waveActive: appleWave, compact: compactBar,
-            restoreBar: { compactDock = false }, artist: { artistName = $0 }, exit: close, telegram: { telegram = true })
+            restoreBar: { compactDock = false }, artist: { name in
+                withAnimation(reduced ? nil : .spring(response: 0.41, dampingFraction: 0.93)) { artistName = name }
+            }, exit: close, telegram: { telegram = true })
+            .allowsHitTesting(artistName == nil).accessibilityHidden(artistName != nil)
             .zIndex(5)
     }
 
 #if SPECTRUM_VISUAL_CAPTURE
+    /// Verify the actual hit target in the simulator window before dispatching
+    /// the control event. Calling the playback methods alone misses overlays.
+    private func exerciseMiniTransport() async -> Bool {
+        guard let original = player.track?.id else { return false }
+        let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap { $0.windows }
+        func find(_ view: UIView, _ id: String) -> UIButton? {
+            if let button = view as? UIButton, button.accessibilityIdentifier == id { return button }
+            for child in view.subviews {
+                if let button = find(child, id) { return button }
+            }
+            return nil
+        }
+        func tap(_ id: String) -> Bool {
+            for window in windows where !window.isHidden {
+                guard let button = find(window, id) else { continue }
+                let center = CGPoint(x: button.bounds.midX, y: button.bounds.midY)
+                guard let target = window.hitTest(button.convert(center, to: window), with: nil),
+                      target === button || target.isDescendant(of: button) else { continue }
+                button.sendActions(for: .touchUpInside)
+                return true
+            }
+            return false
+        }
+        guard tap("music.mini.toggle"), player.artworkPlaying else { return false }
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        guard tap("music.mini.toggle"), !player.artworkPlaying else { return false }
+        guard tap("music.mini.next"), let next = player.track?.id, next != original else { return false }
+        player.select(original, autoplay: false)
+        for _ in 0..<100 {
+            if !player.loading && !player.seekPeaks.isEmpty { break }
+            try? await Task.sleep(nanoseconds: 100_000_000)
+        }
+        return activeTab == 0
+    }
+
     private func driveVisualFixture() async {
         let scenario = ProcessInfo.processInfo.environment["SPECTRUM_QA_CASE"]
         try? await Task.sleep(nanoseconds: 750_000_000)
@@ -257,6 +295,11 @@ import AVFoundation
             try? await Task.sleep(nanoseconds: 100_000_000)
         }
         var lyricsState = ""
+        if scenario == "library-classic" || scenario == "library-liquid" {
+            let passed = await exerciseMiniTransport()
+            lyricsState = passed ? " miniTransport=passed" : " miniTransport=failed"
+        }
+        if scenario == "artist-liquid" { artistName = player.track?.artist }
         if scenario == "lyrics-words" || scenario == "lyrics-lines" {
             guard let track = player.track, player.duration > 5 else { return }
             player.remotePause()

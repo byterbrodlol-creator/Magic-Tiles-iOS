@@ -38,7 +38,7 @@ import ImageIO
     }
     @State private var failure = false
     @AppStorage("MT.player.following") private var following = Data()
-    private var accent: Color { extracted ?? fallback }
+    private var accent: Color { skin.apple ? MusicAppearance.tint : extracted ?? fallback }
     private var followed: Set<String> { (try? JSONDecoder().decode(Set<String>.self, from: following)) ?? [] }
     private var saved: Bool { followed.contains(name.lowercased()) }
     private var local: [SavedTrack] { game.library.filter { PlayerArtistCatalog.same($0.artist, name) } }
@@ -47,10 +47,9 @@ import ImageIO
         GeometryReader { geo in
             ScrollView {
                 VStack(spacing: 0) {
-                    hero(height: min(450, max(320, geo.size.width)))
+                    hero(height: min(450, max(290, geo.size.width * (skin.apple ? 0.86 : 1))))
                     VStack(alignment: .leading, spacing: 16) {
-                        controls
-                        bio
+                        if !skin.apple { controls; bio }
                         if loading { ArtistLoadingStatus(title: L10n.text("Artist loading tracks"), accent: accent) }
                         if failure {
                             Button(L10n.text("Artist retry")) { retry += 1 }.foregroundStyle(accent)
@@ -70,9 +69,9 @@ import ImageIO
                         ForEach(local) { track in
                             Button { player.select(track.id); returnToSong() } label: {
                                 HStack {
-                                    SongArtwork(track: track, size: 46, cornerRadius: 0)
+                                    SongArtwork(track: track, size: 46, cornerRadius: skin.apple ? 7 : 0)
                                         .padding(3).overlay {
-                                            if player.track?.id == track.id { SpectrumCoverBorder(accent: accent) }
+                                            if player.track?.id == track.id && !skin.apple { SpectrumCoverBorder(accent: accent) }
                                         }
                                     Text(track.displayTitle).font(.headline).multilineTextAlignment(.leading)
                                     Spacer()
@@ -80,16 +79,17 @@ import ImageIO
                                 }.contentShape(Rectangle())
                             }
                         }
+                        if skin.apple { bio }
                         similarArtists
                     }.padding(16).frame(maxWidth: 650)
                 }.frame(maxWidth: .infinity)
             }
             .coordinateSpace(name: "artistScroll")
             .safeAreaInset(edge: .bottom, spacing: 0) { mini }
-            .background(SpectrumStyle.base)
+            .background(skin.apple ? Color.black : SpectrumStyle.base)
             .overlay(alignment: .topLeading) {
                 Button(action: back) {
-                    Image(systemName: "chevron.left").frame(width: 44,height: 44)
+                    Image(systemName: "chevron.left").font(.body.weight(.semibold)).frame(width: 44,height: 44)
                         .background(.black.opacity(0.55), in: Circle())
                 }.padding(12).accessibilityLabel(L10n.text("Back"))
             }
@@ -124,9 +124,20 @@ import ImageIO
             PlayerArtistPreviewSheet(song: song, preview: preview, accent: accent,
                                      canPlay: !gameplayAudioActive, pauseMain: player.remotePause)
         }
+#if SPECTRUM_VISUAL_CAPTURE
+        .task {
+            if let track = local.first, let url = SongLibrary.displayCoverURL(track) {
+                portrait = CoverCache.shared.image(url)
+            }
+            portraitLoading = false
+            relatedLoading = false
+            loading = false
+        }
+#else
         .task(id: retry) { await loadCatalog() }
         .task { await loadPortrait() }
         .task(id: name) { await loadRelated() }
+#endif
         .sheet(isPresented: $showAll, onDismiss: {
             if let deferredPreview { preview.presented = deferredPreview; self.deferredPreview = nil }
         }) {
@@ -162,12 +173,39 @@ import ImageIO
                         .transition(reduced ? .identity : .asymmetric(insertion: .opacity.combined(
                             with: .scale(scale: 1.055, anchor: .center)), removal: .opacity))
                 }
-                LinearGradient(colors: [.clear,.black.opacity(0.15),SpectrumStyle.base], startPoint: .top, endPoint: .bottom)
+                LinearGradient(colors: [.clear,.black.opacity(skin.apple ? 0.24 : 0.15),skin.apple ? .black : SpectrumStyle.base], startPoint: .top, endPoint: .bottom)
+                if skin.apple {
+                    HStack(alignment: .bottom, spacing: 14) {
+                        VStack(alignment: .leading, spacing: 6) {
+                            title
+                            if let genre = songs.first?.primaryGenreName { Text(genre).font(.subheadline).foregroundStyle(.secondary) }
+                        }.frame(maxWidth: .infinity, alignment: .leading)
+                        if !local.isEmpty {
+                            Button(action: toggleArtist) {
+                                Image(systemName: artistPlaying ? "pause.fill" : "play.fill")
+                                    .font(.title2.bold()).foregroundStyle(.black).frame(width: 50, height: 50)
+                                    .background(.white, in: Circle())
+                            }.accessibilityLabel(L10n.text(artistPlaying ? "Pause" : "Play"))
+                        }
+                    }.padding(20)
+                    VStack {
+                        HStack {
+                            Spacer()
+                            Button(action: toggleFollow) {
+                                Label(L10n.text(saved ? "Artist following" : "Artist follow"), systemImage: saved ? "checkmark" : "plus")
+                                    .font(.subheadline.weight(.semibold)).padding(.horizontal, 16).frame(height: 40)
+                                    .background(.black.opacity(0.45), in: Capsule())
+                            }
+                        }
+                        Spacer()
+                    }.padding(14)
+                } else {
                 VStack(alignment: .leading, spacing: 10) {
                     if !skin.apple { Text("ARTIST PROFILE").font(.caption2.bold()).tracking(1.7).foregroundStyle(accent) }
                     title
                     if let genre = songs.first?.primaryGenreName { Text(genre).font(.subheadline) }
                 }.padding(16).shadow(color: .black.opacity(0.6), radius: 5)
+                }
             }.frame(width: geo.size.width,height: height).clipped()
         }.frame(height: height)
     }
@@ -199,26 +237,31 @@ import ImageIO
             .accessibilityElement(children: .ignore).accessibilityLabel(name)
     }
 
+    private var artistPlaying: Bool {
+        player.artworkPlaying && PlayerArtistCatalog.same(player.track?.artist ?? "", name)
+    }
+    private func toggleArtist() {
+        if let track = player.track, PlayerArtistCatalog.same(track.artist, name) { player.toggle() }
+        else if let first = local.first { player.select(first.id, source: local.map(\.id)) }
+    }
+    private func toggleFollow() {
+        var set = followed
+        if saved { set.remove(name.lowercased()) } else { set.insert(name.lowercased()) }
+        withAnimation(reduced ? nil : SpectrumStyle.selection) {
+            following = (try? JSONEncoder().encode(set)) ?? following
+        }
+    }
     private var controls: some View {
         HStack {
-            Button {
-                var set = followed
-                if saved { set.remove(name.lowercased()) } else { set.insert(name.lowercased()) }
-                withAnimation(reduced ? nil : SpectrumStyle.selection) {
-                    following = (try? JSONEncoder().encode(set)) ?? following
-                }
-            } label: {
+            Button(action: toggleFollow) {
                 Label(L10n.text(saved ? "Artist following" : "Artist follow"), systemImage: saved ? "checkmark" : "plus")
                     .font(.subheadline.bold()).padding(.horizontal, 12).frame(minHeight: 44)
                     .foregroundStyle(saved ? SpectrumStyle.ink(accent) : Color.white)
                     .background { sweep }.border(saved ? accent : Color.gray)
             }
             Spacer()
-            Button {
-                if let track = player.track, PlayerArtistCatalog.same(track.artist, name) { player.toggle() }
-                else if let first = local.first { player.select(first.id, source: local.map(\.id)) }
-            } label: {
-                let active = player.artworkPlaying && PlayerArtistCatalog.same(player.track?.artist ?? "", name)
+            Button(action: toggleArtist) {
+                let active = artistPlaying
                 Image(systemName: active ? "pause.fill" : "play.fill").font(.title2)
                     .foregroundStyle(SpectrumStyle.ink(accent)).frame(width: 56,height: 56)
                     .background(SpectrumSlant(left: 0, right: 0.2).fill(accent))
@@ -246,7 +289,7 @@ import ImageIO
                 withAnimation(reduced ? nil : .timingCurve(0.20, 0.80, 0.20, 1, duration: 0.38)) { expanded.toggle() }
             } label: {
                 HStack {
-                    Text(L10n.text("Artist about").uppercased()).font(.subheadline.bold())
+                    Text(skin.apple ? L10n.text("Artist about") : L10n.text("Artist about").uppercased()).font(.subheadline.bold())
                     Spacer()
                     Image(systemName:"plus").rotationEffect(.degrees(expanded ? 135 : 0)).foregroundStyle(accent)
                 }.frame(minHeight: 48).contentShape(Rectangle())
@@ -262,7 +305,7 @@ import ImageIO
                 .transition(reduced ? .identity : .opacity.combined(with: .offset(y: -5)))
             }
         }.padding(.horizontal,14).musicPanel(skin)
-            .overlay(alignment:.leading) { Rectangle().fill(accent).frame(width:3) }
+            .overlay(alignment:.leading) { if !skin.apple { Rectangle().fill(accent).frame(width:3) } }
     }
     private var wikiSearch: URL? {
         OnlineMusicCatalog.endpoint(URL(string:"https://en.wikipedia.org/wiki/Special:Search")!, parameters:["search":name])
@@ -331,6 +374,7 @@ import ImageIO
 
     private func cover(_ url: URL?, size: CGFloat) -> some View {
         ArtistCatalogArtwork(url: url, size: size, accent: accent)
+            .clipShape(RoundedRectangle(cornerRadius: skin.apple ? (size > 60 ? 10 : 6) : 0))
     }
     private func tracks(_ list: [PlayerArtistCatalog.Song], previewInline: Bool = false) -> some View {
         LazyVStack(spacing: 12) {
@@ -339,13 +383,13 @@ import ImageIO
                 HStack(spacing: 10) {
                     Group {
                         if let match, SongLibrary.displayCoverURL(match) != nil {
-                            SongArtwork(track: match, size: 48, cornerRadius: 0)
+                            SongArtwork(track: match, size: 48, cornerRadius: skin.apple ? 6 : 0)
                         } else {
                             cover(song.artworkUrl100, size: 48)
                         }
                     }
                         .padding(3).overlay {
-                            if let match, match.id == player.track?.id { SpectrumCoverBorder(accent: accent) }
+                            if let match, match.id == player.track?.id && !skin.apple { SpectrumCoverBorder(accent: accent) }
                         }
                     VStack(alignment:.leading,spacing:4) {
                         Text(song.trackName).font(.subheadline.bold()).lineLimit(2)
@@ -370,7 +414,11 @@ import ImageIO
                             Image(systemName:"arrow.down.to.line").frame(width:44,height:44)
                         }.accessibilityLabel(L10n.text("Artist download")).disabled(imports.running)
                     }
-                }.modifier(ArtistRowEntrance(position:index))
+                }
+                .overlay(alignment: .bottom) {
+                    if skin.apple { Divider().padding(.leading, 64).offset(y: 6) }
+                }
+                .modifier(ArtistRowEntrance(position:index))
             }
         }
     }
@@ -385,7 +433,8 @@ import ImageIO
             if let track = player.track {
                 OfflinePanelMini(track: track, player: player, accent: accent,
                                  vinyl: vinyl, vinylStyle: vinylStyle, artworkAction: returnToSong)
-                    .padding(.horizontal, 12)
+                    .padding(.horizontal, skin.apple && !skin.glass ? 0 : 12)
+                    .padding(.bottom, skin.glass ? 8 : 0)
             }
         }
     }
