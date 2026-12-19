@@ -9,6 +9,7 @@ struct SavedTrack:Codable,Identifiable {
     var customCover:Bool?
     var favorite:Bool?
     var userLyrics:String?
+    var downloadedTimedLyrics:String?
     var vionLyricsEdited:Bool?
 }
 struct SongPlaylist:Codable,Identifiable {
@@ -25,18 +26,22 @@ enum LocalProgressStore {
     static func check(_ value:@autoclosure ()->Bool,_ message:String){precondition(value(),message);checks+=1}
     static func main(){
         let a=SavedTrack(id:UUID(),filename:"a.wav",fingerprint:"a"), b=SavedTrack(id:UUID(),filename:"b.wav",fingerprint:"b")
+        var withDownloadedLyrics=a
+        withDownloadedLyrics.downloadedTimedLyrics="[00:02.30] Previously downloaded"
         var saved:[SavedTrack]=[], playlists:[SongPlaylist]=[]
         var trackWrites=0,playlistWrites=0
-        let library=SongLibrary(tracks:[a,b],playlists:[],saveTracks:{saved=$0;trackWrites+=1},savePlaylists:{playlists=$0;playlistWrites+=1})
+        let library=SongLibrary(tracks:[withDownloadedLyrics,b],playlists:[],saveTracks:{saved=$0;trackWrites+=1},savePlaylists:{playlists=$0;playlistWrites+=1})
         check(library.track(id:a.id)?.fingerprint=="a","lookup by ID")
         check(library.duplicate(fingerprint:"b")?.id==b.id,"duplicate fingerprint")
         check(library.duplicate(fingerprint:"absent")==nil,"absent duplicate")
         library.toggleFavorite(a.id);check(library.track(id:a.id)?.favorite==true && saved.first?.favorite==true,"favorite persisted")
         library.toggleFavorite(a.id);check(library.track(id:a.id)?.favorite==false && trackWrites==2,"favorite toggled back")
         library.toggleFavorite(UUID());check(trackWrites==2,"unknown track no write")
+        check(library.track(id:a.id)?.downloadedTimedLyrics != nil,"downloaded lyrics start in library")
         library.setStudioLyrics(a.id,lyrics:"sample")
+        check(library.track(id:a.id)?.downloadedTimedLyrics == nil,"manual timing replaces downloaded override")
         check(library.track(id:a.id)?.userLyrics=="sample" && library.track(id:a.id)?.vionLyricsEdited==true,"lyrics edit")
-        library.persist();check(saved.first?.userLyrics=="sample" && trackWrites==3,"lyrics persist on commit")
+        library.persist();check(saved.first?.userLyrics=="sample" && saved.first?.downloadedTimedLyrics==nil && trackWrites==3,"lyrics persist on commit")
         let p=library.createPlaylist("Test")
         check(playlists.first?.id==p && playlistWrites==1,"playlist creation")
         library.togglePlaylistTrack(p,"a");library.togglePlaylistTrack(p,"b")
