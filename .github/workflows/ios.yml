@@ -188,6 +188,8 @@ jobs:
           /tmp/offline-queue-tests
           swiftc -O Native/TelegramMusicResults.swift Native/Wave/WaveModels.swift Native/Wave/WaveTasteVector.swift Native/Wave/WaveRanking.swift Native/Wave/WaveCatalog.swift Tests/WaveRankingTests.swift -o /tmp/wave-ranking-tests
           /tmp/wave-ranking-tests
+          swiftc Native/TelegramMusicResults.swift Native/Wave/WaveModels.swift Native/Wave/WaveTasteVector.swift Native/Wave/WaveRanking.swift Native/Wave/WaveCatalog.swift Native/Wave/WaveAudioFeatures.swift Native/Wave/ListenBrainzClient.swift Native/Wave/WavePersonalization.swift Tests/WavePersonalizationTests.swift -o /tmp/wave-personalization-tests
+          /tmp/wave-personalization-tests
           swiftc -O Native/TelegramMusicResults.swift Native/Wave/WaveModels.swift Native/Wave/WaveTasteVector.swift Native/Wave/WaveExploration.swift Native/Wave/WaveHistory.swift Tests/WaveTasteVectorTests.swift -o /tmp/wave-taste-tests
           /tmp/wave-taste-tests
           swiftc -O Native/TelegramMusicResults.swift Native/Wave/WaveModels.swift Native/Wave/WaveTasteVector.swift Native/Wave/WaveExploration.swift Tests/WaveExplorationTests.swift -o /tmp/wave-exploration-tests

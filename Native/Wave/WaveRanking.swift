@@ -54,6 +54,7 @@ enum WaveRanking {
         var adaptive: Adaptation = .init()
         /// Optional local, normalized audio similarity by candidate ID. Missing is neutral.
         var acousticSimilarity: [String: Double] = [:]
+        var adjustments: [String: Double] = [:]
     }
 
     private struct Scored {
@@ -155,7 +156,7 @@ enum WaveRanking {
             let album = candidate.album.map(WaveTasteFeatureKey.normalized) ?? ""
             return Scored(candidate: candidate, alias: alias, source: source, catalogue: catalogue,
                           artist: artistID, genre: genre, album: album,
-                          family: family(candidate.title, artist: artistID), score: score)
+                          family: family(candidate.title, artist: artistID), score: score + (context.adjustments[candidate.id] ?? 0))
         }.sorted { lhs, rhs in
             if lhs.score != rhs.score { return lhs.score > rhs.score }
             if lhs.alias != rhs.alias { return lhs.alias < rhs.alias }

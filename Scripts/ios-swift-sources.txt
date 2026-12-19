@@ -103,6 +103,8 @@ Native/Wave/WaveCatalog.swift
 Native/Wave/MusicBrainzClient.swift
 Native/Wave/WaveMusicBrainzMetadata.swift
 Native/Wave/WaveTelegram.swift
+Native/Wave/ListenBrainzClient.swift
+Native/Wave/WavePersonalization.swift
 Native/Wave/WaveSession.swift
 Native/Wave/WavePlaybackEvidence.swift
 Native/Wave/WaveAudioFeatures.swift
