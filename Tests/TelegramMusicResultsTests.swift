@@ -178,6 +178,14 @@ import Foundation
         let variants = [option("Test song", nil), option("Test song", 210), option("Test song remix", 220), close]
         precondition(TelegramMusicResults.bestWaveItem(variants, target: target) == close)
         precondition(TelegramMusicResults.bestWaveItem([option("Test song", 233)], target: target) == nil)
+        let releaseOption = TelegramInlineMusicItem(queryID: 1, resultID: "album", title: "Test song",
+            detail: "Artist: Test artist\nAlbum: Test album", audioDuration: 223)
+        precondition(TelegramMusicResults.bestArtistImportItem(variants + [releaseOption], target: target,
+                                                              album: "Test album") == releaseOption)
+        precondition(TelegramMusicResults.bestArtistImportItem([close, close], target: target,
+                                                              album: nil) == close)
+        precondition(TelegramMusicResults.bestArtistImportItem([option("Test song remix", 220)], target: target,
+                                                              album: nil) == nil)
         var waveAudio: [String:Any] = ["chat_id": 191, "id": 222, "is_outgoing": true, "via_bot_user_id": 21,
             "content": ["@type":"messageAudio", "audio":["title":"Test song", "performer":"Test artist",
                 "duration":220, "audio":["id":77,"size":128]]]]

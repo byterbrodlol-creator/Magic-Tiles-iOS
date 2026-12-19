@@ -1804,5 +1804,11 @@
 "Artist album download" = "Download album via Telegram";
 "Artist login" = "Connect Telegram in player settings, then retry.";
 "Artist connecting" = "Connecting to Telegram…";
-"Artist unmatched" = "No unique match for some tracks";
+"Artist unmatched" = "Some tracks were unavailable in Telegram";
 "Artist cancelled" = "Download cancelled";
+"Artist play preview" = "Play preview";
+"Artist preview courtesy" = "Preview provided courtesy of iTunes.";
+"Artist available album tracks" = "Download %d tracks via Telegram";
+"Artist tracks individually" = "One request per track. Only tracks matched in Telegram are saved.";
+"Artist tracks listed" = "The catalogue returned %d of %d tracks.";
+"Artist open iTunes Store" = "Open in the iTunes Store";

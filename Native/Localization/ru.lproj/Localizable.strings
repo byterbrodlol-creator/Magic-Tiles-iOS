@@ -1804,5 +1804,11 @@
 "Artist album download" = "Скачать альбом через Telegram";
 "Artist login" = "Подключите Telegram в настройках плеера и повторите попытку.";
 "Artist connecting" = "Подключение к Telegram…";
-"Artist unmatched" = "Для части треков нет однозначного совпадения";
+"Artist unmatched" = "Некоторые треки недоступны в Telegram";
 "Artist cancelled" = "Загрузка отменена";
+"Artist play preview" = "Воспроизвести фрагмент";
+"Artist preview courtesy" = "Фрагмент предоставлен iTunes.";
+"Artist available album tracks" = "Скачать треки через Telegram: %d";
+"Artist tracks individually" = "Отдельный запрос на каждый трек. Сохраняются только совпадения из Telegram.";
+"Artist tracks listed" = "Каталог вернул %d из %d треков.";
+"Artist open iTunes Store" = "Открыть в iTunes Store";

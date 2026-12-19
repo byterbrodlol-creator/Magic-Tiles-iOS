@@ -422,6 +422,31 @@ extension TelegramMusicResults {
         return best
     }
 
+    /// One explicitly selected album track may have several exact audio
+    /// representations. Prefer matching release and the closest known duration.
+    static func bestArtistImportItem(_ rows: [TelegramInlineMusicItem], target: WaveTelegramSuggestion,
+                                     album: String?) -> TelegramInlineMusicItem? {
+        let title = normalized(target.title), artist = normalized(target.artist)
+        let album = album.map(normalized).flatMap { $0.isEmpty ? nil : $0 }
+        guard !title.isEmpty, !artist.isEmpty else { return nil }
+        var best: TelegramInlineMusicItem?
+        var bestScore = -Double.infinity
+        for row in rows {
+            guard let metadata = waveSuggestion(row), normalized(metadata.title) == title,
+                  normalized(metadata.artist) == artist else { continue }
+            let distance: Double
+            if let expected = target.duration, expected.isFinite, expected > 0,
+               let actual = metadata.duration, actual.isFinite, actual > 0 {
+                distance = abs(actual - expected)
+                if distance > 12 { continue }
+            } else { distance = 13 }
+            let sharedAlbum = album != nil && album == metadataValue(row.detail, key: "Album").map(normalized)
+            let score = (sharedAlbum ? 26.0 : 0) - distance
+            if score > bestScore { best = row; bestScore = score }
+        }
+        return best
+    }
+
     static func matchesWave(_ track: TelegramMusicTrack, _ target: WaveTelegramSuggestion) -> Bool {
         guard normalized(track.title) == normalized(target.title),
               normalized(track.artist) == normalized(target.artist), !normalized(track.title).isEmpty,

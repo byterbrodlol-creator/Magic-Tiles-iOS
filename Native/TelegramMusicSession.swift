@@ -470,6 +470,8 @@ private enum TelegramCredentialStore {
     }
     // Inline results are metadata, not trusted URLs or files. The query goes
     // through Telegram using the already authenticated and verified bot.
+    var artistSearchRevision: UUID { generation }
+
     func searchInline(_ query: String) {
         let term = query.trimmingCharacters(in:.whitespacesAndNewlines)
         guard phase == .ready, access == .open, !busy, downloading == nil,

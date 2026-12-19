@@ -68,6 +68,7 @@ import AVFoundation
                     .frame(width: width)
                     .frame(maxWidth: .infinity)
                 }.zIndex(0)
+                 .offset(x: !reduced && artistName != nil ? -geo.size.width * 0.22 : 0)
                  .allowsHitTesting(!libraryVisible && !queue && !lyrics && !settingsVisible && artistName == nil)
                  .accessibilityHidden(libraryVisible || queue || lyrics || settingsVisible || artistName != nil)
                 if let name = artistName {
@@ -386,12 +387,13 @@ import AVFoundation
     }
 
     private func dismissArtist() {
-        withAnimation(reduced ? nil : .easeOut(duration: 0.24)) { artistName = nil }
+        withAnimation(reduced ? nil : .timingCurve(0.16, 0.76, 0.25, 1, duration: 0.28)) { artistName = nil }
     }
 
     private func artistScreen(_ name: String) -> some View {
         PlayerArtistScreen(name: name, game: game, player: player, imports: artistImports,
-            fallback: accent, back: {
+            fallback: accent, vinyl: vinylStyle && vinylMotion, vinylStyle: vinylStyle,
+            gameplayAudioActive: gameplayAudioActive, back: {
                 if artistPath.isEmpty { dismissArtist() } else { artistPath.removeLast() }
             }, returnToSong: dismissArtist)
     }
@@ -405,7 +407,7 @@ import AVFoundation
                !info.artist.isEmpty, track.artist != "Unknown artist" {
                 Button {
                     artistPath = []
-                    withAnimation(reduced ? nil : SpectrumStyle.motion(0.38)) { artistName = track.artist }
+                    withAnimation(reduced ? nil : .timingCurve(0.16, 0.76, 0.25, 1, duration: 0.395)) { artistName = track.artist }
                 } label: {
                     HStack(spacing: 5) {
                         Text(info.artist).lineLimit(1)

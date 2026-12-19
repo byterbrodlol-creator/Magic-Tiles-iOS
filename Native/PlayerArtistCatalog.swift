@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 // Keep catalogue IDs separate from the local queue's UUIDs. A search result
 // is never an audio file. Playback always goes through OfflinePlayback.
@@ -11,6 +14,30 @@ enum PlayerArtistCatalog {
         let collectionName: String?
         let artworkUrl100: URL?
         let trackViewUrl: URL?
+        let previewUrl: URL?
+        var promotionStoreURL: URL? {
+            guard let link = trackViewUrl,
+                  var components = URLComponents(url: link, resolvingAgainstBaseURL: false),
+                  components.scheme?.lowercased() == "https",
+                  let host = components.host?.lowercased(),
+                  ["music.apple.com", "itunes.apple.com"].contains(host),
+                  components.user == nil, components.password == nil, components.port == nil else { return nil }
+            let identifier = String(trackId)
+            guard components.queryItems?.contains(where: { $0.name == "i" && $0.value == identifier }) == true
+                    || components.path.split(separator: "/").last == identifier[...] else { return nil }
+            components.host = "itunes.apple.com"
+            components.queryItems = (components.queryItems ?? []).filter { $0.name != "app" }
+                + [.init(name: "app", value: "itunes")]
+            return components.url
+        }
+        var promotionalPreview: URL? {
+            guard promotionStoreURL != nil,
+                  let previewUrl, previewUrl.scheme?.lowercased() == "https",
+                  let host = previewUrl.host?.lowercased(),
+                  host.hasSuffix(".itunes.apple.com"),
+                  previewUrl.user == nil, previewUrl.password == nil, previewUrl.port == nil else { return nil }
+            return previewUrl
+        }
         let trackTimeMillis: Int?
         let primaryGenreName: String?
         var id: Int64 { trackId }
@@ -39,18 +66,23 @@ enum PlayerArtistCatalog {
     private struct Results<T: Decodable>: Decodable {
         let results: [T]
     }
-    private struct AlbumResponse: Decodable {
+    struct AlbumResponse: Decodable {
         struct Item: Decodable {
             let wrapperType: String
             let song: Song?
             init(from decoder: Decoder) throws {
                 let box = try decoder.container(keyedBy: Keys.self)
-                wrapperType = try box.decode(String.self, forKey: .wrapperType)
-                song = wrapperType == "track" ? try Song(from: decoder) : nil
+                wrapperType = (try? box.decode(String.self, forKey: .wrapperType)) ?? ""
+                let kind = try? box.decode(String.self, forKey: .kind)
+                song = wrapperType == "track" && (kind == nil || kind == "song") ? (try? Song(from: decoder)) : nil
             }
-            enum Keys: String, CodingKey { case wrapperType }
+            enum Keys: String, CodingKey { case wrapperType, kind }
         }
         let results: [Item]
+        var songs: [Song] {
+            var seen = Set<Int64>()
+            return results.compactMap(\.song).filter { $0.id > 0 && seen.insert($0.id).inserted }
+        }
     }
     static func same(_ lhs: String, _ rhs: String) -> Bool {
         lhs.trimmingCharacters(in: .whitespacesAndNewlines).localizedCaseInsensitiveCompare(
@@ -84,7 +116,7 @@ enum PlayerArtistCatalog {
     static func tracks(_ release: Release) async throws -> [Song] {
         let data: AlbumResponse = try await request("https://itunes.apple.com/lookup",
             ["id":String(release.id),"entity":"song","limit":"200"])
-        return data.results.compactMap(\.song)
+        return data.songs
     }
     static func related(to song: Song) async -> [String] {
         struct Chart: Decodable {
