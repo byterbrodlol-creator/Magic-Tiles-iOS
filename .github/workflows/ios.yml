@@ -26,7 +26,7 @@ on:
   pull_request:
     branches: [main, codex/accounts-profiles, codex/online-music-catalog]
   push:
-    branches: [main, codex/telegram-music-preview, codex/telegram-bundled-config]
+    branches: [codex/wave-ipa-test, main, codex/telegram-music-preview, codex/telegram-bundled-config]
     paths:
       - Native/**
       - Scripts/ios-swift-sources.txt
