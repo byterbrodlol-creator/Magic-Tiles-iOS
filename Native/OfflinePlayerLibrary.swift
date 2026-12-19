@@ -25,6 +25,7 @@ private enum OfflineLibrarySource: String, CaseIterable, Hashable {
     var close: () -> Void
     var waveAccentChanged: ((Color?) -> Void)? = nil
     var openTelegramSetup: (() -> Void)? = nil
+    @Environment(\.musicAppearance) private var skin
     @State private var source: OfflineLibrarySource = .music
     @StateObject private var waveSession = WaveSession()
     @AppStorage("wave.darkness") private var waveDarkness: Double = 0
@@ -83,7 +84,7 @@ private enum OfflineLibrarySource: String, CaseIterable, Hashable {
         WaveVisualColors(mood: waveSession.current?.mood ?? waveSession.mood, darkness: displayedWaveDarkness)
     }
     private var shellPaper: Color {
-        showingWave ? waveColors.paper : (vinylStyle ? OfflinePlayerPalette.background : SpectrumStyle.base)
+        showingWave ? waveColors.paper : skin.apple ? Color.black : (vinylStyle ? OfflinePlayerPalette.background : SpectrumStyle.base)
     }
     private var shellInk: Color { showingWave ? waveColors.ink : .white }
     private var reportedWaveAccent: Color? { showingWave ? waveColors.accent : nil }
@@ -97,7 +98,13 @@ private enum OfflineLibrarySource: String, CaseIterable, Hashable {
         // origin of the reveal, the accessibility focus and the target of an interrupted tap.
         VStack(spacing: 0) {
             libraryHeader
-            sourceTabs
+            if skin.apple {
+                Picker(L10n.text("Music library"), selection: Binding(get: { source }, set: selectSource)) {
+                    ForEach(OfflineLibrarySource.allCases.filter { !addOnly || $0 != .wave }, id: \.self) { option in
+                        Text(L10n.text(option.rawValue)).tag(option)
+                    }
+                }.pickerStyle(.segmented).padding(.horizontal, 16).padding(.bottom, 6)
+            } else { sourceTabs }
             ZStack(alignment: .top) {
                 if showingWave {
                     waveContent
@@ -168,8 +175,8 @@ private enum OfflineLibrarySource: String, CaseIterable, Hashable {
                     OfflineGlyph("chevron.left", size: 22).frame(width: 44, height: 44)
                 }.buttonStyle(MenuMotionButtonStyle()).accessibilityLabel(L10n.text("Offline back to player"))
             }
-            Text(L10n.text(addOnly ? "Offline add to queue" : "MUSIC LIBRARY"))
-                .font(.system(size: 32, weight: .heavy).italic())
+            Text(L10n.text(addOnly ? "Offline add to queue" : skin.apple ? "Music library" : "MUSIC LIBRARY"))
+                .font(skin.apple ? .largeTitle.bold() : .system(size: 32, weight: .heavy).italic())
                 .lineLimit(1).minimumScaleFactor(0.65)
                 .scaleEffect(showingWave ? 0.82 : 1, anchor: .leading)
                 .accessibilityAddTraits(.isHeader)
@@ -217,7 +224,7 @@ private enum OfflineLibrarySource: String, CaseIterable, Hashable {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 12) {
                         TextField(L10n.text("Search songs or artists"), text: $query)
-                            .padding(12).background(panel).tint(accent)
+                            .padding(12).background(panel).clipShape(RoundedRectangle(cornerRadius: skin.apple ? 13 : 0)).tint(accent)
                             .submitLabel(.search).padding(.horizontal, 16)
                         tabs
                         if tab == .playlists && playlist == nil {
@@ -256,7 +263,7 @@ private enum OfflineLibrarySource: String, CaseIterable, Hashable {
                     }.padding(.vertical, 6)
                 }.scrollDismissesKeyboard(.interactively)
             }
-            if let current = player.track {
+            if !skin.apple, let current = player.track {
                 OfflinePanelMini(track: current, player: player, accent: accent, vinyl: vinyl,
                     vinylStyle: vinylStyle, artworkAction: close).padding(.horizontal, 16)
             }
@@ -275,7 +282,7 @@ private enum OfflineLibrarySource: String, CaseIterable, Hashable {
 #endif
             }
             .sheet(item: $editTrack, onDismiss: { player.reconcile() }) { track in
-                SongMetadataEditor(game: game, track: track, spectrum: true, speechLanguage: $speechLanguage,
+                SongMetadataEditor(game: game, track: track, spectrum: !skin.apple, speechLanguage: $speechLanguage,
                     coverSource: $coverSource, lyricSource: $lyricSource, close: { editTrack = nil }, playerAccent: accent)
             }
             .alert(L10n.text("Delete song?"), isPresented: Binding(
@@ -304,7 +311,31 @@ private enum OfflineLibrarySource: String, CaseIterable, Hashable {
             dragged = track.id
             return NSItemProvider(object: track.id.uuidString as NSString)
         }
-        if addOnly {
+        if skin.apple {
+            HStack(spacing: 6) {
+                Button {
+                    if addOnly { player.enqueue(track.id); close() }
+                    else { player.select(track.id, source: visible.map(\.id)) }
+                } label: { MusicRowLabel(track: track, current: current) }
+                if addOnly {
+                    Button { player.enqueue(track.id); close() } label: { Image(systemName: "plus.circle").foregroundStyle(accent) }
+                } else {
+                    if canReorder {
+                        Image(systemName: "line.3.horizontal").foregroundStyle(.secondary).frame(width: 28, height: 44).onDrag(reorder)
+                    }
+                    Menu {
+                        Button { game.toggleFavorite(track) } label: { Label(L10n.text("Favorites"), systemImage: track.favorite == true ? "star.slash" : "star") }
+                        Button(L10n.text("Offline play next")) { player.playNext(track.id) }
+                        Button(L10n.text("Offline add to queue")) { player.enqueue(track.id) }
+                        Button(L10n.text("Add to playlist")) { playlistTrack = track }
+                        Button(L10n.text("Edit song")) { editTrack = track }
+                        Button(L10n.text("Delete"), role: .destructive) { deleteTrack = track }
+                    } label: { Image(systemName: "ellipsis").frame(width: 40, height: 44).contentShape(Rectangle()) }
+                }
+            }.frame(minHeight: 60).buttonStyle(.plain)
+                .overlay(alignment: .bottom) { Divider().padding(.leading, 58) }
+                .onLongPressGesture { if !addOnly { editTrack = track } }
+        } else if addOnly {
             OfflineTrackRow(track: track, number: number, current: current, accent: accent,
                             vinylOpen: vinyl && player.artworkPlaying && current,
                             select: { player.enqueue(track.id); close() },
@@ -729,6 +760,7 @@ private enum OfflineLibrarySource: String, CaseIterable, Hashable {
                                 .padding(.horizontal, 12).frame(minWidth: 44, minHeight: 44)
                                 .foregroundStyle(tab == item ? SpectrumStyle.ink(accent) : .white)
                                 .background(tab == item ? accent : (vinylStyle ? OfflinePlayerPalette.surface : SpectrumStyle.surface))
+                                .clipShape(RoundedRectangle(cornerRadius: skin.apple ? 22 : 0))
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(OfflineArtworkPressStyle())
@@ -872,6 +904,7 @@ private struct LibraryWaveAperture: Shape {
 
 /// The library, queue and lyrics share the same controls and real playback.
 @MainActor struct OfflinePanelMini: View {
+    @Environment(\.musicAppearance) private var skin
     let track: SavedTrack
     @ObservedObject var player: OfflinePlayback
     let accent: Color
@@ -883,7 +916,8 @@ private struct LibraryWaveAperture: Shape {
         HStack(spacing: 4) {
             Button(action: artworkAction) {
                 HStack(spacing: 7) {
-                    OfflineVinylThumbnail(track: track, size: 37, accent: accent, opened: vinyl && player.artworkPlaying)
+                    if skin.apple { SongArtwork(track: track, size: 40, cornerRadius: 7) }
+                    else { OfflineVinylThumbnail(track: track, size: 37, accent: accent, opened: vinyl && player.artworkPlaying) }
                     VStack(alignment: .leading, spacing: 3) {
                         Text(track.displayTitle).font(.system(size: 13, weight: .bold)).lineLimit(1)
                         Text(L10n.artist(track)).font(.system(size: 11)).lineLimit(1).foregroundStyle(OfflinePlayerPalette.muted)
@@ -897,9 +931,10 @@ private struct LibraryWaveAperture: Shape {
             Button { player.skip(1) } label: {
                 OfflineGlyph("forward.end.fill", size: 23).frame(width: 44, height: 44).contentShape(Rectangle())
             }.buttonStyle(.plain).accessibilityLabel(L10n.text("Next"))
-        }.padding(6).background(vinylStyle ? OfflinePlayerPalette.surface : SpectrumStyle.surface)
+        }.padding(6).background(skin.apple ? Color.clear : vinylStyle ? OfflinePlayerPalette.surface : SpectrumStyle.surface)
+         .modifier(MiniSurface(glass: skin.glass, flat: !skin.apple))
          .overlay(alignment: .top) {
-            OfflineMiniProgress(clock: player.clock, duration: player.duration, accent: accent)
+            if !skin.apple { OfflineMiniProgress(clock: player.clock, duration: player.duration, accent: accent) }
          }
     }
 }

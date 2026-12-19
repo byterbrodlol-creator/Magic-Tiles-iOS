@@ -123,6 +123,7 @@ Native/OfflinePlayerLyrics.swift
 Native/PlayerArtistCatalog.swift
 Native/PlayerArtistImports.swift
 Native/PlayerArtistScreen.swift
+Native/MusicAppearance.swift
 Native/OfflinePlayerView.swift
 Native/OfflinePlayerLayout.swift
 Native/OfflineNowPlaying.swift

@@ -2,6 +2,7 @@ import SwiftUI
 import UIKit
 
 @MainActor struct TelegramMusicView: View {
+    @Environment(\.musicAppearance) private var skin
     @ObservedObject private var session = TelegramMusicSession.shared
     @ObservedObject var game: Game
     @ObservedObject var player: OfflinePlayback
@@ -171,16 +172,16 @@ import UIKit
 
     private var header:some View {
         HStack {
-            Text("MAGIC TILES / MUSIC").font(.system(size:10,weight:.heavy)).tracking(1).foregroundStyle(.secondary)
+            if !skin.apple { Text("MAGIC TILES / MUSIC").font(.system(size:10,weight:.heavy)).tracking(1).foregroundStyle(.secondary) }
             Spacer()
             Button { dismiss() } label: {
-                TelegramVectorIcon(glyph:.back,size:20).frame(width:44,height:44).background(SpectrumStyle.surface)
+                if skin.apple { Image(systemName:"xmark").frame(width:40,height:40).musicBubble(skin) } else { TelegramVectorIcon(glyph:.back,size:20).frame(width:44,height:44).background(SpectrumStyle.surface) }
             }.buttonStyle(.plain).disabled(importing || session.busy || imports.running).accessibilityLabel(L10n.text("Close"))
         }
     }
     private func heading(_ title:String,_ detail:String) -> some View {
         VStack(alignment:.leading,spacing:12) {
-            Text(L10n.text(title)).font(.system(size:32,weight:.heavy)).italic()
+            Text(L10n.text(title)).font(skin.apple ? .largeTitle.bold() : .system(size:32,weight:.heavy).italic())
                 .fixedSize(horizontal:false,vertical:true)
             Text(L10n.text(detail)).font(.system(size:12)).foregroundStyle(.secondary)
                 .fixedSize(horizontal:false,vertical:true)
@@ -191,7 +192,7 @@ import UIKit
     }
     private func fieldSurface<Content:View>(@ViewBuilder content:()->Content)->some View {
         HStack(spacing:0,content:content).padding(.leading,13).frame(height:52)
-            .background(SpectrumStyle.surface)
+            .musicPanel(skin)
             .overlay(alignment:.bottom) { Rectangle().fill(Color.white.opacity(0.12)).frame(height:1) }
     }
     @ViewBuilder private var authorization:some View {
@@ -274,7 +275,7 @@ import UIKit
                     }
                     Spacer(minLength:0)
                     if session.channelJoined { TelegramVectorIcon(glyph:.check).foregroundStyle(tone) }
-                }.padding(12).frame(minHeight:76).background(SpectrumStyle.surface)
+                }.padding(12).frame(minHeight:76).musicPanel(skin)
                 if let url = URL(string:gate.url), TelegramChannelLink.parse(gate.url) != nil, !accessConfirmed {
                     Button { openURL(url) } label: {
                         HStack {
@@ -476,7 +477,7 @@ import UIKit
                             Text(choice.label).lineLimit(3)
                             Spacer()
                             TelegramVectorIcon(glyph:.arrow)
-                        }.padding(12).frame(minHeight:44).background(SpectrumStyle.surface)
+                        }.padding(12).frame(minHeight:44).musicPanel(skin)
                     }.buttonStyle(.plain).disabled(importing || session.busy || imports.running).padding(.bottom,4)
                 }
                 if !session.note.isEmpty { Text(L10n.text(session.note)).font(.caption).foregroundStyle(.secondary).textSelection(.enabled).padding(.top,12) }
@@ -491,7 +492,7 @@ import UIKit
     private var searchField: some View {
         HStack(spacing: 6) {
             TextField(L10n.text("Search track, artist or album"), text: searchQuery)
-                .padding(12).background(SpectrumStyle.surface)
+                .padding(12).musicPanel(skin)
                 .submitLabel(.search).onSubmit(performSearch)
             Button(action: performSearch) {
                 TelegramVectorIcon(glyph: .search, size: 20).frame(width: 44, height: 44)

@@ -92,6 +92,7 @@ struct OfflineArrowShape: Shape {
 }
 
 struct OfflinePlayerSettings: View {
+    @Environment(\.musicAppearance) private var skin
     @AppStorage("offline.wordMode") private var wordMode = false
     @AppStorage("wave.darkness") private var waveDarkness: Double = 0
     @Binding var theme: String
@@ -134,15 +135,19 @@ struct OfflinePlayerSettings: View {
                         Button {
                             if page == "root" { close() } else { navigate("root") }
                         } label: {
-                            V19SettingsMark(name: "back").stroke(accent, lineWidth: 1.8)
+                            if skin.apple { Image(systemName: "chevron.left").foregroundStyle(accent).frame(width: 44, height: 44) }
+                            else { V19SettingsMark(name: "back").stroke(accent, lineWidth: 1.8)
                                 .frame(width: 20, height: 20).frame(width: 44, height: 44)
-                                .background(SpectrumStyle.surface).contentShape(Rectangle())
+                                .background(SpectrumStyle.surface).contentShape(Rectangle()) }
                         }.accessibilityLabel(L10n.text("Back"))
                     }
                     VStack(alignment: .leading, spacing: 5) {
+                        if skin.apple { Text(L10n.text(title)).font(page == "root" ? .largeTitle.bold() : .title.bold()) }
+                        else {
                         Text("MAGIC TILES / SPECTRUM").font(.system(size: 11, weight: .bold)).tracking(1.5).foregroundStyle(.secondary)
                         Text(L10n.text(title).uppercased()).font(.system(size: page == "root" ? 32 : 26, weight: .heavy).italic())
                             .tracking(-0.6).lineLimit(1).minimumScaleFactor(0.65)
+                        }
                     }
                     Spacer(minLength: 0)
                 }.padding(.bottom, 8)
@@ -150,7 +155,7 @@ struct OfflinePlayerSettings: View {
                     if page == "root" { categories } else { detail }
                 }.id(page).transition(reduced ? .identity : .opacity.combined(with: .offset(x: 12)))
             }.padding(16).buttonStyle(.plain)
-        }.background(SpectrumStyle.base)
+        }.background(skin.apple ? Color.black : SpectrumStyle.base)
     }
 
     private func navigate(_ destination: String) {
@@ -187,27 +192,36 @@ struct OfflinePlayerSettings: View {
             else { navigate(key) }
         } label: {
             HStack(spacing: 12) {
+                if skin.apple {
+                    let icons = ["appearance":"paintbrush.fill","lyrics":"quote.bubble.fill","timer":"moon.fill","audio":"speaker.wave.2.fill","launch":"power","lockScreen":"lock.fill","performance":"speedometer","cloud":"icloud.fill","telegram":"paperplane.fill","help":"questionmark.circle.fill"]
+                    Image(systemName: icons[key] ?? "gearshape").foregroundStyle(accent).frame(width: 30)
+                } else {
                 Rectangle().fill(accent).frame(width: 2, height: 34)
                 if key == "cloud" {
                     Image(systemName: "icloud").font(.system(size: 21,weight:.medium)).foregroundStyle(accent).frame(width: 30)
                 } else {
                     V19SettingsMark(name: key).stroke(accent, lineWidth: 1.8).frame(width: 24, height: 24).frame(width: 30)
                 }
+                }
                 VStack(alignment: .leading, spacing: 4) {
                     Text(L10n.text(label)).font(.system(size: 15, weight: .semibold))
                     Text(localized ? description : L10n.text(description)).font(.system(size: 11)).foregroundStyle(.secondary)
                 }.multilineTextAlignment(.leading)
                 Spacer(minLength: 0)
-                V19SettingsMark(name: "right").stroke(.secondary, lineWidth: 1.6).frame(width: 18, height: 18)
-            }.padding(.horizontal, 12).frame(minHeight: 58).background(SpectrumStyle.surface).contentShape(Rectangle())
+                if skin.apple { Image(systemName: "chevron.right").foregroundStyle(.secondary) }
+                else { V19SettingsMark(name: "right").stroke(.secondary, lineWidth: 1.6).frame(width: 18, height: 18) }
+            }.padding(.horizontal, 12).frame(minHeight: 58).musicPanel(skin).contentShape(Rectangle())
         }
     }
 
     @ViewBuilder private var detail: some View {
         switch page {
         case "appearance":
+            MusicAppearanceChoices(accent: accent)
+            if !skin.apple {
             switchRow("Offline vinyl style", value: $vinylStyle)
             switchRow("Offline vinyl animations", value: $vinylMotion)
+            }
             heading("Wave")
             HStack {
                 Text(L10n.text("Wave darkness")).font(.subheadline.weight(.semibold))
@@ -219,11 +233,13 @@ struct OfflinePlayerSettings: View {
             }
             SpectrumValueSlider(value: $waveDarkness, bounds: 0...1, accent: accent,
                                 label: L10n.text("Wave darkness"))
+            if !skin.apple {
             heading("Theme")
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 3), spacing: 10) {
                 ForEach(ThemeStyle.builtInThemes + ThemeStyle.savedThemes.map(\.key), id: \.self) { key in
                     themeButton(key)
                 }
+            }
             }
         case "launch":
             switchRow("Open music player at launch", value: Binding(get: { startup == "music" }, set: { startup = $0 ? "music" : "game" }))
@@ -251,11 +267,11 @@ struct OfflinePlayerSettings: View {
                         if sleepMinutes == minutes { OfflineGlyph("checkmark", size: 19) }
                     }.padding(.horizontal, 12).frame(minHeight: 44)
                         .foregroundStyle(sleepMinutes == minutes ? SpectrumStyle.ink(accent) : Color.white)
-                        .background(sleepMinutes == minutes ? accent : SpectrumStyle.surface)
+                        .background(sleepMinutes == minutes ? accent : SpectrumStyle.surface).clipShape(RoundedRectangle(cornerRadius: skin.apple ? 14 : 0))
                 }
             }
         default:
-            Text(L10n.text("Hold Play to switch modes")).font(.headline)
+            if !skin.apple { Text(L10n.text("Hold Play to switch modes")).font(.headline) }
             Text(L10n.text("Swipe up or down on the timeline to change its style")).font(.subheadline)
         }
     }
@@ -275,7 +291,9 @@ struct OfflinePlayerSettings: View {
             }.padding(3).background(SpectrumStyle.surface).overlay { Rectangle().strokeBorder(theme == key ? accent : Color.clear, lineWidth: 2) }
         }
     }
-    private func switchRow(_ title: String, value: Binding<Bool>) -> some View {
+    @ViewBuilder private func switchRow(_ title: String, value: Binding<Bool>) -> some View {
+        if skin.apple { Toggle(L10n.text(title), isOn: value).toggleStyle(.switch).tint(accent).padding(12).musicPanel(skin) }
+        else {
         Button { value.wrappedValue.toggle() } label: {
             HStack {
                 Text(L10n.text(title)).font(.subheadline.bold())
@@ -287,6 +305,7 @@ struct OfflinePlayerSettings: View {
                 }.frame(width: 42, height: 23).animation(reduced ? nil : .timingCurve(0.16, 0.76, 0.25, 1, duration: 0.26), value: value.wrappedValue)
             }.frame(minHeight: 52).contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityValue(Text(L10n.text(value.wrappedValue ? "On" : "Off")))
+        }
     }
 }
 

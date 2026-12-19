@@ -16,6 +16,8 @@ import SwiftUI
     @AppStorage("MT.offlinePlayer.vinylStyle") private var vinylStyle = true
     @Environment(\.accessibilityReduceMotion) private var reduced
     @Environment(\.scenePhase) private var scenePhase
+    @AppStorage(MusicAppearance.key) private var appearance = MusicAppearance.spectrum
+    private var skin: MusicAppearance { appearance.effective }
     @State private var mountedMusic = false
     @State private var progress: CGFloat = 0
     @State private var transitioning = false
@@ -45,7 +47,7 @@ import SwiftUI
                 }
                 .clipped()
             }
-            if showDock || musicMode || transitioning {
+            if (showDock || musicMode || transitioning) && !(musicMode && skin.apple) {
                 SpectrumModePanel(
                     musicMode: musicMode, selectedTab: musicMode ? musicTab : gameTab,
                     accent: accent, canSwitchMode: canSwitch && !transitioning,
@@ -63,7 +65,7 @@ import SwiftUI
         .ignoresSafeArea(.container, edges: gameplayActive ? .vertical : [])
         .background {
             if musicMode || transitioning {
-                (vinylStyle ? OfflinePlayerPalette.background : SpectrumStyle.base)
+                (skin.apple ? Color.black : vinylStyle ? OfflinePlayerPalette.background : SpectrumStyle.base)
                     .ignoresSafeArea()
             } else if showDock {
                 SpectrumStyle.base.ignoresSafeArea()

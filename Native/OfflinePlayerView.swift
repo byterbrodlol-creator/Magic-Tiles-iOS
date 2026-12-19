@@ -17,6 +17,9 @@ import AVFoundation
     @State private var cloudSettings = false
     @State private var visibleCaption = OfflineTrackCaption(title: "", artist: "")
     @State private var captionDirection = 1
+    @AppStorage(MusicAppearance.key) private var appearance = MusicAppearance.spectrum
+    private var skin: MusicAppearance { appearance.effective }
+    private var chromeHeight: CGFloat { (skin.glass ? 72 : 52) + (player.track == nil ? 0 : skin.glass ? 68 : 64) }
     private var activeTab: Int { embeddedTab?.wrappedValue ?? 1 }
     private var libraryVisible: Bool { library || activeTab == 0 }
     private var settingsVisible: Bool { settings || activeTab == 2 }
@@ -51,6 +54,7 @@ import AVFoundation
     @State private var repeatTrigger = 0
 
     private var accent: Color {
+        if skin.apple { return MusicAppearance.tint }
         _ = themeRevision
         return SpectrumStyle.accent(theme == "Adaptive" ? (player.adaptiveAccent ?? ThemeStyle.fallbackAdaptive.accent) : ThemeStyle.accent(theme))
     }
@@ -58,6 +62,9 @@ import AVFoundation
     var body: some View {
         GeometryReader { geo in
             ZStack {
+                if skin.apple {
+                    appleScene
+                } else {
                 ScrollView(showsIndicators: false) {
                     let width = min(geo.size.width, 540)
                     VStack(spacing: 0) {
@@ -71,6 +78,7 @@ import AVFoundation
                  .offset(x: !reduced && artistName != nil ? -geo.size.width * 0.22 : 0)
                  .allowsHitTesting(!libraryVisible && !queue && !lyrics && !settingsVisible && artistName == nil)
                  .accessibilityHidden(libraryVisible || queue || lyrics || settingsVisible || artistName != nil)
+                }
                 if let name = artistName {
                     NavigationStack(path: $artistPath) {
                         artistScreen(name)
@@ -80,7 +88,7 @@ import AVFoundation
                     .transition(reduced ? .opacity : .move(edge: .trailing))
                     .zIndex(9)
                 }
-                if libraryVisible {
+                if libraryVisible && !skin.apple {
                     OfflinePlayerLibrary(game: game, player: player, imports: artistImports, accent: accent, addOnly: addOnly, vinyl: vinylStyle && vinylMotion, vinylStyle: vinylStyle, close: hideLibrary,
                                          waveAccentChanged: { waveDockAccent = $0 }, openTelegramSetup: { telegram = true })
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -121,11 +129,12 @@ import AVFoundation
                         accent: accent, sleepMinutes: player.sleepMinutes, setSleep: player.setSleep, close: hideSettings,
                         embedded: embeddedTab != nil, openTelegram: { telegram = true }, openCloud: { cloudSettings = true })
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .background(SpectrumStyle.base)
-                        .transition(reduced ? .identity : .opacity.combined(with: .offset(x: 12))).zIndex(41)
+                        .background(skin.apple ? Color.black : SpectrumStyle.base)
+                        .padding(.bottom, skin.apple ? chromeHeight : 0)
+                        .transition(reduced ? .identity : .opacity.combined(with: .offset(x: 12))).zIndex(skin.apple ? 4 : 41)
                 }
             }
-        }.background(playerBackground.ignoresSafeArea()).foregroundStyle(OfflinePlayerPalette.text)
+        }.background((skin.apple ? Color.black : playerBackground).ignoresSafeArea()).foregroundStyle(OfflinePlayerPalette.text)
             .preferredColorScheme(.dark)
             .onAppear { player.attach(game); reportAccent?(visibleDockAccent) }
             .onChange(of: playbackVolume) { player.setVolume($0) }
@@ -143,7 +152,7 @@ import AVFoundation
                     CloudPageView(title:"CLOUD",accent:accent) {
                         CloudSettings(game:game,accent:accent)
                     }.toolbar {
-                        if !SpectrumStyle.enabled {
+                        if skin.apple || !SpectrumStyle.enabled {
                             ToolbarItem(placement:.cancellationAction) {
                                 Button(L10n.text("Back")) { cloudSettings = false }
                             }
@@ -180,6 +189,21 @@ import AVFoundation
             .alert(L10n.text("Offline playback failed"), isPresented: Binding(get: { player.error != nil }, set: { _ in })) {
                 Button(L10n.text("Close")) { player.clearError() }
             } message: { Text(L10n.text(player.error ?? "Offline playback failed")) }
+            .environment(\.musicAppearance, skin)
+
+    }
+
+    @ViewBuilder private var appleScene: some View {
+        let expanded = activeTab == 1 && player.track != nil
+        OfflinePlayerLibrary(game: game, player: player, imports: artistImports, accent: accent,
+            close: hideLibrary, openTelegramSetup: { telegram = true })
+            .padding(.bottom, chromeHeight)
+            .opacity(settingsVisible ? 0 : 1)
+            .allowsHitTesting(!expanded && !settingsVisible && artistName == nil)
+            .accessibilityHidden(expanded || settingsVisible || artistName != nil)
+        MusicPlayerChrome(game: game, player: player, imports: artistImports,
+            tab: embeddedTab ?? .constant(1), artist: { artistName = $0 }, exit: close, telegram: { telegram = true })
+            .zIndex(5)
     }
 
 #if SPECTRUM_VISUAL_CAPTURE
@@ -418,7 +442,7 @@ import AVFoundation
 
     private func artistScreen(_ name: String) -> some View {
         PlayerArtistScreen(name: name, game: game, player: player, imports: artistImports,
-            fallback: accent, vinyl: vinylStyle && vinylMotion, vinylStyle: vinylStyle,
+            fallback: accent, vinyl: !skin.apple && vinylStyle && vinylMotion, vinylStyle: !skin.apple && vinylStyle,
             gameplayAudioActive: gameplayAudioActive, back: {
                 if artistPath.isEmpty { dismissArtist() } else { artistPath.removeLast() }
             }, returnToSong: dismissArtist)

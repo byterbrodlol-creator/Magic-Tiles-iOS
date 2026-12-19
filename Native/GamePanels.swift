@@ -5,12 +5,13 @@ import QuartzCore
 import UIKit.UIGestureRecognizerSubclass
 
 struct AddSongPlaylist:View {
+    @Environment(\.musicAppearance) private var skin
     @ObservedObject var game:Game
     let track:SavedTrack
     @Environment(\.dismiss) var dismiss
     private var accent:Color{SpectrumStyle.accent(ThemeStyle.current.accent)}
     @ViewBuilder var body:some View{
-        if SpectrumStyle.enabled{
+        if SpectrumStyle.enabled && !skin.apple{
             ScrollView{
                 LazyVStack(alignment:.leading,spacing:8){
                     HStack(spacing:12){
@@ -55,7 +56,7 @@ struct AddSongPlaylist:View {
                     }
                 }
             }.navigationTitle("Add to playlist").toolbar{ToolbarItem(placement:.confirmationAction){Button("Done"){dismiss()}}}
-        }.tint(ThemeStyle.accent(GamePreferences.theme))
+        }.tint(skin.apple ? MusicAppearance.tint : ThemeStyle.accent(GamePreferences.theme))
     }
 }
 struct FailurePanel:View {

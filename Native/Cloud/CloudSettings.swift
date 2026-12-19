@@ -28,13 +28,14 @@ extension CloudKind {
 }
 
 struct CloudPageView<Content: View>: View {
+    @Environment(\.musicAppearance) private var skin
     let title: String
     let accent: Color
     @ViewBuilder let content: () -> Content
     @Environment(\.dismiss) private var dismiss
     var body: some View {
         VStack(spacing:0) {
-            if SpectrumStyle.enabled {
+            if SpectrumStyle.enabled && !skin.apple {
                 SpectrumPageHeader(title:title,accent:accent,back:{ dismiss() })
             }
             ScrollView {
@@ -46,7 +47,7 @@ struct CloudPageView<Content: View>: View {
         .foregroundStyle(.white).tint(accent).preferredColorScheme(.dark)
         .toggleStyle(SpectrumToggleStyle(accent:accent))
         .navigationTitle(L10n.text(title)).navigationBarTitleDisplayMode(.inline)
-        .toolbar(SpectrumStyle.enabled ? .hidden : .visible,for:.navigationBar)
+        .toolbar(SpectrumStyle.enabled && !skin.apple ? .hidden : .visible,for:.navigationBar)
         .scrollDismissesKeyboard(.interactively)
     }
 }
@@ -61,6 +62,7 @@ struct CloudHeading: View {
 }
 
 struct CloudRow: View {
+    @Environment(\.musicAppearance) private var skin
     let title: String
     let accent: Color
     var symbol = "icloud"
@@ -89,7 +91,7 @@ struct CloudRow: View {
                 SpectrumIcon(symbol:"chevron.right",size:14).foregroundStyle(.white.opacity(0.7))
             }
         }.padding(.horizontal,12).padding(.vertical,6).frame(minHeight:58)
-            .background(SpectrumStyle.surface).contentShape(Rectangle())
+            .musicPanel(skin).contentShape(Rectangle())
     }
 }
 

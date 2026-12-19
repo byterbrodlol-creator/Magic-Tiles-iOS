@@ -5,6 +5,7 @@ import Combine
 import ImageIO
 
 @MainActor struct PlayerArtistScreen: View {
+    @Environment(\.musicAppearance) private var skin
     let name: String
     @ObservedObject var game: Game
     @ObservedObject var player: OfflinePlayback
@@ -139,7 +140,7 @@ import ImageIO
     }
 
     private func heading(_ key: String) -> some View {
-        Text(L10n.text(key).uppercased()).font(.system(size: 22, weight: .heavy)).italic()
+        Text(skin.apple ? L10n.text(key) : L10n.text(key).uppercased()).font(skin.apple ? .title2.bold() : .system(size: 22, weight: .heavy).italic())
             .accessibilityAddTraits(.isHeader)
     }
 
@@ -193,7 +194,7 @@ import ImageIO
                     .offset(y: appeared || reduced ? 0 : 17)
                     .animation(artistCurve?.delay(0.13), value: appeared)
             }
-        }.font(.system(size: 54,weight: .heavy)).italic().minimumScaleFactor(0.48)
+        }.font(skin.apple ? .largeTitle.bold() : .system(size: 54,weight: .heavy).italic()).minimumScaleFactor(0.48)
             .accessibilityElement(children: .ignore).accessibilityLabel(name)
     }
 
@@ -259,7 +260,7 @@ import ImageIO
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .transition(reduced ? .identity : .opacity.combined(with: .offset(y: -5)))
             }
-        }.padding(.horizontal,14).background(SpectrumStyle.surface)
+        }.padding(.horizontal,14).musicPanel(skin)
             .overlay(alignment:.leading) { Rectangle().fill(accent).frame(width:3) }
     }
     private var wikiSearch: URL? {
@@ -847,6 +848,7 @@ private struct ArtistRowEntrance: ViewModifier {
 }
 
 @MainActor private struct PlayerArtistAlbum: View {
+    @Environment(\.musicAppearance) private var skin
     let album: PlayerArtistCatalog.Release
     @ObservedObject var imports: PlayerArtistImports
     @ObservedObject var game: Game
@@ -863,7 +865,7 @@ private struct ArtistRowEntrance: ViewModifier {
                 HStack(spacing: 12) {
                     ArtistCatalogArtwork(url: album.artworkUrl100, size: 68, accent: accent)
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(album.collectionName).font(.title2.bold()).italic().lineLimit(3)
+                        Text(album.collectionName).font(.title2.bold()).italic(!skin.apple).lineLimit(3)
                         Text(album.artistName).font(.subheadline).foregroundStyle(.secondary)
                     }
                 }
@@ -872,7 +874,7 @@ private struct ArtistRowEntrance: ViewModifier {
                 } label: {
                     HStack(spacing: 10) {
                         Text(L10n.text("Artist album get all").uppercased())
-                            .font(.subheadline.bold()).italic()
+                            .font(.subheadline.bold()).italic(!skin.apple)
                         Spacer()
                         Image(systemName: "arrow.down.to.line").font(.subheadline.bold())
                     }

@@ -1,6 +1,7 @@
 import SwiftUI
 
 @MainActor struct OnlineMusicView: View {
+    @Environment(\.musicAppearance) private var skin
     let accent: Color
     @ObservedObject var model: OnlineMusicModel
     let searchText: String
@@ -74,7 +75,7 @@ import SwiftUI
                     }.frame(minHeight: 44)
                 }
             }.tint(accent).padding(.horizontal, 8).frame(minHeight: 56)
-                .background(OfflinePlayerPalette.surface)
+                .background(OfflinePlayerPalette.surface).clipShape(RoundedRectangle(cornerRadius: skin.apple ? 14 : 0))
         }
     }
 
