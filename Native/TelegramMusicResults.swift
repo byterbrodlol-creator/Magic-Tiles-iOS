@@ -128,7 +128,8 @@ enum TelegramMusicResults {
             guard let kind = button["type"] as? JSON, type(kind) == "inlineKeyboardButtonTypeCallback",
                   let data = kind["data"] as? String, !data.isEmpty, data.utf8.count <= 256,
                   Data(base64Encoded: data) != nil,
-                  let label = button["text"] as? String, !label.isEmpty else { return nil }
+                  let label = button["text"] as? String, !label.isEmpty,
+                  !normalized(label).split(separator: " ").contains("zip") else { return nil }
             let value = TelegramMusicChoice(chatID: chat, messageID: id, label: String(label.prefix(200)), data: data)
             return seen.insert(value.id).inserted ? value : nil
         }.prefix(60).map { $0 }
@@ -272,6 +273,37 @@ struct TelegramInlineMusicItem: Identifiable, Equatable {
 }
 
 extension TelegramMusicResults {
+    struct AlbumSelection: Equatable {
+        let title: String
+        let artist: String
+        let count: Int?
+        let date: String?
+    }
+
+    static func inlineAlbum(_ item: TelegramInlineMusicItem) -> AlbumSelection? {
+        guard item.audioDuration == nil, item.audioPerformer == nil else { return nil }
+        let detail = item.detail
+        let count = ["Total tracks", "Tracks amount", "Tracks", "Track count"].compactMap {
+            metadataValue(detail, key: $0).flatMap { Int($0.prefix(while: { $0.isNumber })) }
+        }.first
+        // A song's "Album: ..." credit alone is not an album result.
+        let labels = detail.components(separatedBy: .newlines).map(normalized)
+        let marked = labels.contains("album") || labels.contains("type album")
+            || labels.contains("альбом") || labels.contains("тип альбом")
+            || item.title.lowercased().hasPrefix("[album]")
+            || item.title.lowercased().hasPrefix("album:")
+            || item.title.hasPrefix("💿") || item.title.hasPrefix("📀")
+
+        guard count != nil || marked, metadataValue(detail, key: "Track") == nil,
+              let artist = metadataValue(detail, key: "Artist") ?? metadataValue(detail, key: "Artists"),
+              !normalized(artist).isEmpty else { return nil }
+        let title = metadataValue(detail, key: "Album") ?? metadataValue(item.title, key: "Album")
+            ?? item.title.replacingOccurrences(of: #"(?i)^\[album\]\s*"#, with: "", options: .regularExpression)
+                .trimmingCharacters(in: CharacterSet(charactersIn: "💿📀 ").union(.whitespacesAndNewlines))
+        guard !normalized(title).isEmpty else { return nil }
+        return AlbumSelection(title: title, artist: artist, count: count, date: metadataValue(detail, key: "Date"))
+    }
+
     static func inlineItems(_ response: JSON) -> [TelegramInlineMusicItem] {
         guard type(response) == "inlineQueryResults",
               let queryID = int(response["inline_query_id"]), queryID != 0,
@@ -396,7 +428,7 @@ extension TelegramMusicResults {
     static func waveSuggestion(_ item: TelegramInlineMusicItem) -> WaveTelegramSuggestion? {
         // Articles may be menus, prompts or recommendations for albums.
         // Require an explicit artist unless TDLib returned typed audio metadata.
-        guard let artist = metadataValue(item.detail, key: "Artist") ?? item.audioPerformer,
+        guard inlineAlbum(item) == nil, let artist = metadataValue(item.detail, key: "Artist") ?? item.audioPerformer,
               !normalized(artist).isEmpty, !normalized(item.title).isEmpty else { return nil }
         return .init(artist: String(artist.prefix(120)), title: String(item.title.prefix(160)),
                      duration: item.audioDuration)
@@ -497,7 +529,7 @@ extension TelegramMusicResults {
               let body = formatted["text"] as? String, body.utf8.count <= 12_000,
               let albumName = metadataValue(body, key: "Album"),
               let artistName = metadataValue(body, key: "Artist"),
-              let count = metadataValue(body, key: "Total tracks") ?? metadataValue(body, key: "Tracks amount"),
+              let count = metadataValue(body, key: "Total tracks") ?? metadataValue(body, key: "Tracks amount") ?? metadataValue(body, key: "Tracks"),
               Int(count) == total else { return false }
         return normalized(albumName) == normalized(title) && normalized(artistName) == normalized(artist)
     }
@@ -563,8 +595,10 @@ extension TelegramMusicResults {
     static func recognizableAlbumList(_ message: JSON, expected: [AlbumTrack]) -> Bool {
         guard let content = message["content"] as? JSON else { return false }
         let body = ((content["caption"] ?? content["text"]) as? JSON)?["text"] as? String ?? ""
-        guard !body.isEmpty, body.utf8.count <= 16_000 else { return false }
-        let matches = Set(body.split(whereSeparator: \.isNewline).compactMap { line -> Int? in
+        guard body.utf8.count <= 16_000 else { return false }
+        // DeezLoad may put every duration/title on an inline button below the photo.
+        let lines = body.components(separatedBy: .newlines) + choices(message).map(\.label)
+        let matches = Set(lines.compactMap { line -> Int? in
             let parts = line.split(separator:"|", maxSplits:1)
             guard parts.count == 2 else { return nil }
             let clock = parts[0].trimmingCharacters(in:.whitespaces)

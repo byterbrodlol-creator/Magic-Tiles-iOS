@@ -17,6 +17,7 @@ private enum OfflineLibrarySource: String, CaseIterable, Hashable {
 @MainActor struct OfflinePlayerLibrary: View {
     @ObservedObject var game: Game
     @ObservedObject var player: OfflinePlayback
+    @ObservedObject var imports: PlayerArtistImports
     let accent: Color
     var addOnly = false
     var vinyl = false
@@ -51,17 +52,30 @@ private enum OfflineLibrarySource: String, CaseIterable, Hashable {
     @State private var dragged: UUID?
     @State private var deleteTrack: SavedTrack?
     @State private var playlistTrack: SavedTrack?
-    @State private var statsTrack: SavedTrack?
+    @State private var editTrack: SavedTrack?
     @State private var deleteError = ""
     @Environment(\.accessibilityReduceMotion) private var reduced
 
     @State private var sourceFilter = CloudLibraryFilter.all
-    @State private var sort = "Queue"
+    @AppStorage("player.library.sort") private var sort = "Queue"
+    @AppStorage("player.library.reverse") private var reverse = false
+    @State private var speechLanguage = "Device"
+    @State private var coverSource = "Auto"
+    @State private var lyricSource = "Auto"
+    private var canReorder: Bool {
+        sort == "Queue" && sourceFilter != .recent && !(tab == .playlists && playlist != nil)
+    }
+    private var reversedOrder: Bool {
+        guard sort != "Queue" else { return false }
+        // The shared game comparator sorts these numeric fields largest first.
+        return ["Duration", "BPM"].contains(sort) ? !reverse : reverse
+    }
+    private var panel: some View { shellPaper.overlay(accent.opacity(0.09)) }
     @StateObject private var songs = CloudLibraryProjection()
     private var tracks: [SavedTrack] { songs.rows }
     private var songQuery: CloudSongQuery {
         .init(revision:game.songLibrary.revision,scope:sourceFilter,search:query,filter:tab == .favorites ? "Favorites" : "All",
-              sort:sort,playlist:tab == .playlists ? playlist : nil,flac:tab == .flac,order:player.queue.order)
+              sort:sort,playlist:tab == .playlists ? playlist : nil,flac:tab == .flac,order:player.queue.order, reverse:reversedOrder)
     }
 
     private var showingWave: Bool { source == .wave && !addOnly }
@@ -97,7 +111,7 @@ private enum OfflineLibrarySource: String, CaseIterable, Hashable {
                         .transition(.opacity)
                 }
             }
-            .clipped()
+            .layoutPriority(1)
         }
         .background {
             shellPaper.animation(reduced ? nil : .easeInOut(duration: 0.27),
@@ -174,8 +188,15 @@ private enum OfflineLibrarySource: String, CaseIterable, Hashable {
                 CloudFilterMenu(scope: $sourceFilter, accent: accent)
                 Menu {
                     Picker(L10n.text("Sort"), selection: $sort) {
-                        ForEach(["Queue","Recent","Title","Artist","Best","BPM","Duration"], id: \.self) {
-                            Text(L10n.text($0)).tag($0)
+                        ForEach(["Queue","Date added","Title","Artist","Album","Duration","BPM"], id: \.self) {
+                            Text(L10n.text($0 == "Queue" && tab == .playlists && playlist != nil ? "Playlist order" : $0)).tag($0)
+                        }
+                    }
+                    if sort != "Queue" {
+                        Divider()
+                        Picker(L10n.text("Order"), selection: $reverse) {
+                            Text(L10n.text("Ascending")).tag(false)
+                            Text(L10n.text("Descending")).tag(true)
                         }
                     }
                 } label: {
@@ -193,46 +214,47 @@ private enum OfflineLibrarySource: String, CaseIterable, Hashable {
             if source == .online {
                 onlineSourceContent
             } else {
-                TextField(L10n.text("Search songs or artists"), text: $query)
-                    .padding(12).background(SpectrumStyle.surface)
-                    .submitLabel(.search).padding(.horizontal, 16)
-                tabs
-                if tab == .playlists && playlist == nil {
-                    playlistCollections
-                } else {
-                if tab == .playlists {
-                    Button { playlist = nil } label: {
-                        HStack {
-                            OfflineGlyph("chevron.left", size: 16)
-                            Text(game.playlists.first(where: { $0.id == playlist })?.name ?? L10n.text("Playlists"))
-                                .font(.subheadline.bold()).lineLimit(1)
-                            Spacer()
-                        }.padding(.horizontal, 12).frame(minHeight: 44)
-                            .background(SpectrumStyle.surface).contentShape(Rectangle())
-                    }.buttonStyle(.plain).padding(.horizontal, 16)
-                }
                 ScrollView {
-                    let visible = tracks
-                    let medals = addOnly ? [:] : spectrumLibraryMedalIndex(game.history)
-                    LazyVStack(spacing: 0) {
-                        if visible.isEmpty {
-                            Text(L10n.text("No results")).font(.subheadline)
-                                .foregroundStyle(OfflinePlayerPalette.muted).padding(.vertical, 16)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                        ForEach(Array(visible.enumerated()), id: \.element.id) { index, track in
-                            librarySongRow(track, number: index + 1, visible: visible,
-                                           medals: medals[track.fingerprint] ?? (0, 0))
-                            .onDrop(of: [.plainText], delegate: OfflineReorderDrop(target: track.id, dragged: $dragged, move: { id, target in
-                                let moved = OfflineQueue.moving(visible.map(\.id), id: id, before: target)
-                                withAnimation(reduced ? nil : .easeOut(duration: 0.18)) {
-                                    player.reorder(OfflineQueue.replacingVisible(player.queue.order, with: moved))
+                    VStack(alignment: .leading, spacing: 12) {
+                        TextField(L10n.text("Search songs or artists"), text: $query)
+                            .padding(12).background(panel).tint(accent)
+                            .submitLabel(.search).padding(.horizontal, 16)
+                        tabs
+                        if tab == .playlists && playlist == nil {
+                            playlistCollections
+                        } else {
+                            if tab == .playlists {
+                                Button { playlist = nil } label: {
+                                    HStack {
+                                        OfflineGlyph("chevron.left", size: 16)
+                                        Text(game.playlists.first(where: { $0.id == playlist })?.name ?? L10n.text("Playlists"))
+                                            .font(.subheadline.bold()).lineLimit(1)
+                                        Spacer()
+                                    }.padding(.horizontal, 12).frame(minHeight: 44)
+                                        .background(SpectrumStyle.surface).contentShape(Rectangle())
+                                }.buttonStyle(.plain).padding(.horizontal, 16)
+                            }
+                            let visible = tracks
+                            LazyVStack(spacing: 0) {
+                                if visible.isEmpty {
+                                    Text(L10n.text("No results")).font(.subheadline)
+                                        .foregroundStyle(OfflinePlayerPalette.muted).padding(.vertical, 16)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
                                 }
-                            }))
+                                ForEach(Array(visible.enumerated()), id: \.element.id) { index, track in
+                                    librarySongRow(track, number: index + 1, visible: visible)
+                                    .onDrop(of: [.plainText], delegate: OfflineReorderDrop(target: track.id, dragged: $dragged, move: { id, target in
+                                        guard canReorder else { return }
+                                        let moved = OfflineQueue.moving(visible.map(\.id), id: id, before: target)
+                                        withAnimation(reduced ? nil : .easeOut(duration: 0.18)) {
+                                            player.reorder(OfflineQueue.replacingVisible(player.queue.order, with: moved))
+                                        }
+                                    }))
+                                }
+                            }.padding(.horizontal, 16)
                         }
-                    }.padding(.horizontal, 16)
-                }
-                }
+                    }.padding(.vertical, 6)
+                }.scrollDismissesKeyboard(.interactively)
             }
             if let current = player.track {
                 OfflinePanelMini(track: current, player: player, accent: accent, vinyl: vinyl,
@@ -252,8 +274,9 @@ private enum OfflineLibrarySource: String, CaseIterable, Hashable {
                     }
 #endif
             }
-            .sheet(item: $statsTrack, onDismiss: { player.reconcile() }) { track in
-                TrackResultsScreen(game: game, trackID: track.id)
+            .sheet(item: $editTrack, onDismiss: { player.reconcile() }) { track in
+                SongMetadataEditor(game: game, track: track, spectrum: true, speechLanguage: $speechLanguage,
+                    coverSource: $coverSource, lyricSource: $lyricSource, close: { editTrack = nil }, playerAccent: accent)
             }
             .alert(L10n.text("Delete song?"), isPresented: Binding(
                 get: { deleteTrack != nil }, set: { if !$0 { deleteTrack = nil } }
@@ -275,8 +298,7 @@ private enum OfflineLibrarySource: String, CaseIterable, Hashable {
 
     }
 
-    @ViewBuilder private func librarySongRow(_ track: SavedTrack, number: Int, visible: [SavedTrack],
-                                             medals: (Int, Int)) -> some View {
+    @ViewBuilder private func librarySongRow(_ track: SavedTrack, number: Int, visible: [SavedTrack]) -> some View {
         let current = track.id == player.track?.id
         let reorder: () -> NSItemProvider = {
             dragged = track.id
@@ -289,22 +311,22 @@ private enum OfflineLibrarySource: String, CaseIterable, Hashable {
                             trailing: { player.enqueue(track.id); close() },
                             trailingIcon: "plus", trailingLabel: "Offline add to queue", grip: reorder)
         } else {
-            SpectrumSongRow(track: track, index: number, stars: medals.0, crowns: medals.1,
+            SpectrumSongRow(track: track, index: number,
                 selected: current, busy: game.loading, accent: accent,
                 select: {
                     if !current { player.select(track.id, source: visible.map(\.id), autoplay: player.artworkPlaying) }
-                }, favorite: { game.toggleFavorite(track) }, stats: { statsTrack = track },
+                }, favorite: { game.toggleFavorite(track) }, stats: { editTrack = track },
                 remove: { deleteTrack = track }, addPlaylist: { playlistTrack = track },
                 playerActions: .init(enqueue: { player.enqueue(track.id) },
                                      playNext: { player.playNext(track.id) },
-                                     reorder: sort == "Queue" ? reorder : nil))
-                .modifier(SpectrumLibraryScrollMotion())
+                                     reorder: canReorder ? reorder : nil,
+                                     vinyl: vinylStyle, opened: vinyl && current && player.artworkPlaying, paper: shellPaper))
         }
     }
 
     private var playlistCollections: some View {
         let covers = Dictionary(game.library.map { ($0.fingerprint, $0) }, uniquingKeysWith: { first, _ in first })
-        return ScrollView {
+        return Group {
             LazyVStack(spacing: 0) {
                 if game.playlists.isEmpty {
                     Text(L10n.text("No results")).font(.subheadline).foregroundStyle(OfflinePlayerPalette.muted)
@@ -313,11 +335,8 @@ private enum OfflineLibrarySource: String, CaseIterable, Hashable {
                 ForEach(game.playlists) { list in
                     Button { playlist = list.id } label: {
                         HStack(spacing: 12) {
-                            if let artwork = list.fingerprints.lazy.compactMap({ covers[$0] }).first {
-                                OfflineVinylThumbnail(track: artwork, size: 62, accent: accent, opened: false)
-                            } else {
-                                Rectangle().fill(SpectrumStyle.surface).frame(width: 62, height: 62)
-                            }
+                            PlaylistSleeve(list: list, fallback: list.fingerprints.lazy.compactMap { covers[$0] }.first,
+                                           accent: accent)
                             Text(list.name).font(.system(size: 14, weight: .bold)).lineLimit(1)
                             Spacer(minLength: 4)
                             Text(list.fingerprints.count, format: .number).font(.caption.monospaced())
@@ -374,7 +393,7 @@ private enum OfflineLibrarySource: String, CaseIterable, Hashable {
             }
         }
         .frame(height: wave ? 46 : 44)
-        .background(wave ? waveColors.paper : SpectrumStyle.surface)
+        .background { if wave { waveColors.paper } else { panel } }
         .overlay(alignment: .top) { shellInk.opacity(wave ? 0.24 : 0).frame(height: 1).allowsHitTesting(false) }
         .overlay(alignment: .bottom) { shellInk.opacity(wave ? 0.24 : 0).frame(height: 1).allowsHitTesting(false) }
         .padding(.horizontal, wave ? 0 : 16)
@@ -633,7 +652,7 @@ private enum OfflineLibrarySource: String, CaseIterable, Hashable {
                 }
             }
             if telegramSource {
-                TelegramMusicView(game: game, player: player, accent: accent, onPlay: close,
+                TelegramMusicView(game: game, player: player, imports: imports, accent: accent, onPlay: close,
                     embeddedQuery: $onlineQuery)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
@@ -790,6 +809,35 @@ private enum OfflineLibrarySource: String, CaseIterable, Hashable {
     }
 }
 
+private struct PlaylistSleeve: View {
+    let list: SongPlaylist
+    let fallback: SavedTrack?
+    let accent: Color
+    @State private var image: UIImage?
+    @State private var revision = 0
+
+    var body: some View {
+        Group {
+            if let image {
+                Image(uiImage: image).resizable().scaledToFill().frame(width: 62, height: 62).clipped()
+            } else if let fallback {
+                OfflineVinylThumbnail(track: fallback, size: 62, accent: accent, opened: false)
+            } else {
+                Rectangle().fill(SpectrumStyle.surface).frame(width: 62, height: 62)
+            }
+        }
+        .frame(width: 78, height: 62)
+        .onReceive(NotificationCenter.default.publisher(for: CoverCache.changed)) { notice in
+            if notice.object as? String == SongLibrary.playlistCoverURL(list.id)?.path { revision += 1 }
+        }
+        .task(id: revision) {
+            guard list.importedAlbumID != nil, let url = SongLibrary.playlistCoverURL(list.id) else { return }
+            let cover = await Task.detached(priority: .utility) { CoverCache.shared.image(url) }.value
+            if !Task.isCancelled { image = cover }
+        }
+    }
+}
+
 /// A short, clipping-only reveal: grows out of the selected center plate without
 /// distorting the cover or translating the tab bar. No timers or screenshots.
 private struct LibraryWaveReveal: AnimatableModifier {
@@ -894,7 +942,7 @@ private struct OfflineTrackRow: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(track.displayTitle).font(.system(size: 13, weight: .bold))
                             .foregroundStyle(current ? accent : OfflinePlayerPalette.text).lineLimit(1)
-                        Text(track.sourceLabel + L10n.artist(track) + " · " + (track.filename as NSString).pathExtension.uppercased() + " · " + track.timeLabel)
+                        Text(track.sourceLabel + L10n.artist(track) + " В· " + (track.filename as NSString).pathExtension.uppercased() + " В· " + track.timeLabel)
                             .font(.system(size: 11)).foregroundStyle(OfflinePlayerPalette.muted).lineLimit(1)
                     }.frame(maxWidth: .infinity, alignment: .leading)
                 }.frame(minHeight: 44).contentShape(Rectangle())

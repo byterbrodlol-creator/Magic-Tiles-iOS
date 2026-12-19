@@ -81,7 +81,7 @@ import AVFoundation
                     .zIndex(9)
                 }
                 if libraryVisible {
-                    OfflinePlayerLibrary(game: game, player: player, accent: accent, addOnly: addOnly, vinyl: vinylStyle && vinylMotion, vinylStyle: vinylStyle, close: hideLibrary,
+                    OfflinePlayerLibrary(game: game, player: player, imports: artistImports, accent: accent, addOnly: addOnly, vinyl: vinylStyle && vinylMotion, vinylStyle: vinylStyle, close: hideLibrary,
                                          waveAccentChanged: { waveDockAccent = $0 }, openTelegramSetup: { telegram = true })
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .background(playerBackground)
@@ -152,7 +152,7 @@ import AVFoundation
                 }
             }
             .fullScreenCover(isPresented: $telegram) {
-                TelegramMusicView(game: game, player: player, accent: accent, onPlay: {
+                TelegramMusicView(game: game, player: player, imports: artistImports, accent: accent, onPlay: {
                     telegram = false
                     hideSettings()
                 })
@@ -305,7 +305,7 @@ import AVFoundation
 
     private var automaticLyricsKey: PlayerLyricsLookupKey? {
         // Only the current saved recording, never the whole library or a transient preview.
-        guard scenePhase == .active, !gameplayAudioActive, player.archiveSong == nil,
+        guard !gameplayAudioActive, player.archiveSong == nil,
               let track = player.track else { return nil }
         return PlayerLyricsLookupKey(track)
     }

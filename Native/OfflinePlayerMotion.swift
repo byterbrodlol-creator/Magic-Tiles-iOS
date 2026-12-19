@@ -70,7 +70,7 @@ struct OfflineChangingArtwork: View {
     @State private var shown: SavedTrack?
     @State private var initialized = false
     var body: some View {
-        let presented = initialized ? shown : track
+        let presented = initialized && shown?.id != track?.id ? shown : track
         ZStack {
             if let presented = presented {
                 SongArtwork(track: presented, size: size, cornerRadius: 0, compactScrolling: true, offlineIcon: true)
@@ -305,6 +305,7 @@ struct OfflineVinylThumbnail: View {
     let size: CGFloat
     let accent: Color
     let opened: Bool
+    var outlined = false
     @Environment(\.accessibilityReduceMotion) private var reduced
     var body: some View {
         ZStack {
@@ -314,7 +315,13 @@ struct OfflineVinylThumbnail: View {
                 Circle().fill(accent).frame(width: size * 0.23, height: size * 0.23)
             }.frame(width: size * 0.88, height: size * 0.88)
                 .offset(x: opened ? size * 0.27 : 0)
-            OfflineChangingArtwork(track: track, size: size).offset(x: opened ? -size * 0.12 : 0)
+            OfflineChangingArtwork(track: track, size: size)
+                .overlay {
+                    if outlined {
+                        OfflineOpticalCoating(repeatMode: .one, shuffle: false, reduced: reduced,
+                            visible: true, border: true, accent: accent).padding(-3).allowsHitTesting(false)
+                    }
+                }.offset(x: opened ? -size * 0.12 : 0)
         }.frame(width: size + 16, height: size)
             .animation(reduced ? nil : .easeInOut(duration: 0.35), value: opened)
             .animation(reduced ? nil : .easeInOut(duration: 0.45), value: accent)

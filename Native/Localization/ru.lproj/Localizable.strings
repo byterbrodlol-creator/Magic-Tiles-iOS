@@ -1821,7 +1821,13 @@
 "Artist album unavailable" = "Для этого альбома Telegram не предложил GET ALL. Попробуйте скачать треки по одному.";
 "No lyrics available" = "Текст песни недоступен";
 "Artist similar loading" = "Поиск похожих артистов…";
-"Artist album playlist detail" = "Скачанные треки появятся в плейлисте альбома в игре.";
+"Artist album playlist detail" = "Скачанные треки появятся в плейлисте альбома в медиатеке.";
 "Artist album metadata unavailable" = "Не удалось подтвердить точный альбом и список треков. Запрос в Telegram не отправлен.";
 "Artist album playlist saved" = "Плейлист альбома: %d/%d треков";
 "Artist album no audio" = "Telegram не прислал ни одного трека этого альбома, который можно сохранить.";
+"Album" = "Альбом";
+"Date added" = "Дата добавления";
+"Order" = "Порядок";
+"Ascending" = "По возрастанию";
+"Descending" = "По убыванию";
+"Playlist order" = "Порядок плейлиста";

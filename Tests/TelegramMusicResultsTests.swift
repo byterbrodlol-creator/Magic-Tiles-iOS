@@ -68,6 +68,13 @@ import Foundation
         precondition(settings["mute_for"] as? Int32 == Int32.max)
         precondition(settings["show_preview"] as? Bool == false)
         precondition(settings["sound_id"] as? String == "123")
+        let albumResult = TelegramInlineMusicItem(queryID: 1, resultID: "release", title: "Record",
+            detail: "Artist: Singer\nTotal tracks: 12")
+        precondition(TelegramMusicResults.inlineAlbum(albumResult)?.count == 12)
+        precondition(TelegramMusicResults.waveSuggestion(albumResult) == nil)
+        let singleResult = TelegramInlineMusicItem(queryID: 1, resultID: "song", title: "Song",
+            detail: "Artist: Singer\nAlbum: Record")
+        precondition(TelegramMusicResults.inlineAlbum(singleResult) == nil)
         let albumCard: [String:Any] = [
             "chat_id": 9, "id": 55, "is_outgoing": false,
             "sender_id": ["@type":"messageSenderUser", "user_id":9],
@@ -91,6 +98,13 @@ import Foundation
             ["text":"Download ZIP 🧳","type":["@type":"inlineKeyboardButtonTypeCallback","data":"cGFpZA=="]]
         ]]]
         precondition(TelegramMusicResults.albumButton(paidOnly,getAll:true) == nil)
+        precondition(TelegramMusicResults.choices(paidOnly).isEmpty)
+        var photoCard = albumCard
+        photoCard["content"] = ["@type":"messagePhoto", "caption":[
+            "text":"💿 Album: Последний альбом\n👤 Artist: Noize MC\n📅 Date: 2015-01-01\n🎧 Total tracks: 20"],
+            "photo":["sizes":[["photo":["id":77,"size":15000]]]]]
+        precondition(TelegramMusicResults.exactAlbumCard(photoCard,title:"Последний альбом",artist:"Noize MC",total:20))
+        precondition(TelegramMusicResults.artistAlbumCover(photoCard) == 77)
         let expected = [TelegramMusicResults.AlbumTrack(title:"Test song", artist:"Test artist", duration:180)]
         precondition(TelegramMusicResults.albumTrackIndex(TelegramMusicResults.track(message)!, expected) == 0)
         precondition(TelegramMusicResults.albumTrackIndex(TelegramMusicResults.track(message)!, expected + expected) == nil)
@@ -105,6 +119,18 @@ import Foundation
             .init(title:"Бэктон #1", artist:"Noize MC", duration:215),
             .init(title:"Ты не считаешь", artist:"Noize MC", duration:274),
             .init(title:"Красный октябрь", artist:"Noize MC", duration:231)]
+        var keyboardOnly = albumCard
+        keyboardOnly.removeValue(forKey: "reply_to")
+        keyboardOnly["content"] = ["@type":"messagePhoto", "caption":["text":"Track list"]]
+        let titles = ["0:03:35 | Noize MC - Бэктон #1", "0:04:34 | Noize MC - Ты не считаешь",
+                      "0:03:51 | Noize MC - Красный октябрь", "GET ALL ⬇️", "Download ZIP 🗃", "BACK"]
+        let buttons: [[[String: Any]]] = titles.enumerated().map { index, title in
+            [["text": title, "type": ["@type":"inlineKeyboardButtonTypeCallback",
+                "data":Data([UInt8(index)]).base64EncodedString()]]]
+        }
+        keyboardOnly["reply_markup"] = ["@type":"replyMarkupInlineKeyboard", "rows": buttons]
+        precondition(TelegramMusicResults.exactAlbumKeyboard(keyboardOnly, chat:9, bot:9, request:54, card:55,
+            title:"Последний альбом", artist:"Noize MC", total:20, expected:exactTargets)?.data == Data([3]).base64EncodedString())
         var separateKeyboard = albumCard
         separateKeyboard["id"] = 56
         separateKeyboard.removeValue(forKey:"reply_to")

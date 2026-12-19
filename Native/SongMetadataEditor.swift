@@ -9,10 +9,12 @@ struct SongMetadataEditor: View {
     let close: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduced
     private var trackID: UUID { track.id }
-    private var statsAccent: Color { SpectrumStyle.accent(ThemeStyle.current.accent) }
+    let playerAccent: Color?
+    private var statsAccent: Color { playerAccent ?? SpectrumStyle.accent(ThemeStyle.current.accent) }
 
     init(game: Game, track: SavedTrack, spectrum: Bool, speechLanguage: Binding<String>,
-         coverSource: Binding<String>, lyricSource: Binding<String>, close: @escaping () -> Void) {
+         coverSource: Binding<String>, lyricSource: Binding<String>, close: @escaping () -> Void, playerAccent: Color? = nil) {
+        self.playerAccent = playerAccent
         _game = ObservedObject(wrappedValue: game)
         self.track = track
         self.spectrum = spectrum
@@ -32,7 +34,7 @@ struct SongMetadataEditor: View {
                     .frame(width:44,height:44).background(SpectrumStyle.surface)
             }.buttonStyle(MenuMotionButtonStyle()).accessibilityLabel("Cancel")
             VStack(alignment:.leading,spacing:4){
-                Text("MAGIC TILES / SPECTRUM").font(.caption2.weight(.heavy)).tracking(1.6).foregroundStyle(.secondary)
+                Text(playerAccent == nil ? "MAGIC TILES / SPECTRUM" : L10n.text("MUSIC LIBRARY")).font(.caption2.weight(.heavy)).tracking(1.6).foregroundStyle(.secondary)
                 Text("EDIT SONG").font(L10n.font("AvenirNext-Heavy", size: 30)).italic().lineLimit(1).minimumScaleFactor(0.7)
             }
             Spacer(minLength:0)

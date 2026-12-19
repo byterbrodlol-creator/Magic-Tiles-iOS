@@ -139,7 +139,14 @@ final class SongLibrary {
         }
         persistPlaylists()
     }
-    func removePlaylist(_ id:UUID){playlists.removeAll{$0.id==id};persistPlaylists()}
+    static func playlistCoverURL(_ id: UUID) -> URL? {
+        (try? trackFolder())?.appendingPathComponent("playlist-" + id.uuidString + ".jpg")
+    }
+    func removePlaylist(_ id: UUID) {
+        if let url = Self.playlistCoverURL(id) { try? FileManager.default.removeItem(at: url) }
+        playlists.removeAll { $0.id == id }
+        persistPlaylists()
+    }
     func togglePlaylistTrack(_ id:UUID,_ fingerprint:String){
         guard let i=playlists.firstIndex(where:{$0.id==id})else{return}
         if playlists[i].fingerprints.contains(fingerprint){playlists[i].fingerprints.removeAll{$0==fingerprint}}else{playlists[i].fingerprints.append(fingerprint)}

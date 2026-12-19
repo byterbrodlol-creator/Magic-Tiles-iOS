@@ -29,6 +29,7 @@ struct CloudSongQuery: Equatable {
     var playlist: UUID?
     var flac = false
     var order: [UUID]?
+    var reverse = false
 }
 
 /// Sort and filter a value snapshot. Cancelling a superseded query discards its result.
@@ -58,6 +59,15 @@ struct CloudSongQuery: Equatable {
             if Task.isCancelled { return [] }
             let sorted = LibrarySelection.tracks(in:candidates,playlists:playlists,query:request.search,
                                                 filter:request.filter,sort:request.sort,playlistFilter:request.playlist)
+            if request.scope == .recent && request.order != nil && request.sort != "Queue" {
+                let ids = Set(recent)
+                return sorted.filter { ids.contains($0.id) }
+            }
+            if request.sort == "Queue", request.scope != .recent, let id = request.playlist,
+               let list = playlists.first(where: { $0.id == id }) {
+                let byFingerprint = Dictionary(sorted.map { ($0.fingerprint, $0) }, uniquingKeysWith: { first, _ in first })
+                return list.fingerprints.compactMap { byFingerprint[$0] }
+            }
             if let order = request.scope == .recent ? recent : (request.sort == "Queue" ? request.order : nil) {
                 let lookup = Dictionary(uniqueKeysWithValues:sorted.map { ($0.id,$0) })
                 return order.compactMap { lookup[$0] }
@@ -67,7 +77,7 @@ struct CloudSongQuery: Equatable {
         let result = await withTaskCancellationHandler(operation:{ await task.value },onCancel:{ task.cancel() })
         guard !Task.isCancelled else { return }
         last = request
-        rows = result
+        rows = request.reverse ? Array(result.reversed()) : result
     }
 }
 

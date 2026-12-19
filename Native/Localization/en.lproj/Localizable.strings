@@ -1821,7 +1821,13 @@
 "Artist album unavailable" = "Telegram did not offer Get All for this album. Try downloading individual tracks.";
 "No lyrics available" = "No lyrics available";
 "Artist similar loading" = "Finding similar artists…";
-"Artist album playlist detail" = "Downloaded tracks appear in an album playlist in the game.";
+"Artist album playlist detail" = "Downloaded tracks appear in an album playlist in your music library.";
 "Artist album metadata unavailable" = "The exact album and track list could not be verified. No request was sent to Telegram.";
 "Artist album playlist saved" = "Album playlist: %d/%d tracks";
 "Artist album no audio" = "Telegram did not send any saveable tracks for this album.";
+"Album" = "Album";
+"Date added" = "Date added";
+"Order" = "Order";
+"Ascending" = "Ascending";
+"Descending" = "Descending";
+"Playlist order" = "Playlist order";

@@ -594,7 +594,7 @@ private struct ArtistLoadingStatus: View {
     }
 }
 
-@MainActor private struct ArtistImportStatus: View {
+@MainActor struct ArtistImportStatus: View {
     @ObservedObject var imports: PlayerArtistImports
     let accent: Color
 

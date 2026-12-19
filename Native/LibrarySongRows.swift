@@ -42,7 +42,7 @@ struct SongRowGestures:UIViewRepresentable {
         }
         func cancel(){
             invalidateTimers()
-            parent.holding(false)
+            if !didHold { parent.holding(false) }
             parent.pressing(false,origin)
         }
         @objc func didTap(_ recognizer:UITapGestureRecognizer){
@@ -66,7 +66,7 @@ struct SongRowGestures:UIViewRepresentable {
                 let task=DispatchWorkItem{[weak self,weak recognizer] in
                     guard let self=self,let recognizer=recognizer,self.touchToken==token,!self.moved,
                           recognizer.state == .began || recognizer.state == .changed else{return}
-                    self.didHold=true;self.parent.holding(false);self.parent.pressing(false,self.origin);self.parent.held()
+                    self.didHold=true;self.parent.pressing(false,self.origin);self.parent.held();self.parent.holding(false)
                 }
                 timer=task;DispatchQueue.main.asyncAfter(deadline:.now()+3,execute:task)
             case .changed:
@@ -275,6 +275,9 @@ struct SpectrumSongPlayerActions {
     let enqueue: () -> Void
     let playNext: () -> Void
     let reorder: (() -> NSItemProvider)?
+    let vinyl: Bool
+    let opened: Bool
+    let paper: Color
 }
 
 // Dedicated Spectrum track list. The legacy row remains unchanged for Legacy.
@@ -295,6 +298,7 @@ struct SpectrumSongRow:View {
     @Environment(\.accessibilityReduceMotion) private var reduced
     @State private var offset:CGFloat=0
     @State private var hold:CGFloat=0
+    @State private var completed=false
     @State private var touching=false
     @State private var waves:[PressWave]=[]
     var body:some View {
@@ -310,9 +314,24 @@ struct SpectrumSongRow:View {
                 HStack(spacing:10){
                     Text(String(format:"%02d",index)).font(.caption2.weight(.heavy)).italic()
                         .monospacedDigit().foregroundStyle(.secondary).frame(width:22,alignment:.leading)
-                    SongArtwork(track:track,size:43,cornerRadius:0,compactScrolling:true)
+                    Group {
+                        if let actions = playerActions, actions.vinyl {
+                            OfflineVinylThumbnail(track: track, size: 43, accent: accent, opened: actions.opened,
+                                                  outlined: selected)
+                        } else {
+                            SongArtwork(track:track,size:43,cornerRadius:0,compactScrolling:true)
+                        }
+                    }
                         .padding(3)
-                        .overlay{if selected{SpectrumCoverBorder(accent:accent,radius:0,paused:offset != 0)}}
+                        .overlay {
+                            if selected {
+                                if playerActions == nil { SpectrumCoverBorder(accent:accent,radius:0,paused:offset != 0) }
+                                else if playerActions?.vinyl == false {
+                                    OfflineOpticalCoating(repeatMode: .one, shuffle: false, reduced: reduced,
+                                        visible: offset == 0, border: true, accent: accent).allowsHitTesting(false)
+                                }
+                            }
+                        }
                         .modifier(SpectrumCoverPulse(trigger:selected ? track.id:nil))
                         .scaleEffect(touching && !reduced ? 0.96:1)
                         .animation(reduced ? nil:.easeOut(duration:0.11),value:touching)
@@ -322,12 +341,14 @@ struct SpectrumSongRow:View {
                         Text(track.sourceLabel+L10n.artist(track)+" · "+track.timeLabel).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                         HStack(spacing:5){
                             if let bpm=track.bpm{Text(L10n.format("%lld BPM", Int64(Int(bpm.rounded()))))}
-                            Text(L10n.format("Best %lld", Int64(track.best)))
-                            if stars>0 || crowns>0 {
-                                HStack(spacing:2){
-                                    ForEach(0..<6){i in MedalMark(crown:i>=3,earned:i<3 ? i<stars:i-3<crowns,size:10)}
-                                }.accessibilityLabel("\(stars) stars, \(crowns) crowns")
-                            }else if track.completions>0{SpectrumIcon(symbol:"checkmark.seal.fill",size:12).foregroundStyle(ThemeStyle.complete)}
+                            if playerActions == nil {
+                                Text(L10n.format("Best %lld", Int64(track.best)))
+                                if stars>0 || crowns>0 {
+                                    HStack(spacing:2){
+                                        ForEach(0..<6){i in MedalMark(crown:i>=3,earned:i<3 ? i<stars:i-3<crowns,size:10)}
+                                    }.accessibilityLabel("\(stars) stars, \(crowns) crowns")
+                                }else if track.completions>0{SpectrumIcon(symbol:"checkmark.seal.fill",size:12).foregroundStyle(ThemeStyle.complete)}
+                            }
                         }.font(.caption2).foregroundStyle(.secondary).lineLimit(1)
                     }.frame(maxWidth:.infinity,alignment:.leading).layoutPriority(1)
                 }.frame(maxWidth:.infinity,alignment:.leading).frame(height:68).contentShape(Rectangle())
@@ -343,12 +364,21 @@ struct SpectrumSongRow:View {
                     },holding:{active in
                         if active && !busy{
                             if GamePreferences.vibration>0{UIImpactFeedbackGenerator(style:.light).impactOccurred(intensity:CGFloat(min(1,GamePreferences.vibration)*0.65))}
+                            completed=false
                             hold=0
                             withAnimation(reduced ? nil:.linear(duration:2.55)){hold=1}
-                        }else{withAnimation(reduced ? nil:.easeOut(duration:0.10)){hold=0}}
+                        } else if !completed { withAnimation(reduced ? nil:.easeOut(duration:0.10)){hold=0} }
                     },held:{if !busy{
                         if GamePreferences.vibration>0{UIImpactFeedbackGenerator(style:.medium).impactOccurred(intensity:CGFloat(min(1,GamePreferences.vibration)))}
+                        completed=true
+                        hold=1
                         stats()
+                        DispatchQueue.main.asyncAfter(deadline:.now()+0.4) {
+                            guard completed else { return }
+                            var transaction = Transaction()
+                            transaction.disablesAnimations = true
+                            withTransaction(transaction) { hold=0; completed=false }
+                        }
                     }},drag:{if !busy{offset=$0}},swiped:{left in if !busy{if left{remove()}else{addPlaylist()}}},nativeTap:true)
                     .frame(height:68).clipped().contentShape(Rectangle())
                 }
@@ -360,7 +390,10 @@ struct SpectrumSongRow:View {
                 }
                 favoriteWithActions
             }.padding(.horizontal,4).frame(minHeight:68)
-             .background(SpectrumStyle.base)
+             .background {
+                 (playerActions?.paper ?? SpectrumStyle.base)
+                     .overlay(accent.opacity(playerActions == nil ? 0 : selected ? 0.14 : 0.035))
+             }
              .overlay{
                  RippleLayer(waves:waves,color:accent,reduced:reduced).opacity(0.25).clipped().allowsHitTesting(false).accessibilityHidden(true)
              }
@@ -374,7 +407,7 @@ struct SpectrumSongRow:View {
          .overlay(alignment:.bottom){Rectangle().fill(.white.opacity(0.08)).frame(height:1).allowsHitTesting(false)}
          .contentShape(Rectangle()).accessibilityElement(children:.contain).accessibilityAddTraits(selected ? [.isButton,.isSelected]:.isButton)
          .accessibilityAction{if !busy{select()}}
-         .accessibilityAction(named:Text("Song statistics")){stats()}
+         .accessibilityAction(named:Text(playerActions == nil ? L10n.text("Song statistics") : L10n.text("Edit song"))){stats()}
          .accessibilityAction(named:Text("Delete song")){if !busy{remove()}}
          .accessibilityAction(named:Text("Add to playlist")){if !busy{addPlaylist()}}
          .accessibilityAction(named:Text(track.favorite==true ? L10n.text("Remove from favorites"):L10n.text("Add to favorites"))){favorite()}
@@ -387,7 +420,7 @@ struct SpectrumSongRow:View {
             favoriteControl.contextMenu {
                 Button(L10n.text("Offline add to queue"), action: actions.enqueue)
                 Button(L10n.text("Offline play next"), action: actions.playNext)
-                Button(L10n.text("Song statistics"), action: stats)
+                Button(L10n.text("Edit song"), action: stats)
                 Button(L10n.text("Add to playlist"), action: addPlaylist)
                 if track.cloud != nil { CloudPinButton(track: track) }
                 if let credit = track.archiveCredit {

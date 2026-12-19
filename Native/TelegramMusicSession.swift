@@ -113,7 +113,7 @@ private enum TelegramCredentialStore {
     private var inlineCoverTask: Task<Void, Never>?
     private var coverFileID: Int32?
     private var artistAlbumChatID: Int64?
-    private var artistAlbumCover: Data?
+    private(set) var artistAlbumCover: Data?
     private var artistAlbumMessages: [Int64: JSON] = [:]
     private var inlineArtworkRequests = 0
     private var inlineInternetRequests = 0
@@ -246,6 +246,9 @@ private enum TelegramCredentialStore {
             captureWaveInlineSend(json, failed: false)
             if let artistAlbumChatID, let message = json["message"] as? JSON,
                TelegramMusicResults.int(message["chat_id"]) == artistAlbumChatID {
+                if let temporary = TelegramMusicResults.int(json["old_message_id"]) {
+                    artistAlbumMessages.removeValue(forKey: temporary)
+                }
                 accept(message)
             }
             if inlineMode, awaitingInlineReply,
@@ -453,6 +456,7 @@ private enum TelegramCredentialStore {
     }
     private func accept(_ message: JSON) {
         if let artistAlbumChatID, TelegramMusicResults.int(message["chat_id"]) == artistAlbumChatID,
+           !(message["sending_state"] is JSON),
            let id = TelegramMusicResults.int(message["id"]), id > baseline,
            artistAlbumMessages[id] != nil || artistAlbumMessages.count < 150 {
             artistAlbumMessages[id] = message
@@ -733,9 +737,9 @@ private enum TelegramCredentialStore {
                            "message_id":track.messageID], timeout:8),
               current == generation, properties["can_be_saved"] as? Bool == true,
               properties["has_protected_content_by_other_user"] as? Bool != true else { return nil }
+        if let artistAlbumCover { return artistAlbumCover }
         if let id = track.coverFileID, let attached = await downloadCover(id), current == generation { return attached }
         guard current == generation else { return nil }
-        if let artistAlbumCover { return artistAlbumCover }
         guard tracks.count == 1, let selectedInlineItem else { return nil }
         if let inlineCover { return inlineCover }
         return await inlineArtwork(selectedInlineItem)
@@ -799,7 +803,7 @@ private enum TelegramCredentialStore {
                     "from_message_id":0,"offset":0,"limit":100,"only_local":false], timeout:6)
                 try ensureCurrent()
                 for row in history?["messages"] as? [JSON] ?? [] {
-                    guard let id = TelegramMusicResults.int(row["id"]), id > baseline,
+                    guard !(row["sending_state"] is JSON), let id = TelegramMusicResults.int(row["id"]), id > baseline,
                           artistAlbumMessages[id] != nil || artistAlbumMessages.count < 150 else { continue }
                     // Do not overwrite an edit received while history was in flight.
                     if artistAlbumMessages[id] == nil { artistAlbumMessages[id] = row }
@@ -893,11 +897,12 @@ private enum TelegramCredentialStore {
                             cardID = TelegramMusicResults.int(card["id"])
                             cardCover = TelegramMusicResults.artistAlbumCover(card)
                         } else if let list = currentRows.first(where: {
-                            TelegramMusicResults.albumLineage($0, chat:cid, allowedParents:[requestID])
+                            !TelegramMusicResults.albumReplyHasConflictingParent($0, chat:cid, allowedParents:[requestID])
                                 && TelegramMusicResults.recognizableAlbumList($0, expected:expected)
                                 && TelegramMusicResults.albumButton($0, getAll:true) != nil
                         }) {
                             cardID = TelegramMusicResults.int(list["id"])
+                            cardCover = TelegramMusicResults.artistAlbumCover(list)
                         }
                     }
                     if let cardID {
@@ -915,7 +920,10 @@ private enum TelegramCredentialStore {
                                 deadline = ContinuousClock.now.advanced(by: .seconds(150))
                                 break
                             }
-                            if id == cardID, !listRequested, let next = TelegramMusicResults.albumButton(message, getAll:false),
+                            if id == cardID, !listRequested,
+                               !currentRows.contains(where: { TelegramMusicResults.exactAlbumKeyboard($0, chat:cid, bot:uid,
+                                    request:requestID, card:cardID, title:title, artist:artist, total:total, expected:expected) != nil }),
+                               let next = TelegramMusicResults.albumButton(message, getAll:false),
                                try await callback(next, after:requestID, card:cardID, getAll:false) {
                                 listRequested = true
                                 break
@@ -934,7 +942,9 @@ private enum TelegramCredentialStore {
            properties["can_be_saved"] as? Bool == true,
            properties["has_protected_content_by_other_user"] as? Bool != true {
             try ensureCurrent()
-            artistAlbumCover = await downloadCover(cardCover)
+            let artwork = await downloadCover(cardCover)
+            try ensureCurrent()
+            artistAlbumCover = artwork
         }
         try ensureCurrent()
         chatID = cid; senderID = uid; activeBot = Self.provider; tracks = result.map { $0.1 }

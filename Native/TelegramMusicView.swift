@@ -5,6 +5,7 @@ import UIKit
     @ObservedObject private var session = TelegramMusicSession.shared
     @ObservedObject var game: Game
     @ObservedObject var player: OfflinePlayback
+    @ObservedObject var imports: PlayerArtistImports
     let accent: Color
     var onPlay: () -> Void
     // The catalog belongs to the Online tab; a settings modal only manages
@@ -28,6 +29,7 @@ import UIKit
     @AppStorage("telegram.music.archiveChats") private var archiveMusicChats = true
     @State private var sweep = 0
     @State private var query = ""
+    @State private var pendingAlbum: TelegramMusicResults.AlbumSelection?
     @State private var selected: TelegramMusicTrack?
     @State private var playAfterImport = false
     @State private var importing = false
@@ -144,6 +146,20 @@ import UIKit
                     if embedded { showCatalog = true }
                 } else { showCatalog=false }
             }
+            .alert(L10n.text("Artist album get all"), isPresented: Binding(
+                get: { pendingAlbum != nil }, set: { if !$0 { pendingAlbum = nil } }
+            ), presenting: pendingAlbum) { album in
+                Button(L10n.text("Cancel"), role: .cancel) {}
+                Button(L10n.text("I have permission")) {
+                    notice = nil
+                    localError = nil
+                    imports.enqueueAlbum(.init(collectionId: 0, collectionName: album.title,
+                        artistName: album.artist, artistId: 0, artworkUrl100: nil,
+                        releaseDate: album.date, trackCount: album.count), game: game, player: player)
+                }
+            } message: { album in
+                Text(album.artist + " · " + album.title + "\n" + L10n.text("Save only audio you have permission to use."))
+            }
             .alert(L10n.text("Save Telegram audio"),isPresented:Binding(get:{selected != nil},set:{if !$0 {selected=nil}})) {
                 Button(L10n.text("Cancel"),role:.cancel) { selected=nil }
                 Button(L10n.text("I have permission")) {
@@ -159,7 +175,7 @@ import UIKit
             Spacer()
             Button { dismiss() } label: {
                 TelegramVectorIcon(glyph:.back,size:20).frame(width:44,height:44).background(SpectrumStyle.surface)
-            }.buttonStyle(.plain).disabled(importing || session.busy).accessibilityLabel(L10n.text("Close"))
+            }.buttonStyle(.plain).disabled(importing || session.busy || imports.running).accessibilityLabel(L10n.text("Close"))
         }
     }
     private func heading(_ title:String,_ detail:String) -> some View {
@@ -385,7 +401,8 @@ import UIKit
 
     private var catalogue:some View {
         VStack(alignment:.leading,spacing:12) {
-            searchField
+            searchField.disabled(imports.running)
+            ArtistImportStatus(imports: imports, accent: tone)
             HStack {
                 Text("DEEZLOAD").font(.system(size:10,weight:.heavy)).tracking(1).foregroundStyle(tone)
                 Text(L10n.text("Telegram online catalog")).font(.caption2).foregroundStyle(.secondary)
@@ -419,21 +436,37 @@ import UIKit
                         Button { confirm(track,play:true) } label: {
                             TelegramVectorIcon(glyph:.play,size:19).frame(width:44,height:44)
                         }.accessibilityLabel(L10n.text("Play"))
-                    }.frame(minHeight:66).buttonStyle(.plain).disabled(importing || session.busy)
+                    }.frame(minHeight:66).buttonStyle(.plain).disabled(importing || session.busy || imports.running)
                     Divider().overlay(Color.white.opacity(0.08))
                 }
                 ForEach(session.inlineItems.filter { session.selectedInlineItem == nil || session.tracks.isEmpty || $0 != session.selectedInlineItem }) { item in
-                    Button { session.selectInline(item) } label: {
+                    let album = TelegramMusicResults.inlineAlbum(item)
+                    Button {
+                        if let album { pendingAlbum = album }
+                        else { session.selectInline(item) }
+                    } label: {
                         HStack(spacing:10) {
                             TelegramInlineArtwork(item:item, session:session, tone:tone)
+                                .overlay(alignment: .bottomTrailing) {
+                                    if album != nil {
+                                        Image(systemName: "square.stack.fill").font(.caption.bold())
+                                            .padding(5).foregroundStyle(SpectrumStyle.ink(tone)).background(tone)
+                                            .accessibilityHidden(true)
+                                    }
+                                }
                             VStack(alignment:.leading,spacing:4) {
+                                if album != nil {
+                                    Text(L10n.text("Album").uppercased()).font(.caption2.weight(.heavy))
+                                        .tracking(1).foregroundStyle(tone)
+                                }
                                 Text(item.title).font(.subheadline.bold()).lineLimit(2)
                                 Text(item.detail).font(.caption).foregroundStyle(.secondary).lineLimit(3)
                             }
                             Spacer(minLength:0)
-                            TelegramVectorIcon(glyph:.arrow,size:19)
-                        }.frame(minHeight:66).contentShape(Rectangle())
-                    }.buttonStyle(.plain).disabled(importing || session.busy)
+                            TelegramVectorIcon(glyph: album == nil ? .arrow : .download, size:19)
+                        }.padding(.vertical, album == nil ? 0 : 6)
+                            .frame(minHeight:66).background(tone.opacity(album == nil ? 0 : 0.09)).contentShape(Rectangle())
+                    }.buttonStyle(.plain).disabled(importing || session.busy || imports.running)
                     Divider().overlay(Color.white.opacity(0.08))
                 }
                 ForEach(visibleChoices) { choice in
@@ -444,7 +477,7 @@ import UIKit
                             Spacer()
                             TelegramVectorIcon(glyph:.arrow)
                         }.padding(12).frame(minHeight:44).background(SpectrumStyle.surface)
-                    }.buttonStyle(.plain).disabled(importing || session.busy).padding(.bottom,4)
+                    }.buttonStyle(.plain).disabled(importing || session.busy || imports.running).padding(.bottom,4)
                 }
                 if !session.note.isEmpty { Text(L10n.text(session.note)).font(.caption).foregroundStyle(.secondary).textSelection(.enabled).padding(.top,12) }
             }
@@ -452,7 +485,7 @@ import UIKit
                 Text(L10n.text("Telegram search hint")).font(.caption).foregroundStyle(.secondary)
             }
             Button(L10n.text("Disconnect Telegram")) { session.disconnect() }.font(.caption)
-                .frame(minHeight:44).disabled(importing || session.busy)
+                .frame(minHeight:44).disabled(importing || session.busy || imports.running)
         }
     }
     private var searchField: some View {
@@ -479,7 +512,7 @@ import UIKit
     }
 
     private func performSearch() {
-        guard !importing,!session.busy else { return }
+        guard !importing,!session.busy,!imports.running else { return }
         localError=nil;notice=nil;session.searchInline(searchQuery.wrappedValue)
     }
     private func confirm(_ track:TelegramMusicTrack,play:Bool) {

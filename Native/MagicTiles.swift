@@ -14,6 +14,9 @@ import CryptoKit
     var body: some Scene {
         WindowGroup {
             ContentView()
+#if !SPECTRUM_VISUAL_CAPTURE
+                .task { @MainActor in TelegramMusicSession.shared.restore() }
+#endif
                 .environment(\.locale, interfaceLanguage == .system ? systemLocale : interfaceLanguage.locale)
                 .onChange(of: scenePhase) { phase in
                     if phase == .active { systemLocale = InterfaceLanguage.system.locale }

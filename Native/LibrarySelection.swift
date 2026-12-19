@@ -14,6 +14,12 @@ enum LibrarySelection {
         }
         switch sort {
         case "Queue": return tracks
+        case "Date added": return tracks.sorted { ($0.addedAt ?? .distantPast) < ($1.addedAt ?? .distantPast) }
+        case "Album": return tracks.sorted {
+            let comparison = ($0.metadata?.album ?? "").localizedStandardCompare($1.metadata?.album ?? "")
+            if comparison != .orderedSame { return comparison == .orderedAscending }
+            return $0.displayTitle.localizedStandardCompare($1.displayTitle) == .orderedAscending
+        }
         case "Title": return tracks.sorted{$0.displayTitle.localizedStandardCompare($1.displayTitle) == .orderedAscending}
         case "Artist": return tracks.sorted{$0.artist.localizedStandardCompare($1.artist) == .orderedAscending}
         case "Best": return tracks.sorted{$0.best>$1.best}

@@ -65,10 +65,19 @@ import SwiftUI
             var referenceID: Int64?
             var fingerprints: [Int: String] = [:]
             var total = 0
+            var pendingCover: Data?
             @MainActor func persistAlbum() {
                 guard let referenceID else { return }
                 let ordered = fingerprints.keys.sorted().compactMap { fingerprints[$0] }
                 game.upsertAlbumPlaylist(referenceID, name:album.collectionName, orderedFingerprints:ordered)
+                if let data = pendingCover, !ordered.isEmpty,
+                   let list = game.playlists.first(where: { $0.importedAlbumID == referenceID }),
+                   let url = SongLibrary.playlistCoverURL(list.id) {
+                    pendingCover = nil
+                    if (try? data.write(to: url, options: .atomic)) != nil {
+                        CoverCache.shared.invalidate(url)
+                    }
+                }
             }
             do {
                 // Canonical Deezer list, independent of the Apple rows in the UI.
@@ -107,6 +116,10 @@ import SwiftUI
                     return
                 }
                 let revision = session.artistSearchRevision
+                if let card = session.artistAlbumCover {
+                    pendingCover = await Task.detached(priority: .utility) { CoverCache.jpeg(card) }.value
+                    persistAlbum()
+                }
                 for (offset, pair) in resolved.enumerated() {
                     let (index, track) = pair
                     try Task.checkCancellation()
