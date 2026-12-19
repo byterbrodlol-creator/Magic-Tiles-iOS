@@ -450,6 +450,28 @@ final class Game: NSObject, ObservableObject {
         objectWillChange.send();songLibrary.setStudioLyrics(id,lyrics:lyrics)
         lyricTicker=LyricTimeline(lyrics);persistLibrary();return ""
     }
+    /// Keep the originally imported text intact. A manually edited version takes
+    /// precedence next time the editor saves, and an in-flight lookup cannot overwrite it.
+    @MainActor func fetchOfflineSyncedLyrics(for requested: SavedTrack) async throws {
+        guard !TimedLyrics.hasWords(requested.displayLyrics),
+              songLibrary.track(id: requested.id)?.fingerprint == requested.fingerprint else {
+            throw MetadataLookupError.noMatch
+        }
+        let query = TrackLookup.Query(title: requested.displayTitle, artist: requested.artist,
+                                      album: requested.metadata?.album ?? "", duration: requested.duration)
+        let synced = try await TrackLookup.syncedPlayerLyrics(query)
+        try Task.checkCancellation()
+        guard let index = library.firstIndex(where: { $0.id == requested.id }) else { throw MetadataLookupError.noMatch }
+        let current = library[index]
+        guard current.fingerprint == requested.fingerprint, current.displayTitle == query.title,
+              current.artist == query.artist, (current.metadata?.album ?? "") == query.album,
+              current.duration == query.duration, current.displayLyrics == requested.displayLyrics else {
+            throw MetadataLookupError.noMatch
+        }
+        library[index].downloadedTimedLyrics = synced
+        if selectedTrackID == current.id && !playing { lyricTicker = LyricTimeline(synced) }
+        persistLibrary()
+    }
     func updateSongInfo(_ id:UUID,title:String,artist:String,cover:Data?,restoreCover:Bool,lyrics:String?=nil)->String {
         objectWillChange.send()
         let result=songLibrary.updateSongInfo(id,title:title,artist:artist,cover:cover,restoreCover:restoreCover,lyrics:lyrics)

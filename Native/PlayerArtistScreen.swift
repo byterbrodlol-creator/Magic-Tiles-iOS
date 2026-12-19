@@ -2,6 +2,7 @@ import SwiftUI
 import UIKit
 import AVFoundation
 import Combine
+import ImageIO
 
 @MainActor struct PlayerArtistScreen: View {
     let name: String
@@ -22,6 +23,7 @@ import Combine
     @State private var related: [String] = []
     @State private var article: PlayerArtistCatalog.Article?
     @State private var portrait: UIImage?
+    @State private var portraitLoading = true
     @State private var extracted: Color?
     @State private var expanded = false
     @State private var showAll = false
@@ -47,7 +49,7 @@ import Combine
                     VStack(alignment: .leading, spacing: 16) {
                         controls
                         bio
-                        if loading { ProgressView().tint(accent).frame(maxWidth: .infinity) }
+                        if loading { ArtistLoadingStatus(title: L10n.text("Artist loading tracks"), accent: accent) }
                         if failure {
                             Button(L10n.text("Artist retry")) { retry += 1 }.foregroundStyle(accent)
                         }
@@ -154,12 +156,19 @@ import Combine
         GeometryReader { geo in
             let y = geo.frame(in: .named("artistScroll")).minY
             ZStack(alignment: .bottomLeading) {
+                LinearGradient(colors: [accent.opacity(0.45), SpectrumStyle.surface],
+                               startPoint: .topTrailing, endPoint: .bottomLeading)
+                    .overlay(alignment: .topLeading) {
+                        if portraitLoading {
+                            SpectrumTransferRail(accent: accent).padding(.horizontal, 12).padding(.top, 6)
+                        }
+                    }
                 if let portrait {
                     Image(uiImage: portrait).resizable().scaledToFill()
                         .frame(width: geo.size.width, height: height).clipped()
                         .offset(y: reduced ? 0 : max(0, -y * 0.28))
-                } else {
-                    LinearGradient(colors: [accent.opacity(0.45),SpectrumStyle.surface], startPoint: .topTrailing, endPoint: .bottomLeading)
+                        .transition(reduced ? .identity : .asymmetric(insertion: .opacity.combined(
+                            with: .scale(scale: 1.055, anchor: .center)), removal: .opacity))
                 }
                 LinearGradient(colors: [.clear,.black.opacity(0.15),SpectrumStyle.base], startPoint: .top, endPoint: .bottom)
                 VStack(alignment: .leading, spacing: 10) {
@@ -287,16 +296,20 @@ import Combine
         }
     }
     private func cover(_ url: URL?, size: CGFloat) -> some View {
-        AsyncImage(url: url, content: { image in image.resizable().scaledToFill() },
-                   placeholder: { SpectrumStyle.surface.overlay(Image(systemName:"music.note")) })
-            .frame(width:size,height:size).clipped()
+        ArtistCatalogArtwork(url: url, size: size, accent: accent)
     }
     private func tracks(_ list: [PlayerArtistCatalog.Song], previewInline: Bool = false) -> some View {
         LazyVStack(spacing: 12) {
             ForEach(Array(list.enumerated()), id: \.element.id) { index, song in
                 let match = local.first { PlayerArtistCatalog.same($0.displayTitle,song.trackName) }
                 HStack(spacing: 10) {
-                    cover(song.artworkUrl100,size:48)
+                    Group {
+                        if let match, SongLibrary.displayCoverURL(match) != nil {
+                            SongArtwork(track: match, size: 48, cornerRadius: 0)
+                        } else {
+                            cover(song.artworkUrl100, size: 48)
+                        }
+                    }
                         .padding(3).overlay {
                             if let match, match.id == player.track?.id { SpectrumCoverBorder(accent: accent) }
                         }
@@ -329,11 +342,7 @@ import Combine
     }
     @ViewBuilder private var status: some View {
         if !imports.progressText.isEmpty {
-            HStack {
-                Text(imports.progressText).font(.footnote)
-                Spacer()
-                if imports.running { Button(L10n.text("Cancel")) { imports.cancel() } }
-            }.padding(12).background(SpectrumStyle.surface)
+            ArtistImportStatus(imports: imports, accent: accent).padding(.horizontal, 12)
         }
     }
     private var mini: some View {
@@ -353,27 +362,148 @@ import Combine
             let hits = try await PlayerArtistCatalog.songs(name, seed: local.first?.displayTitle ?? "")
             try Task.checkCancellation()
             songs = hits
+            loading = false
             albums = try await PlayerArtistCatalog.releases(name,artistID:hits.first?.artistId)
             if let song = hits.first { related = await PlayerArtistCatalog.related(to:song) }
         } catch { failure = !Task.isCancelled }
         loading = false
     }
     private func loadPortrait() async {
-        article = await PlayerArtistCatalog.article(name)
-        var data: Data?
-        if let url = article?.thumbnail?.source, url.scheme == "https" {
-            data = try? await URLSession.shared.data(from:url).0
+        defer { portraitLoading = false }
+        let result = await PlayerArtistCatalog.article(name)
+        guard !Task.isCancelled else { return }
+        article = result
+        var item: ArtistPortraitImage?
+        if let url = result?.thumbnail?.source, ArtistPortraitImage.isWikimedia(url) {
+            item = await ArtistPortraitImage.fetch(url)
         }
-        if data == nil, let track = local.first, let url = SongLibrary.displayCoverURL(track) {
-            data = await Task.detached { try? Data(contentsOf:url) }.value
+        if item == nil, !Task.isCancelled,
+           let url = local.lazy.compactMap(SongLibrary.displayCoverURL).first {
+            item = await ArtistPortraitImage.read(url)
         }
-        guard let data, !Task.isCancelled else { return }
-        let image = UIImage(data: data)
-        let palette = SpectrumStyle.accent(ThemeStyle.coverPalette(data: data).accent)
-        withAnimation(reduced ? nil : .easeOut(duration: 0.20)) {
-            portrait = image
-            extracted = palette
+        guard let item, !Task.isCancelled else { return }
+        let image = UIImage(cgImage: item.photo)
+        extracted = SavedGameTheme.decodeColor(item.accent)
+        withAnimation(reduced ? nil : SpectrumStyle.motion(0.57)) { portrait = image }
+    }
+}
+
+private struct ArtistPortraitImage: Sendable {
+    let photo: CGImage
+    let accent: UInt32
+    private static let maximumFileBytes = 8 * 1024 * 1024
+    private static let imageTypes: Set<String> = ["image/jpeg", "image/png", "image/webp", "image/gif"]
+
+    static func isWikimedia(_ url: URL) -> Bool {
+        url.scheme?.lowercased() == "https" && url.host?.lowercased() == "upload.wikimedia.org"
+            && url.user == nil && url.password == nil && url.port == nil
+            && url.path.hasPrefix("/wikipedia/")
+    }
+
+    static func fetch(_ url: URL) async -> ArtistPortraitImage? {
+        guard isWikimedia(url), !Task.isCancelled,
+              let (file, response) = try? await URLSession.shared.download(
+                for: URLRequest(url: url, timeoutInterval: 12), delegate: ArtistPortraitRedirect()) else { return nil }
+        defer { try? FileManager.default.removeItem(at: file) }
+        guard let http = response as? HTTPURLResponse, http.statusCode == 200,
+              let finalURL = http.url, isWikimedia(finalURL),
+              let mime = http.mimeType?.lowercased(), imageTypes.contains(mime),
+              http.expectedContentLength < 0 || http.expectedContentLength <= Int64(maximumFileBytes)
+        else { return nil }
+        return await read(file)
+    }
+
+    static func read(_ url: URL) async -> ArtistPortraitImage? {
+        let work = Task.detached(priority: .utility) { () -> ArtistPortraitImage? in
+            guard !Task.isCancelled,
+                  let file = try? url.resourceValues(forKeys: [.fileSizeKey]), let bytes = file.fileSize,
+                  bytes > 0, bytes <= maximumFileBytes,
+                  let data = try? Data(contentsOf: url, options: .mappedIfSafe),
+                  let source = CGImageSourceCreateWithData(data as CFData,
+                                                           [kCGImageSourceShouldCache: false] as CFDictionary),
+                  let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+                  let width = properties[kCGImagePropertyPixelWidth] as? Int,
+                  let height = properties[kCGImagePropertyPixelHeight] as? Int,
+                  (1...16_384).contains(width), (1...16_384).contains(height),
+                  width * height <= 64_000_000,
+                  let photo = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                    kCGImageSourceCreateThumbnailFromImageAlways: true,
+                    kCGImageSourceCreateThumbnailWithTransform: true,
+                    kCGImageSourceShouldCacheImmediately: true,
+                    kCGImageSourceThumbnailMaxPixelSize: 960
+                  ] as CFDictionary), !Task.isCancelled else { return nil }
+            let color = SpectrumStyle.accent(ThemeStyle.coverPalette(data: data).accent)
+            return ArtistPortraitImage(photo: photo, accent: SavedGameTheme.encodeColor(color))
         }
+        return await withTaskCancellationHandler(operation: { await work.value }, onCancel: { work.cancel() })
+    }
+}
+
+/// Keep Wikimedia portrait loads on the exact HTTPS image origin.
+private final class ArtistPortraitRedirect: NSObject, URLSessionTaskDelegate, Sendable {
+    func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+        completionHandler(request.url.map(ArtistPortraitImage.isWikimedia) == true ? request : nil)
+    }
+}
+
+private struct ArtistLoadingStatus: View {
+    let title: String
+    let accent: Color
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(title).font(.caption.bold()).foregroundStyle(accent)
+            SpectrumTransferRail(accent: accent)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(SpectrumStyle.surface)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+@MainActor private struct ArtistImportStatus: View {
+    @ObservedObject var imports: PlayerArtistImports
+    let accent: Color
+
+    var body: some View {
+        if !imports.progressText.isEmpty {
+            VStack(alignment: .leading, spacing: 3) {
+                HStack {
+                    Text(imports.progressText).font(.footnote.monospacedDigit())
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    if imports.running {
+                        Button(L10n.text("Cancel")) { imports.cancel() }
+                            .frame(minHeight: 44).foregroundStyle(accent)
+                    }
+                }
+                if imports.running { SpectrumTransferRail(accent: accent, fraction: imports.progress) }
+            }
+            .padding(.horizontal, 12).padding(.vertical, 6)
+            .background(SpectrumStyle.surface)
+        }
+    }
+}
+
+private struct ArtistCatalogArtwork: View {
+    let url: URL?
+    let size: CGFloat
+    let accent: Color
+
+    var body: some View {
+        ZStack {
+            SpectrumStyle.surface
+            AsyncImage(url: PlayerArtistCatalog.trustedArtwork(url)) { phase in
+                if let image = phase.image {
+                    image.resizable().scaledToFill()
+                } else {
+                    Image(systemName: "music.note").foregroundStyle(accent.opacity(0.48))
+                }
+            }
+        }
+        .frame(width: size, height: size).clipped()
+        .accessibilityHidden(true)
     }
 }
 
@@ -398,10 +528,28 @@ private struct ArtistRowEntrance: ViewModifier {
     @Published private(set) var loading = false
     @Published private(set) var playing = false
     @Published private(set) var failure = false
+    @Published private(set) var elapsed: Double = 0
+    @Published private(set) var duration: Double?
+    private var wantsPlayback = false
     private var audio: AVPlayer?
+    private var timeObserver: Any?
     private var activatedSession = false
     private var status: AnyCancellable?
+    private var control: AnyCancellable?
     private var notifications: [AnyCancellable] = []
+
+    func toggle(_ song: PlayerArtistCatalog.Song) {
+        guard let audio else { play(song); return }
+        wantsPlayback.toggle()
+        if wantsPlayback {
+            loading = true
+            audio.play()
+        } else {
+            audio.pause()
+            loading = false
+            playing = false
+        }
+    }
 
     func play(_ song: PlayerArtistCatalog.Song) {
         stop()
@@ -416,11 +564,27 @@ private struct ArtistRowEntrance: ViewModifier {
         let player = AVPlayer(playerItem: item)
         player.allowsExternalPlayback = false
         audio = player
+        wantsPlayback = true
         loading = true
+        timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.1, preferredTimescale: 600),
+                                                     queue: .main) { [weak self, weak item] time in
+            Task { @MainActor in
+                guard let self, let item, self.audio?.currentItem === item else { return }
+                if time.seconds.isFinite { self.elapsed = max(0, time.seconds) }
+                self.readDuration(item)
+            }
+        }
+        control = player.publisher(for: \.timeControlStatus, options: [.initial, .new]).sink { [weak self, weak player] _ in
+            Task { @MainActor in
+                guard let self, let player, self.audio === player else { return }
+                self.playing = self.wantsPlayback && player.timeControlStatus == .playing
+                self.loading = self.wantsPlayback && !self.playing
+            }
+        }
         status = item.publisher(for: \.status, options: [.initial, .new]).sink { [weak self, weak item] state in
             Task { @MainActor in
                 guard let self, let item, self.audio?.currentItem === item else { return }
-                if state == .readyToPlay { self.loading = false; self.playing = true }
+                if state == .readyToPlay { self.readDuration(item) }
                 else if state == .failed { self.stop(); self.failure = true }
             }
         }
@@ -442,11 +606,22 @@ private struct ArtistRowEntrance: ViewModifier {
         player.play()
     }
 
+    private func readDuration(_ item: AVPlayerItem) {
+        let seconds = item.duration.seconds
+        if seconds.isFinite, seconds > 0, seconds < 600, duration != seconds { duration = seconds }
+    }
+
     func stop(releaseAudioSession: Bool = true) {
         status = nil
+        control = nil
         notifications.removeAll()
+        if let timeObserver { audio?.removeTimeObserver(timeObserver) }
+        timeObserver = nil
         audio?.pause()
         audio = nil
+        wantsPlayback = false
+        elapsed = 0
+        duration = nil
         if activatedSession && releaseAudioSession {
             try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         }
@@ -470,36 +645,73 @@ private struct ArtistRowEntrance: ViewModifier {
     private var allowPreview: Bool { canPlay && Self.storeBadge != nil && song.promotionStoreURL != nil }
 
     var body: some View {
-        VStack(spacing: 16) {
-            HStack {
-                Text(song.trackName).font(.title2.bold())
-                Spacer()
-                Button(L10n.text("Close")) { dismiss() }
-            }
-            Text(song.artistName).frame(maxWidth: .infinity, alignment: .leading)
-            if let url = song.promotionStoreURL, let badge = Self.storeBadge {
-                Link(destination: url) {
-                    Image(uiImage: badge).resizable().scaledToFit()
-                        .frame(maxWidth: 150, maxHeight: 44)
-                        .accessibilityLabel(L10n.text("Artist open iTunes Store"))
-                }.buttonStyle(.plain)
-            }
-            Text(L10n.text("Artist preview courtesy")).font(.caption)
-            Button {
-                if preview.playing || preview.loading { preview.stop() }
-                else if allowPreview { pauseMain(); preview.play(song) }
-            } label: {
-                Label(L10n.text(preview.playing || preview.loading ? "Pause" : "Artist play preview"),
-                      systemImage: preview.playing || preview.loading ? "pause.fill" : "play.fill")
-                    .frame(minHeight: 44)
-            }.disabled(!allowPreview)
-            if preview.loading { ProgressView() }
-            if preview.failure { Text(L10n.text("Track unavailable")).font(.footnote) }
-        }.padding(24).background(SpectrumStyle.base).tint(accent)
-            .presentationDetents([.medium])
-            .onAppear { if allowPreview { pauseMain(); preview.play(song) } }
-            .onChange(of: scenePhase) { if $0 != .active { preview.stop() } }
-            .onDisappear { preview.stop() }
+        ScrollView {
+            VStack(alignment: .leading, spacing: 15) {
+                HStack {
+                    Text(L10n.text("Preview").uppercased())
+                        .font(.caption.bold()).tracking(2.2).foregroundStyle(accent)
+                    Spacer()
+                    Button { dismiss() } label: {
+                        Image(systemName: "xmark").font(.subheadline.bold()).frame(width: 44, height: 44)
+                            .background(SpectrumStyle.surface, in: Circle())
+                    }.accessibilityLabel(L10n.text("Close"))
+                }
+                HStack(spacing: 12) {
+                    ArtistCatalogArtwork(url: song.artworkUrl100, size: 62, accent: accent)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(song.trackName).font(.title3.bold()).lineLimit(2)
+                        Text(song.artistName).font(.subheadline).foregroundStyle(.secondary).lineLimit(2)
+                    }.frame(maxWidth: .infinity, alignment: .leading)
+                    Button {
+                        guard allowPreview else { return }
+                        if !preview.playing && !preview.loading { pauseMain() }
+                        preview.toggle(song)
+                    } label: {
+                        Image(systemName: preview.playing || preview.loading ? "pause.fill" : "play.fill")
+                            .font(.headline).frame(width: 48, height: 48)
+                            .foregroundStyle(SpectrumStyle.ink(accent))
+                            .background(SpectrumSlant(left: 0, right: 0.18).fill(accent))
+                    }
+                    .accessibilityLabel(L10n.text(preview.playing || preview.loading ? "Pause" : "Artist play preview"))
+                    .disabled(!allowPreview).opacity(allowPreview ? 1 : 0.42)
+                }
+                VStack(spacing: 5) {
+                    let fraction = preview.duration.map { preview.elapsed / $0 }
+                    SpectrumTransferRail(accent: accent, fraction: preview.loading ? nil : fraction ?? 0)
+                    HStack {
+                        Text(time(preview.elapsed))
+                        Spacer()
+                        if preview.loading { Text(L10n.text("Artist preview loading")).foregroundStyle(accent) }
+                        if preview.failure { Text(L10n.text("Track unavailable")).foregroundStyle(accent) }
+                        if let duration = preview.duration { Text(time(duration)) }
+                    }.font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
+                }
+                if let url = song.promotionStoreURL, let badge = Self.storeBadge {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Link(destination: url) {
+                            Image(uiImage: badge).resizable().scaledToFit()
+                                .frame(width: 150, height: 44)
+                                .accessibilityLabel(L10n.text("Artist open iTunes Store"))
+                        }.buttonStyle(.plain)
+                        Text(L10n.text("Artist preview courtesy")).font(.caption2).foregroundStyle(.secondary)
+                    }
+                }
+            }.padding(.horizontal, 20).padding(.top, 12).padding(.bottom, 18)
+        }
+        .background(SpectrumStyle.base.ignoresSafeArea())
+        .preferredColorScheme(.dark)
+        .tint(accent)
+        .buttonStyle(MenuMotionButtonStyle())
+        .presentationDetents([.height(310), .large])
+        .presentationDragIndicator(.visible)
+        .onAppear { if allowPreview { pauseMain(); preview.play(song) } }
+        .onChange(of: scenePhase) { if $0 != .active { preview.stop() } }
+        .onDisappear { preview.stop() }
+    }
+
+    private func time(_ seconds: Double) -> String {
+        let value = Int(min(599, max(0, seconds)))
+        return String(format: "%d:%02d", value / 60, value % 60)
     }
 }
 
@@ -517,32 +729,45 @@ private struct ArtistRowEntrance: ViewModifier {
     var body: some View {
         ScrollView {
             VStack(alignment:.leading,spacing:14) {
-                Text(album.collectionName).font(.title.bold()).italic()
-                if loading { ProgressView() }
+                HStack(spacing: 12) {
+                    ArtistCatalogArtwork(url: album.artworkUrl100, size: 68, accent: accent)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(album.collectionName).font(.title2.bold()).italic().lineLimit(3)
+                        Text(album.artistName).font(.subheadline).foregroundStyle(.secondary)
+                    }
+                }
+                if loading { ArtistLoadingStatus(title: L10n.text("Artist loading tracks"), accent: accent) }
                 else if tracks.isEmpty {
                     Button(L10n.text("Artist retry")) { retry += 1 }
                 }
                 else {
                     Button {
-                        imports.enqueue(tracks,game:game,player:player)
+                        imports.enqueueAlbum(album, tracks: tracks, game: game, player: player)
                     } label: {
-                        Label(String(format: L10n.text("Artist available album tracks"),
-                                     min(tracks.count, PlayerArtistImports.batchLimit)), systemImage: "arrow.down.to.line")
-                            .frame(maxWidth:.infinity,minHeight:52)
-                            .foregroundStyle(SpectrumStyle.ink(accent)).background(accent)
-                    }.disabled(imports.running)
-                    Text(L10n.text("Artist tracks individually")).font(.caption)
+                        HStack(spacing: 10) {
+                            Text(L10n.text("Artist album get all").uppercased())
+                                .font(.subheadline.bold()).italic()
+                            Spacer()
+                            Image(systemName: "arrow.down.to.line").font(.subheadline.bold())
+                        }
+                        .padding(.horizontal, 15).frame(maxWidth: .infinity, minHeight: 52)
+                        .foregroundStyle(SpectrumStyle.ink(accent))
+                        .background(SpectrumSlant(left: 0, right: 0.26).fill(accent))
+                    }
+                    .buttonStyle(MenuMotionButtonStyle())
+                    .disabled(imports.running)
+                    .accessibilityLabel(L10n.text("Artist album get all"))
                     if let total = album.trackCount, total > tracks.count {
                         Text(String(format: L10n.text("Artist tracks listed"), tracks.count, total)).font(.caption)
                     }
                     Text(L10n.text("Save only audio you have permission to use.")).font(.caption)
                 }
-                Text(imports.progressText).font(.footnote)
-                if imports.running { Button(L10n.text("Cancel")) { imports.cancel() } }
+                ArtistImportStatus(imports: imports, accent: accent)
                 ForEach(tracks) { song in
-                    HStack {
-                        Text(song.trackName)
-                        Spacer()
+                    HStack(spacing: 10) {
+                        ArtistCatalogArtwork(url: song.artworkUrl100 ?? album.artworkUrl100, size: 46, accent: accent)
+                        Text(song.trackName).font(.subheadline.bold()).lineLimit(2)
+                        Spacer(minLength: 4)
                         if song.promotionalPreview != nil {
                             Button { preview.presented = song } label: {
                                 Image(systemName: "play.circle").frame(width: 44, height: 44)

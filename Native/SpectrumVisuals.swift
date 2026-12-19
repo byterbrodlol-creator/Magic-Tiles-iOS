@@ -347,3 +347,40 @@ struct SpectrumFlight<Artwork:View>:View,Animatable {
 
 // SPECTRUM ICONS: original 24-point vector artwork, scalable foreground
 // strokes. Existing symbols remain available on screens not migrated yet.
+
+/// Reuses the Spectrum slant and accent rail. With no measurement available,
+/// a moving segment indicates activity, never percentage complete.
+struct SpectrumTransferRail: View {
+    let accent: Color
+    var fraction: Double? = nil
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @Environment(\.scenePhase) private var scene
+
+    var body: some View {
+        GeometryReader { geo in
+            let measurement = fraction.flatMap { $0.isFinite ? min(1, max(0, $0)) : nil }
+            ZStack(alignment: .leading) {
+                Rectangle().fill(accent.opacity(0.13))
+                if let measurement {
+                    Rectangle().fill(accent)
+                        .frame(width: geo.size.width * CGFloat(measurement))
+                        .animation(reduced ? nil : SpectrumStyle.motion(0.28), value: measurement)
+                } else {
+                    TimelineView(.animation(minimumInterval: 1.0 / 24, paused: reduced || scene != .active)) { context in
+                        let progress = reduced ? 0.5 : context.date.timeIntervalSinceReferenceDate
+                            .truncatingRemainder(dividingBy: 1.35) / 1.35
+                        let width = geo.size.width * 0.32
+                        SpectrumSlant(left: 0.4, right: 0.4)
+                            .fill(LinearGradient(colors: [accent.opacity(0.15), accent, accent.opacity(0.3)],
+                                                 startPoint: .leading, endPoint: .trailing))
+                            .frame(width: width)
+                            .offset(x: (geo.size.width + width) * CGFloat(progress) - width)
+                    }
+                }
+            }.clipped()
+        }
+        .frame(height: 4)
+        .accessibilityHidden(true)
+        .allowsHitTesting(false)
+    }
+}

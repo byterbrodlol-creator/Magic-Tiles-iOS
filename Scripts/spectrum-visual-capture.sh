@@ -54,7 +54,7 @@ marker="$container/Documents/spectrum-visual-state.txt"
 mkdir -p "$(dirname "$marker")"
 wave_marker="$container/Documents/wave-visual-state.txt"
 wave_rail_marker="$container/Documents/wave-rail-verified"
-for mode in vinyl spectrum rail queue library settings prism-all prism-one crosslight optical-border motion wave-energy wave-dark wave-rail wave-loading wave-opening wave-empty wave-search wave-rail-empty; do
+for mode in vinyl spectrum rail queue library settings prism-all prism-one crosslight optical-border motion lyrics-words lyrics-lines wave-energy wave-dark wave-rail wave-loading wave-opening wave-empty wave-search wave-rail-empty; do
   xcrun simctl terminate "$device" "$id" 2>/dev/null || true
   rm -f "$marker" "$wave_marker" "$wave_rail_marker"
   state="$marker"
@@ -99,6 +99,8 @@ for mode in vinyl spectrum rail queue library settings prism-all prism-one cross
   case "$mode" in
     prism-all) grep -Fq 'repeat=1 shuffle=false' "$marker" ;;
     prism-one) grep -Fq 'repeat=2 shuffle=false' "$marker" ;;
+    lyrics-words) grep -Fq 'lyrics=true lyricLine=0 explicitWords=2' "$marker" ;;
+    lyrics-lines) grep -Fq 'lyrics=true lyricLine=1 explicitWords=0' "$marker" ;;
     crosslight) grep -Fq 'repeat=0 shuffle=true' "$marker" ;;
     optical-border) grep -Fq 'repeat=2 shuffle=true' "$marker" ;;
   esac

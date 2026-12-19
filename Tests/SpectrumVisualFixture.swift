@@ -47,6 +47,7 @@ import UIKit
         UserDefaults.standard.set(scenario != "spectrum" && scenario != "optical-border", forKey: "MT.offlinePlayer.vinylStyle")
         UserDefaults.standard.set(true, forKey: "MT.offlinePlayer.vinylMotion")
         UserDefaults.standard.set("Adaptive", forKey: "MT.theme")
+        UserDefaults.standard.set(scenario.hasPrefix("lyrics-"), forKey: "offline.wordMode")
         guard let creditURL = URL(string: "https://example.invalid/synthetic-fixture") else { failed = true; return }
         let credit = ArchiveSourceCredit(details: creditURL, license: creditURL, album: "Synthetic Audio QA")
         let titles = [
@@ -70,7 +71,7 @@ import UIKit
                 }
                 _ = try await game.importExternalAudio(file, title: titles[i], artist: "Spectrum QA",
                     archive: credit, fallbackCover: cover.jpegData(compressionQuality: 0.85),
-                    synchronizedLyrics: "[00:00.00]<00:00.00>Test <00:01.00>lyrics\n[00:03.00]Second line\n[00:06.00]Третья строка")
+                    synchronizedLyrics: "[00:00.00]<00:00.00>Test <00:01.00>lyrics\n[00:03:00]Second sample line\n[00:06.00]Третья строка")
             } catch {
                 failed = true
                 return

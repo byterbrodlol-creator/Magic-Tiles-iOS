@@ -233,6 +233,26 @@ import Foundation
         check(lines.count==4 && abs(lines[0].time-2.4)<0.001 && lines[1].text.isEmpty,"LRC parsing/offset")
         check(TimedLyrics.index(at:1,in:lines)==nil && TimedLyrics.index(at:9,in:lines)==2,"LRC active line")
         check(TimedLyrics.stamp(61.25)=="[01:01.25]","LRC timestamp serialization")
+        let providerLRC = "[00:05:12] Hello world\n[00:08:00]"
+        let realWordLRC = "[00:05.12]<00:05.12>Hello <00:05.60>world"
+        func lyricRecord(_ title: String = "To the Moon", _ artist: String = "Björk",
+                         _ album: String? = "The Album", _ duration: Double? = 179.5,
+                         _ lyrics: String? = providerLRC, instrumental: Bool = false) -> OfflineSyncedLyrics.Recording {
+            .init(trackName: title, artistName: artist, albumName: album, duration: duration, instrumental: instrumental, syncedLyrics: lyrics)
+        }
+        func matchedLyrics(_ rows: [OfflineSyncedLyrics.Recording], album: String = "The Album") -> String? {
+            OfflineSyncedLyrics.match(rows, title: "To the Moon", artist: "Bjork", album: album, duration: 180)
+        }
+        check(matchedLyrics([lyricRecord()]) == providerLRC,"Verified colon-format LRC rejected or reformatted")
+        check(abs(TimedLyrics.parse(providerLRC)[0].time - 5.12) < 0.001,"Player misread colon-format centiseconds")
+        check(matchedLyrics([lyricRecord("To the Moon (Live)"),lyricRecord("To the Moon","Other Björk")]) == nil,"Wrong recording accepted")
+        check(matchedLyrics([lyricRecord("To the Moon","Björk","The Album",185),lyricRecord("To the Moon","Björk","The Album",nil)]) == nil,"Unverified duration accepted")
+        check(matchedLyrics([lyricRecord("To the Moon","Björk","The Album",180,"Plain words"),lyricRecord(instrumental:true)]) == nil,"Untimed or instrumental result accepted")
+        check(matchedLyrics([lyricRecord("To the Moon","Björk","The Album",180,"[09:12.00] End")]) == nil,"Timestamp outside audio duration accepted")
+        check(matchedLyrics([lyricRecord("To the Moon","Björk","The Album",180,realWordLRC)]) == realWordLRC,"Verified Enhanced LRC cues stripped")
+        check(matchedLyrics([lyricRecord(),lyricRecord("To the Moon","Björk","Live Album",180,realWordLRC)]) == providerLRC,"Unrelated album outranked exact album")
+        check(matchedLyrics([lyricRecord(),lyricRecord("To the Moon","Björk","Live Album",180,realWordLRC)],album:"") == nil,"Ambiguous album version silently selected")
+        check(matchedLyrics([lyricRecord(),lyricRecord("To the Moon","Björk","The Album",180,realWordLRC)]) == nil,"Conflicting cue schedules silently selected")
         let quick=[TimedLyricLine(time:1,text:"One"),TimedLyricLine(time:1.2,text:"Two"),TimedLyricLine(time:3,text:"Three")]
         check(LyricMotion.frame(at:0.9,rate:1,lines:quick)==nil,"Early lyric")
         let transition=LyricMotion.frame(at:1.1,rate:1,lines:quick)!
@@ -267,6 +287,10 @@ import Foundation
         let visual=LyricWords.legacyAnimationSchedule(TimedLyricLine(time:10,text:"I follow light"),end:13)
         check(visual.count==3 && visual[0].time==10 && visual[1].time>visual[0].time && visual[2].time>visual[1].time,"Pre-highlight visual sequence not restored")
         check(visual.allSatisfy{!$0.linked},"Line-only visual sequence masquerades as speech timing")
+        let japanese = TimedLyrics.parse("[00:05.00]<00:05.00>ひかり<00:05.60>のなか")
+        check(LyricWords.playerAnimationSchedule(japanese[0],end:7)==japanese[0].words,"Player word mode lost adjacent real CJK cues")
+        check(LyricWords.playerAnimationSchedule(enhanced[0],end:7)==enhanced[0].words,"Player word mode changed real cues")
+        check(LyricWords.playerAnimationSchedule(TimedLyricLine(time:10,text:"I follow light"),end:13)==visual,"Player word mode did not inherit game's line-only animation")
         let reference="[00:05.00] Hello bright world\n[00:08.00]\n[00:12.00] We keep moving\n[00:15.00]"
         let recognized="[00:05.10]<00:05.10>Hello <00:05.60>bright <00:06.20>world\n[00:12.10]<00:12.10>We <00:12.60>keep <00:13.10>moving"
         let aligned=LyricAlignment.align(reference:reference,recognized:recognized)

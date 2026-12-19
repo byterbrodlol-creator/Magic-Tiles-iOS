@@ -26,6 +26,7 @@ extension SongLibrary {
         }
         tracks[i].userTitle=clean;tracks[i].userArtist=artist.trimmingCharacters(in:.whitespacesAndNewlines)
         if let lyrics=lyrics{
+            tracks[i].downloadedTimedLyrics = nil
             let clean=lyrics.trimmingCharacters(in:.whitespacesAndNewlines)
             tracks[i].userLyrics=clean.isEmpty ? nil:String(clean.prefix(12000))
         }

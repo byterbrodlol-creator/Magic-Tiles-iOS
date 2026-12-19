@@ -76,7 +76,14 @@ import UIKit
                         else { authorization }
                     }
                     if let value = session.downloadProgress {
-                        ProgressView(value:value).tint(tone).padding(.top,12)
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(L10n.text("Downloading audio")).font(.caption.bold()).foregroundStyle(tone)
+                            SpectrumTransferRail(accent: tone, fraction: value)
+                        }
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(L10n.text("Downloading audio"))
+                        .accessibilityValue(value.isFinite ? min(1, max(0, value)).formatted(.percent.precision(.fractionLength(0))) : "")
+                        .padding(.top, 12)
                         Button(L10n.text("Cancel")) { session.cancelDownload() }.frame(minHeight:44)
                     }
                     if let error = localError ?? session.error {
@@ -383,7 +390,7 @@ import UIKit
                 Text("DEEZLOAD").font(.system(size:10,weight:.heavy)).tracking(1).foregroundStyle(tone)
                 Text(L10n.text("Telegram online catalog")).font(.caption2).foregroundStyle(.secondary)
                 Spacer()
-                if session.busy { ProgressView().tint(tone) }
+                if session.busy { SpectrumTransferRail(accent: tone).frame(width: 56) }
             }.padding(.vertical,6)
             LazyVStack(alignment:.leading,spacing:0) {
                 if !session.tracks.isEmpty {
@@ -394,6 +401,9 @@ import UIKit
                         Group {
                             if let data = session.inlineCover, let image = UIImage(data:data) {
                                 Image(uiImage:image).resizable().scaledToFill()
+                            } else if let item = session.selectedInlineItem,
+                                      TelegramMusicResults.matches(track, selection:item) {
+                                TelegramInlineArtwork(item:item, session:session, tone:tone)
                             } else { TelegramVectorIcon(glyph:.record,size:32).foregroundStyle(tone.opacity(0.7)) }
                         }.frame(width:46,height:46).background(SpectrumStyle.surface).clipped()
                         VStack(alignment:.leading,spacing:4) {
@@ -415,8 +425,7 @@ import UIKit
                 ForEach(session.inlineItems.filter { session.selectedInlineItem == nil || session.tracks.isEmpty || $0 != session.selectedInlineItem }) { item in
                     Button { session.selectInline(item) } label: {
                         HStack(spacing:10) {
-                            TelegramVectorIcon(glyph:.record,size:30).foregroundStyle(tone.opacity(0.7))
-                                .frame(width:46,height:46).background(SpectrumStyle.surface)
+                            TelegramInlineArtwork(item:item, session:session, tone:tone)
                             VStack(alignment:.leading,spacing:4) {
                                 Text(item.title).font(.subheadline.bold()).lineLimit(2)
                                 Text(item.detail).font(.caption).foregroundStyle(.secondary).lineLimit(3)
@@ -483,11 +492,50 @@ import UIKit
             defer { importing=false }
             do {
                 let url=try await session.download(track)
-                let id=try await game.importExternalAudio(url,title:track.title,artist:track.artist,fallbackCover:session.inlineCover,sourceName:"Telegram")
+                let cover = await session.importArtwork(for: track)
+                let id=try await game.importExternalAudio(url,title:track.title,artist:track.artist,fallbackCover:cover,sourceName:"Telegram")
                 player.reconcile()
                 if play { player.select(id); if !embedded { dismiss() }; onPlay() }
                 else { notice=L10n.text("Saved to music library") }
             } catch { localError=(error as? TelegramMusicError)?.localizedDescription ?? "Audio import failed." }
         }
+    }
+}
+
+@MainActor private struct TelegramInlineArtwork: View {
+    let item: TelegramInlineMusicItem
+    let session: TelegramMusicSession
+    let tone: Color
+    @State private var telegram: Data?
+    @State private var fallback: URL?
+
+    var body: some View {
+        Group {
+            if let telegram, let image = UIImage(data:telegram) {
+                Image(uiImage:image).resizable().scaledToFill()
+            } else if let fallback {
+                AsyncImage(url:fallback) { phase in
+                    if let image = phase.image { image.resizable().scaledToFill() }
+                    else { placeholder }
+                }
+            } else { placeholder }
+        }
+        .frame(width:46,height:46).background(SpectrumStyle.surface).clipped()
+        .task(id:item.id) {
+            telegram = nil; fallback = nil
+            let bytes = await session.inlineArtwork(item)
+            guard !Task.isCancelled else { return }
+            if let bytes { telegram = bytes; return }
+            guard let artist = item.audioPerformer ?? TelegramMusicResults.metadataValue(item.detail, key:"Artist"),
+                  !artist.isEmpty,
+                  let album = TelegramMusicResults.metadataValue(item.detail, key:"Album") else { return }
+            let url = await session.inlineInternetArtwork(item, artist:artist, album:album)
+            guard !Task.isCancelled else { return }
+            fallback = url
+        }
+    }
+
+    private var placeholder: some View {
+        TelegramVectorIcon(glyph:.record,size:30).foregroundStyle(tone.opacity(0.7))
     }
 }

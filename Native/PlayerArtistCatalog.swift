@@ -97,6 +97,96 @@ enum PlayerArtistCatalog {
         guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
         return try JSONDecoder().decode(T.self, from: data)
     }
+    static func trustedArtwork(_ url: URL?) -> URL? {
+        guard let url, url.scheme == "https", let host = url.host?.lowercased(),
+              host.hasSuffix(".mzstatic.com"), url.user == nil, url.password == nil, url.port == nil else { return nil }
+        return url
+    }
+
+    struct DeezerAlbum: Decodable {
+        struct Artist: Decodable { let name: String }
+        let id: Int64
+        let title: String
+        let artist: Artist
+        let nb_tracks: Int?
+        let release_date: String?
+    }
+    private struct DeezerResults<T: Decodable>: Decodable { let data: [T] }
+    private struct DeezerSong: Decodable {
+        struct Album: Decodable { let title: String; let cover_medium: URL? }
+        let title: String
+        let artist: DeezerAlbum.Artist
+        let album: Album
+    }
+
+    static func selectDeezerAlbum(_ found: [DeezerAlbum], title: String, artist: String,
+                                 count: Int, date: String?) -> DeezerAlbum? {
+        let matches = found.filter {
+            $0.id > 0 && same($0.title, title) && same($0.artist.name, artist)
+                && ($0.nb_tracks == nil || $0.nb_tracks == count)
+        }
+        let unique = Dictionary(grouping: matches, by: \.id).values.compactMap(\.first)
+        if unique.count == 1 { return unique.first }
+        if let date {
+            let dated = unique.filter { $0.release_date.map { String($0.prefix(10)) } == String(date.prefix(10)) }
+            if dated.count == 1 { return dated.first }
+        }
+        return nil
+    }
+
+    struct TelegramAlbumReference {
+        struct Track: Decodable {
+            let id: Int64
+            let title: String
+            let artist: DeezerAlbum.Artist
+            let duration: Double?
+        }
+        let link: URL
+        let tracks: [Track]
+    }
+
+    private struct DeezerAlbumDetails: Decodable {
+        let id: Int64
+        let title: String
+        let artist: DeezerAlbum.Artist
+        let nb_tracks: Int
+        let tracks: DeezerResults<TelegramAlbumReference.Track>
+    }
+
+    static func telegramAlbumReference(_ release: Release, count: Int) async throws -> TelegramAlbumReference? {
+        let safeArtist = release.artistName.replacingOccurrences(of: "\"", with: " ")
+        let safeTitle = release.collectionName.replacingOccurrences(of: "\"", with: " ")
+        let results: DeezerResults<DeezerAlbum> = try await request("https://api.deezer.com/search/album",
+            ["q": "artist:\"\(safeArtist)\" album:\"\(safeTitle)\"", "limit": "30"])
+        guard let candidate = selectDeezerAlbum(results.data, title: release.collectionName, artist: release.artistName,
+                                                 count: count, date: release.releaseDate),
+              let link = URL(string: "https://www.deezer.com/album/\(candidate.id)") else { return nil }
+        let details: DeezerAlbumDetails = try await request("https://api.deezer.com/album/\(candidate.id)", [:])
+        let trackList = details.tracks.data
+        guard details.id == candidate.id, details.nb_tracks == count, trackList.count == count,
+              same(details.title, release.collectionName), same(details.artist.name, release.artistName),
+              Set(trackList.map(\.id)).count == count,
+              trackList.allSatisfy({ $0.id > 0 && !$0.title.isEmpty && !$0.artist.name.isEmpty }) else { return nil }
+        return .init(link:link, tracks:trackList)
+    }
+
+    static func exactInternetArtwork(title: String, artist: String, album: String?) async -> URL? {
+        guard let album, !album.isEmpty,
+              let results: DeezerResults<DeezerSong> = try? await request("https://api.deezer.com/search",
+                  ["q": "\(artist) \(title)", "limit": "20"]) else { return nil }
+        let urls = Set(results.data.filter {
+            same($0.title, title) && same($0.artist.name, artist) && same($0.album.title, album)
+        }.compactMap { trustedDeezerArtwork($0.album.cover_medium) })
+        return urls.count == 1 ? urls.first : nil
+    }
+
+    static func trustedDeezerArtwork(_ url: URL?) -> URL? {
+        guard let url, url.scheme == "https", let host = url.host?.lowercased(),
+              host == "cdn-images.dzcdn.net" || host.hasSuffix(".dzcdn.net"),
+              url.user == nil, url.password == nil, url.port == nil else { return nil }
+        return url
+    }
+
     static func songs(_ name: String, seed: String) async throws -> [Song] {
         let data: Results<Song> = try await request("https://itunes.apple.com/search",
             ["term":name,"entity":"song","attribute":"artistTerm","limit":"150"])

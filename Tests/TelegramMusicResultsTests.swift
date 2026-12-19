@@ -68,8 +68,41 @@ import Foundation
         precondition(settings["mute_for"] as? Int32 == Int32.max)
         precondition(settings["show_preview"] as? Bool == false)
         precondition(settings["sound_id"] as? String == "123")
+        let albumCard: [String:Any] = [
+            "chat_id": 9, "id": 55, "is_outgoing": false,
+            "sender_id": ["@type":"messageSenderUser", "user_id":9],
+            "content": ["@type":"messagePhoto", "caption":[
+                "text":"Album: Последний альбом\nArtist: Noize MC\nDate: 2015-01-01\nTotal tracks: 20"]],
+            "reply_to": ["@type":"messageReplyToMessage", "chat_id":9, "message_id":54],
+            "reply_markup": ["@type":"replyMarkupInlineKeyboard", "rows":[[
+                ["text":"GET ALL ⬇️","type":["@type":"inlineKeyboardButtonTypeCallback","data":"ZnJlZQ=="]],
+                ["text":"Download ZIP 🧳","type":["@type":"inlineKeyboardButtonTypeCallback","data":"cGFpZA=="]]
+            ]]]
+        ]
+        precondition(TelegramMusicResults.exactAlbumCard(albumCard,title:"Последний альбом",artist:"Noize MC",total:20))
+        precondition(!TelegramMusicResults.exactAlbumCard(albumCard,title:"Последний альбом",artist:"Another artist",total:20))
+        precondition(!TelegramMusicResults.exactAlbumCard(albumCard,title:"Последний альбом",artist:"Noize MC",total:21))
+        precondition(TelegramMusicResults.albumLineage(albumCard, chat:9, allowedParents:[54]))
+        precondition(TelegramMusicResults.albumReplyHasConflictingParent(albumCard, chat:9, allowedParents:[53]))
+        precondition(!TelegramMusicResults.albumLineage(albumCard, chat:10, allowedParents:[54]))
+        precondition(TelegramMusicResults.albumButton(albumCard,getAll:true)?.data == "ZnJlZQ==")
+        var paidOnly = albumCard
+        paidOnly["reply_markup"] = ["@type":"replyMarkupInlineKeyboard","rows":[[
+            ["text":"Download ZIP 🧳","type":["@type":"inlineKeyboardButtonTypeCallback","data":"cGFpZA=="]]
+        ]]]
+        precondition(TelegramMusicResults.albumButton(paidOnly,getAll:true) == nil)
+        let expected = [TelegramMusicResults.AlbumTrack(title:"Test song", artist:"Test artist", duration:180)]
+        precondition(TelegramMusicResults.albumTrackIndex(TelegramMusicResults.track(message)!, expected) == 0)
+        precondition(TelegramMusicResults.albumTrackIndex(TelegramMusicResults.track(message)!, expected + expected) == nil)
+        precondition(TelegramMusicResults.albumTrackIndex(TelegramMusicResults.track(message)!,
+            [.init(title:"Test song", artist:"Test artist", duration:250)]) == nil)
+        let list = ["content": ["@type":"messageText","text":["text":"0:03:35 | Noize MC - Бэктон #1\n0:04:34 | Noize MC - Ты не считаешь\n0:03:51 | Noize MC - Красный октябрь"]]]
+        precondition(TelegramMusicResults.recognizableAlbumList(list, expected:[
+            .init(title:"Бэктон #1", artist:"Noize MC", duration:215),
+            .init(title:"Ты не считаешь", artist:"Noize MC", duration:274),
+            .init(title:"Красный октябрь", artist:"Noize MC", duration:231)]))
         let inlineResponse: [String:Any] = ["@type":"inlineQueryResults","inline_query_id":"9223372036854775806","results":[
-            ["@type":"inlineQueryResultArticle","id":"a","title":"Fixture title","description":"Artist: Fixture\nAlbum: Fixture album"],
+            ["@type":"inlineQueryResultArticle","id":"a","title":"Fixture title","description":"Artist: Fixture\nAlbum: Fixture album","thumbnail":["file":["id":77,"size":0]]],
             ["@type":"inlineQueryResultAudio","id":"b","audio":["title":"Audio fixture","performer":"Fixture artist"]],
             ["@type":"inlineQueryResultArticle","id":"a","title":"Duplicate"],
             ["@type":"inlineQueryResultPhoto","id":"c","title":"Not music"]
@@ -77,6 +110,7 @@ import Foundation
         let inline = TelegramMusicResults.inlineItems(inlineResponse)
         precondition(inline.count == 2)
         precondition(inline.first?.queryID == Int64.max - 1)
+        precondition(inline.first?.coverFileID == 77)
         precondition(inline.first?.title == "Fixture title")
         precondition(inline.first?.detail.contains("Album:") == true)
         precondition(inline.last?.detail == "Fixture artist")

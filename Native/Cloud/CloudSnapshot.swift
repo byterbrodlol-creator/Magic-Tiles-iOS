@@ -93,6 +93,8 @@ struct CloudSnapshot: Codable {
                   song.duration.isFinite, (0...1e9).contains(song.duration),
                   song.bpm.map({ $0.isFinite && (0...1e6).contains($0) }) ?? true,
                   song.title.utf8.count < 65536, song.displayLyrics.utf8.count <= 1_000_000,
+                  (song.userLyrics?.utf8.count ?? 0) <= 1_000_000,
+                  (song.downloadedTimedLyrics?.utf8.count ?? 0) <= OfflineSyncedLyrics.maxBytes,
                   song.vionTheme?.valid != false, (0...1_000_000_000).contains(song.completions),
                   (0...1_000_000_000_000).contains(song.best),
                   (song.modeBests ?? [:]).values.allSatisfy({ (0...1_000_000_000_000).contains($0) }),

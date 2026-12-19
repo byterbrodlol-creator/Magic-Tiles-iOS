@@ -1812,3 +1812,15 @@
 "Artist tracks individually" = "One request per track. Only tracks matched in Telegram are saved.";
 "Artist tracks listed" = "The catalogue returned %d of %d tracks.";
 "Artist open iTunes Store" = "Open in the iTunes Store";
+"Artist loading tracks" = "Loading tracks…";
+"Artist preview loading" = "Loading preview…";
+"Artist album get all" = "Get All";
+"Download synced lyrics" = "Download synced lyrics";
+"Finding synced lyrics" = "Finding synced lyrics";
+"Synced lyrics saved from LRCLIB" = "Synced lyrics saved from LRCLIB";
+"No matching synced lyrics found" = "No matching synced lyrics found";
+"Could not download synced lyrics" = "Could not download synced lyrics";
+"Offline visual word animation" = "Words without timestamps animate approximately";
+"Artist looking for album" = "Finding the album in Telegram…";
+"Artist waiting for album" = "Waiting for Telegram to send tracks…";
+"Artist album unavailable" = "Telegram did not offer Get All for this album. Try downloading individual tracks.";

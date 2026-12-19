@@ -100,7 +100,9 @@ import AVFoundation
                         OfflinePanelMini(track: track, player: player, accent: accent, vinyl: vinylStyle && vinylMotion,
                             vinylStyle: vinylStyle, artworkAction: hideLyrics)
                         OfflinePlayerLyrics(raw: track.displayLyrics, accent: accent, clock: player.clock,
-                            full: true, vinyl: vinylStyle, seek: player.seek, expand: {})
+                            full: true, vinyl: vinylStyle, seek: player.seek, expand: {},
+                            download: lyricDownload(for: track))
+                            .id(track.id)
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     }.padding(.horizontal, 16).frame(maxWidth: 540)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -217,7 +219,19 @@ import AVFoundation
             if coverSettlement == nil && player.duration > 0 && !player.seekPeaks.isEmpty { break }
             try? await Task.sleep(nanoseconds: 100_000_000)
         }
-        let state = "mode=\(scenario ?? "none") wave=\(wave) queue=\(queue) peaks=\(player.seekPeaks.count) duration=\(player.duration) repeat=\(player.queue.repeatMode.rawValue) shuffle=\(player.queue.shuffle)\n"
+        var lyricsState = ""
+        if scenario == "lyrics-words" || scenario == "lyrics-lines" {
+            guard let track = player.track, player.duration > 5 else { return }
+            player.remotePause()
+            player.seek(scenario == "lyrics-words" ? 1.25 : 3.60)
+            lyrics = true
+            let lines = TimedLyrics.parse(track.displayLyrics)
+            let index = TimedLyrics.index(at: player.clock.time, in: lines)
+            guard let index else { return }
+            let words = lines[index].words.count
+            lyricsState = " lyrics=\(lyrics) lyricLine=\(index) explicitWords=\(words)"
+        }
+        let state = "mode=\(scenario ?? "none") wave=\(wave) queue=\(queue) peaks=\(player.seekPeaks.count) duration=\(player.duration) repeat=\(player.queue.repeatMode.rawValue) shuffle=\(player.queue.shuffle)\(lyricsState)\n"
         let destination = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Documents/spectrum-visual-state.txt")
         try? state.write(to: destination, atomically: true, encoding: .utf8)
     }
@@ -280,8 +294,16 @@ import AVFoundation
     @ViewBuilder private var lyricsCard: some View {
         if let track = player.track {
             OfflinePlayerLyrics(raw: track.displayLyrics, accent: accent, clock: player.clock, full: false, vinyl: vinylStyle,
-                seek: player.seek, expand: { withAnimation(motion) { lyrics = true } })
+                seek: player.seek, expand: { withAnimation(motion) { lyrics = true } },
+                download: lyricDownload(for: track))
+                .id(track.id)
         }
+    }
+
+    private func lyricDownload(for track: SavedTrack) -> (() async throws -> Void)? {
+        // Transient previews and streams outside the library have no saved lyric slot.
+        guard player.track(track.id) != nil else { return nil }
+        return { try await game.fetchOfflineSyncedLyrics(for: track) }
     }
 
     private var settingsMenu: some View {

@@ -19,6 +19,20 @@ import Foundation
         precondition(songs[0].promotionStoreURL?.host == "itunes.apple.com")
         precondition(songs[0].promotionStoreURL?.query?.contains("app=itunes") == true)
         precondition(songs[1].promotionalPreview == nil && songs[2].promotionalPreview == nil)
+        let canonical = PlayerArtistCatalog.DeezerAlbum(id:428168987,title:"Последний альбом",
+            artist:.init(name:"Noize MC"),nb_tracks:20,release_date:"2015-01-01")
+        let unrelated = PlayerArtistCatalog.DeezerAlbum(id:12,title:"Последний альбом",
+            artist:.init(name:"Other artist"),nb_tracks:20,release_date:"2015-01-01")
+        let duplicateEdition = PlayerArtistCatalog.DeezerAlbum(id:33,title:"Последний альбом",
+            artist:.init(name:"Noize MC"),nb_tracks:20,release_date:"2018-01-01")
+        let choose = PlayerArtistCatalog.selectDeezerAlbum
+        precondition(choose([canonical,unrelated], "Последний альбом", "Noize MC", 20, nil)?.id == 428168987)
+        precondition(choose([canonical,duplicateEdition], "Последний альбом", "Noize MC", 20, nil) == nil)
+        precondition(choose([canonical,duplicateEdition], "Последний альбом", "Noize MC", 20, "2015-01-01")?.id == 428168987)
+        precondition(choose([canonical], "Последний альбом", "Noize MC", 21, nil) == nil)
+        precondition(PlayerArtistCatalog.trustedDeezerArtwork(URL(string:"https://cdn-images.dzcdn.net/example.jpg")) != nil)
+        precondition(PlayerArtistCatalog.trustedDeezerArtwork(URL(string:"https://evil-dzcdn.net/example.jpg")) == nil)
+        precondition(PlayerArtistCatalog.trustedArtwork(URL(string:"https://evil-mzstatic.com/example.jpg")) == nil)
         print("Artist album partial catalogue and Apple preview rules passed")
     }
 }

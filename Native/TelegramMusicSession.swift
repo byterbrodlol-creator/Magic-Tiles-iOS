@@ -112,6 +112,19 @@ private enum TelegramCredentialStore {
     private var inlineHistory: Task<Void, Never>?
     private var inlineCoverTask: Task<Void, Never>?
     private var coverFileID: Int32?
+    private var artistAlbumChatID: Int64?
+    private var artistAlbumCover: Data?
+    private var artistAlbumMessages: [Int64: JSON] = [:]
+    private var inlineArtworkRequests = 0
+    private var inlineInternetRequests = 0
+    private let inlineArtworkCache: NSCache<NSString, NSData> = {
+        let cache = NSCache<NSString, NSData>()
+        cache.totalCostLimit = 12 * 1024 * 1024
+        cache.countLimit = 40
+        return cache
+    }()
+    private var inlineInternetCache: [String: URL] = [:]
+    private var inlineInternetTried = Set<String>()
     private var waiting: Task<Void, Never>?
     private var downloading: Int32?
     private var waveOperation: UUID?
@@ -231,6 +244,10 @@ private enum TelegramCredentialStore {
             if let message = json["message"] as? JSON { accept(message) }
         case "updateMessageSendSucceeded":
             captureWaveInlineSend(json, failed: false)
+            if let artistAlbumChatID, let message = json["message"] as? JSON,
+               TelegramMusicResults.int(message["chat_id"]) == artistAlbumChatID {
+                accept(message)
+            }
             if inlineMode, awaitingInlineReply,
                let oldID = TelegramMusicResults.int(json["old_message_id"]),
                let message = json["message"] as? JSON,
@@ -254,6 +271,17 @@ private enum TelegramCredentialStore {
                 error = "Telegram could not send the selected result."
             }
         case "updateMessageEdited", "updateMessageContent", "updateMessageReplyMarkup":
+            if let artistAlbumChatID, let id = TelegramMusicResults.int(json["message_id"]),
+               TelegramMusicResults.int(json["chat_id"]) == artistAlbumChatID, artistAlbumMessages[id] != nil {
+                let current = generation
+                Task {
+                    if let fresh = try? await request(["@type":"getMessage", "chat_id":artistAlbumChatID, "message_id":id],timeout:6),
+                       generation == current, self.artistAlbumChatID == artistAlbumChatID {
+                        accept(fresh)
+                    }
+                }
+                return
+            }
             guard let chatID, let id = TelegramMusicResults.int(json["message_id"]),
                   TelegramMusicResults.int(json["chat_id"]) == chatID,
                   seen.contains(id) || (inlineMode && awaitingInlineReply && (id == selectedSentMessageID || id > baseline)) else { return }
@@ -374,6 +402,9 @@ private enum TelegramCredentialStore {
         selectedSentMessageID = nil; earlyInlineSendUpdates.removeAll()
         inlineHistory?.cancel(); inlineHistory = nil; inlineCoverTask?.cancel(); inlineCoverTask = nil
         selectedInlineItem = nil; inlineCover = nil; coverFileID = nil
+        artistAlbumChatID = nil; artistAlbumMessages.removeAll()
+        artistAlbumCover = nil
+        inlineArtworkCache.removeAllObjects(); inlineInternetCache.removeAll(); inlineInternetTried.removeAll()
     }
     private func armWait(_ current: UUID) {
         waiting?.cancel()
@@ -421,6 +452,11 @@ private enum TelegramCredentialStore {
         }
     }
     private func accept(_ message: JSON) {
+        if let artistAlbumChatID, TelegramMusicResults.int(message["chat_id"]) == artistAlbumChatID,
+           let id = TelegramMusicResults.int(message["id"]), id > baseline,
+           artistAlbumMessages[id] != nil || artistAlbumMessages.count < 150 {
+            artistAlbumMessages[id] = message
+        }
         if inlineMode {
             acceptInlineReply(message)
             return
@@ -638,6 +674,253 @@ private enum TelegramCredentialStore {
                 inlineCover = data
             } catch { /* Artwork is optional. */ }
         }
+    }
+
+    // Metadata-only inline artwork. The file ID must come from the current,
+    // verified TDLib inline result; never interpret an article as a media URL.
+    func inlineArtwork(_ item: TelegramInlineMusicItem) async -> Data? {
+        guard phase == .ready, access == .open, inlineItems.contains(item), let id = item.coverFileID else { return nil }
+        if let cached = inlineArtworkCache.object(forKey: item.id as NSString) { return cached as Data }
+        let current = generation
+        while inlineArtworkRequests >= 4 {
+            try? await Task.sleep(nanoseconds:150_000_000)
+            guard !Task.isCancelled, generation == current else { return nil }
+        }
+        inlineArtworkRequests += 1
+        defer { inlineArtworkRequests -= 1 }
+        let image = await downloadCover(id)
+        guard generation == current, !Task.isCancelled else { return nil }
+        if let image { inlineArtworkCache.setObject(image as NSData, forKey:item.id as NSString, cost:image.count) }
+        return image
+    }
+
+    func inlineInternetArtwork(_ item: TelegramInlineMusicItem, artist: String, album: String) async -> URL? {
+        guard phase == .ready, access == .open, inlineItems.contains(item) else { return nil }
+        let current = generation
+        while inlineInternetRequests >= 3 {
+            try? await Task.sleep(nanoseconds:160_000_000)
+            guard !Task.isCancelled, generation == current else { return nil }
+        }
+        if inlineInternetTried.contains(item.id) { return inlineInternetCache[item.id] }
+        guard inlineInternetTried.count < 24 else { return nil }
+        inlineInternetTried.insert(item.id)
+        inlineInternetRequests += 1
+        defer { inlineInternetRequests -= 1 }
+        let url = await PlayerArtistCatalog.exactInternetArtwork(title:item.title, artist:artist, album:album)
+        guard generation == current else { return nil }
+        if let url { inlineInternetCache[item.id] = url }
+        return url
+    }
+
+    private func downloadCover(_ id: Int32) async -> Data? {
+        let limit = 4 * 1024 * 1024
+        guard let file = try? await request(["@type":"downloadFile", "file_id":id, "priority":8,
+                    "offset":0, "limit":limit, "synchronous":true], timeout:12),
+              let local = file["local"] as? JSON, local["is_downloading_completed"] as? Bool == true,
+              let path = local["path"] as? String, !path.isEmpty, !Task.isCancelled else { return nil }
+        let url = URL(fileURLWithPath:path).resolvingSymlinksInPath()
+        guard let root = try? sessionDirectory().resolvingSymlinksInPath(),
+              url.path.hasPrefix(root.path + "/"),
+              let size = try? url.resourceValues(forKeys:[.fileSizeKey]).fileSize,
+              size > 0, size < limit, let data = try? Data(contentsOf: url), UIImage(data:data) != nil else { return nil }
+        return data
+    }
+
+    func importArtwork(for track: TelegramMusicTrack) async -> Data? {
+        guard phase == .ready, tracks.contains(track), chatID == track.chatID else { return nil }
+        let current = generation
+        guard let properties = try? await request(["@type":"getMessageProperties","chat_id":track.chatID,
+                           "message_id":track.messageID], timeout:8),
+              current == generation, properties["can_be_saved"] as? Bool == true,
+              properties["has_protected_content_by_other_user"] as? Bool != true else { return nil }
+        if let id = track.coverFileID, let attached = await downloadCover(id), current == generation { return attached }
+        guard current == generation else { return nil }
+        if let artistAlbumCover { return artistAlbumCover }
+        guard tracks.count == 1, let selectedInlineItem else { return nil }
+        if let inlineCover { return inlineCover }
+        return await inlineArtwork(selectedInlineItem)
+    }
+
+    // Only the confirmed free Get All callback on the corresponding album is
+    // dispatched. The paid ZIP callback and arbitrary bot buttons are ignored.
+    func requestArtistAlbum(link: URL, title: String, artist: String, total: Int,
+                            expected: [TelegramMusicResults.AlbumTrack], needed: Set<Int>,
+                            onReceived: (Int) -> Void) async throws -> [(Int, TelegramMusicTrack)]? {
+        guard phase == .ready, access == .open, !busy, downloading == nil, !needed.isEmpty,
+              (1...50).contains(expected.count), total >= expected.count,
+              link.scheme == "https", link.host == "www.deezer.com",
+              link.path.range(of: "^/album/[1-9][0-9]*$", options: .regularExpression) != nil,
+              link.user == nil, link.password == nil, link.port == nil,
+              link.query == nil, link.fragment == nil else { throw TelegramMusicError.notReady }
+        clearSearch()
+        busy = true
+        let current = generation
+        defer {
+            if current == generation {
+                artistAlbumChatID = nil; artistAlbumMessages.removeAll()
+                busy = false
+            }
+        }
+        func ensureCurrent() throws {
+            try Task.checkCancellation()
+            guard current == generation, phase == .ready, access == .open else { throw TelegramMusicError.notReady }
+        }
+        let chat = try await request(["@type":"searchPublicChat","username":Self.provider], timeout:12)
+        try ensureCurrent()
+        guard let cid = TelegramMusicResults.int(chat["id"]),
+              let type = chat["type"] as? JSON, TelegramMusicResults.type(type) == "chatTypePrivate",
+              let uid = TelegramMusicResults.int(type["user_id"]) else { throw TelegramMusicError.invalidBot }
+        let user = try await request(["@type":"getUser","user_id":uid], timeout:12)
+        try ensureCurrent()
+        guard TelegramMusicResults.type(user["type"] as? JSON) == "userTypeBot" else { throw TelegramMusicError.invalidBot }
+        let currentChat = try await request(["@type":"getChat","chat_id":cid], timeout:12)
+        try ensureCurrent()
+        baseline = TelegramMusicResults.int((currentChat["last_message"] as? JSON)?["id"]) ?? 0
+        artistAlbumChatID = cid
+        let term = link.absoluteString
+        let sent = try await request(["@type":"sendMessage","chat_id":cid,
+            "input_message_content":["@type":"inputMessageText",
+                "text":["@type":"formattedText","text":term,"entities":[]]]], timeout:12)
+        try ensureCurrent()
+
+        func outgoingID(_ message: JSON) -> Int64? {
+            guard message["is_outgoing"] as? Bool == true, TelegramMusicResults.int(message["chat_id"]) == cid,
+                  let id = TelegramMusicResults.int(message["id"]), id > baseline,
+                  !(message["sending_state"] is JSON), TelegramMusicResults.text(message) == term else { return nil }
+            return id
+        }
+        var nextHistory = ContinuousClock.now
+        func rows() async throws -> [JSON] {
+            // Live sends/edits are the primary input. A sparse history read
+            // reconciles startup races and occasionally missed update events.
+            if ContinuousClock.now >= nextHistory {
+                nextHistory = ContinuousClock.now.advanced(by:.seconds(9))
+                let history = try? await request(["@type":"getChatHistory","chat_id":cid,
+                    "from_message_id":0,"offset":0,"limit":100,"only_local":false], timeout:6)
+                try ensureCurrent()
+                for row in history?["messages"] as? [JSON] ?? [] {
+                    guard let id = TelegramMusicResults.int(row["id"]), id > baseline,
+                          artistAlbumMessages[id] != nil || artistAlbumMessages.count < 150 else { continue }
+                    // Do not overwrite an edit received while history was in flight.
+                    if artistAlbumMessages[id] == nil { artistAlbumMessages[id] = row }
+                }
+            }
+            try ensureCurrent()
+            return artistAlbumMessages.keys.sorted().compactMap { artistAlbumMessages[$0] }
+        }
+        func callback(_ choice: TelegramMusicChoice, after: Int64, getAll: Bool) async throws -> Bool {
+            let fresh = try await request(["@type":"getMessage","chat_id":cid,"message_id":choice.messageID],timeout:8)
+            try ensureCurrent()
+            guard TelegramMusicResults.accepts(fresh, chatID:cid, senderID:uid, after:after),
+                  TelegramMusicResults.albumButton(fresh, getAll:getAll) == choice else { return false }
+            _ = try await request(["@type":"getCallbackQueryAnswer","chat_id":cid,"message_id":choice.messageID,
+                "payload":["@type":"callbackQueryPayloadData","data":choice.data]], timeout:12)
+            try ensureCurrent()
+            return true
+        }
+        var requestID = outgoingID(sent)
+        var cardID: Int64?
+        var cardCover: Int32?
+        var listRequested = false
+        var dispatchID: Int64?
+        var dispatchBaseline: Int64?
+        var found: [Int: TelegramMusicTrack] = [:]
+        var fileIDs = Set<Int32>()
+        var quietFinish: ContinuousClock.Instant?
+        var deadline = ContinuousClock.now.advanced(by: .seconds(34))
+        while ContinuousClock.now < deadline {
+            let messages = try await rows()
+            requestID = requestID ?? messages.compactMap(outgoingID).first
+            if let requestID {
+                // Refuse to associate unthreaded replies if a concurrent user
+                // request appeared in the same bot chat after this album.
+                if messages.contains(where: {
+                    $0["is_outgoing"] as? Bool == true
+                        && (TelegramMusicResults.int($0["id"]) ?? 0) > requestID
+                }) { throw CancellationError() }
+                let currentRows = messages.filter {
+                    TelegramMusicResults.accepts($0, chatID:cid, senderID:uid, after:requestID)
+                }
+                if let gate = currentRows.last(where: { TelegramMusicResults.requiresSubscription($0) }) {
+                    if let verified = TelegramMusicResults.gate(gate) {
+                        accessGate = verified; gateURL = verified.url
+                    }
+                    access = .required
+                    throw TelegramMusicError.channelVerification
+                }
+                if let dispatchBaseline, let dispatchID {
+                    let allowed = Set([requestID, cardID, dispatchID].compactMap { $0 })
+                    var finished = false
+                    for message in currentRows {
+                        guard let id = TelegramMusicResults.int(message["id"]), id > dispatchBaseline,
+                              !TelegramMusicResults.albumReplyHasConflictingParent(message, chat:cid, allowedParents:allowed)
+                        else { continue }
+                        if let track = TelegramMusicResults.track(message),
+                           let index = TelegramMusicResults.albumTrackIndex(track, expected),
+                           needed.contains(index), found[index] == nil, fileIDs.insert(track.fileID).inserted {
+                            found[index] = track
+                            if quietFinish != nil { quietFinish = ContinuousClock.now.advanced(by: .seconds(5)) }
+                        }
+                        if let body = TelegramMusicResults.text(message),
+                           TelegramMusicResults.normalized(body) == "finished" {
+                            if TelegramMusicResults.albumLineage(message, chat:cid, allowedParents:allowed) {
+                                finished = true
+                            } else if !found.isEmpty, quietFinish == nil {
+                                quietFinish = ContinuousClock.now.advanced(by: .seconds(5))
+                            }
+                        }
+                    }
+                    onReceived(found.count)
+                    if found.count == needed.count || finished || quietFinish.map({ ContinuousClock.now >= $0 }) == true { break }
+                } else {
+                    if cardID == nil {
+                        if let card = currentRows.first(where: {
+                            !TelegramMusicResults.albumReplyHasConflictingParent($0, chat:cid, allowedParents:[requestID])
+                            && TelegramMusicResults.exactAlbumCard($0, title:title, artist:artist, total:total)
+                        }) {
+                            cardID = TelegramMusicResults.int(card["id"])
+                            cardCover = TelegramMusicResults.artistAlbumCover(card)
+                        }
+                    }
+                    if let cardID {
+                        for message in currentRows {
+                            guard let id = TelegramMusicResults.int(message["id"]), id >= cardID,
+                                  !TelegramMusicResults.albumReplyHasConflictingParent(message, chat:cid, allowedParents:[requestID, cardID])
+                            else { continue }
+                            let confirmedList = id == cardID
+                                || TelegramMusicResults.albumLineage(message, chat:cid, allowedParents:[cardID])
+                                || (listRequested && TelegramMusicResults.recognizableAlbumList(message, expected:expected))
+                            if confirmedList, let choice = TelegramMusicResults.albumButton(message, getAll:true),
+                               try await callback(choice, after:requestID, getAll:true) {
+                                dispatchID = id
+                                dispatchBaseline = messages.compactMap { TelegramMusicResults.int($0["id"]) }.max() ?? id
+                                deadline = ContinuousClock.now.advanced(by: .seconds(150))
+                                break
+                            }
+                            if id == cardID, !listRequested, let next = TelegramMusicResults.albumButton(message, getAll:false),
+                               try await callback(next, after:requestID, getAll:false) {
+                                listRequested = true
+                                break
+                            }
+                        }
+                    }
+                }
+            }
+            try await Task.sleep(nanoseconds: 1_800_000_000)
+        }
+        try ensureCurrent()
+        guard dispatchID != nil else { return nil }
+        let result = found.sorted { $0.key < $1.key }.map { ($0.key, $0.value) }
+        if !result.isEmpty, let cardID, let cardCover,
+           let properties = try? await request(["@type":"getMessageProperties","chat_id":cid,"message_id":cardID],timeout:6),
+           properties["can_be_saved"] as? Bool == true,
+           properties["has_protected_content_by_other_user"] as? Bool != true {
+            try ensureCurrent()
+            artistAlbumCover = await downloadCover(cardCover)
+        }
+        try ensureCurrent()
+        chatID = cid; senderID = uid; activeBot = Self.provider; tracks = result.map { $0.1 }
+        return result
     }
 
     func prepareAccess(force: Bool = false) {

@@ -372,6 +372,47 @@ enum TimedLyrics {
 }
 
 
+/// Strict acceptance for lyrics the player saves without an editor preview.
+enum OfflineSyncedLyrics {
+    static let maxBytes = 16_000
+
+    struct Recording: Decodable {
+        let trackName: String?
+        let artistName: String?
+        let albumName: String?
+        let duration: Double?
+        let instrumental: Bool?
+        let syncedLyrics: String?
+    }
+
+    private static func normalized(_ value: String?) -> String {
+        (value ?? "").folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive],
+                              locale: Locale(identifier: "en_US_POSIX"))
+            .split { !$0.isLetter && !$0.isNumber }.joined(separator: " ")
+    }
+
+    static func match(_ values: [Recording], title: String, artist: String, album: String, duration: Double) -> String? {
+        let title = normalized(title), artist = normalized(artist), album = normalized(album)
+        guard !title.isEmpty, !artist.isEmpty, duration.isFinite, (1...3_600).contains(duration) else { return nil }
+        let candidates: [(album: String, lyrics: String)] = values.compactMap { row in
+            guard row.instrumental != true, normalized(row.trackName) == title, normalized(row.artistName) == artist,
+                  let length = row.duration, length.isFinite, abs(length - duration) <= 2,
+                  let lyrics = row.syncedLyrics?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  lyrics.utf8.count <= maxBytes else { return nil }
+            let lines = TimedLyrics.parse(lyrics)
+            guard TimedLyrics.hasWords(lines), lines.allSatisfy({ $0.time <= duration + 2 }) else { return nil }
+            // Don't accept a live/remix/single album just because the runtime is close.
+            let release = normalized(row.albumName)
+            guard album.isEmpty || release.isEmpty || release == album else { return nil }
+            return (release, lyrics)
+        }
+        let releaseMatches = album.isEmpty ? [] : candidates.filter { $0.album == album }
+        let matches = Set((releaseMatches.isEmpty ? candidates : releaseMatches).map(\.lyrics))
+        return matches.count == 1 ? matches.first : nil
+    }
+}
+
+
 enum LyricMotion {
     struct Frame {
         let index:Int
@@ -623,6 +664,19 @@ enum LyricWords {
         // so diagnostics never claim this is audio recognition.
         let plain=TimedLyricLine(time:line.time,text:line.text)
         return schedule(plain,end:end).map{TimedLyricWord(time:$0.time,text:$0.text,linked:false)}
+    }
+    static func playerAnimationSchedule(_ line: TimedLyricLine, end: Double) -> [TimedLyricWord] {
+        // Preserve checked Enhanced LRC cue boundaries even for languages
+        // without spaces, where a whitespace-only tokenizer sees one token.
+        let cues = line.words
+        if cues.contains(where: \.linked),
+           cues.allSatisfy({ $0.time.isFinite && $0.time >= line.time && $0.time < end }),
+           zip(cues, cues.dropFirst()).allSatisfy({ $0.0.time <= $0.1.time }),
+           cues.map(\.text).joined().filter({ !$0.isWhitespace }) == line.text.filter({ !$0.isWhitespace }) {
+            return cues
+        }
+        // Shared with gameplay. Line-only stagger is visual, not speech data.
+        return legacyAnimationSchedule(line, end: end)
     }
     static func index(at time:Double,in words:[TimedLyricWord])->Int?{
         var lo=0,hi=words.count

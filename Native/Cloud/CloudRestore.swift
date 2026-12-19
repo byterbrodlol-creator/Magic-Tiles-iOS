@@ -43,6 +43,9 @@ struct CloudRestorePlan {
                     value.userTitle = source.userTitle ?? value.userTitle
                     value.userArtist = source.userArtist ?? value.userArtist
                     value.userLyrics = source.userLyrics ?? value.userLyrics
+                    if source.downloadedTimedLyrics != nil || source.userLyrics != nil {
+                        value.downloadedTimedLyrics = source.downloadedTimedLyrics
+                    }
                     value.metadata = source.metadata ?? value.metadata
                     value.inheritVerification(from:source)
                 }
@@ -154,6 +157,7 @@ extension SavedTrack {
         value.userTitle = source.userTitle
         value.userArtist = source.userArtist
         value.userLyrics = source.userLyrics
+        value.downloadedTimedLyrics = source.downloadedTimedLyrics
         value.archiveCredit = source.archiveCredit
         value.vionLyricsEdited = source.vionLyricsEdited
         value.vionImported = source.vionImported

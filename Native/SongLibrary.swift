@@ -81,6 +81,7 @@ final class SongLibrary {
     }
     func setStudioLyrics(_ id:UUID,lyrics:String){
         guard let i=tracks.firstIndex(where:{$0.id==id}) else{return}
+        tracks[i].downloadedTimedLyrics = nil
         tracks[i].userLyrics=lyrics;tracks[i].vionLyricsEdited=true
     }
     func toggleFavorite(_ id:UUID){

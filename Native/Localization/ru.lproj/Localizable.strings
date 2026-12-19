@@ -1812,3 +1812,15 @@
 "Artist tracks individually" = "Отдельный запрос на каждый трек. Сохраняются только совпадения из Telegram.";
 "Artist tracks listed" = "Каталог вернул %d из %d треков.";
 "Artist open iTunes Store" = "Открыть в iTunes Store";
+"Artist loading tracks" = "Загрузка треков…";
+"Artist preview loading" = "Загрузка фрагмента…";
+"Artist album get all" = "Скачать альбом";
+"Download synced lyrics" = "Скачать текст с таймкодами";
+"Finding synced lyrics" = "Ищем текст с таймкодами…";
+"Synced lyrics saved from LRCLIB" = "Текст с таймкодами сохранён из LRCLIB";
+"No matching synced lyrics found" = "Текст с таймкодами для этой записи не найден";
+"Could not download synced lyrics" = "Не удалось скачать текст с таймкодами";
+"Offline visual word animation" = "Слова без своих таймкодов анимируются приблизительно";
+"Artist looking for album" = "Ищем альбом в Telegram…";
+"Artist waiting for album" = "Ждём треки из Telegram…";
+"Artist album unavailable" = "Для этого альбома Telegram не предложил GET ALL. Попробуйте скачать треки по одному.";
