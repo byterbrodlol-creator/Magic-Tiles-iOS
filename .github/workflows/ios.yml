@@ -1,5 +1,5 @@
 name: Build iOS IPA
-# Release 0.43.0 (build 145): publish only after the existing quality gate.
+# Release 0.43.1 (build 146): publish only after the existing quality gate.
 on:
   workflow_dispatch:
     inputs:
@@ -26,7 +26,7 @@ on:
   pull_request:
     branches: [main, codex/accounts-profiles, codex/online-music-catalog]
   push:
-    branches: [main, codex/telegram-music-preview, codex/telegram-bundled-config]
+    branches: [codex/wave-ipa-test, main, codex/telegram-music-preview, codex/telegram-bundled-config]
     paths:
       - Native/**
       - Scripts/ios-swift-sources.txt
@@ -186,6 +186,22 @@ jobs:
           /tmp/song-library-fixture-tests
           swiftc -O Native/OfflineQueue.swift Tests/OfflineQueueTests.swift -o /tmp/offline-queue-tests
           /tmp/offline-queue-tests
+          swiftc -O Native/TelegramMusicResults.swift Native/Wave/WaveModels.swift Native/Wave/WaveTasteVector.swift Native/Wave/WaveRanking.swift Native/Wave/WaveCatalog.swift Tests/WaveRankingTests.swift -o /tmp/wave-ranking-tests
+          /tmp/wave-ranking-tests
+          swiftc Native/TelegramMusicResults.swift Native/Wave/WaveModels.swift Native/Wave/WaveTasteVector.swift Native/Wave/WaveRanking.swift Native/Wave/WaveCatalog.swift Native/Wave/WaveAudioFeatures.swift Native/Wave/ListenBrainzClient.swift Native/Wave/WavePersonalization.swift Tests/WavePersonalizationTests.swift -o /tmp/wave-personalization-tests
+          /tmp/wave-personalization-tests
+          swiftc -O Native/TelegramMusicResults.swift Native/Wave/WaveModels.swift Native/Wave/WaveTasteVector.swift Native/Wave/WaveExploration.swift Native/Wave/WaveHistory.swift Tests/WaveTasteVectorTests.swift -o /tmp/wave-taste-tests
+          /tmp/wave-taste-tests
+          swiftc -O Native/TelegramMusicResults.swift Native/Wave/WaveModels.swift Native/Wave/WaveTasteVector.swift Native/Wave/WaveExploration.swift Tests/WaveExplorationTests.swift -o /tmp/wave-exploration-tests
+          /tmp/wave-exploration-tests
+          swiftc -O Native/TelegramMusicResults.swift Native/Wave/WaveModels.swift Native/Wave/WaveTasteVector.swift Native/Wave/WavePlaybackEvidence.swift Tests/WavePlaybackEvidenceTests.swift -o /tmp/wave-playback-evidence-tests
+          /tmp/wave-playback-evidence-tests
+          swiftc -O Native/Wave/WaveAudioFeatures.swift Tests/WaveAudioFeaturesTests.swift -o /tmp/wave-audio-features-tests
+          /tmp/wave-audio-features-tests
+          swiftc -O Native/Wave/MusicBrainzClient.swift Tests/MusicBrainzClientTests.swift -o /tmp/wave-musicbrainz-tests
+          /tmp/wave-musicbrainz-tests
+          swiftc -O Native/TelegramMusicResults.swift Native/Wave/WaveModels.swift Native/Wave/WaveTasteVector.swift Native/Wave/WaveRanking.swift Native/Wave/WaveCatalog.swift Native/Wave/MusicBrainzClient.swift Native/Wave/WaveMusicBrainzMetadata.swift Tests/WaveMusicBrainzMetadataTests.swift -o /tmp/wave-musicbrainz-metadata-tests
+          /tmp/wave-musicbrainz-metadata-tests
           swiftc -O Native/OnlineTransferState.swift Tests/OnlineTransferStateTests.swift -o /tmp/online-transfer-state-tests
           /tmp/online-transfer-state-tests
           swiftc -O Native/OfflineSeekGeometry.swift Tests/OfflineSeekGeometryTests.swift -o /tmp/offline-seek-geometry-tests
@@ -311,8 +327,8 @@ jobs:
             </dict>
           </dict></array>
           <key>LSSupportsOpeningDocumentsInPlace</key><true/>
-          <key>CFBundleVersion</key><string>145</string>
-          <key>CFBundleShortVersionString</key><string>0.43.0</string>
+          <key>CFBundleVersion</key><string>146</string>
+          <key>CFBundleShortVersionString</key><string>0.43.1</string>
           <key>NSSpeechRecognitionUsageDescription</key><string>Recognize lyrics from your imported audio locally when you request it.</string>
           <key>MinimumOSVersion</key><string>16.0</string>
           <key>LSRequiresIPhoneOS</key><true/>
@@ -331,16 +347,16 @@ jobs:
           python3 Scripts/configure-telegram-app.py Payload/MagicTiles.app/Info.plist
           python3 Scripts/configure-cloud-app.py Payload/MagicTiles.app/Info.plist
           plutil -lint Payload/MagicTiles.app/Info.plist
-          zip -qry Magic-Tiles-0.43.0.ipa Payload
-          unzip -t Magic-Tiles-0.43.0.ipa
-          python3 Scripts/check-ios-localization.py --ipa Magic-Tiles-0.43.0.ipa
-          du -h Magic-Tiles-0.43.0.ipa
+          zip -qry Magic-Tiles-0.43.1.ipa Payload
+          unzip -t Magic-Tiles-0.43.1.ipa
+          python3 Scripts/check-ios-localization.py --ipa Magic-Tiles-0.43.1.ipa
+          du -h Magic-Tiles-0.43.1.ipa
           du -sh Payload/MagicTiles.app
       - uses: actions/upload-artifact@v4
         with:
           name: Magic-Tiles-IPA
           path: |
-            Magic-Tiles-0.43.0.ipa
+            Magic-Tiles-0.43.1.ipa
           if-no-files-found: error
   quality_gate:
     name: Audit quality gate
@@ -368,7 +384,7 @@ jobs:
   deploy:
     needs: [quality_gate]
     # A validated model may be reused, so an upstream skipped job is not a failure.
-    if: ${{ always() && !cancelled() && needs.quality_gate.result == 'success' && ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish == true) || (github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[publish-0.43.0]'))) }}
+    if: ${{ always() && !cancelled() && needs.quality_gate.result == 'success' && ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish == true) || (github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[publish-0.43.1]'))) }}
     uses: ./.github/workflows/multiplayer.yml
     with:
       # Client-only releases still run the Worker test suite. Leave production and D1 untouched.
@@ -376,7 +392,7 @@ jobs:
     secrets: inherit
   release:
     needs: [ipa, quality_gate, deploy]
-    if: ${{ always() && !cancelled() && needs.ipa.result == 'success' && needs.quality_gate.result == 'success' && needs.deploy.result == 'success' && ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish == true) || (github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[publish-0.43.0]'))) }}
+    if: ${{ always() && !cancelled() && needs.ipa.result == 'success' && needs.quality_gate.result == 'success' && needs.deploy.result == 'success' && ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish == true) || (github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[publish-0.43.1]'))) }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -395,11 +411,11 @@ jobs:
             echo "main advanced to $latest_sha before publication; refusing to publish $GITHUB_SHA." >&2
             exit 1
           fi
-          TAG=native-v0.43.0
-          IPA=Magic-Tiles-0.43.0.ipa
+          TAG=native-v0.43.1
+          IPA=Magic-Tiles-0.43.1.ipa
           test -s "$IPA"
           unzip -t "$IPA"
-          python3 -c 'import plistlib,zipfile,sys; p=plistlib.loads(zipfile.ZipFile(sys.argv[1]).read("Payload/MagicTiles.app/Info.plist")); assert p["CFBundleShortVersionString"]=="0.43.0" and p["CFBundleVersion"] == "145"' "$IPA"
+          python3 -c 'import plistlib,zipfile,sys; p=plistlib.loads(zipfile.ZipFile(sys.argv[1]).read("Payload/MagicTiles.app/Info.plist")); assert p["CFBundleShortVersionString"]=="0.43.1" and p["CFBundleVersion"] == "146"' "$IPA"
           if gh release view "$TAG" >/dev/null 2>&1; then echo "Release already exists; refusing overwrite"; exit 1; fi
           if gh api "repos/$GH_REPO/git/ref/tags/$TAG" >/dev/null 2>&1; then echo "Tag already exists; refusing reuse"; exit 1; fi
-          gh release create "$TAG" "$IPA" --target "$GITHUB_SHA" --title "Magic Tiles iOS 0.43.0" --notes "Cloud Music for Spectrum and Legacy. Setup and provider availability are documented in docs/CloudMusic.md. Unsigned IPA."
+          gh release create "$TAG" "$IPA" --target "$GITHUB_SHA" --title "Magic Tiles iOS 0.43.1" --notes "Music mode: Artist profiles, releases and Telegram import queue, plus Wave recommendations with moods, LTE and local personalization. Unsigned IPA."

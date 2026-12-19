@@ -10,6 +10,9 @@ import AVFoundation
     var embeddedTab: Binding<Int>? = nil
     var gameplayAudioActive = false
     var reportAccent: ((Color) -> Void)? = nil
+    @State private var artistName: String?
+    @State private var artistPath: [String] = []
+    @StateObject private var artistImports = PlayerArtistImports()
     @State private var telegram = false
     @State private var cloudSettings = false
     @State private var visibleCaption = OfflineTrackCaption(title: "", artist: "")
@@ -28,6 +31,8 @@ import AVFoundation
     @AppStorage("MT.offlinePlayer.lockScreenImmersive") private var lockScreenImmersive = true
     @AppStorage("MT.offlinePlayer.lockScreenMotion") private var lockScreenMotion = true
     @State private var library = false
+    @State private var waveDockAccent: Color?
+    private var visibleDockAccent: Color { (libraryVisible && !settingsVisible ? waveDockAccent : nil) ?? accent }
     @State private var addOnly = false
     @State private var queue = false
     @State private var lyrics = false
@@ -63,10 +68,20 @@ import AVFoundation
                     .frame(width: width)
                     .frame(maxWidth: .infinity)
                 }.zIndex(0)
-                 .allowsHitTesting(!libraryVisible && !queue && !lyrics && !settingsVisible)
-                 .accessibilityHidden(libraryVisible || queue || lyrics || settingsVisible)
+                 .allowsHitTesting(!libraryVisible && !queue && !lyrics && !settingsVisible && artistName == nil)
+                 .accessibilityHidden(libraryVisible || queue || lyrics || settingsVisible || artistName != nil)
+                if let name = artistName {
+                    NavigationStack(path: $artistPath) {
+                        artistScreen(name)
+                            .navigationDestination(for: String.self) { related in artistScreen(related) }
+                    }
+                    .tint(accent)
+                    .transition(reduced ? .opacity : .move(edge: .trailing))
+                    .zIndex(9)
+                }
                 if libraryVisible {
-                    OfflinePlayerLibrary(game: game, player: player, accent: accent, addOnly: addOnly, vinyl: vinylStyle && vinylMotion, vinylStyle: vinylStyle, close: hideLibrary)
+                    OfflinePlayerLibrary(game: game, player: player, accent: accent, addOnly: addOnly, vinyl: vinylStyle && vinylMotion, vinylStyle: vinylStyle, close: hideLibrary,
+                                         waveAccentChanged: { waveDockAccent = $0 }, openTelegramSetup: { telegram = true })
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .background(playerBackground)
                         .transition(reduced ? .identity : .opacity.combined(with: .offset(x: 12)))
@@ -110,11 +125,14 @@ import AVFoundation
             }
         }.background(playerBackground.ignoresSafeArea()).foregroundStyle(OfflinePlayerPalette.text)
             .preferredColorScheme(.dark)
-            .onAppear { player.attach(game); reportAccent?(accent) }
+            .onAppear { player.attach(game); reportAccent?(visibleDockAccent) }
             .onChange(of: playbackVolume) { player.setVolume($0) }
-            .onChange(of: accent) { reportAccent?($0) }
-            .onChange(of: gameplayAudioActive) { active in if active { player.pause() } }
+            .onChange(of: visibleDockAccent) { color in
+                withAnimation(reduced ? nil : SpectrumStyle.motion(SpectrumStyle.open)) { reportAccent?(color) }
+            }
+            .onChange(of: gameplayAudioActive) { active in if active { player.remotePause() } }
             .onChange(of: activeTab) { _ in
+                artistName = nil; artistPath = []
                 cancelCoverSettlement()
                 queue = false; lyrics = false; library = false; addOnly = false; settings = false
             }
@@ -147,10 +165,10 @@ import AVFoundation
             .onChange(of: scenePhase) { phase in player.setForeground(phase == .active) }
             .onChange(of: wave) { _ in react(.wave) }
             .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) { event in
-                if (event.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt) == AVAudioSession.InterruptionType.began.rawValue { player.pause() }
+                if (event.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt) == AVAudioSession.InterruptionType.began.rawValue { player.remotePause() }
             }
             .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.routeChangeNotification)) { event in
-                if (event.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt) == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue { player.pause() }
+                if (event.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt) == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue { player.remotePause() }
             }
             .alert(L10n.text("Offline playback failed"), isPresented: Binding(get: { player.error != nil }, set: { _ in })) {
                 Button(L10n.text("Close")) { player.clearError() }
@@ -325,7 +343,7 @@ import AVFoundation
                     .transition(captionTransition)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .frame(height: 60)
+            .frame(height: 83)
             .clipped()
             .onAppear { visibleCaption = trackCaption }
             .onChange(of: trackCaption) { next in
@@ -347,7 +365,7 @@ import AVFoundation
                     game.toggleFavorite(track)
                 }.id(track.id)
             } else { Color.clear.frame(width: 44, height: 44) }
-        }.frame(height: 70)
+        }.frame(height: 87)
             .overlay(alignment: .bottom) { Rectangle().fill(.white.opacity(0.13)).frame(height: 1) }
     }
     private struct OfflineTrackCaption: Hashable {
@@ -367,13 +385,38 @@ import AVFoundation
                            removal: .offset(x: -step).combined(with: .opacity))
     }
 
+    private func dismissArtist() {
+        withAnimation(reduced ? nil : .easeOut(duration: 0.24)) { artistName = nil }
+    }
+
+    private func artistScreen(_ name: String) -> some View {
+        PlayerArtistScreen(name: name, game: game, player: player, imports: artistImports,
+            fallback: accent, back: {
+                if artistPath.isEmpty { dismissArtist() } else { artistPath.removeLast() }
+            }, returnToSong: dismissArtist)
+    }
+
     private func caption(_ info: OfflineTrackCaption) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             OfflineMarqueeTitle(text: info.title, vinyl: vinylStyle,
-                running: !reduced && scenePhase == .active && !libraryVisible && !queue && !lyrics && !settingsVisible)
+                running: !reduced && scenePhase == .active && !libraryVisible && !queue && !lyrics && !settingsVisible && artistName == nil)
                 .frame(height: 39)
-            Text(info.artist).font(.system(size: 15)).foregroundStyle(OfflinePlayerPalette.muted)
-                .lineLimit(1).frame(height: 21, alignment: .leading)
+            if player.cloudStatus == nil, let track = player.track,
+               !info.artist.isEmpty, track.artist != "Unknown artist" {
+                Button {
+                    artistPath = []
+                    withAnimation(reduced ? nil : SpectrumStyle.motion(0.38)) { artistName = track.artist }
+                } label: {
+                    HStack(spacing: 5) {
+                        Text(info.artist).lineLimit(1)
+                        Image(systemName: "chevron.right").font(.caption.bold())
+                    }.font(.system(size:15, weight:.semibold)).foregroundStyle(accent)
+                        .frame(maxWidth:.infinity, minHeight:44, alignment:.leading).contentShape(Rectangle())
+                }.buttonStyle(.plain)
+            } else {
+                Text(info.artist).font(.system(size:15)).foregroundStyle(OfflinePlayerPalette.muted)
+                    .lineLimit(1).frame(height:44,alignment:.leading)
+            }
         }.frame(maxWidth: .infinity, alignment: .leading)
     }
 
@@ -396,10 +439,10 @@ import AVFoundation
                     Group {
                         if vinylStyle {
                             OfflineVinylArtwork(track: track, size: size, accent: accent,
-                                opened: vinylMotion && player.artworkPlaying, spinning: slot == 0 && player.artworkPlaying && vinylMotion && scenePhase == .active && !libraryVisible && !queue && !lyrics && !settingsVisible,
+                                opened: vinylMotion && player.artworkPlaying, spinning: slot == 0 && player.artworkPlaying && vinylMotion && scenePhase == .active && !libraryVisible && !queue && !lyrics && !settingsVisible && artistName == nil,
                                 repeatMode: slot == 0 ? player.queue.repeatMode : .off,
                                 shuffle: slot == 0 && player.queue.shuffle,
-                                opticalVisible: slot == 0 && scenePhase == .active && !libraryVisible && !queue && !lyrics && !settingsVisible,
+                                opticalVisible: slot == 0 && scenePhase == .active && !libraryVisible && !queue && !lyrics && !settingsVisible && artistName == nil,
                                 event: slot == 0 ? coverEvent : OfflineCoverEvent(), remoteArtwork: player.archiveRecording?.release.artwork)
                         } else {
                             Group {
@@ -415,7 +458,7 @@ import AVFoundation
                                             repeatMode: slot == 0 ? player.queue.repeatMode : .off,
                                             shuffle: slot == 0 && player.queue.shuffle,
                                             reduced: reduced,
-                                            visible: slot == 0 && scenePhase == .active && !libraryVisible && !queue && !lyrics && !settingsVisible,
+                                            visible: slot == 0 && scenePhase == .active && !libraryVisible && !queue && !lyrics && !settingsVisible && artistName == nil,
                                             border: true, accent: accent)
                                     }
                                         .padding(-3)

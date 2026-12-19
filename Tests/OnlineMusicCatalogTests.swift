@@ -8,6 +8,12 @@ import Foundation
         precondition(tracks[0].canDownload && tracks[0].canStream)
         precondition(!tracks[1].canDownload && !tracks[1].canStream)
         precondition(OnlineMusicCatalog.audioURL(tracks[1], download: true) == nil)
+        // A provider metadata addition must not discard an entire recommendation page.
+        let mixedArtwork = Data(#"{"data":[{"id":"a","title":"With art","user":{"name":"Artist"},"artwork":{"480x480":"https://assets.audius.co/m.jpg","150x150":"https://assets.audius.co/s.jpg","mirrors":["https://mirror.example"]}},{"id":"b","title":"Broken thumbnail","user":{"name":"Artist"},"artwork":{"480x480":[0],"mirrors":[]}},{"id":"c","title":"No thumbnail","user":{"name":"Artist"},"artwork":null}]}"#.utf8)
+        let extended = try OnlineMusicCatalog.decode(mixedArtwork, source: .audius)
+        precondition(extended.map(\.remoteID) == ["a", "b", "c"])
+        precondition(extended[0].artwork?.lastPathComponent == "m.jpg")
+        precondition(extended[1].artwork == nil && extended[2].artwork == nil)
         let saavn = Data(#"{"data":{"results":[{"id":"a1","name":"Song","url":"https://www.jiosaavn.com/song/test/a1","artists":{"primary":[{"name":"Artist"}]}},{"id":"a2","name":"Bad","url":"https://jiosaavn.com.evil.example/song/a2"}]}}"#.utf8)
         let results = try OnlineMusicCatalog.decode(saavn, source: .saavn)
         precondition(results.count == 1 && !results[0].canDownload && !results[0].canStream)

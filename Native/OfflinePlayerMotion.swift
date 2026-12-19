@@ -4,6 +4,8 @@ import UIKit
 struct OfflineHeart: View {
     let liked: Bool
     let accent: Color
+    var neutral: Color = .white
+    var accessibilityTitle: String? = nil
     var action: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduced
     @State private var phase: CGFloat = 1
@@ -22,11 +24,11 @@ struct OfflineHeart: View {
         } label: {
             ZStack {
                 OfflineGlyph(liked ? "heart.fill" : "heart", size: 26)
-                    .foregroundStyle(liked ? accent : .white).scaleEffect(scale)
+                    .foregroundStyle(liked ? accent : neutral).scaleEffect(scale)
                 OfflineHeartParticles(phase: phase, accent: accent).frame(width: 100, height: 100).allowsHitTesting(false)
             }.frame(width: 44, height: 44).contentShape(Rectangle())
         }.buttonStyle(.plain)
-         .accessibilityLabel(L10n.text(liked ? "Remove from favorites" : "Add to favorites"))
+         .accessibilityLabel(accessibilityTitle ?? L10n.text(liked ? "Remove from favorites" : "Add to favorites"))
     }
 }
 private struct OfflineHeartParticles: View, Animatable {

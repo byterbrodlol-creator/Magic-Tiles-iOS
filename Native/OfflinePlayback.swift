@@ -32,6 +32,50 @@ final class OfflinePlaybackClock: ObservableObject {
     private weak var game: Game?
     private let playback = GamePlayback()
     private let nowPlaying = OfflineNowPlaying()
+    private weak var waveSession: WaveSession?
+
+    func setWaveSession(_ session: WaveSession?) {
+        guard waveSession !== session else { return }
+        if session != nil {
+            pause()
+            if ownsAudioSession {
+                ownsAudioSession = false
+                try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+            }
+        }
+        waveSession?.onPlaybackChanged = nil
+        waveSession = session
+        if let session {
+            nowPlaying.activate(player: self)
+            session.setForeground(foreground)
+            session.onPlaybackChanged = { [weak self] in self?.publishNowPlaying() }
+        }
+        publishNowPlaying()
+    }
+
+    func remotePlay() {
+        guard let waveSession else { resume(); return }
+        waveSession.play()
+    }
+
+    func remotePause() {
+        guard let waveSession else { pause(); return }
+        waveSession.pause()
+    }
+
+    func remoteToggle() {
+        if let waveSession { waveSession.togglePlayback() } else { toggle() }
+    }
+
+    func remoteSkip(_ direction: Int) {
+        guard let waveSession else { skip(direction); return }
+        if direction > 0 { waveSession.next() } else { waveSession.previous() }
+    }
+
+    func remoteSeek(_ value: Double) {
+        if let waveSession { waveSession.seek(value) } else { seek(value) }
+    }
+
     private var foreground = true
     private var ownsAudioSession = false
     private var loadTask: Task<Void, Never>?
@@ -416,6 +460,7 @@ final class OfflinePlaybackClock: ObservableObject {
         } catch { self.artworkPlaying = false; self.error = "Offline playback failed" }
     }
     func setVolume(_ value: Double) {
+        waveSession?.setVolume(value)
         let volume = Float(max(0, min(1, value)))
         playback.player?.volume = volume
         archivePlayback.setVolume(volume)
@@ -446,6 +491,7 @@ final class OfflinePlaybackClock: ObservableObject {
         publishNowPlaying()
     }
     func stop() {
+        waveSession?.onExit(); setWaveSession(nil)
         pause(); cancelLoad(); leaveArchive()
         playback.player?.stop(); playback.player = nil
         loading = false; duration = 0; clock.time = 0; seekPeaks = []
@@ -459,6 +505,7 @@ final class OfflinePlaybackClock: ObservableObject {
     /// Keep audio alive during locking/backgrounding. Only the UI clock sleeps.
     func setForeground(_ value: Bool) {
         foreground = value
+        waveSession?.setForeground(value)
         if (archiveRecording != nil || cloud != nil) && !loading { clock.time = archivePlayback.time }
         else if let audio = playback.player { clock.time = audio.currentTime }
         if value && playing { startClock() } else { stopClock(); remember() }
@@ -476,6 +523,10 @@ final class OfflinePlaybackClock: ObservableObject {
     }
 
     private func publishNowPlaying() {
+        if let waveSession {
+            nowPlaying.updateWave(track: waveSession.current, duration: waveSession.duration, time: waveSession.elapsed, playing: waveSession.playing)
+            return
+        }
         nowPlaying.update(track: track, duration: duration, time: archiveRecording != nil || cloud != nil ? clock.time : (playback.player?.currentTime ?? clock.time), playing: playing, favoritable: archiveRecording == nil && track(queue.current) != nil)
     }
     func setSleep(_ minutes: Int) {
@@ -485,7 +536,7 @@ final class OfflinePlaybackClock: ObservableObject {
         sleepTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: delay)
             guard !Task.isCancelled else { return }
-            self?.pause(); self?.sleepMinutes = 0
+            self?.remotePause(); self?.sleepMinutes = 0
         }
     }
     private func startClock() {

@@ -227,7 +227,7 @@ final class Game: NSObject, ObservableObject {
     @Published private(set) var lastResult:PlayRecord?
     @Published private(set) var cloudStatus="Local progress is always saved."
     @Published private(set) var customActive=false
-    var accountOwner:String?
+    @Published var accountOwner:String?
     var accountRecordSink:((PlayRecord,String?)->Void)?
     private var session:PlayRecord? {
         get{gameplay.session}
@@ -522,6 +522,15 @@ final class Game: NSObject, ObservableObject {
         library[i].best=max(track.best,score);library[i].completions=entry.completions
         library[i].lastDifficulty = difficulty.rawValue
         library[i].lastPlayed = Date()
+        // Device-wide completion counts are not attributable to a signed-in profile.
+        // Store only IDs. Wave intersects them with this account's own saved tracks.
+        let waveKey = WaveHistory.storageKey(owner: accountOwner)
+        if waveKey != WaveHistory.key, completed || score > 0 {
+            let storage = waveKey + ".gameIDs"
+            let previous = UserDefaults.standard.stringArray(forKey: storage) ?? []
+            let recent = previous.filter { $0 != id.uuidString } + [id.uuidString]
+            UserDefaults.standard.set(Array(recent.suffix(64)), forKey: storage)
+        }
         persistLibrary()
         syncProgress()
     }

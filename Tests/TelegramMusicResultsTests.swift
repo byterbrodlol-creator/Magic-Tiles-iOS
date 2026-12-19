@@ -90,6 +90,39 @@ import Foundation
         photo["content"] = ["@type":"messagePhoto","caption":["text":"🎧 Track: Test song\n👤 Artist: Test artist"],"photo":["sizes":[["photo":["id":77,"size":1000]]]]]
         precondition(TelegramMusicResults.photoCover(photo,selection:selection) == 77)
         precondition(TelegramMusicResults.photoCover(photo,selection:other) == nil)
+        func withThumbnail(fileID: Int, bytes: Int) -> [String: Any] {
+            var result = message
+            var content = message["content"] as! [String: Any]
+            var audio = content["audio"] as! [String: Any]
+            audio["album_cover_thumbnail"] = ["file": ["id": fileID, "expected_size": bytes]]
+            content["audio"] = audio
+            result["content"] = content
+            return result
+        }
+        precondition(TelegramMusicResults.audioCover(withThumbnail(fileID: 73, bytes: 42_000)) == 73)
+        precondition(TelegramMusicResults.audioCover(withThumbnail(fileID: 73, bytes: 0)) == nil)
+        precondition(TelegramMusicResults.audioCover(withThumbnail(fileID: 73, bytes: 4 * 1024 * 1024 + 1)) == nil)
+        precondition(TelegramMusicResults.audioCover(withThumbnail(fileID: -1, bytes: 42_000)) == nil)
+        precondition(TelegramMusicResults.audioCover(photo) == nil)
+        let verifiedAudio = TelegramMusicResults.track(message)!
+        let verifiedBot: Int64 = 123
+        var replyPhoto = photo
+        replyPhoto["id"] = verifiedAudio.messageID + 10
+        replyPhoto["is_outgoing"] = false
+        replyPhoto["sender_id"] = ["@type":"messageSenderUser", "user_id":verifiedBot] as [String:Any]
+        replyPhoto["reply_to"] = ["@type":"messageReplyToMessage", "chat_id":verifiedAudio.chatID,
+                                  "message_id":verifiedAudio.messageID] as [String:Any]
+        precondition(TelegramMusicResults.wavePhotoCover(replyPhoto, track: verifiedAudio, botID: verifiedBot) == 77)
+        precondition(TelegramMusicResults.wavePhotoCover(replyPhoto, track: verifiedAudio, botID: 567) == nil)
+        var wrongPhoto = replyPhoto
+        wrongPhoto["reply_to"] = ["@type":"messageReplyToMessage", "chat_id":verifiedAudio.chatID,
+                                  "message_id":verifiedAudio.messageID + 1] as [String:Any]
+        precondition(TelegramMusicResults.wavePhotoCover(wrongPhoto, track: verifiedAudio, botID: verifiedBot) == nil)
+        wrongPhoto = replyPhoto
+        var wrongContent = photo["content"] as! [String: Any]
+        wrongContent["caption"] = ["text":"Track: Test song\nArtist: Wrong artist"]
+        wrongPhoto["content"] = wrongContent
+        precondition(TelegramMusicResults.wavePhotoCover(wrongPhoto, track: verifiedAudio, botID: verifiedBot) == nil)
         var originalInline = message
         originalInline["is_outgoing"] = true
         originalInline["content"] = ["@type":"messageText","text":["text":"Loading..."]]
@@ -102,6 +135,76 @@ import Foundation
         precondition(TelegramMusicResults.selectedOutgoingTrack(message,chatID:9,messageID:21) == nil)
         editedInline["sending_state"] = ["@type":"messageSendingStatePending"]
         precondition(TelegramMusicResults.selectedOutgoingTrack(editedInline,chatID:9,messageID:21) == nil)
+        // A one-row first getChatHistory response is not EOF. TDLib can
+        // repeat the boundary row; never return it twice or retry forever.
+        precondition(TelegramMusicResults.nextHistoryCursor([message], current: 0, chat: 9) == 21)
+        precondition(TelegramMusicResults.nextHistoryCursor([message], current: 21, chat: 9) == nil)
+        var older = message; older["id"] = Int64(17)
+        precondition(TelegramMusicResults.nextHistoryCursor([message, older], current: 21, chat: 9) == 17)
+        precondition(TelegramMusicResults.nextHistoryCursor([older], current: 21, chat: 10) == nil)
+        let a = TelegramMusicTrack(chatID:9, messageID:20, fileID:40, title:"Luz", artist:"Mar", duration:5, size:99)
+        let b = TelegramMusicTrack(chatID:9, messageID:21, fileID:41, title:"Noche", artist:"Rio", duration:5, size:99)
+        precondition(TelegramMusicResults.waveHistoryOrder([a,b,a], terms:["rio"]).map(\.id) == [b.id,a.id])
+        precondition(TelegramMusicResults.waveHistoryOrder([a,b,a], terms:["unknown"]).map(\.id) == [a.id,b.id])
+
+        precondition(TelegramMusicResults.completeWaveSize(15, exact:nil, ceiling:16))
+        precondition(!TelegramMusicResults.completeWaveSize(16, exact:nil, ceiling:16))
+        precondition(TelegramMusicResults.completeWaveSize(16, exact:16, ceiling:16))
+        precondition(!TelegramMusicResults.completeWaveSize(8, exact:9, ceiling:16))
+        precondition(!TelegramMusicResults.completeWaveSize(17, exact:17, ceiling:16))
+
+        var stable = a; stable.remoteUniqueID = "file-identity"
+        var refreshed = TelegramMusicTrack(chatID:9, messageID:20, fileID:71, title:"Luz", artist:"Mar",
+                                           duration:5, size:99, remoteUniqueID:"file-identity")
+        precondition(stable.isSameRecording(as: refreshed))
+        refreshed.remoteUniqueID = "replaced"
+        precondition(!stable.isSameRecording(as: refreshed))
+        precondition(!a.isSameRecording(as: refreshed))
+        precondition(TelegramMusicResults.audioExtension(filename:"cache", mime:"audio/mpeg") == "mp3")
+        precondition(TelegramMusicResults.audioExtension(filename:"record.FLAC") == "flac")
+        precondition(TelegramMusicResults.audioExtension(filename:"file.bin", mime:"text/html") == nil)
+
+        // Wave uses only verified song metadata and the exact selected message.
+        let discovered = inline.compactMap(TelegramMusicResults.waveSuggestion)
+        precondition(discovered.map(\.artist) == ["Fixture", "Fixture artist"])
+        precondition(TelegramMusicResults.waveQuery("   \n\t   ") == nil)
+        let requested = WaveTelegramSuggestion(artist: "Test artist", title: "Test song", duration: nil)
+        func option(_ title: String, _ seconds: Double?) -> TelegramInlineMusicItem {
+            .init(queryID: 1, resultID: UUID().uuidString, title: title, detail: "",
+                  audioPerformer: "Test artist", audioDuration: seconds)
+        }
+        let target = WaveTelegramSuggestion(artist: "Test artist", title: "Test song", duration: 220)
+        let close = option("Test song", 221)
+        let variants = [option("Test song", nil), option("Test song", 210), option("Test song remix", 220), close]
+        precondition(TelegramMusicResults.bestWaveItem(variants, target: target) == close)
+        precondition(TelegramMusicResults.bestWaveItem([option("Test song", 233)], target: target) == nil)
+        var waveAudio: [String:Any] = ["chat_id": 191, "id": 222, "is_outgoing": true, "via_bot_user_id": 21,
+            "content": ["@type":"messageAudio", "audio":["title":"Test song", "performer":"Test artist",
+                "duration":220, "audio":["id":77,"size":128]]]]
+        precondition(TelegramMusicResults.waveReply(waveAudio, chatID: 191, botID: 21, sentID: 222,
+                                                    permitUnthreaded: false, target: requested) != nil)
+        precondition(TelegramMusicResults.waveReply(waveAudio, chatID: 191, botID: 22, sentID: 222,
+                                                    permitUnthreaded: false, target: requested) == nil)
+        waveAudio["is_outgoing"] = false
+        waveAudio["sender_id"] = ["@type":"messageSenderUser", "user_id":21]
+        waveAudio["id"] = 223
+        waveAudio["reply_to"] = ["@type":"messageReplyToMessage", "chat_id":191, "message_id":219]
+        precondition(TelegramMusicResults.waveReply(waveAudio, chatID: 191, botID: 21, sentID: 222,
+                                                    permitUnthreaded: true, target: requested) == nil)
+        waveAudio["reply_to"] = ["@type":"messageReplyToMessage", "chat_id":191, "message_id":222]
+        precondition(TelegramMusicResults.waveReply(waveAudio, chatID: 191, botID: 21, sentID: 222,
+                                                    permitUnthreaded: false, target: requested) != nil)
+        waveAudio["reply_to"] = ["@type":"messageReplyToMessage", "chat_id":0, "message_id":222]
+        precondition(TelegramMusicResults.waveReply(waveAudio, chatID: 191, botID: 21, sentID: 222,
+                                                    permitUnthreaded: false, target: requested) != nil)
+        waveAudio["reply_to"] = ["@type":"messageReplyToMessage", "chat_id":192, "message_id":222]
+        precondition(TelegramMusicResults.waveReply(waveAudio, chatID: 191, botID: 21, sentID: 222,
+                                                    permitUnthreaded: true, target: requested) == nil)
+        waveAudio["reply_to"] = nil
+        precondition(TelegramMusicResults.waveReply(waveAudio, chatID: 191, botID: 21, sentID: 222,
+                                                    permitUnthreaded: false, target: requested) == nil)
+        precondition(TelegramMusicResults.waveReply(waveAudio, chatID: 191, botID: 21, sentID: 222,
+                                                    permitUnthreaded: true, target: requested) != nil)
         print("Telegram music parser, edited outgoing inline results, cover correlation and connection progress fixtures passed")
     }
 }

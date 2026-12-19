@@ -1,0 +1,41 @@
+name: Wave checks
+on:
+  push:
+    branches: [codex/wave-personalization]
+  pull_request:
+    branches: [main, codex/native-wave-spectrum]
+permissions:
+  contents: read
+jobs:
+  wave:
+    runs-on: macos-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Audio feature fixtures
+        run: |
+          set -euo pipefail
+          swiftc Native/Wave/WaveAudioFeatures.swift Tests/WaveAudioFeaturesTests.swift -o /tmp/audio-tests
+          /tmp/audio-tests
+      - name: Recommendation fixtures
+        run: |
+          set -euo pipefail
+          swiftc Native/TelegramMusicResults.swift Native/Wave/{WaveModels,WaveTasteVector,WaveRanking,WaveCatalog,WaveAudioFeatures,ListenBrainzClient,WavePersonalization}.swift Tests/WavePersonalizationTests.swift -o /tmp/personalization-tests
+          /tmp/personalization-tests
+      - name: Run other standalone Wave suites
+        run: |
+          set -euo pipefail
+          awk '/swiftc .*Tests\/(Wave|MusicBrainz)/ && !/Wave(AudioFeatures|Personalization)Tests/ { print; getline; print }' .github/workflows/ios.yml | bash -e
+      - name: Telegram matching and localization
+        run: |
+          swiftc Native/TelegramMusicResults.swift Tests/TelegramMusicResultsTests.swift -o /tmp/telegram-tests
+          /tmp/telegram-tests
+          python3 Scripts/check-ios-localization.py
+      - name: Typecheck iOS
+        run: |
+          set -euo pipefail
+          sources=()
+          while IFS= read -r src; do sources+=("$src"); done < Scripts/ios-swift-sources.txt
+          xcrun --sdk iphoneos swiftc -typecheck -swift-version 5 -D DEBUG -D PHONON_PREVIEW -module-name MagicTiles -target arm64-apple-ios16.0 -sdk "$(xcrun --sdk iphoneos --show-sdk-path)" -I PhononCore/include "${sources[@]}"

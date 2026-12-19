@@ -7,12 +7,13 @@ import TDLibFramework
 #endif
 
 enum TelegramMusicError: LocalizedError {
-    case unavailable, invalidCredentials, notReady, invalidBot, invalidReply, timeout, protectedAudio, tooLarge, invalidPhone, channelVerification, server(Int, String?)
+    case unavailable, invalidCredentials, notReady, waveRequestDeferred, invalidBot, invalidReply, timeout, protectedAudio, tooLarge, invalidPhone, channelVerification, server(Int, String?)
     var errorDescription: String? {
         switch self {
         case .unavailable: return "Telegram is not included in this build."
         case .invalidCredentials: return "Enter a valid Telegram API ID and hash."
         case .notReady: return "Connect Telegram first."
+        case .waveRequestDeferred: return "Automatic requests are temporarily limited."
         case .invalidBot: return "The selected account is not a public Telegram bot."
         case .invalidReply: return "Telegram did not return a usable audio file."
         case .timeout: return "Telegram did not respond in time."
@@ -113,6 +114,16 @@ private enum TelegramCredentialStore {
     private var coverFileID: Int32?
     private var waiting: Task<Void, Never>?
     private var downloading: Int32?
+    private var waveOperation: UUID?
+    private var waveInlineChat: Int64?
+    private var waveInlineSent: [Int64: JSON] = [:]
+    private var waveInlineFailed: Set<Int64> = []
+    private var waveLastTitleRequests: [String: ContinuousClock.Instant] = [:]
+    private var waveNextQuery: ContinuousClock.Instant?
+    private var waveFloodUntil: ContinuousClock.Instant?
+    private var waveDownloadFile: Int32?
+    private var waveByteLimit: Int64?
+    private var waveFileUpdate: ((Int64, Int64?) -> Void)?
     private var logoutRequested = false
     private static let maxBytes: Int64 = 100 * 1024 * 1024
 
@@ -219,6 +230,7 @@ private enum TelegramCredentialStore {
         case "updateNewMessage":
             if let message = json["message"] as? JSON { accept(message) }
         case "updateMessageSendSucceeded":
+            captureWaveInlineSend(json, failed: false)
             if inlineMode, awaitingInlineReply,
                let oldID = TelegramMusicResults.int(json["old_message_id"]),
                let message = json["message"] as? JSON,
@@ -232,6 +244,7 @@ private enum TelegramCredentialStore {
                 }
             }
         case "updateMessageSendFailed":
+            captureWaveInlineSend(json, failed: true)
             if let pendingID = pendingInlineMessageID,
                TelegramMusicResults.int(json["old_message_id"]) == pendingID,
                let message = json["message"] as? JSON,
@@ -255,8 +268,13 @@ private enum TelegramCredentialStore {
                   let local = file["local"] as? JSON else { return }
             let expected = max(TelegramMusicResults.int(file["expected_size"]) ?? 0, TelegramMusicResults.int(file["size"]) ?? 0)
             let received = TelegramMusicResults.int(local["downloaded_size"]) ?? 0
-            if expected > Self.maxBytes || received > Self.maxBytes {
+            let ceiling = waveDownloadFile == downloading ? (waveByteLimit ?? Self.maxBytes) : Self.maxBytes
+            if expected > ceiling || received > ceiling {
                 run(["@type":"cancelDownloadFile", "file_id":downloading, "only_if_pending":false])
+            } else if waveDownloadFile == downloading {
+                // TDLib expected_size is only an estimate. Only its exact size
+                // can be the denominator of a Wave progress percentage.
+                waveFileUpdate?(received, TelegramMusicResults.int(file["size"]))
             } else if expected > 0 {
                 downloadProgress = min(1, Double(received) / Double(expected))
             }
@@ -804,5 +822,484 @@ private enum TelegramCredentialStore {
     }
     func cancelDownload() {
         if let downloading { run(["@type":"cancelDownloadFile","file_id":downloading,"only_if_pending":false]) }
+    }
+}
+
+extension TelegramMusicSession {
+    /// Wave takes a separate lease, without touching search text, bot messages,
+    /// UI results or inline selections. If manual search starts, it takes priority.
+    /// Reopen the existing local account only. Never call prepareAccess from
+    /// Wave: the manual catalog's verification sends /start to the music bot.
+    private func restoreWaveAccount() async throws {
+        guard WaveTelegram.isEnabled else { throw TelegramMusicError.notReady }
+        if phase == .setup { restore() }
+        let deadline = ContinuousClock.now.advanced(by: .seconds(8))
+        while phase == .starting, ContinuousClock.now < deadline {
+            try Task.checkCancellation()
+            guard WaveTelegram.isEnabled else { throw TelegramMusicError.notReady }
+            try await Task.sleep(nanoseconds: 120_000_000)
+        }
+        guard phase == .ready else { throw TelegramMusicError.notReady }
+    }
+
+    /// The catalog's fresh-session .idle means its outbound bot probe has not
+    /// run. Reading already received, saveable history doesn't invoke the bot.
+    /// Known closed/pending gates still take priority. For idle sessions we
+    /// additionally check the newest relevant incoming bot access signal.
+    private var mayReadWaveHistory: Bool { access == .open || access == .idle }
+
+    private func beginWaveOperation() throws -> (token: UUID, revision: UUID) {
+        guard WaveTelegram.isEnabled, waveOperation == nil, phase == .ready, mayReadWaveHistory,
+              !busy, !awaitingInlineReply, downloading == nil else { throw TelegramMusicError.notReady }
+        try Task.checkCancellation()
+        let token = UUID()
+        waveOperation = token
+        return (token, generation)
+    }
+
+    private func checkWaveOperation(_ token: UUID, _ revision: UUID, file: Int32? = nil) throws {
+        try Task.checkCancellation()
+        guard WaveTelegram.isEnabled, waveOperation == token, generation == revision,
+              phase == .ready, mayReadWaveHistory, !busy, !awaitingInlineReply,
+              downloading == file else { throw TelegramMusicError.notReady }
+    }
+
+    private func waveBot(_ token: UUID, _ revision: UUID) async throws -> (chat: Int64, sender: Int64) {
+        try checkWaveOperation(token, revision)
+        let chat = try await request(["@type":"searchPublicChat", "username":Self.provider], timeout: 8)
+        try checkWaveOperation(token, revision)
+        guard let id = TelegramMusicResults.int(chat["id"]),
+              let type = chat["type"] as? JSON, TelegramMusicResults.type(type) == "chatTypePrivate",
+              let userID = TelegramMusicResults.int(type["user_id"]) else { throw TelegramMusicError.invalidBot }
+        let user = try await request(["@type":"getUser", "user_id":userID], timeout: 8)
+        try checkWaveOperation(token, revision)
+        guard TelegramMusicResults.type(user["type"] as? JSON) == "userTypeBot" else {
+            throw TelegramMusicError.invalidBot
+        }
+        return (id, userID)
+    }
+
+    private func waveTrack(_ message: JSON, chat: Int64, sender: Int64) -> TelegramMusicTrack? {
+        // Incoming messages must be from the verified bot. A previous outgoing
+        // inline audio message also counts if TDLib attributes it to that bot.
+        let isBotAudio = TelegramMusicResults.accepts(message, chatID: chat, senderID: sender, after: 0)
+            || (message["is_outgoing"] as? Bool == true
+                && TelegramMusicResults.int(message["chat_id"]) == chat
+                && TelegramMusicResults.int(message["via_bot_user_id"]) == sender)
+        guard isBotAudio, let track = TelegramMusicResults.track(message), track.messageID > 0,
+              track.size >= 0, track.size <= Self.maxBytes else { return nil }
+        return track
+    }
+
+    private func canSaveWaveTrack(_ track: TelegramMusicTrack) async throws -> Bool {
+        let properties = try await request(["@type":"getMessageProperties", "chat_id":track.chatID,
+                                            "message_id":track.messageID], timeout: 4)
+        return properties["can_be_saved"] as? Bool == true
+            && properties["has_protected_content_by_other_user"] as? Bool != true
+    }
+
+
+    // Share the existing manual transport without mutating manual search UI.
+    // These callbacks link a temporary TDLib ID to its exact committed ID.
+    private func captureWaveInlineSend(_ update: JSON, failed: Bool) {
+        guard let cid = waveInlineChat, let previous = TelegramMusicResults.int(update["old_message_id"]),
+              let message = update["message"] as? JSON,
+              TelegramMusicResults.int(message["chat_id"]) == cid,
+              message["is_outgoing"] as? Bool == true else { return }
+        if failed {
+            if waveInlineFailed.count < 16 { waveInlineFailed.insert(previous) }
+        } else if waveInlineSent.count < 16 {
+            waveInlineSent[previous] = message
+        }
+    }
+
+    private func checkAutomaticWave(_ token: UUID, _ revision: UUID) throws {
+        try checkWaveOperation(token, revision)
+        guard WaveTelegram.isAutomaticEnabled else { throw TelegramMusicError.notReady }
+        if let stop = waveFloodUntil, stop > ContinuousClock.now {
+            throw TelegramMusicError.server(429, nil)
+        }
+    }
+
+    private func throttleWave(_ error: Error) {
+        guard let fault = error as? TelegramMusicError, case .server(let code, let label) = fault,
+              code == 429 || label?.contains("FLOOD") == true else { return }
+        // Never retry around an upstream flood gate.
+        waveFloodUntil = ContinuousClock.now.advanced(by: .seconds(900))
+    }
+
+    private func automaticWaveItems(_ query: String, bot: (chat: Int64, sender: Int64),
+                                     token: UUID, revision: UUID) async throws -> [TelegramInlineMusicItem] {
+        try checkAutomaticWave(token, revision)
+        if let next = waveNextQuery, next > ContinuousClock.now {
+            try await ContinuousClock().sleep(until: next)
+        }
+        try checkAutomaticWave(token, revision)
+        waveNextQuery = ContinuousClock.now.advanced(by: .seconds(2))
+        let result = try await request(["@type":"getInlineQueryResults", "bot_user_id":bot.sender,
+                                        "chat_id":bot.chat, "query":query, "offset":""], timeout: 12)
+        try checkAutomaticWave(token, revision)
+        guard TelegramMusicResults.type(result) == "inlineQueryResults" else { throw TelegramMusicError.invalidReply }
+        return TelegramMusicResults.inlineItems(result)
+    }
+
+    func waveSuggest(_ query: String) async throws -> [WaveTelegramSuggestion] {
+        guard WaveTelegram.isAutomaticEnabled,
+              let term = TelegramMusicResults.waveQuery(query) else { throw TelegramMusicError.notReady }
+        try await restoreWaveAccount()
+        let (token, revision) = try beginWaveOperation()
+        defer { waveOperation = nil }
+        do {
+            let bot = try await waveBot(token, revision)
+            let items = try await automaticWaveItems(term, bot: bot, token: token, revision: revision)
+            var seen = Set<String>()
+            return items.compactMap(TelegramMusicResults.waveSuggestion).filter { row in
+                let id = TelegramMusicResults.normalized(row.artist) + "|" + TelegramMusicResults.normalized(row.title)
+                return seen.insert(id).inserted && (row.duration.map { (30...600).contains($0) } ?? true)
+            }.prefix(16).map { $0 }
+        } catch { throttleWave(error); throw error }
+    }
+
+    func waveResolve(_ target: WaveTelegramSuggestion) async throws -> TelegramMusicTrack {
+        guard WaveTelegram.isAutomaticEnabled,
+              let term = TelegramMusicResults.waveQuery(target.title + " " + target.artist),
+              !TelegramMusicResults.normalized(target.artist).isEmpty,
+              !TelegramMusicResults.normalized(target.title).isEmpty else { throw TelegramMusicError.notReady }
+        try await restoreWaveAccount()
+        let (token, revision) = try beginWaveOperation()
+        defer {
+            waveOperation = nil
+            waveInlineChat = nil
+            waveInlineSent.removeAll()
+            waveInlineFailed.removeAll()
+        }
+        do {
+            let bot = try await waveBot(token, revision)
+            // Submit the exact recommended recording title to the verified bot,
+            // then send only a matching selection using the same API as manual search.
+            let rows = try await automaticWaveItems(term, bot: bot, token: token, revision: revision)
+            let artist = TelegramMusicResults.normalized(target.artist)
+            let title = TelegramMusicResults.normalized(target.title)
+            guard let item = TelegramMusicResults.bestWaveItem(rows, target: target) else {
+                throw TelegramMusicError.invalidReply
+            }
+
+            let chat = try await request(["@type":"getChat", "chat_id":bot.chat], timeout: 8)
+            try checkAutomaticWave(token, revision)
+            let last = chat["last_message"] as? JSON
+            if let last, TelegramMusicResults.accepts(last, chatID:bot.chat, senderID:bot.sender, after:0),
+               TelegramMusicResults.requiresSubscription(last) {
+                access = .required
+                throw TelegramMusicError.channelVerification
+            }
+            let baseline = TelegramMusicResults.int(last?["id"]) ?? 0
+            let key = String(bot.chat) + "|" + artist + "|" + title
+            let now = ContinuousClock.now
+            waveLastTitleRequests = waveLastTitleRequests.filter { $0.value.duration(to: now) < .seconds(600) }
+            guard waveLastTitleRequests[key] == nil, waveLastTitleRequests.count < 12 else {
+                throw TelegramMusicError.waveRequestDeferred
+            }
+            // Reserve before send: a local timeout must not make us duplicate a received request.
+            waveLastTitleRequests[key] = now
+            waveInlineChat = bot.chat
+            let sent = try await request(["@type":"sendInlineQueryResultMessage", "chat_id":bot.chat,
+                                          "query_id":String(item.queryID), "result_id":item.resultID,
+                                          "hide_via_bot":false], timeout: 12)
+            try checkAutomaticWave(token, revision)
+            guard TelegramMusicResults.int(sent["chat_id"]) == bot.chat,
+                  sent["is_outgoing"] as? Bool == true,
+                  let returnedID = TelegramMusicResults.int(sent["id"]), returnedID != 0 else {
+                throw TelegramMusicError.invalidReply
+            }
+            let pending = TelegramMusicResults.type(sent["sending_state"] as? JSON) == "messageSendingStatePending"
+            let sentState = TelegramMusicResults.type(sent["sending_state"] as? JSON)
+            guard pending || sentState.isEmpty else { throw TelegramMusicError.invalidReply }
+            let deadline = ContinuousClock.now.advanced(by: .seconds(40))
+            var confirmed: JSON? = pending ? nil : sent
+            while ContinuousClock.now < deadline {
+                try checkAutomaticWave(token, revision)
+                if confirmed == nil {
+                    if waveInlineFailed.contains(returnedID) { throw TelegramMusicError.invalidReply }
+                    confirmed = waveInlineSent[returnedID]
+                    if confirmed == nil {
+                        try await Task.sleep(nanoseconds: 300_000_000)
+                        continue
+                    }
+                }
+                guard let confirmed,
+                      let sentID = TelegramMusicResults.int(confirmed["id"]), sentID > baseline,
+                      TelegramMusicResults.int(confirmed["chat_id"]) == bot.chat,
+                      confirmed["is_outgoing"] as? Bool == true else { throw TelegramMusicError.invalidReply }
+
+                // Read the committed message directly: history can be short
+                // or paged and need not include an edited outgoing result.
+                var outgoing = confirmed
+                let directBudget = deadline - ContinuousClock.now
+                if directBudget >= .seconds(1) {
+                    do {
+                        outgoing = try await request(["@type":"getMessage", "chat_id":bot.chat, "message_id":sentID],
+                                                     timeout: UInt64(min(4, directBudget.components.seconds)))
+                    } catch let error as TelegramMusicError {
+                        throttleWave(error)
+                    }
+                    try checkAutomaticWave(token, revision)
+                }
+                if let track = TelegramMusicResults.waveReply(outgoing, chatID: bot.chat, botID: bot.sender,
+                                                              sentID: sentID, permitUnthreaded: false, target: target) {
+                    if try await canSaveWaveTrack(track) {
+                        try checkAutomaticWave(token, revision)
+                        return track
+                    }
+                    throw TelegramMusicError.protectedAudio
+                }
+                // Bot can edit the outgoing result or reply with an audio message.
+                // Query history only while this request still owns the Wave lease.
+                let historyBudget = deadline - ContinuousClock.now
+                guard historyBudget >= .seconds(1) else { break }
+                let history = try await request(["@type":"getChatHistory", "chat_id":bot.chat,
+                                                "from_message_id":0,"offset":0,"limit":18,"only_local":false],
+                                               timeout: UInt64(min(8, historyBudget.components.seconds)))
+                try checkAutomaticWave(token, revision)
+                guard let messages = history["messages"] as? [JSON] else { throw TelegramMusicError.invalidReply }
+                let laterOutgoing = messages.contains {
+                    TelegramMusicResults.int($0["chat_id"]) == bot.chat && $0["is_outgoing"] as? Bool == true
+                       && (TelegramMusicResults.int($0["id"]) ?? 0) > sentID
+                }
+                for message in messages {
+                    if TelegramMusicResults.accepts(message, chatID:bot.chat, senderID:bot.sender, after:sentID),
+                       TelegramMusicResults.requiresSubscription(message) {
+                        access = .required
+                        throw TelegramMusicError.channelVerification
+                    }
+                    guard let track = TelegramMusicResults.waveReply(message, chatID: bot.chat, botID: bot.sender,
+                                                                     sentID: sentID, permitUnthreaded: !laterOutgoing,
+                                                                     target: target) else { continue }
+                    let maySave = try await canSaveWaveTrack(track)
+                    try checkAutomaticWave(token, revision)
+                    guard maySave else { throw TelegramMusicError.protectedAudio }
+                    return track
+                }
+                try await Task.sleep(nanoseconds: 2_500_000_000)
+            }
+            throw TelegramMusicError.timeout
+        } catch { throttleWave(error); throw error }
+    }
+
+    func waveSearch(terms: [String], excluding: Set<String> = []) async throws -> [TelegramMusicTrack] {
+        try await restoreWaveAccount()
+        let (token, revision) = try beginWaveOperation()
+        defer { waveOperation = nil }
+        let bot = try await waveBot(token, revision)
+        // Keep the entire query on the phone and read only this one verified
+        // private bot chat. The first history call sometimes returns one row.
+        var candidates: [TelegramMusicTrack] = []
+        var cursor: Int64 = 0
+        var sawAccessSignal = false
+        let deadline = ContinuousClock.now.advanced(by: .seconds(10))
+        for _ in 0..<4 {
+            try checkWaveOperation(token, revision)
+            guard ContinuousClock.now < deadline else { break }
+            let result = try await request(["@type":"getChatHistory", "chat_id":bot.chat,
+                                            "from_message_id":cursor, "offset":0, "limit":32,
+                                            "only_local":false], timeout: 6)
+            try checkWaveOperation(token, revision)
+            guard let page = result["messages"] as? [JSON] else { throw TelegramMusicError.invalidReply }
+            let rows = Array(page.prefix(32))
+            for message in rows {
+                if !sawAccessSignal,
+                   TelegramMusicResults.accepts(message, chatID:bot.chat, senderID:bot.sender, after:0) {
+                    if TelegramMusicResults.requiresSubscription(message) { throw TelegramMusicError.channelVerification }
+                    sawAccessSignal = TelegramMusicResults.providerReady(message)
+                }
+                if let track = waveTrack(message, chat: bot.chat, sender: bot.sender),
+                   !excluding.contains(WaveRanking.identity(title: track.title, artist: track.artist)),
+                   !excluding.contains("telegram:" + track.id) {
+                    candidates.append(track)
+                }
+            }
+            guard candidates.count < 24,
+                  let older = TelegramMusicResults.nextHistoryCursor(rows, current:cursor, chat:bot.chat) else { break }
+            cursor = older
+        }
+        // Read-only history is a different operation from invoking a new bot
+        // result: no subscription probe, no private search terms leave the app.
+        var matches: [TelegramMusicTrack] = []
+        var unknownRights = false
+        let propertiesDeadline = ContinuousClock.now.advanced(by: .seconds(8))
+        for track in TelegramMusicResults.waveHistoryOrder(candidates, terms:terms).prefix(16) {
+            guard ContinuousClock.now < propertiesDeadline, matches.count < 12 else { break }
+            try checkWaveOperation(token, revision)
+            do { if try await canSaveWaveTrack(track) { matches.append(track) } }
+            catch { unknownRights = true }
+            try checkWaveOperation(token, revision)
+        }
+        if matches.isEmpty && unknownRights { throw TelegramMusicError.notReady }
+        return matches
+    }
+
+    func waveDownload(_ track: TelegramMusicTrack, maximumBytes: Int64,
+                      progress: @escaping @MainActor (WaveTrackProgress.Stage, Double?) -> Void) async throws -> (audio: URL, cover: Data?) {
+        let ceiling = min(Self.maxBytes, maximumBytes)
+        guard ceiling > 0, track.size <= ceiling else { throw TelegramMusicError.tooLarge }
+        let (token, revision) = try beginWaveOperation()
+        defer { waveOperation = nil }
+        let bot = try await waveBot(token, revision)
+        guard track.chatID == bot.chat, track.messageID > 0 else { throw TelegramMusicError.invalidReply }
+        let message = try await request(["@type":"getMessage", "chat_id":bot.chat,
+                                         "message_id":track.messageID], timeout: 8)
+        try checkWaveOperation(token, revision)
+        guard let actual = waveTrack(message, chat: bot.chat, sender: bot.sender), track.isSameRecording(as: actual) else {
+            throw TelegramMusicError.invalidReply
+        }
+        guard actual.size <= ceiling else { throw TelegramMusicError.tooLarge }
+        let allowed = try await canSaveWaveTrack(actual)
+        try checkWaveOperation(token, revision)
+        guard allowed else { throw TelegramMusicError.protectedAudio }
+
+        // Reuse the existing download gate and size enforcement without changing
+        // the manual Telegram search state or showing its progress UI.
+        let id = actual.fileID
+        downloading = id
+        waveDownloadFile = id
+        waveByteLimit = ceiling
+        progress(.download, nil)
+        waveFileUpdate = { received, total in
+            progress(.download, WaveTrackProgress.byteFraction(received: received, total: total))
+        }
+        defer { downloading = nil; waveDownloadFile = nil; waveByteLimit = nil; waveFileUpdate = nil }
+        // Never evict a byte that existed before this Wave request. If TDLib
+        // does not confirm the prior state we leave its managed cache alone.
+        let prior = try? await request(["@type":"getFile", "file_id":id], timeout: 4)
+        let priorLocal = prior?["local"] as? JSON
+        let startedEmpty = priorLocal?["is_downloading_completed"] as? Bool == false
+            && priorLocal?["is_downloading_active"] as? Bool == false
+            && priorLocal?["path"] as? String == ""
+            && TelegramMusicResults.int(priorLocal?["downloaded_size"]) == 0
+        try checkWaveOperation(token, revision, file: id)
+        let file = try await withTaskCancellationHandler(operation: {
+            try checkWaveOperation(token, revision, file: id)
+            return try await request(["@type":"downloadFile", "file_id":id,"priority":16,
+                                      "offset":0, "limit":ceiling, "synchronous":true], timeout: 180)
+        }, onCancel: { [weak self] in
+            Task { @MainActor in
+                guard let self, self.waveOperation == token, self.waveDownloadFile == id else { return }
+                _ = try? await self.request(["@type":"cancelDownloadFile", "file_id":id,
+                                            "only_if_pending":false], timeout: 8)
+            }
+        })
+        try checkWaveOperation(token, revision, file: id)
+        guard let local = file["local"] as? JSON,
+              local["is_downloading_completed"] as? Bool == true,
+              let path = local["path"] as? String, !path.isEmpty else {
+            // A partial prefix at the byte ceiling is not a complete audio file.
+            if startedEmpty, let partial = file["local"] as? JSON,
+               partial["can_be_deleted"] as? Bool == true,
+               partial["is_downloading_active"] as? Bool == false {
+                _ = try? await request(["@type":"deleteFile", "file_id":id], timeout:4)
+            }
+            throw TelegramMusicError.invalidReply
+        }
+        let url = URL(fileURLWithPath:path).resolvingSymlinksInPath()
+        let folder = try sessionDirectory().resolvingSymlinksInPath()
+        guard url.path.hasPrefix(folder.path + "/") else { throw TelegramMusicError.invalidReply }
+        let attributes = try url.resourceValues(forKeys:[.fileSizeKey, .isRegularFileKey])
+        guard attributes.isRegularFile == true, let size = attributes.fileSize,
+              TelegramMusicResults.completeWaveSize(Int64(size),
+                  exact: TelegramMusicResults.int(file["size"]), ceiling: ceiling) else {
+            throw TelegramMusicError.invalidReply
+        }
+        waveFileUpdate = nil
+        progress(.verify, nil)
+        let staged = try await WaveTelegram.stage(url, metadataExtension: actual.fileExtension)
+        do {
+            try checkWaveOperation(token, revision, file: id)
+            if startedEmpty, local["can_be_deleted"] as? Bool == true {
+                // This TDLib method clears its local cache entry only; it
+                // doesn't delete or alter Telegram messages or cloud files.
+                _ = try? await request(["@type":"deleteFile", "file_id":id], timeout: 4)
+            }
+            try checkWaveOperation(token, revision, file: id)
+            let coverLimit = min(Int64(4 * 1024 * 1024), ceiling - Int64(size))
+            var cover: Data?
+            if coverLimit > 0, WaveTelegram.isAutomaticEnabled {
+                if let coverID = TelegramMusicResults.audioCover(message), coverID != id {
+                    cover = await waveCover(coverID, token: token, limit: coverLimit, folder: folder)
+                } else if let coverID = try? await waveReplyCover(actual, botID: bot.sender,
+                                                                  token: token, revision: revision), coverID != id {
+                    cover = await waveCover(coverID, token: token, limit: coverLimit, folder: folder)
+                }
+            }
+            try checkWaveOperation(token, revision, file: id)
+            return (staged, cover)
+        } catch {
+            try? FileManager.default.removeItem(at: staged)
+            throw error
+        }
+    }
+
+    private func waveReplyCover(_ track: TelegramMusicTrack, botID: Int64,
+                                token: UUID, revision: UUID) async throws -> Int32? {
+        try checkWaveOperation(token, revision, file: track.fileID)
+        guard WaveTelegram.isAutomaticEnabled else { return nil }
+        // A single short lookup, never poll or send to the bot for artwork.
+        let history = try await request(["@type":"getChatHistory", "chat_id":track.chatID,
+                                         "from_message_id":0, "offset":0, "limit":8,
+                                         "only_local":false], timeout: 3)
+        try checkWaveOperation(token, revision, file: track.fileID)
+        guard WaveTelegram.isAutomaticEnabled, let rows = history["messages"] as? [JSON] else { return nil }
+        let matches = rows.prefix(8).compactMap { row -> (Int64, Int32)? in
+            guard let messageID = TelegramMusicResults.int(row["id"]),
+                  let coverID = TelegramMusicResults.wavePhotoCover(row, track: track, botID: botID)
+            else { return nil }
+            return (messageID, coverID)
+        }
+        guard matches.count == 1, let (messageID, coverID) = matches.first else { return nil }
+        let properties = try await request(["@type":"getMessageProperties", "chat_id":track.chatID,
+                                            "message_id":messageID], timeout: 3)
+        try checkWaveOperation(token, revision, file: track.fileID)
+        guard WaveTelegram.isAutomaticEnabled, properties["can_be_saved"] as? Bool == true,
+              properties["has_protected_content_by_other_user"] as? Bool != true else { return nil }
+        return coverID
+    }
+
+    private func waveCover(_ id: Int32, token: UUID, limit: Int64, folder: URL) async -> Data? {
+        // This is the thumbnail attached to the already verified audio
+        // message, not a separate bot request or an unassociated image.
+        let result: JSON?
+        do {
+            result = try await withTaskCancellationHandler(operation: {
+                try Task.checkCancellation()
+                return try await request(["@type":"downloadFile", "file_id":id, "priority":8,
+                                          "offset":0, "limit":limit, "synchronous":true], timeout: 5)
+            }, onCancel: { [weak self] in
+                Task { @MainActor in
+                    guard let self, self.waveOperation == token else { return }
+                    _ = try? await self.request(["@type":"cancelDownloadFile", "file_id":id,
+                                                "only_if_pending":false], timeout: 4)
+                }
+            })
+        } catch {
+            if !Task.isCancelled {
+                _ = try? await request(["@type":"cancelDownloadFile", "file_id":id,
+                                        "only_if_pending":false], timeout: 3)
+            }
+            return nil
+        }
+        guard !Task.isCancelled, WaveTelegram.isAutomaticEnabled,
+              TelegramMusicResults.int(result?["id"]) == Int64(id),
+              let local = result?["local"] as? JSON,
+              local["is_downloading_completed"] as? Bool == true,
+              let path = local["path"] as? String, !path.isEmpty else { return nil }
+        return await Task.detached(priority: .utility) {
+            let url = URL(fileURLWithPath:path).resolvingSymlinksInPath()
+            guard url.path.hasPrefix(folder.path + "/"),
+                  let info = try? url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey]),
+                  info.isRegularFile == true, let size = info.fileSize, size > 0, size <= limit,
+                  let handle = try? FileHandle(forReadingFrom: url) else { return nil as Data? }
+            defer { try? handle.close() }
+            guard let data = try? handle.read(upToCount: Int(limit) + 1),
+                  !data.isEmpty, data.count <= limit else { return nil }
+            return data
+        }.value
     }
 }

@@ -10,6 +10,16 @@ struct TelegramMusicTrack: Identifiable, Equatable {
     let artist: String
     let duration: Int
     let size: Int64
+    var fileExtension: String? = nil
+    var remoteUniqueID: String? = nil
+
+    func isSameRecording(as fresh: Self) -> Bool {
+        guard chatID == fresh.chatID, messageID == fresh.messageID else { return false }
+        if let stable = remoteUniqueID, let other = fresh.remoteUniqueID {
+            return stable == other
+        }
+        return fileID == fresh.fileID
+    }
     var id: String { "\(chatID):\(messageID):\(fileID)" }
 }
 
@@ -49,8 +59,64 @@ enum TelegramMusicResults {
                      title: String((name.isEmpty ? (filename as NSString).deletingPathExtension : name).prefix(250)),
                      artist: String((audio["performer"] as? String ?? "").prefix(250)),
                      duration: Int(max(0, min(86400, int(audio["duration"]) ?? 0))),
-                     size: max(int(file["size"]) ?? 0, int(file["expected_size"]) ?? 0))
+                     size: max(int(file["size"]) ?? 0, int(file["expected_size"]) ?? 0),
+                     fileExtension: audioExtension(filename: filename, mime: audio["mime_type"] as? String),
+                     remoteUniqueID: ((file["remote"] as? JSON)?["unique_id"] as? String)
+                        .flatMap { !$0.isEmpty && $0.utf8.count <= 512 ? $0 : nil })
     }
+    static func completeWaveSize(_ bytes: Int64, exact: Int64?, ceiling: Int64) -> Bool {
+        guard bytes > 0, ceiling > 0, bytes <= ceiling else { return false }
+        if let exact, exact > 0 { return bytes == exact }
+        // Without exact metadata, a prefix precisely at the range boundary is
+        // ambiguous. Don't import it as a complete recording.
+        return bytes < ceiling
+    }
+
+    static func audioExtension(filename: String, mime: String? = nil) -> String? {
+        let ext = (filename as NSString).pathExtension.lowercased()
+        if ["mp3","m4a","flac","wav","aac","aiff","aif","caf","mp4","ogg","opus"].contains(ext) { return ext }
+        switch mime?.lowercased().components(separatedBy: ";").first {
+        case "audio/mpeg", "audio/mp3": return "mp3"
+        case "audio/mp4", "audio/x-m4a": return "m4a"
+        case "audio/flac", "audio/x-flac": return "flac"
+        case "audio/wav", "audio/x-wav": return "wav"
+        case "audio/aac": return "aac"
+        case "audio/ogg": return "ogg"
+        case "audio/opus": return "opus"
+        default: return nil
+        }
+    }
+
+    /// TDLib may return a short page even though older messages are available.
+    /// Its 0 offset includes the boundary, so stop only if it cannot advance.
+    static func nextHistoryCursor(_ page: [JSON], current: Int64, chat: Int64) -> Int64? {
+        let oldest = page.compactMap { row -> Int64? in
+            guard int(row["chat_id"]) == chat, let id = int(row["id"]), id > 0 else { return nil }
+            return id
+        }.min()
+        guard let oldest, current == 0 || oldest < current else { return nil }
+        return oldest
+    }
+
+    /// A taste seed prioritizes history; it is not a mandatory filter preventing
+    /// discovery of different artists. The full taste ranker runs afterwards.
+    static func waveHistoryOrder(_ tracks: [TelegramMusicTrack], terms: [String]) -> [TelegramMusicTrack] {
+        let wanted = Set(terms)
+        var seen = Set<String>()
+        var scored: [(track: TelegramMusicTrack, index: Int, score: Int)] = []
+        for (index, track) in tracks.enumerated() {
+            guard seen.insert("\(track.chatID):\(track.messageID)").inserted else { continue }
+            let name = normalized(track.title + " " + track.artist)
+            let tokens = Set(name.split(separator: " ").map(String.init))
+            scored.append((track, index, wanted.intersection(tokens).count))
+        }
+        scored.sort { lhs, rhs in
+            if lhs.score != rhs.score { return lhs.score > rhs.score }
+            return lhs.index < rhs.index
+        }
+        return scored.map { $0.track }
+    }
+
     static func choices(_ message: JSON) -> [TelegramMusicChoice] {
         guard let chat = int(message["chat_id"]), let id = int(message["id"]),
               let markup = message["reply_markup"] as? JSON, type(markup) == "replyMarkupInlineKeyboard",
@@ -197,6 +263,8 @@ struct TelegramInlineMusicItem: Identifiable, Equatable {
     let resultID: String
     let title: String
     let detail: String
+    var audioPerformer: String? = nil
+    var audioDuration: Double? = nil
     var id: String { "\(queryID):\(resultID)" }
 }
 
@@ -211,6 +279,8 @@ extension TelegramMusicResults {
                   id.utf8.count <= 512, seen.insert(id).inserted else { return nil }
             let title: String
             let detail: String
+            var performer: String?
+            var duration: Double?
             switch type(item) {
             case "inlineQueryResultArticle":
                 title = item["title"] as? String ?? ""
@@ -219,10 +289,13 @@ extension TelegramMusicResults {
                 guard let audio = item["audio"] as? JSON else { return nil }
                 title = audio["title"] as? String ?? ""
                 detail = audio["performer"] as? String ?? ""
+                performer = detail
+                if let seconds = int(audio["duration"]), seconds > 0 { duration = Double(seconds) }
             default: return nil
             }
             guard !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
-            return TelegramInlineMusicItem(queryID:queryID,resultID:id,title:String(title.prefix(250)),detail:String(detail.prefix(600)))
+            return TelegramInlineMusicItem(queryID:queryID,resultID:id,title:String(title.prefix(250)),detail:String(detail.prefix(600)),
+                                           audioPerformer: performer, audioDuration: duration)
         }
     }
 }
@@ -264,6 +337,24 @@ extension TelegramMusicResults {
             return bytes > 0 && bytes <= 4 * 1024 * 1024 ? id : nil
         }.first
     }
+    static func wavePhotoCover(_ message: JSON, track: TelegramMusicTrack, botID: Int64) -> Int32? {
+        guard accepts(message, chatID: track.chatID, senderID: botID, after: track.messageID),
+              let reply = message["reply_to"] as? JSON,
+              type(reply) == "messageReplyToMessage",
+              int(reply["message_id"]) == track.messageID,
+              !(reply["origin"] is JSON),
+              [0, track.chatID].contains(int(reply["chat_id"]) ?? 0),
+              !normalized(track.artist).isEmpty,
+              let content = message["content"] as? JSON,
+              let caption = (content["caption"] as? JSON)?["text"] as? String,
+              let artist = metadataValue(caption, key: "Artist"),
+              normalized(artist) == normalized(track.artist) else { return nil }
+        // The caption must match both artist and title; a nearby bot image
+        // or album search result isn't necessarily this track's cover.
+        let selection = TelegramInlineMusicItem(queryID: 0, resultID: "", title: track.title, detail: "")
+        return photoCover(message, selection: selection)
+    }
+
     static func audioCover(_ message: JSON) -> Int32? {
         guard let content = message["content"] as? JSON, type(content) == "messageAudio",
               let audio = content["audio"] as? JSON,
@@ -283,5 +374,78 @@ extension TelegramMusicResults {
               message["is_outgoing"] as? Bool == true,
               !(message["sending_state"] is JSON) else { return nil }
         return track(message)
+    }
+}
+
+struct WaveTelegramSuggestion: Sendable, Equatable {
+    let artist: String
+    let title: String
+    let duration: Double?
+}
+
+extension TelegramMusicResults {
+    static func waveSuggestion(_ item: TelegramInlineMusicItem) -> WaveTelegramSuggestion? {
+        // Articles may be menus, prompts or recommendations for albums.
+        // Require an explicit artist unless TDLib returned typed audio metadata.
+        guard let artist = metadataValue(item.detail, key: "Artist") ?? item.audioPerformer,
+              !normalized(artist).isEmpty, !normalized(item.title).isEmpty else { return nil }
+        return .init(artist: String(artist.prefix(120)), title: String(item.title.prefix(160)),
+                     duration: item.audioDuration)
+    }
+
+    static func waveQuery(_ value: String) -> String? {
+        let safe = value.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) }
+        let query = String(String.UnicodeScalarView(safe)).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !normalized(query).isEmpty, query.utf8.count <= 400 else { return nil }
+        return query
+    }
+
+    /// Rank exact replies before sending anything. Keep server order for equal evidence.
+    static func bestWaveItem(_ rows: [TelegramInlineMusicItem], target: WaveTelegramSuggestion) -> TelegramInlineMusicItem? {
+        let artist = normalized(target.artist), title = normalized(target.title)
+        guard !artist.isEmpty, !title.isEmpty else { return nil }
+        var best: TelegramInlineMusicItem?
+        var distance = Double.infinity
+        for row in rows {
+            guard let candidate = waveSuggestion(row), normalized(candidate.artist) == artist,
+                  normalized(candidate.title) == title else { continue }
+            let delta: Double
+            if let seconds = candidate.duration {
+                guard (30...480).contains(seconds) else { continue }
+                delta = target.duration.map { abs(seconds - $0) } ?? 0
+                guard delta <= 12 else { continue }
+            } else {
+                delta = 13
+            }
+            if delta < distance { distance = delta; best = row }
+        }
+        return best
+    }
+
+    static func matchesWave(_ track: TelegramMusicTrack, _ target: WaveTelegramSuggestion) -> Bool {
+        guard normalized(track.title) == normalized(target.title),
+              normalized(track.artist) == normalized(target.artist), !normalized(track.title).isEmpty,
+              !normalized(track.artist).isEmpty,
+              track.duration == 0 || (30...600).contains(track.duration) else { return false }
+        if let duration = target.duration, duration > 0, track.duration > 0 {
+            return abs(Double(track.duration) - duration) <= 12
+        }
+        return true
+    }
+
+    static func waveReply(_ message: JSON, chatID: Int64, botID: Int64, sentID: Int64,
+                          permitUnthreaded: Bool, target: WaveTelegramSuggestion) -> TelegramMusicTrack? {
+        if let track = selectedOutgoingTrack(message, chatID: chatID, messageID: sentID),
+           int(message["via_bot_user_id"]) == botID, matchesWave(track, target) { return track }
+        guard accepts(message, chatID: chatID, senderID: botID, after: sentID) else { return nil }
+        if let reply = message["reply_to"] as? JSON {
+            // TDLib can provide an unknown reply chat (0). In that case
+            // require the exact sent ID and no indication of external origin.
+            let replyChat = int(reply["chat_id"]) ?? 0
+            guard type(reply) == "messageReplyToMessage", int(reply["message_id"]) == sentID,
+                  replyChat == chatID || (replyChat == 0 && !(reply["origin"] is JSON)) else { return nil }
+        } else if !permitUnthreaded { return nil }
+        guard let audio = track(message), matchesWave(audio, target) else { return nil }
+        return audio
     }
 }

@@ -8,6 +8,12 @@ private enum OfflineLibraryTab: String, CaseIterable {
     case flac = "FLAC"
 }
 
+private enum OfflineLibrarySource: String, CaseIterable, Hashable {
+    case music = "Music library"
+    case wave = "Wave"
+    case online = "Online"
+}
+
 @MainActor struct OfflinePlayerLibrary: View {
     @ObservedObject var game: Game
     @ObservedObject var player: OfflinePlayback
@@ -16,7 +22,26 @@ private enum OfflineLibraryTab: String, CaseIterable {
     var vinyl = false
     var vinylStyle = false
     var close: () -> Void
-    @State private var online = false
+    var waveAccentChanged: ((Color?) -> Void)? = nil
+    var openTelegramSetup: (() -> Void)? = nil
+    @State private var source: OfflineLibrarySource = .music
+    @StateObject private var waveSession = WaveSession()
+    @AppStorage("wave.darkness") private var waveDarkness: Double = 0
+    @AppStorage(WaveTelegram.enabledKey) private var waveTelegramEnabled = false
+    @AppStorage(WaveTelegram.automaticEnabledKey) private var waveTelegramAutomatic = false
+    @AppStorage(MusicBrainzClient.enabledKey) private var waveMusicBrainzEnabled = false
+    @AppStorage(ListenBrainzClient.enabledKey) private var waveListenBrainz = false
+    @State private var confirmRadio = false
+#if DEBUG
+    @State private var waveDebug = false
+    @State private var debugSkips = 0
+    @State private var debugReplay = ""
+#endif
+    @State private var confirmWaveMusicBrainz = false
+    private var allowsWaveTelegram: Bool { waveTelegramEnabled && waveTelegramAutomatic }
+    @State private var waveActive = false
+    @State private var waveQueue = false
+    @State private var confirmWaveTelegram = false
     @State private var telegramSource = false
     @State private var onlineQuery = ""
     @StateObject private var catalog = OnlineMusicModel()
@@ -38,32 +63,121 @@ private enum OfflineLibraryTab: String, CaseIterable {
               sort:sort,playlist:tab == .playlists ? playlist : nil,flac:tab == .flac,order:player.queue.order)
     }
 
+    private var showingWave: Bool { source == .wave && !addOnly }
+    private var waveColors: WaveVisualColors {
+        WaveVisualColors(mood: waveSession.current?.mood ?? waveSession.mood, darkness: displayedWaveDarkness)
+    }
+    private var shellPaper: Color {
+        showingWave ? waveColors.paper : (vinylStyle ? OfflinePlayerPalette.background : SpectrumStyle.base)
+    }
+    private var shellInk: Color { showingWave ? waveColors.ink : .white }
+    private var reportedWaveAccent: Color? { showingWave ? waveColors.accent : nil }
+    private var waveReveal: AnyTransition {
+        reduced ? .identity : .modifier(active: LibraryWaveReveal(fraction: 0),
+                                       identity: LibraryWaveReveal(fraction: 1))
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 8) {
-                if addOnly {
-                Button(action: close) {
-                    OfflineGlyph("chevron.left", size: 22).frame(width: 44, height: 44).contentShape(Rectangle())
-                }.buttonStyle(.plain).accessibilityLabel(L10n.text("Offline back to player"))
-                }
-                Text(L10n.text(addOnly ? "Offline add to queue" : "MUSIC LIBRARY"))
-                    .font(.system(size: 32, weight: .heavy).italic())
-                    .lineLimit(1).minimumScaleFactor(0.65)
-                Spacer(minLength: 4)
-                if !online {
-                    CloudFilterMenu(scope:$sourceFilter,accent:accent)
-                    Menu {
-                        Picker(L10n.text("Sort"),selection:$sort) {
-                            ForEach(["Queue","Recent","Title","Artist","Best","BPM","Duration"],id:\.self) { Text(L10n.text($0)).tag($0) }
-                        }
-                    } label: {
-                        Image(systemName:"arrow.up.arrow.down").foregroundStyle(accent).frame(width:44,height:44)
-                    }.accessibilityLabel(L10n.text("Sort"))
-                }
-            }.padding(.horizontal, 12)
-             .task(id:songQuery) { await songs.update(songQuery,game:game) }
+        // Keep the actual header and source buttons alive: the selector remains the visual
+        // origin of the reveal, the accessibility focus and the target of an interrupted tap.
+        VStack(spacing: 0) {
+            libraryHeader
             sourceTabs
-            if online {
+            ZStack(alignment: .top) {
+                if showingWave {
+                    waveContent
+                        .background(waveColors.paper)
+                        .transition(waveReveal)
+                        .zIndex(1)
+                } else {
+                    standardContent
+                        .padding(.top, 12)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                        .transition(.opacity)
+                }
+            }
+            .clipped()
+        }
+        .background {
+            shellPaper.animation(reduced ? nil : .easeInOut(duration: 0.27),
+                                 value: waveSession.current?.mood ?? waveSession.mood)
+        }
+        .foregroundStyle(shellInk)
+        .onAppear {
+            if showingWave { startWave() }
+            waveAccentChanged?(reportedWaveAccent)
+        }
+#if SPECTRUM_VISUAL_CAPTURE
+        .task {
+            guard let mode = waveCaptureMode, !addOnly else { return }
+            if mode == "wave-opening" {
+                do { try await Task.sleep(nanoseconds: 600_000_000) } catch { return }
+            }
+            guard !Task.isCancelled else { return }
+            selectSource(.wave)
+        }
+#endif
+        .onDisappear {
+            waveAccentChanged?(nil)
+            catalog.close()
+            stopWave()
+        }
+        .onChange(of: reportedWaveAccent) { value in waveAccentChanged?(value) }
+        .onChange(of: allowsWaveTelegram) { _ in waveSession.telegramPermissionChanged() }
+        .onChange(of: waveListenBrainz) { _ in waveSession.cataloguePermissionChanged() }
+        .onChange(of: waveMusicBrainzEnabled) { _ in waveSession.cataloguePermissionChanged() }
+        .onChange(of: game.accountOwner) { _ in
+            if waveActive { waveSession.configure(game: game) }
+        }
+        .onChange(of: addOnly) { adding in
+            if adding && source == .wave { selectSource(.music) }
+        }
+    }
+
+    private var libraryHeader: some View {
+        HStack(spacing: 8) {
+            if addOnly {
+                Button(action: close) {
+                    OfflineGlyph("chevron.left", size: 22).frame(width: 44, height: 44)
+                }.buttonStyle(MenuMotionButtonStyle()).accessibilityLabel(L10n.text("Offline back to player"))
+            }
+            Text(L10n.text(addOnly ? "Offline add to queue" : "MUSIC LIBRARY"))
+                .font(.system(size: 32, weight: .heavy).italic())
+                .lineLimit(1).minimumScaleFactor(0.65)
+                .scaleEffect(showingWave ? 0.82 : 1, anchor: .leading)
+                .accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 4)
+            if showingWave {
+                waveTelegramMenu
+                Button {
+                    withAnimation(reduced ? nil : SpectrumStyle.motion(0.22)) { waveQueue.toggle() }
+                } label: {
+                    OfflineGlyph(waveQueue ? "xmark" : "music.note.list", size: 22)
+                        .frame(width: 44, height: 44)
+                }
+                .buttonStyle(MenuMotionButtonStyle())
+                .accessibilityLabel(L10n.text(waveQueue ? "Close" : "Offline queue"))
+            } else if source == .music {
+                CloudFilterMenu(scope: $sourceFilter, accent: accent)
+                Menu {
+                    Picker(L10n.text("Sort"), selection: $sort) {
+                        ForEach(["Queue","Recent","Title","Artist","Best","BPM","Duration"], id: \.self) {
+                            Text(L10n.text($0)).tag($0)
+                        }
+                    }
+                } label: {
+                    SpectrumIcon(symbol: "arrow.up.arrow.down", size: 20)
+                        .foregroundStyle(accent).frame(width: 44, height: 44)
+                }.accessibilityLabel(L10n.text("Sort"))
+            }
+        }
+        .padding(.horizontal, showingWave ? 16 : 12)
+        .frame(minHeight: 55)
+    }
+
+    private var standardContent: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if source == .online {
                 onlineSourceContent
             } else {
                 TextField(L10n.text("Search songs or artists"), text: $query)
@@ -127,8 +241,8 @@ private enum OfflineLibraryTab: String, CaseIterable {
                 OfflinePanelMini(track: current, player: player, accent: accent, vinyl: vinyl,
                     vinylStyle: vinylStyle, artworkAction: close).padding(.horizontal, 16)
             }
-        }.padding(.top, 8).background(vinylStyle ? OfflinePlayerPalette.background : SpectrumStyle.base).foregroundStyle(.white)
-            .onDisappear { catalog.close() }
+        }.foregroundStyle(.white)
+            .task(id: songQuery) { await songs.update(songQuery, game: game) }
             .sheet(item: $playlistTrack) { track in AddSongPlaylist(game: game, track: track) }
             .confirmationDialog(L10n.text("Delete song?"), isPresented: Binding(
                 get: { deleteTrack != nil }, set: { if !$0 { deleteTrack = nil } }
@@ -180,11 +294,292 @@ private enum OfflineLibraryTab: String, CaseIterable {
     }
 
     private var sourceTabs: some View {
-        SpectrumSegments(labels: ["Music library", "Online"], icons: [], selected: online ? 1 : 0,
-                         accent: accent, height: 44) { index in
-            if index == 0 { catalog.stopAudio() }
-            online = index == 1
-        }.padding(.horizontal, 16)
+        let options: [OfflineLibrarySource] = addOnly ? [.music, .online] : OfflineLibrarySource.allCases
+        let wave = showingWave
+        let plate = wave ? waveColors.plate : accent
+        let plateInk = wave ? waveColors.plateInk : SpectrumStyle.ink(accent)
+        let ink = wave ? waveColors.ink : Color.white.opacity(0.75)
+        return GeometryReader { geo in
+            // Same marker and layout identity in both styles. Its edges, not three
+            // separate selected backgrounds, move with the normal Spectrum timing.
+            let equal = 1 / CGFloat(options.count)
+            let weights: [CGFloat] = wave ? [0.39, 0.27, 0.34] : Array(repeating: equal, count: options.count)
+            let widths = weights.map { $0 * geo.size.width }
+            let index = options.firstIndex(of: source) ?? 0
+            let inset: CGFloat = wave ? 0 : 4
+            ZStack(alignment: .leading) {
+                SpectrumSlant(left: index == 0 ? 0 : 0.20, right: index == options.count - 1 ? 0 : 0.20)
+                    .fill(plate)
+                    .frame(width: max(1, widths[index] - 2 * inset), height: wave ? 46 : 32)
+                    .offset(x: widths.prefix(index).reduce(0, +) + inset)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                HStack(spacing: 0) {
+                    ForEach(Array(options.enumerated()), id: \.element) { index, item in
+                        Button { selectSource(item) } label: {
+                            HStack(spacing: 4) {
+                                if item == .wave {
+                                    SpectrumIcon(symbol: "waveform", size: 15)
+                                }
+                                Text(L10n.text(item.rawValue))
+                                    .font(.system(size: 13, weight: source == item ? .heavy : .semibold))
+                                    .lineLimit(1).minimumScaleFactor(0.65)
+                            }
+                            .frame(width: widths[index], height: wave ? 46 : 44)
+                            .foregroundStyle(item == source ? plateInk : ink)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(MenuMotionButtonStyle())
+                        .accessibilityAddTraits(item == source ? .isSelected : [])
+                    }
+                }
+            }
+        }
+        .frame(height: wave ? 46 : 44)
+        .background(wave ? waveColors.paper : SpectrumStyle.surface)
+        .overlay(alignment: .top) { shellInk.opacity(wave ? 0.24 : 0).frame(height: 1).allowsHitTesting(false) }
+        .overlay(alignment: .bottom) { shellInk.opacity(wave ? 0.24 : 0).frame(height: 1).allowsHitTesting(false) }
+        .padding(.horizontal, wave ? 0 : 16)
+    }
+
+    private func selectSource(_ destination: OfflineLibrarySource) {
+        guard destination != source, !addOnly || destination != .wave else { return }
+        if source == .online { catalog.stopAudio() }
+        if source == .wave {
+            stopWave()
+            waveQueue = false
+        }
+        let duration = destination == .wave ? SpectrumStyle.open : SpectrumStyle.close
+        let animation: Animation? = reduced ? nil : SpectrumStyle.motion(duration)
+        // Keep transport/network ownership synchronous; only the view switch is animated.
+        withAnimation(animation) { source = destination }
+        if destination == .wave { startWave() }
+    }
+
+    private func startWave() {
+        guard !waveActive else { return }
+        waveActive = true
+#if SPECTRUM_VISUAL_CAPTURE
+        if let mode = waveCaptureMode {
+            loadWaveVisualFixture(mode)
+            return
+        }
+#endif
+        waveSession.configure(game: game)
+        player.setWaveSession(waveSession)
+        waveSession.onEnter()
+    }
+
+    private func stopWave() {
+        guard waveActive else { return }
+        waveActive = false
+        waveSession.onExit()
+        player.setWaveSession(nil)
+    }
+
+    private var displayedWaveDarkness: Double {
+#if SPECTRUM_VISUAL_CAPTURE
+        if let mode = waveCaptureMode { return mode == "wave-dark" ? 1 : 0 }
+#endif
+        return waveDarkness
+    }
+
+#if SPECTRUM_VISUAL_CAPTURE
+    private var waveCaptureMode: String? {
+        guard let mode = ProcessInfo.processInfo.environment["SPECTRUM_QA_CASE"],
+              ["wave-energy", "wave-dark", "wave-opening", "wave-loading", "wave-rail",
+               "wave-empty", "wave-search", "wave-rail-empty"].contains(mode) else { return nil }
+        return mode
+    }
+
+    private func loadWaveVisualFixture(_ mode: String) {
+        let documents = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Documents", isDirectory: true)
+        if ["wave-empty", "wave-search", "wave-rail-empty"].contains(mode) {
+            waveSession.loadDiscoveryVisualFixture(showSearch: mode == "wave-search")
+            let marker = "mode=\(mode) mood=\(waveSession.mood.rawValue) ready=\(waveSession.upcoming.count) current=\(waveSession.current != nil) search=\(waveSession.searchProgress != nil)\n"
+            try? marker.write(to: documents.appendingPathComponent("wave-visual-state.txt"),
+                              atomically: true, encoding: .utf8)
+            return
+        }
+        let cover = documents.appendingPathComponent("wave-reference-cover.jpg")
+        let artwork = FileManager.default.fileExists(atPath: cover.path) ? cover : nil
+        let recording = TelegramMusicTrack(chatID: 1, messageID: 1, fileID: 1,
+                                           title: "Backspin", artist: "Noma", duration: 45, size: 1024)
+        let track = WaveCandidate(id: "telegram:" + recording.id, title: recording.title, artist: recording.artist,
+                                  mood: .energy, artwork: artwork, duration: 45,
+                                  backend: .telegram(recording), canSave: false)
+        waveSession.loadVisualFixture(track, mood: .energy, showLoading: mode == "wave-loading")
+        let fraction = waveSession.preparation?.fraction ?? -1
+        let marker = "mode=\(mode) mood=\(waveSession.mood.rawValue) darkness=\(displayedWaveDarkness) ready=\(waveSession.upcoming.count) fraction=\(fraction)\n"
+        try? marker.write(to: documents.appendingPathComponent("wave-visual-state.txt"),
+                          atomically: true, encoding: .utf8)
+    }
+#endif
+
+    @ViewBuilder private var waveContent: some View {
+        if waveQueue {
+            waveQueueContent(waveColors)
+                .transition(.opacity)
+        } else {
+            WaveScreen(model: waveSession, darkness: displayedWaveDarkness,
+                       enableTelegram: waveConsentAction, openQueue: {
+                withAnimation(reduced ? nil : SpectrumStyle.motion(0.22)) { waveQueue = true }
+            })
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .transition(.opacity)
+        }
+    }
+
+    private var waveConsentAction: (() -> Void)? {
+#if SPECTRUM_VISUAL_CAPTURE
+        if waveCaptureMode != nil { return nil }
+#endif
+        if allowsWaveTelegram { return nil }
+        return { confirmWaveTelegram = true }
+    }
+
+    @ViewBuilder private var waveLearningOptions: some View {
+        if let track = waveSession.current {
+            Menu(L10n.text("Wave why")) {
+                Text(L10n.text(waveSession.explanation))
+                Button(L10n.text("Wave more artist")) { waveSession.guide(.artist) }
+                Button(L10n.text("Wave more sound")) { waveSession.guide(.sound) }
+                if track.genre != nil {
+                    Button(L10n.text("Wave less genre")) { waveSession.guide(.lessGenre) }
+                }
+                Button(L10n.text("Wave not now")) { waveSession.guide(.later) }
+                Button(L10n.text("Wave rest")) { waveSession.guide(.tired) }
+                Button(L10n.text("Wave never"), role: .destructive) { waveSession.dislike() }
+            }
+        }
+        Toggle(L10n.text("Wave gaming"), isOn: Binding(
+            get: { waveSession.gameMix }, set: { waveSession.setGameMix($0) }
+        ))
+        if allowsWaveTelegram && waveMusicBrainzEnabled {
+            Toggle(L10n.text("Wave radio"), isOn: Binding(
+                get: { waveListenBrainz },
+                set: { if $0 { confirmRadio = true } else { waveListenBrainz = false } }
+            ))
+        }
+#if DEBUG
+        Button("Wave Debug") { waveDebug = true }
+#endif
+    }
+
+    private var waveTelegramMenu: some View {
+        Menu {
+            waveLearningOptions
+            Button {
+                waveSession.analyzeMusicTaste()
+            } label: {
+                Label(L10n.text(waveSession.isAnalyzingMusicTaste ? "Wave analyzing music taste" : "Wave analyze music taste"),
+                      systemImage: "waveform")
+            }
+            .disabled(waveSession.isAnalyzingMusicTaste)
+            .accessibilityIdentifier("wave.analyze-taste")
+            if let count = waveSession.analyzedMusicTrackCount, !waveSession.isAnalyzingMusicTaste {
+                Text(String(format: L10n.text("Wave music taste result"), count))
+            }
+            Divider()
+            Toggle(L10n.text("Wave use Telegram"), isOn: Binding(
+                get: { allowsWaveTelegram },
+                set: { enabled in
+                    if enabled { confirmWaveTelegram = true }
+                    else {
+                        waveTelegramAutomatic = false
+                        waveTelegramEnabled = false
+                    }
+                }
+            ))
+            if allowsWaveTelegram {
+                Toggle(L10n.text("Wave MusicBrainz metadata"), isOn: Binding(
+                    get: { waveMusicBrainzEnabled },
+                    set: { enabled in
+                        if enabled { confirmWaveMusicBrainz = true }
+                        else { waveMusicBrainzEnabled = false }
+                    }
+                ))
+            }
+            if let openTelegramSetup {
+                Button(L10n.text("Wave Telegram setup"), action: openTelegramSetup)
+            }
+        } label: {
+            OfflineGlyph("ellipsis", size: 20)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel(L10n.text("Wave options"))
+#if DEBUG
+        .sheet(isPresented: $waveDebug) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    Text(verbatim: debugReplay)
+                        .task { debugReplay = await waveSession.replayReport() }
+                    Stepper("Simulated skips \(debugSkips)", value: $debugSkips, in: 0...6)
+                    Text(verbatim: waveSession.diagnostics(skips: debugSkips)).font(.system(.footnote, design: .monospaced))
+                }.padding()
+            }
+        }
+#endif
+        .confirmationDialog(L10n.text("Wave radio"), isPresented: $confirmRadio, titleVisibility: .visible) {
+            Button(L10n.text("Wave enable radio")) { waveListenBrainz = true }
+            Button(L10n.text("Cancel"), role: .cancel) {}
+        } message: { Text(L10n.text("Wave radio permission")) }
+        .alert(L10n.text("Wave enable Telegram?"), isPresented: $confirmWaveTelegram) {
+            Button(L10n.text("Wave enable Telegram")) {
+                waveTelegramEnabled = true
+                waveTelegramAutomatic = true
+                waveMusicBrainzEnabled = true
+            }
+            Button(L10n.text("Cancel"), role: .cancel) {}
+        } message: {
+            Text(L10n.text("Wave Telegram confirmation"))
+        }
+        .confirmationDialog(L10n.text("Wave MusicBrainz metadata"), isPresented: $confirmWaveMusicBrainz, titleVisibility: .visible) {
+            Button(L10n.text("Wave enable Telegram")) { waveMusicBrainzEnabled = true }
+            Button(L10n.text("Cancel"), role: .cancel) {}
+        } message: {
+            Text(L10n.text("Wave MusicBrainz permission"))
+        }
+    }
+
+    private func waveQueueContent(_ colors: WaveVisualColors) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                Text(L10n.text("Offline queue"))
+                    .font(.headline.weight(.heavy))
+                    .padding(.vertical, 12)
+                if waveSession.upcoming.isEmpty {
+                    Text(L10n.text("No results"))
+                        .font(.subheadline)
+                        .padding(.bottom, 12)
+                }
+                ForEach(waveSession.upcoming) { track in
+                    Button {
+                        waveSession.selectUpcoming(track.id)
+                        withAnimation(reduced ? nil : SpectrumStyle.motion(0.22)) { waveQueue = false }
+                    } label: {
+                        HStack(spacing: 12) {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(track.title).font(.subheadline.bold()).lineLimit(1)
+                                Text(track.artist).font(.caption).lineLimit(1)
+                            }
+                            Spacer(minLength: 4)
+                            SpectrumIcon(symbol: "play", size: 15)
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .padding(.vertical, 8)
+                        .contentShape(Rectangle())
+                        .overlay(alignment: .bottom) {
+                            colors.ink.opacity(0.20).frame(height: 1).allowsHitTesting(false)
+                        }
+                    }
+                    .buttonStyle(MenuMotionButtonStyle())
+                }
+            }
+            .padding(.horizontal, 17)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 
     private var onlineSourceContent: some View {
@@ -266,7 +661,7 @@ private enum OfflineLibraryTab: String, CaseIterable {
                     ForEach(OfflineLibraryTab.allCases, id: \.self) { item in
                         Button {
                             guard item != tab else { return }
-                            if online { catalog.stopAudio() }
+                            if source == .online { catalog.stopAudio() }
                             tab = item
                             withAnimation(reduced ? nil : .easeOut(duration: 0.22)) {
                                 proxy.scrollTo(item, anchor: .center)
@@ -354,6 +749,38 @@ private enum OfflineLibraryTab: String, CaseIterable {
         }.padding(.horizontal, 16).padding(.bottom, 12)
             .background(vinylStyle ? OfflinePlayerPalette.surface : SpectrumStyle.surface)
             .overlay(alignment: .top) { Rectangle().fill(accent).frame(height: 2) }
+    }
+}
+
+/// A short, clipping-only reveal: grows out of the selected center plate without
+/// distorting the cover or translating the tab bar. No timers or screenshots.
+private struct LibraryWaveReveal: AnimatableModifier {
+    var fraction: CGFloat
+    var animatableData: CGFloat {
+        get { fraction }
+        set { fraction = newValue }
+    }
+
+    func body(content: Content) -> some View {
+        content.clipShape(LibraryWaveAperture(fraction: fraction))
+    }
+}
+
+private struct LibraryWaveAperture: Shape {
+    let fraction: CGFloat
+    func path(in bounds: CGRect) -> Path {
+        let t = min(1, max(0, fraction))
+        let left = bounds.minX + bounds.width * 0.39 * (1 - t)
+        let right = bounds.minX + bounds.width * (0.66 + 0.34 * t)
+        let edge = bounds.minY + bounds.height * t
+        let slope = min(32, bounds.height * 0.12) * 4 * t * (1 - t)
+        return Path { path in
+            path.move(to: CGPoint(x: left, y: bounds.minY))
+            path.addLine(to: CGPoint(x: right, y: bounds.minY))
+            path.addLine(to: CGPoint(x: right, y: max(bounds.minY, edge - slope)))
+            path.addLine(to: CGPoint(x: left, y: edge))
+            path.closeSubpath()
+        }
     }
 }
 
