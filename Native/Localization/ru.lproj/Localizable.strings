@@ -1831,3 +1831,15 @@
 "Ascending" = "По возрастанию";
 "Descending" = "По убыванию";
 "Playlist order" = "Порядок плейлиста";
+"Artists" = "Исполнители";
+"Songs" = "Песни";
+"Albums" = "Альбомы";
+"Recently Added" = "Недавно добавленные";
+"New folder" = "Новая папка";
+"Rename" = "Переименовать";
+"Folder name" = "Название папки";
+"All playlists" = "Все плейлисты";
+"Move to folder" = "Переместить в папку";
+"Remove folder only" = "Удалить только папку";
+"Delete playlist" = "Удалить плейлист";
+"Remove from playlist" = "Убрать из плейлиста";

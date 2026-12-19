@@ -23,7 +23,7 @@ import AVFoundation
     @State private var compactDock = false
     private var compactBar: Bool { compactDock && skin.glass && activeTab == 0 && !appleWave }
     private var chromeHeight: CGFloat {
-        (skin.glass ? 72 : 52) + (player.track == nil || appleWave || compactBar ? 0 : skin.glass ? 68 : 64)
+        (skin.glass ? 72 : 52) + (player.track == nil || appleWave || compactBar ? 0 : 64)
     }
     private var activeTab: Int { embeddedTab?.wrappedValue ?? 1 }
     private var libraryVisible: Bool { library || activeTab == 0 }

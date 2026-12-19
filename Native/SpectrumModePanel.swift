@@ -143,7 +143,7 @@ private struct ModeVector: View, Animatable {
     }
 }
 
-private struct ModeHoldButton: UIViewRepresentable {
+struct ModeHoldButton: UIViewRepresentable {
     let accent: Color
     let selected: Bool
     let enabled: Bool
@@ -166,7 +166,7 @@ private struct ModeHoldButton: UIViewRepresentable {
 }
 
 /// Only the rectangular mask moves. The slant path is built at layout, never per frame.
-private final class ModeHoldControl: UIControl {
+final class ModeHoldControl: UIControl {
     private let fill = CAShapeLayer()
     private let reveal = CALayer()
     private var origin: CGPoint?

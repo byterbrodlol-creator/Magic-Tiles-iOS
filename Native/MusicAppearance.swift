@@ -90,6 +90,7 @@ private enum MusicPane { case artwork, lyrics, queue }
     @AppStorage("MT.volume") private var volume = 1.0
     @Namespace private var transition
     @State private var pane = MusicPane.artwork
+    @State private var holdingPlayer = false
     @State private var previousTab = 0
     @GestureState private var drag: CGFloat = 0
     @State private var add = false
@@ -128,7 +129,7 @@ private enum MusicPane { case artwork, lyrics, queue }
             OfflinePlayerLibrary(game: game, player: player, imports: imports, accent: tint, addOnly: true,
                 close: { add = false }, openTelegramSetup: { add = false; telegram() })
         }
-        .sheet(item: $playlist) { AddSongPlaylist(game: game, track: $0) }
+        .sheet(item: $playlist) { AddSongPlaylist(game: game, track: $0, playerContext: true) }
         .sheet(item: $edit, onDismiss: { player.reconcile() }) { track in
             SongMetadataEditor(game: game, track: track, spectrum: false, speechLanguage: $speech,
                 coverSource: $cover, lyricSource: $lyrics, close: { edit = nil }, playerAccent: tint)
@@ -136,7 +137,7 @@ private enum MusicPane { case artwork, lyrics, queue }
     }
 
     private func open() {
-        guard player.track != nil else { return }
+        guard player.track != nil else { tab = 0; return }
         previousTab = tab == 2 ? 2 : 0
         withAnimation(motion) { tab = 1 }
     }
@@ -155,15 +156,15 @@ private enum MusicPane { case artwork, lyrics, queue }
                 HStack(spacing: 0) {
                     Button(action: open) {
                         HStack(spacing: 12) {
-                            art(track, side: style.glass ? 40 : 44)
+                            art(track, side: style.glass ? 34 : 42)
                             title(track, size: 16)
                             Spacer(minLength: 0)
                         }.contentShape(Rectangle())
                     }
                     playButton(23)
                     skipButton(1, size: 21)
-                }.padding(.leading, style.glass ? 10 : 18).padding(.trailing, 10)
-                    .frame(height: style.glass ? 60 : 64)
+                }.padding(.leading, style.glass ? 15 : 18).padding(.trailing, 10)
+                    .frame(height: style.glass ? 56 : 64)
                     .modifier(MiniSurface(glass: style.glass))
                     .simultaneousGesture(DragGesture(minimumDistance: 16).onEnded { v in
                         if abs(v.translation.width) > abs(v.translation.height) {
@@ -174,9 +175,17 @@ private enum MusicPane { case artwork, lyrics, queue }
             }
             if !compact {
             HStack(spacing: 0) {
-                dockItem("music.note.list", "Music library", selected: tab != 2) { tab = 0 }
+                dockItem("square.stack.fill", "Music library", selected: tab != 2) { tab = 0 }
+                ZStack {
+                    ModeHoldButton(accent: tint, selected: false, enabled: true, reduced: reduced,
+                        tracking: $holdingPlayer, select: open, commit: exit)
+                        .clipShape(Capsule())
+                    dockItem("play.fill", "Player", selected: false, action: open).allowsHitTesting(false)
+                }.frame(maxWidth: .infinity).frame(height: style.glass ? 50 : 44)
+                    .accessibilityElement(children: .ignore).accessibilityLabel(L10n.text("Player"))
+                    .accessibilityAddTraits(.isButton).accessibilityAction { open() }
+                    .accessibilityAction(named: Text(L10n.text("Return to game")), exit)
                 dockItem("gearshape.fill", "Settings", selected: tab == 2) { tab = 2 }
-                dockItem("gamecontroller.fill", "Offline back to game", selected: false, action: exit)
             }.padding(4).modifier(MiniSurface(glass: style.glass))
             }
         }.padding(.horizontal, style.glass ? 14 : 0).padding(.bottom, style.glass ? 6 : 0)
@@ -198,7 +207,7 @@ private enum MusicPane { case artwork, lyrics, queue }
         if let url = player.archiveRecording?.release.artwork {
             ArchiveRemoteArtwork(url: url, size: side)
         } else {
-            SongArtwork(track: track, size: side, cornerRadius: 0)
+            SongArtwork(track: track, size: side, cornerRadius: 0, compactScrolling: true)
         }
     }
     private func art(_ track: SavedTrack, side: CGFloat) -> some View {
@@ -221,7 +230,7 @@ private enum MusicPane { case artwork, lyrics, queue }
                 .saturation(1.55).blur(radius: 70, opaque: true)
                 .id(track.id).transition(.opacity)
             LinearGradient(colors: [.black.opacity(0.24), .black.opacity(0.54)], startPoint: .top, endPoint: .bottom)
-        }.frame(width: size.width, height: size.height).clipped()
+        }.frame(width: size.width, height: size.height + 200).clipped()
             .animation(reduced ? nil : .easeInOut(duration: 0.65), value: track.id)
             .onAppear {
                 if !reduced { withAnimation(.easeInOut(duration: 14).repeatForever(autoreverses: true)) { drift = true } }
@@ -297,8 +306,7 @@ private enum MusicPane { case artwork, lyrics, queue }
             }.frame(width: width).frame(minHeight: size.height)
                 .frame(maxWidth: .infinity)
         }.scrollDisabled(size.height >= 520 && pane == .artwork)
-            .background(backdrop(track, size: size))
-            .clipShape(RoundedRectangle(cornerRadius: min(32, drag / 4)))
+            .background(backdrop(track, size: size).allowsHitTesting(false))
             .animation(motion, value: drag == 0)
             .accessibilityAction(.escape, collapse)
     }
@@ -455,9 +463,9 @@ private struct MusicTimeline: View {
     }
     var body: some View {
         let position = preview ?? clock.time
-        VStack(spacing: -3) {
+        VStack(spacing: -7) {
             OfflineSeekRail(elapsed: clock.time, duration: duration, peaks: peaks, accent: .white.opacity(0.82),
-                centered: false, expectsSamples: false, closedHeight: 32, openHeight: 42, compactWaveStyle: true,
+                centered: false, expectsSamples: false, closedHeight: 34, openHeight: 42, compactWaveStyle: true, musicStyle: true,
                 expanded: $waveform, seek: seek, previewChanged: { preview = $0 })
                 .accessibilityElement().accessibilityLabel(L10n.text("Offline seek")).accessibilityValue(stamp(position))
                 .accessibilityAdjustableAction { direction in
@@ -467,7 +475,7 @@ private struct MusicTimeline: View {
                 Text(verbatim: stamp(position))
                 Spacer()
                 Text(verbatim: "−" + stamp(duration - position))
-            }.font(.caption.monospacedDigit().weight(.medium)).foregroundStyle(.white.opacity(0.65))
+            }.font(.system(size: 12, weight: .semibold).monospacedDigit()).foregroundStyle(.white.opacity(0.62))
         }
     }
 }

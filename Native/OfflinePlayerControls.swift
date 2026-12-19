@@ -275,7 +275,7 @@ struct OfflinePlayerSettings: View {
                 }
             }
         default:
-            if !skin.apple { Text(L10n.text("Hold Play to switch modes")).font(.headline) }
+            Text(L10n.text("Hold Play to switch modes")).font(.headline)
             Text(L10n.text("Swipe up or down on the timeline to change its style")).font(.subheadline)
         }
     }

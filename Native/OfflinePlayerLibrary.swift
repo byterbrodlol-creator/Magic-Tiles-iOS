@@ -28,6 +28,8 @@ private enum OfflineLibrarySource: String, CaseIterable, Hashable {
     var inactive = false
     var minimizeDock: ((Bool) -> Void)? = nil
     @Environment(\.musicAppearance) private var skin
+    @State private var pages: [MusicPage] = []
+    @State private var recentAlbums: [SavedTrack] = []
     @State private var source: OfflineLibrarySource = .music
     @StateObject private var waveSession = WaveSession()
     @AppStorage("wave.darkness") private var waveDarkness: Double = 0
@@ -98,15 +100,12 @@ private enum OfflineLibrarySource: String, CaseIterable, Hashable {
     var body: some View {
         // Keep the actual header and source buttons alive: the selector remains the visual
         // origin of the reveal, the accessibility focus and the target of an interrupted tap.
+        Group {
+            if skin.apple { appleBrowser }
+            else {
         VStack(spacing: 0) {
             libraryHeader
-            if skin.apple {
-                Picker(L10n.text("Music library"), selection: Binding(get: { source }, set: selectSource)) {
-                    ForEach(OfflineLibrarySource.allCases.filter { !addOnly || $0 != .wave }, id: \.self) { option in
-                        Text(L10n.text(option.rawValue)).tag(option)
-                    }
-                }.pickerStyle(.segmented).padding(.horizontal, 16).padding(.bottom, 6)
-            } else { sourceTabs }
+            sourceTabs
             ZStack(alignment: .top) {
                 if showingWave {
                     waveContent
@@ -122,11 +121,47 @@ private enum OfflineLibrarySource: String, CaseIterable, Hashable {
             }
             .layoutPriority(1)
         }
+            }
+        }
         .background {
             shellPaper.animation(reduced ? nil : .easeInOut(duration: 0.27),
                                  value: waveSession.current?.mood ?? waveSession.mood)
         }
         .foregroundStyle(shellInk)
+            .task(id: songQuery) { await songs.update(songQuery, game: game) }
+            .sheet(item: $playlistTrack) { track in
+                AddSongPlaylist(game: game, track: track, playerContext: true)
+#if SPECTRUM_VISUAL_CAPTURE
+                    .onAppear {
+                        guard ProcessInfo.processInfo.environment["SPECTRUM_QA_CASE"] == "library-playlist",
+                              game.playlists.contains(where: { $0.name == "Fixture album" }) else { return }
+                        let file = URL(fileURLWithPath: NSHomeDirectory())
+                            .appendingPathComponent("Documents/library-playlist-verified")
+                        try? "library-playlist visible\n".write(to: file, atomically: true, encoding: .utf8)
+                    }
+#endif
+            }
+            .sheet(item: $editTrack, onDismiss: { player.reconcile() }) { track in
+                SongMetadataEditor(game: game, track: track, spectrum: !skin.apple, speechLanguage: $speechLanguage,
+                    coverSource: $coverSource, lyricSource: $lyricSource, close: { editTrack = nil }, playerAccent: accent)
+            }
+            .alert(L10n.text("Delete song?"), isPresented: Binding(
+                get: { deleteTrack != nil }, set: { if !$0 { deleteTrack = nil } }
+            ), presenting: deleteTrack) { track in
+                Button(L10n.text("Delete"), role: .destructive) {
+                    deleteError = game.deleteSong(track)
+                    deleteTrack = nil
+                    player.reconcile()
+                }
+                Button(L10n.text("Cancel"), role: .cancel) { deleteTrack = nil }
+            } message: { track in
+                Text(L10n.format("Remove %@ from this device? Its imported audio, local cover and custom maps will be deleted. Original source file and past results are kept.", track.displayTitle))
+            }
+            .alert(L10n.text("Could not delete"), isPresented: Binding(
+                get: { !deleteError.isEmpty }, set: { if !$0 { deleteError = "" } }
+            )) {
+                Button(L10n.text("OK"), role: .cancel) { deleteError = "" }
+            } message: { Text(L10n.notice(deleteError)) }
         .onAppear {
             if showingWave { startWave() }
             waveAccentChanged?(reportedWaveAccent)
@@ -201,23 +236,7 @@ private enum OfflineLibrarySource: String, CaseIterable, Hashable {
                 .accessibilityLabel(L10n.text(waveQueue ? "Close" : "Offline queue"))
             } else if source == .music {
                 CloudFilterMenu(scope: $sourceFilter, accent: accent)
-                Menu {
-                    Picker(L10n.text("Sort"), selection: $sort) {
-                        ForEach(["Queue","Date added","Title","Artist","Album","Duration","BPM"], id: \.self) {
-                            Text(L10n.text($0 == "Queue" && tab == .playlists && playlist != nil ? "Playlist order" : $0)).tag($0)
-                        }
-                    }
-                    if sort != "Queue" {
-                        Divider()
-                        Picker(L10n.text("Order"), selection: $reverse) {
-                            Text(L10n.text("Ascending")).tag(false)
-                            Text(L10n.text("Descending")).tag(true)
-                        }
-                    }
-                } label: {
-                    SpectrumIcon(symbol: "arrow.up.arrow.down", size: 20)
-                        .foregroundStyle(accent).frame(width: 44, height: 44)
-                }.accessibilityLabel(L10n.text("Sort"))
+                sortOptions
             }
         }
         .padding(.horizontal, showingWave ? 16 : 12)
@@ -249,24 +268,7 @@ private enum OfflineLibrarySource: String, CaseIterable, Hashable {
                                         .background(SpectrumStyle.surface).contentShape(Rectangle())
                                 }.buttonStyle(.plain).padding(.horizontal, 16)
                             }
-                            let visible = tracks
-                            LazyVStack(spacing: 0) {
-                                if visible.isEmpty {
-                                    Text(L10n.text("No results")).font(.subheadline)
-                                        .foregroundStyle(OfflinePlayerPalette.muted).padding(.vertical, 16)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                }
-                                ForEach(Array(visible.enumerated()), id: \.element.id) { index, track in
-                                    librarySongRow(track, number: index + 1, visible: visible)
-                                    .onDrop(of: [.plainText], delegate: OfflineReorderDrop(target: track.id, dragged: $dragged, move: { id, target in
-                                        guard canReorder else { return }
-                                        let moved = OfflineQueue.moving(visible.map(\.id), id: id, before: target)
-                                        withAnimation(reduced ? nil : .easeOut(duration: 0.18)) {
-                                            player.reorder(OfflineQueue.replacingVisible(player.queue.order, with: moved))
-                                        }
-                                    }))
-                                }
-                            }.padding(.horizontal, 16)
+                            trackRows(tracks)
                         }
                     }.padding(.vertical, 6)
                 }.scrollDismissesKeyboard(.interactively)
@@ -277,40 +279,7 @@ private enum OfflineLibrarySource: String, CaseIterable, Hashable {
                     vinylStyle: vinylStyle, artworkAction: close).padding(.horizontal, 16)
             }
         }.foregroundStyle(.white)
-            .task(id: songQuery) { await songs.update(songQuery, game: game) }
-            .sheet(item: $playlistTrack) { track in
-                AddSongPlaylist(game: game, track: track)
-#if SPECTRUM_VISUAL_CAPTURE
-                    .onAppear {
-                        guard ProcessInfo.processInfo.environment["SPECTRUM_QA_CASE"] == "library-playlist",
-                              game.playlists.contains(where: { $0.name == "Fixture album" }) else { return }
-                        let file = URL(fileURLWithPath: NSHomeDirectory())
-                            .appendingPathComponent("Documents/library-playlist-verified")
-                        try? "library-playlist visible\n".write(to: file, atomically: true, encoding: .utf8)
-                    }
-#endif
-            }
-            .sheet(item: $editTrack, onDismiss: { player.reconcile() }) { track in
-                SongMetadataEditor(game: game, track: track, spectrum: !skin.apple, speechLanguage: $speechLanguage,
-                    coverSource: $coverSource, lyricSource: $lyricSource, close: { editTrack = nil }, playerAccent: accent)
-            }
-            .alert(L10n.text("Delete song?"), isPresented: Binding(
-                get: { deleteTrack != nil }, set: { if !$0 { deleteTrack = nil } }
-            ), presenting: deleteTrack) { track in
-                Button(L10n.text("Delete"), role: .destructive) {
-                    deleteError = game.deleteSong(track)
-                    deleteTrack = nil
-                    player.reconcile()
-                }
-                Button(L10n.text("Cancel"), role: .cancel) { deleteTrack = nil }
-            } message: { track in
-                Text(L10n.format("Remove %@ from this device? Its imported audio, local cover and custom maps will be deleted. Original source file and past results are kept.", track.displayTitle))
-            }
-            .alert(L10n.text("Could not delete"), isPresented: Binding(
-                get: { !deleteError.isEmpty }, set: { if !$0 { deleteError = "" } }
-            )) {
-                Button(L10n.text("OK"), role: .cancel) { deleteError = "" }
-            } message: { Text(L10n.notice(deleteError)) }
+
 
     }
 
@@ -329,7 +298,7 @@ private enum OfflineLibrarySource: String, CaseIterable, Hashable {
                 if addOnly {
                     Button { player.enqueue(track.id); close() } label: { Image(systemName: "plus.circle").foregroundStyle(accent) }
                 } else {
-                    if canReorder {
+                    if canReorder && pages.last == .songs {
                         Image(systemName: "line.3.horizontal").foregroundStyle(.secondary).frame(width: 28, height: 44).onDrag(reorder)
                     }
                     Menu {
@@ -338,6 +307,9 @@ private enum OfflineLibrarySource: String, CaseIterable, Hashable {
                         Button(L10n.text("Offline add to queue")) { player.enqueue(track.id) }
                         Button(L10n.text("Add to playlist")) { playlistTrack = track }
                         Button(L10n.text("Edit song")) { editTrack = track }
+                        if let playlist {
+                            Button(L10n.text("Remove from playlist")) { game.togglePlaylistTrack(playlist, track.fingerprint) }
+                        }
                         Button(L10n.text("Delete"), role: .destructive) { deleteTrack = track }
                     } label: { Image(systemName: "ellipsis").frame(width: 40, height: 44).contentShape(Rectangle()) }
                 }
@@ -365,29 +337,51 @@ private enum OfflineLibrarySource: String, CaseIterable, Hashable {
     }
 
     private var playlistCollections: some View {
-        let covers = Dictionary(game.library.map { ($0.fingerprint, $0) }, uniquingKeysWith: { first, _ in first })
-        return Group {
-            LazyVStack(spacing: 0) {
-                if game.playlists.isEmpty {
-                    Text(L10n.text("No results")).font(.subheadline).foregroundStyle(OfflinePlayerPalette.muted)
-                        .frame(maxWidth: .infinity, alignment: .leading).padding(.vertical, 16)
-                }
-                ForEach(game.playlists) { list in
-                    Button { playlist = list.id } label: {
-                        HStack(spacing: 12) {
-                            PlaylistSleeve(list: list, fallback: list.fingerprints.lazy.compactMap { covers[$0] }.first,
-                                           accent: accent)
-                            Text(list.name).font(.system(size: 14, weight: .bold)).lineLimit(1)
-                            Spacer(minLength: 4)
-                            Text(list.fingerprints.count, format: .number).font(.caption.monospaced())
-                                .foregroundStyle(OfflinePlayerPalette.muted)
-                        }.frame(minHeight: 74).contentShape(Rectangle())
-                    }.buttonStyle(.plain).overlay(alignment: .bottom) {
-                        Rectangle().fill(.white.opacity(0.13)).frame(height: 1)
+        PlaylistDirectory(game: game, accent: accent) { playlist = $0 }
+            .id(game.accountOwner).padding(.horizontal, 16)
+    }
+
+    private var sortOptions: some View {
+                Menu {
+                    Picker(L10n.text("Sort"), selection: $sort) {
+                        ForEach(["Queue","Date added","Title","Artist","Album","Duration","BPM"], id: \.self) {
+                            Text(L10n.text($0 == "Queue" && tab == .playlists && playlist != nil ? "Playlist order" : $0)).tag($0)
+                        }
                     }
-                }
-            }.padding(.horizontal, 16)
-        }
+                    if sort != "Queue" {
+                        Divider()
+                        Picker(L10n.text("Order"), selection: $reverse) {
+                            Text(L10n.text("Ascending")).tag(false)
+                            Text(L10n.text("Descending")).tag(true)
+                        }
+                    }
+                } label: {
+                    Group {
+                        if skin.apple { Image(systemName: "arrow.up.arrow.down") }
+                        else { SpectrumIcon(symbol: "arrow.up.arrow.down", size: 20) }
+                    }
+                        .foregroundStyle(accent).frame(width: 44, height: 44)
+                }.accessibilityLabel(L10n.text("Sort"))
+    }
+
+    private func trackRows(_ visible: [SavedTrack]) -> some View {
+                            LazyVStack(spacing: 0) {
+                                if visible.isEmpty {
+                                    Text(L10n.text("No results")).font(.subheadline)
+                                        .foregroundStyle(OfflinePlayerPalette.muted).padding(.vertical, 16)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                }
+                                ForEach(Array(visible.enumerated()), id: \.element.id) { index, track in
+                                    librarySongRow(track, number: index + 1, visible: visible)
+                                    .onDrop(of: [.plainText], delegate: OfflineReorderDrop(target: track.id, dragged: $dragged, move: { id, target in
+                                        guard canReorder else { return }
+                                        let moved = OfflineQueue.moving(visible.map(\.id), id: id, before: target)
+                                        withAnimation(reduced ? nil : .easeOut(duration: 0.18)) {
+                                            player.reorder(OfflineQueue.replacingVisible(player.queue.order, with: moved))
+                                        }
+                                    }))
+                                }
+                            }.padding(.horizontal, 16)
     }
 
     private var sourceTabs: some View {
@@ -852,7 +846,8 @@ private enum OfflineLibrarySource: String, CaseIterable, Hashable {
     }
 }
 
-private struct PlaylistSleeve: View {
+struct PlaylistSleeve: View {
+    @Environment(\.musicAppearance) private var skin
     let list: SongPlaylist
     let fallback: SavedTrack?
     let accent: Color
@@ -864,7 +859,8 @@ private struct PlaylistSleeve: View {
             if let image {
                 Image(uiImage: image).resizable().scaledToFill().frame(width: 62, height: 62).clipped()
             } else if let fallback {
-                OfflineVinylThumbnail(track: fallback, size: 62, accent: accent, opened: false)
+                if skin.apple { SongArtwork(track: fallback, size: 62, cornerRadius: 7) }
+                else { OfflineVinylThumbnail(track: fallback, size: 62, accent: accent, opened: false) }
             } else {
                 Rectangle().fill(SpectrumStyle.surface).frame(width: 62, height: 62)
             }
@@ -1042,4 +1038,178 @@ private struct OfflineReorderDrop: DropDelegate {
     }
     func dropUpdated(info: DropInfo) -> DropProposal? { DropProposal(operation: .move) }
     func performDrop(info: DropInfo) -> Bool { dragged = nil; return true }
+}
+
+private enum MusicPage: Hashable {
+    case songs, albums, artists, favorites, flac, playlists, wave, online, search
+    case album(String), artist(String), playlist(UUID)
+}
+
+private extension OfflinePlayerLibrary {
+    var appleBrowser: some View {
+        NavigationStack(path: $pages) {
+            ScrollView {
+                VStack(spacing: 0) {
+                    category(.playlists, "Playlists", "music.note.list")
+                    category(.artists, "Artists", "music.mic")
+                    category(.albums, "Albums", "square.stack")
+                    category(.songs, "Songs", "music.note")
+                    category(.favorites, "Favorites", "star")
+                    category(.flac, "FLAC", "waveform")
+                    if !addOnly { category(.wave, "Wave", "waveform.path.ecg") }
+                    category(.online, "Online", "globe")
+                    if !recentAlbums.isEmpty {
+                        Text(L10n.text("Recently Added")).font(.title2.bold())
+                            .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 24).padding(.bottom, 14)
+                        albumGrid(recentAlbums)
+                    }
+                }.padding(.horizontal, 20).padding(.bottom, 20)
+            }
+            .modifier(MusicScrollObserver(minimize: skin.glass ? minimizeDock : nil))
+            .navigationTitle(L10n.text(addOnly ? "Offline add to queue" : "Music library"))
+            .navigationBarTitleDisplayMode(.large)
+            .toolbar {
+                if addOnly {
+                    ToolbarItem(placement: .cancellationAction) { Button(L10n.text("Cancel"), action: close) }
+                }
+                ToolbarItem(placement: .primaryAction) {
+                    Button { pages.append(.search) } label: { Image(systemName: "magnifyingglass") }
+                        .accessibilityLabel(L10n.text("Search"))
+                }
+            }
+            .navigationDestination(for: MusicPage.self) { page in destination(page) }
+        }.tint(accent)
+            .task(id: game.songLibrary.revision) {
+                let snapshot = game.library
+                let result = await Task.detached(priority: .userInitiated) {
+                    let sorted = snapshot.sorted { ($0.addedAt ?? .distantPast) > ($1.addedAt ?? .distantPast) }
+                    var seen = Set<String>()
+                    return sorted.filter { seen.insert(Self.albumKey($0)).inserted }
+                }.value
+                if !Task.isCancelled { recentAlbums = result }
+            }
+            .onChange(of: pages) { path in
+                minimizeDock?(false)
+                let page = path.last
+                if page != .search { query = "" }
+                if case .playlist(let id) = page { tab = .playlists; playlist = id }
+                else { playlist = nil; tab = page == .favorites ? .favorites : page == .flac ? .flac : .all }
+                selectSource(page == .wave ? .wave : page == .online ? .online : .music)
+            }
+            .onChange(of: inactive) { leaving in
+                if leaving && pages.last == .wave { pages.removeLast() }
+            }
+    }
+
+    nonisolated static func albumKey(_ track: SavedTrack) -> String {
+        if let name = track.metadata?.album?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty {
+            return track.artist.lowercased() + "\u{1f}" + name.lowercased()
+        }
+        return track.id.uuidString
+    }
+    func albumTitle(_ track: SavedTrack) -> String {
+        if let title = track.metadata?.album, !title.isEmpty { return title }
+        return track.displayTitle
+    }
+    func category(_ page: MusicPage, _ label: String, _ symbol: String) -> some View {
+        NavigationLink(value: page) {
+            HStack(spacing: 14) {
+                Image(systemName: symbol).font(.system(size: 21)).frame(width: 28).foregroundStyle(accent)
+                Text(L10n.text(label)).font(.title3).foregroundStyle(.white)
+                Spacer()
+                Image(systemName: "chevron.right").font(.system(size: 14, weight: .semibold)).foregroundStyle(.tertiary)
+            }.frame(minHeight: 49).contentShape(Rectangle())
+        }.buttonStyle(.plain).overlay(alignment: .bottom) { Divider().padding(.leading, 42) }
+    }
+
+    func albumGrid(_ albums: [SavedTrack]) -> some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 135, maximum: 260), spacing: 16)], alignment: .leading, spacing: 20) {
+            ForEach(albums) { track in
+                NavigationLink(value: MusicPage.album(Self.albumKey(track))) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Color.clear.aspectRatio(1, contentMode: .fit)
+                            .overlay { GeometryReader { geo in
+                                SongArtwork(track: track, size: geo.size.width, cornerRadius: skin.glass ? 13 : 7, compactScrolling: true)
+                            } }.padding(.bottom, 4)
+                        Text(albumTitle(track)).font(.subheadline)
+                        Text(L10n.artist(track)).font(.subheadline).foregroundStyle(.secondary)
+                    }.lineLimit(1).contentShape(Rectangle())
+                }.buttonStyle(.plain)
+            }
+        }
+    }
+
+    @ViewBuilder func destination(_ page: MusicPage) -> some View {
+        switch page {
+        case .wave:
+            waveContent.background(waveColors.paper).foregroundStyle(waveColors.ink)
+                .navigationTitle(L10n.text("Wave")).navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItemGroup(placement: .primaryAction) {
+                        waveTelegramMenu
+                        Button { waveQueue.toggle() } label: { Image(systemName: waveQueue ? "xmark" : "list.bullet") }
+                    }
+                }
+        case .online:
+            onlineSourceContent.navigationTitle(L10n.text("Online")).navigationBarTitleDisplayMode(.inline)
+        case .playlists:
+            ScrollView {
+                PlaylistDirectory(game: game, accent: accent) { pages.append(.playlist($0)) }
+                    .id(game.accountOwner).padding(.horizontal, 20)
+            }.navigationTitle(L10n.text("Playlists"))
+        case .albums:
+            ScrollView {
+                albumGrid(recentAlbums.sorted { albumTitle($0).localizedStandardCompare(albumTitle($1)) == .orderedAscending })
+                    .padding(20)
+            }.navigationTitle(L10n.text("Albums"))
+        case .artists:
+            let artists = Set(game.library.map(\.artist)).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+            List(artists, id: \.self) { name in
+                NavigationLink(value: MusicPage.artist(name)) {
+                    Label(name, systemImage: "music.mic").frame(minHeight: 44)
+                }
+            }.listStyle(.plain).navigationTitle(L10n.text("Artists"))
+        case .search:
+            songList(tracks, title: L10n.text("Search"))
+                .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always),
+                            prompt: L10n.text("Search track, artist or album"))
+        case .album(let key):
+            let rows = tracks.filter { Self.albumKey($0) == key }
+            songList(rows, title: rows.first.map(albumTitle) ?? L10n.text("Albums"), collection: true)
+        case .artist(let name):
+            songList(tracks.filter { $0.artist == name }, title: name)
+        case .playlist(let id):
+            songList(tracks, title: game.playlists.first { $0.id == id }?.name ?? L10n.text("Playlists"), collection: true)
+        default:
+            songList(tracks, title: L10n.text(page == .favorites ? "Favorites" : page == .flac ? "FLAC" : "Songs"))
+        }
+    }
+
+    func songList(_ visible: [SavedTrack], title: String, collection: Bool = false) -> some View {
+        ScrollView {
+            if collection && !addOnly, let first = visible.first {
+                VStack(spacing: 12) {
+                    SongArtwork(track: first, size: 188, cornerRadius: 12, compactScrolling: true)
+                        .shadow(color: .black.opacity(0.25), radius: 16, y: 8)
+                    Text(title).font(.title2.bold()).multilineTextAlignment(.center)
+                    Button {
+                        player.select(first.id, source: visible.map(\.id))
+                    } label: {
+                        Label(L10n.text("Play"), systemImage: "play.fill")
+                            .font(.headline).frame(maxWidth: .infinity).frame(height: 44).musicPanel(skin, radius: 12)
+                    }
+                }.padding(20)
+            }
+            trackRows(visible)
+        }.scrollDismissesKeyboard(.interactively)
+            .modifier(MusicScrollObserver(minimize: skin.glass ? minimizeDock : nil))
+            .navigationTitle(collection && !addOnly && !visible.isEmpty ? "" : title)
+            .navigationBarTitleDisplayMode(collection ? .inline : .large)
+            .toolbar {
+                ToolbarItemGroup(placement: .primaryAction) {
+                    CloudFilterMenu(scope: $sourceFilter, accent: accent)
+                    sortOptions
+                }
+            }
+    }
 }

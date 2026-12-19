@@ -1831,3 +1831,15 @@
 "Ascending" = "Ascending";
 "Descending" = "Descending";
 "Playlist order" = "Playlist order";
+"Artists" = "Artists";
+"Songs" = "Songs";
+"Albums" = "Albums";
+"Recently Added" = "Recently Added";
+"New folder" = "New folder";
+"Rename" = "Rename";
+"Folder name" = "Folder name";
+"All playlists" = "All playlists";
+"Move to folder" = "Move to folder";
+"Remove folder only" = "Remove folder only";
+"Delete playlist" = "Delete playlist";
+"Remove from playlist" = "Remove from playlist";

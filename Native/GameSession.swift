@@ -348,6 +348,12 @@ final class Game: NSObject, ObservableObject {
         songLibrary.upsertAlbumPlaylist(albumID, name:name, orderedFingerprints:orderedFingerprints)
         if songLibrary.revision != revision { objectWillChange.send() }
     }
+    func renamePlaylist(_ id:UUID, name:String) {
+        guard let i = songLibrary.playlists.firstIndex(where: { $0.id == id }) else { return }
+        objectWillChange.send()
+        songLibrary.playlists[i].name = name
+        songLibrary.persistPlaylists()
+    }
     func removePlaylist(_ id:UUID){objectWillChange.send();songLibrary.removePlaylist(id)}
     func togglePlaylistTrack(_ id:UUID,_ fingerprint:String){objectWillChange.send();songLibrary.togglePlaylistTrack(id,fingerprint)}
     private func beginSession(){

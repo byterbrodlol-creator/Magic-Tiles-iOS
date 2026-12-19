@@ -58,6 +58,7 @@ struct OfflineSeekRail: View {
     var openHeight: CGFloat = 64
     var liveWave = false
     var compactWaveStyle = false
+    var musicStyle = false
     @Binding var expanded: Bool
     let seek: (Double) -> Void
     let previewChanged: (Double?) -> Void
@@ -82,11 +83,11 @@ struct OfflineSeekRail: View {
 
     var body: some View {
         GeometryReader { geo in
-            let pad: CGFloat = waveformVisible && (!peaks.isEmpty || compactWaveStyle) ? 0 : OfflineSeekGeometry.railPadding
+            let pad: CGFloat = musicStyle || (waveformVisible && (!peaks.isEmpty || compactWaveStyle)) ? 0 : OfflineSeekGeometry.railPadding
             let width = max(1, geo.size.width - pad * 2)
             OfflineSeekGraphic(peaks: peaks, centered: centered, tint: accent, idleInk: idleInk,
                                progress: progress, morph: interactiveMorph ?? (waveformVisible ? 1 : 0), liveWave: liveWave,
-                               compactWaveStyle: compactWaveStyle)
+                               compactWaveStyle: compactWaveStyle, musicStyle: musicStyle, scrubbing: preview != nil)
                 .animation(motion, value: waveformVisible)
                 .animation(reduced ? nil : OfflineAccentMotion.transition, value: accent)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -148,12 +149,16 @@ private struct OfflineSeekGraphic: View, Animatable {
     let progress: CGFloat
     let liveWave: Bool
     let compactWaveStyle: Bool
+    let musicStyle: Bool
+    let scrubbing: Bool
     @Environment(\.accessibilityReduceMotion) private var reduced
     @Environment(\.scenePhase) private var scene
     var morph: CGFloat
     var channels: OfflineAccentMotion.Channels
 
-    init(peaks: [CGFloat], centered: Bool, tint: Color, idleInk: Color, progress: CGFloat, morph: CGFloat, liveWave: Bool, compactWaveStyle: Bool) {
+    init(peaks: [CGFloat], centered: Bool, tint: Color, idleInk: Color, progress: CGFloat, morph: CGFloat, liveWave: Bool, compactWaveStyle: Bool, musicStyle: Bool, scrubbing: Bool) {
+        self.musicStyle = musicStyle
+        self.scrubbing = scrubbing
         self.peaks = peaks
         self.centered = centered
         self.idleInk = idleInk
@@ -181,10 +186,20 @@ private struct OfflineSeekGraphic: View, Animatable {
             let tint = OfflineAccentMotion.color(channels)
             let available = !peaks.isEmpty
             let amount = available || compactWaveStyle ? min(1, max(0, morph)) : 0
-            let pad = OfflineSeekGeometry.railPadding * (1 - amount)
+            let pad = musicStyle ? 0 : OfflineSeekGeometry.railPadding * (1 - amount)
             let width = max(1, size.width - pad * 2)
             let x = pad + width * progress
             let midpoint = size.height / 2
+            if musicStyle && (amount == 0 || !available) {
+                let height: CGFloat = scrubbing ? 11 : 5
+                let rail = CGRect(x: 0, y: midpoint - height / 2, width: width, height: height)
+                let shape = Path(roundedRect: rail, cornerRadius: height / 2)
+                context.fill(shape, with: .color(.white.opacity(0.25)))
+                context.clip(to: shape)
+                context.fill(Path(CGRect(x: 0, y: rail.minY, width: x, height: height)),
+                             with: .color(.white.opacity(scrubbing ? 1 : 0.72)))
+                return
+            }
             let barCount = max(1, peaks.count)
             let step = width / CGFloat(barCount)
             let gap = min(1.4, step * 0.55) * amount
@@ -210,7 +225,7 @@ private struct OfflineSeekGraphic: View, Animatable {
             var filled = context
             filled.clip(to: Path(CGRect(x: 0, y: 0, width: max(0, x), height: size.height)))
             filled.fill(path, with: .color(tint))
-            if amount < 1 {
+            if amount < 1 && !musicStyle {
                 let dot = CGRect(x: x - 6, y: midpoint - 6, width: 12, height: 12)
                 context.fill(Path(ellipseIn: dot), with: .color(idleInk.opacity(Double(1 - amount))))
             }
