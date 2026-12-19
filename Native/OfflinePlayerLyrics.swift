@@ -12,10 +12,9 @@ struct OfflinePlayerLyrics: View {
     var expand: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduced
     @State private var parsed: [TimedLyricLine] = []
-
     @State private var active: Int?
     @State private var manualScroll = false
-    @State private var timedLines = Set<Int>()
+    @State private var animatedWords: [[TimedLyricWord]] = []
     @AppStorage("offline.wordMode") private var wordMode = false
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -27,11 +26,15 @@ struct OfflinePlayerLyrics: View {
                         .buttonStyle(.plain).accessibilityLabel(L10n.text("Offline expand lyrics"))
                 }
             }
-            if wordMode && !raw.isEmpty && timedLines.isEmpty {
-                Text(L10n.text("Offline no word times")).font(.caption).foregroundStyle(.secondary)
+            if wordMode && !raw.isEmpty {
+                // Keep the disclosure stable while transitioning across lines.
+                if parsed.isEmpty || animatedWords.contains(where: { !$0.isEmpty && !$0.contains(where: \.linked) }) {
+                    Text(L10n.text(parsed.isEmpty ? "Offline no word times" : "Offline visual word animation"))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
             }
             if raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                Text(L10n.text("No lyrics. Find or recognize them in Edit song.")).font(.subheadline).foregroundStyle(.secondary)
+                Text(L10n.text("No lyrics available")).font(.subheadline).foregroundStyle(.secondary)
             } else if parsed.isEmpty {
                 if full {
                     ScrollView {
@@ -48,8 +51,8 @@ struct OfflinePlayerLyrics: View {
                             let line = parsed[i]
                             Button { manualScroll = false; seek(line.time) } label: {
                                 Group {
-                                    if i == active && wordMode && timedLines.contains(i) {
-                                        OfflineWordLine(line: line, clock: clock, accent: accent)
+                                    if i == active && wordMode && animatedWords.indices.contains(i) && !animatedWords[i].isEmpty {
+                                        OfflineWordLine(text: line.text, words: animatedWords[i], clock: clock, accent: accent)
                                     } else {
                                         Text(line.text).foregroundColor(i == active ? accent : .white.opacity(0.54))
                                     }
@@ -75,18 +78,20 @@ struct OfflinePlayerLyrics: View {
             .background(full ? Color.clear : SpectrumStyle.mix(SpectrumStyle.surface, accent, 0.12))
             .animation(reduced ? nil : OfflineAccentMotion.transition, value: accent)
             .task(id: raw) {
-                parsed = TimedLyrics.parse(raw)
-                timedLines = Set(parsed.indices.filter { i in
-                    LyricWords.exactSchedule(parsed[i], end: TimedLyrics.displayEnd(i, in: parsed)) != nil
-                })
+                let lines = TimedLyrics.parse(raw)
+                parsed = lines
+                animatedWords = lines.indices.map {
+                    LyricWords.playerAnimationSchedule(lines[$0], end: TimedLyrics.displayEnd($0, in: lines))
+                }
                 manualScroll = false
-                active = TimedLyrics.index(at: clock.time, in: parsed)
+                active = TimedLyrics.visibleIndex(at: clock.time, in: lines)
             }
             .onReceive(clock.$time) { time in
-                let next = TimedLyrics.index(at: time, in: parsed)
+                let next = TimedLyrics.visibleIndex(at: time, in: parsed)
                 if next != active { active = next }
             }
     }
+
     private func lyricFont(_ highlighted: Bool) -> Font {
         let font = Font.system(size: full ? 31 : 23, weight: highlighted ? .bold : .semibold)
         return vinyl ? font : font.italic()
@@ -97,7 +102,8 @@ struct OfflinePlayerLyrics: View {
 /// Only the currently highlighted row listens for individual word changes.
 /// Keep the original spacing, including scripts that do not use spaces.
 private struct OfflineWordLine: View {
-    let line: TimedLyricLine
+    let text: String
+    let words: [TimedLyricWord]
     let clock: OfflinePlaybackClock
     let accent: Color
     @State private var current: Int?
@@ -105,25 +111,31 @@ private struct OfflineWordLine: View {
 
     var body: some View {
         highlighted
-            .accessibilityLabel(line.text)
+            .accessibilityLabel(text)
             .animation(reduced ? nil : .easeOut(duration: 0.18), value: current)
             .onReceive(clock.$time) { time in
-                let index = LyricWords.index(at: time, in: line.words)
+                let index = LyricWords.index(at: time, in: words)
                 if current != index { current = index }
             }
     }
 
     private var highlighted: Text {
         var result = Text("")
-        var cursor = line.text.startIndex
-        for (index, word) in line.words.enumerated() {
-            guard let range = line.text.range(of: word.text, range: cursor..<line.text.endIndex) else {
-                return Text(line.text).foregroundColor(accent)
+        var cursor = text.startIndex
+        let currentTime = current.flatMap { words.indices.contains($0) ? words[$0].time : nil }
+        for word in words {
+            guard let range = text.range(of: word.text, range: cursor..<text.endIndex) else {
+                return Text(text).foregroundColor(accent)
             }
-            let tint = current == index ? Color.white : accent.opacity(index < (current ?? -1) ? 1 : 0.42)
-            result = result + Text(String(line.text[cursor..<range.upperBound])).foregroundColor(tint)
+            let tint: Color
+            if let currentTime {
+                tint = currentTime == word.time ? .white : accent.opacity(word.time < currentTime ? 1 : 0.42)
+            } else {
+                tint = accent.opacity(0.42)
+            }
+            result = result + Text(String(text[cursor..<range.upperBound])).foregroundColor(tint)
             cursor = range.upperBound
         }
-        return result + Text(String(line.text[cursor...])).foregroundColor(accent)
+        return result + Text(String(text[cursor...])).foregroundColor(accent)
     }
 }

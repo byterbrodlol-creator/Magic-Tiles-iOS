@@ -262,6 +262,21 @@ struct SpectrumLibraryScrollMotion:ViewModifier{
         }else{content}
     }
 }
+func spectrumLibraryMedalIndex(_ history: [PlayRecord]) -> [String: (Int, Int)] {
+    var counts: [String: (Int, Int)] = [:]
+    for record in history where !record.custom {
+        let old = counts[record.fingerprint] ?? (0, 0)
+        counts[record.fingerprint] = (max(old.0, record.stars), max(old.1, record.crowns))
+    }
+    return counts
+}
+
+struct SpectrumSongPlayerActions {
+    let enqueue: () -> Void
+    let playNext: () -> Void
+    let reorder: (() -> NSItemProvider)?
+}
+
 // Dedicated Spectrum track list. The legacy row remains unchanged for Legacy.
 struct SpectrumSongRow:View {
     let track:SavedTrack
@@ -276,6 +291,7 @@ struct SpectrumSongRow:View {
     let stats:()->Void
     let remove:()->Void
     let addPlaylist:()->Void
+    var playerActions: SpectrumSongPlayerActions? = nil
     @Environment(\.accessibilityReduceMotion) private var reduced
     @State private var offset:CGFloat=0
     @State private var hold:CGFloat=0
@@ -336,17 +352,13 @@ struct SpectrumSongRow:View {
                     }},drag:{if !busy{offset=$0}},swiped:{left in if !busy{if left{remove()}else{addPlaylist()}}},nativeTap:true)
                     .frame(height:68).clipped().contentShape(Rectangle())
                 }
-                Button{
-                    if GamePreferences.vibration>0{UIImpactFeedbackGenerator(style:.light).impactOccurred(intensity:CGFloat(min(1,GamePreferences.vibration)*0.45))}
-                    withAnimation(reduced ? nil:.spring(response:0.23,dampingFraction:0.61)){favorite()}
-                }label:{
-                    SpectrumIcon(symbol:track.favorite==true ? "heart.fill":"heart",size:20)
-                        .foregroundStyle(track.favorite==true ? accent:Color.secondary)
-                        .frame(width:44,height:44).contentShape(Rectangle())
-                        .id(track.favorite==true)
-                        .transition(.scale(scale:0.75).combined(with:.opacity))
-                }.buttonStyle(.plain)
-                 .accessibilityLabel(track.favorite==true ? L10n.text("Remove from favorites"):L10n.text("Add to favorites"))
+                .overlay(alignment: .leading) {
+                    if let reorder = playerActions?.reorder {
+                        Color.clear.frame(width: 26, height: 68).contentShape(Rectangle())
+                            .onDrag(reorder).accessibilityHidden(true)
+                    }
+                }
+                favoriteWithActions
             }.padding(.horizontal,4).frame(minHeight:68)
              .background(SpectrumStyle.base)
              .overlay{
@@ -368,5 +380,40 @@ struct SpectrumSongRow:View {
          .accessibilityAction(named:Text(track.favorite==true ? L10n.text("Remove from favorites"):L10n.text("Add to favorites"))){favorite()}
          .onChange(of:busy){if $0{offset=0;hold=0;touching=false;waves=[]}}
          .onDisappear{offset=0;hold=0;touching=false;waves=[]}
+    }
+
+    @ViewBuilder private var favoriteWithActions: some View {
+        if let actions = playerActions {
+            favoriteControl.contextMenu {
+                Button(L10n.text("Offline add to queue"), action: actions.enqueue)
+                Button(L10n.text("Offline play next"), action: actions.playNext)
+                Button(L10n.text("Song statistics"), action: stats)
+                Button(L10n.text("Add to playlist"), action: addPlaylist)
+                if track.cloud != nil { CloudPinButton(track: track) }
+                if let credit = track.archiveCredit {
+                    Link(L10n.text("Online open source"), destination: credit.details)
+                    Link(L10n.text("Archive license"), destination: credit.license)
+                }
+                Button(L10n.text("Delete"), role: .destructive, action: remove)
+            }
+            .accessibilityAction(named: Text(L10n.text("Offline add to queue"))) { actions.enqueue() }
+            .accessibilityAction(named: Text(L10n.text("Offline play next"))) { actions.playNext() }
+        } else {
+            favoriteControl
+        }
+    }
+
+    private var favoriteControl: some View {
+        Button{
+            if GamePreferences.vibration>0{UIImpactFeedbackGenerator(style:.light).impactOccurred(intensity:CGFloat(min(1,GamePreferences.vibration)*0.45))}
+            withAnimation(reduced ? nil:.spring(response:0.23,dampingFraction:0.61)){favorite()}
+        }label:{
+            SpectrumIcon(symbol:track.favorite==true ? "heart.fill":"heart",size:20)
+                .foregroundStyle(track.favorite==true ? accent:Color.secondary)
+                .frame(width:44,height:44).contentShape(Rectangle())
+                .id(track.favorite==true)
+                .transition(.scale(scale:0.75).combined(with:.opacity))
+        }.buttonStyle(.plain)
+         .accessibilityLabel(track.favorite==true ? L10n.text("Remove from favorites"):L10n.text("Add to favorites"))
     }
 }

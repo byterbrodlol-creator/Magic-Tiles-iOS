@@ -12,6 +12,7 @@ struct TelegramMusicTrack: Identifiable, Equatable {
     let size: Int64
     var fileExtension: String? = nil
     var remoteUniqueID: String? = nil
+    var coverFileID: Int32? = nil
 
     func isSameRecording(as fresh: Self) -> Bool {
         guard chatID == fresh.chatID, messageID == fresh.messageID else { return false }
@@ -62,7 +63,8 @@ enum TelegramMusicResults {
                      size: max(int(file["size"]) ?? 0, int(file["expected_size"]) ?? 0),
                      fileExtension: audioExtension(filename: filename, mime: audio["mime_type"] as? String),
                      remoteUniqueID: ((file["remote"] as? JSON)?["unique_id"] as? String)
-                        .flatMap { !$0.isEmpty && $0.utf8.count <= 512 ? $0 : nil })
+                        .flatMap { !$0.isEmpty && $0.utf8.count <= 512 ? $0 : nil },
+                     coverFileID: audioCover(message))
     }
     static func completeWaveSize(_ bytes: Int64, exact: Int64?, ceiling: Int64) -> Bool {
         guard bytes > 0, ceiling > 0, bytes <= ceiling else { return false }
@@ -265,6 +267,7 @@ struct TelegramInlineMusicItem: Identifiable, Equatable {
     let detail: String
     var audioPerformer: String? = nil
     var audioDuration: Double? = nil
+    var coverFileID: Int32? = nil
     var id: String { "\(queryID):\(resultID)" }
 }
 
@@ -281,21 +284,24 @@ extension TelegramMusicResults {
             let detail: String
             var performer: String?
             var duration: Double?
+            var cover: Int32?
             switch type(item) {
             case "inlineQueryResultArticle":
                 title = item["title"] as? String ?? ""
                 detail = item["description"] as? String ?? ""
+                cover = thumbnailFile(item["thumbnail"] as? JSON, permitsUnknownSize:true)
             case "inlineQueryResultAudio":
                 guard let audio = item["audio"] as? JSON else { return nil }
                 title = audio["title"] as? String ?? ""
                 detail = audio["performer"] as? String ?? ""
                 performer = detail
+                cover = thumbnailFile(audio["album_cover_thumbnail"] as? JSON, permitsUnknownSize:true)
                 if let seconds = int(audio["duration"]), seconds > 0 { duration = Double(seconds) }
             default: return nil
             }
             guard !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
             return TelegramInlineMusicItem(queryID:queryID,resultID:id,title:String(title.prefix(250)),detail:String(detail.prefix(600)),
-                                           audioPerformer: performer, audioDuration: duration)
+                                           audioPerformer: performer, audioDuration: duration, coverFileID: cover)
         }
     }
 }
@@ -357,12 +363,15 @@ extension TelegramMusicResults {
 
     static func audioCover(_ message: JSON) -> Int32? {
         guard let content = message["content"] as? JSON, type(content) == "messageAudio",
-              let audio = content["audio"] as? JSON,
-              let thumbnail = audio["album_cover_thumbnail"] as? JSON,
-              let file = thumbnail["file"] as? JSON, let raw = int(file["id"]),
+              let audio = content["audio"] as? JSON else { return nil }
+        return thumbnailFile(audio["album_cover_thumbnail"] as? JSON)
+    }
+
+    static func thumbnailFile(_ thumbnail: JSON?, permitsUnknownSize: Bool = false) -> Int32? {
+        guard let file = thumbnail?["file"] as? JSON, let raw = int(file["id"]),
               let id = Int32(exactly:raw), id > 0 else { return nil }
         let bytes = max(int(file["size"]) ?? 0,int(file["expected_size"]) ?? 0)
-        return bytes > 0 && bytes <= 4 * 1024 * 1024 ? id : nil
+        return (bytes > 0 || permitsUnknownSize && bytes == 0) && bytes < 4 * 1024 * 1024 ? id : nil
     }
 }
 
@@ -422,6 +431,31 @@ extension TelegramMusicResults {
         return best
     }
 
+    /// One explicitly selected album track may have several exact audio
+    /// representations. Prefer matching release and the closest known duration.
+    static func bestArtistImportItem(_ rows: [TelegramInlineMusicItem], target: WaveTelegramSuggestion,
+                                     album: String?) -> TelegramInlineMusicItem? {
+        let title = normalized(target.title), artist = normalized(target.artist)
+        let album = album.map(normalized).flatMap { $0.isEmpty ? nil : $0 }
+        guard !title.isEmpty, !artist.isEmpty else { return nil }
+        var best: TelegramInlineMusicItem?
+        var bestScore = -Double.infinity
+        for row in rows {
+            guard let metadata = waveSuggestion(row), normalized(metadata.title) == title,
+                  normalized(metadata.artist) == artist else { continue }
+            let distance: Double
+            if let expected = target.duration, expected.isFinite, expected > 0,
+               let actual = metadata.duration, actual.isFinite, actual > 0 {
+                distance = abs(actual - expected)
+                if distance > 12 { continue }
+            } else { distance = 13 }
+            let sharedAlbum = album != nil && album == metadataValue(row.detail, key: "Album").map(normalized)
+            let score = (sharedAlbum ? 26.0 : 0) - distance
+            if score > bestScore { best = row; bestScore = score }
+        }
+        return best
+    }
+
     static func matchesWave(_ track: TelegramMusicTrack, _ target: WaveTelegramSuggestion) -> Bool {
         guard normalized(track.title) == normalized(target.title),
               normalized(track.artist) == normalized(target.artist), !normalized(track.title).isEmpty,
@@ -448,4 +482,114 @@ extension TelegramMusicResults {
         guard let audio = track(message), matchesWave(audio, target) else { return nil }
         return audio
     }
+}
+
+extension TelegramMusicResults {
+    struct AlbumTrack {
+        let title: String
+        let artist: String
+        let duration: Double?
+    }
+
+    static func exactAlbumCard(_ message: JSON, title: String, artist: String, total: Int) -> Bool {
+        guard let content = message["content"] as? JSON,
+              let formatted = (content["caption"] ?? content["text"]) as? JSON,
+              let body = formatted["text"] as? String, body.utf8.count <= 12_000,
+              let albumName = metadataValue(body, key: "Album"),
+              let artistName = metadataValue(body, key: "Artist"),
+              let count = metadataValue(body, key: "Total tracks") ?? metadataValue(body, key: "Tracks amount"),
+              Int(count) == total else { return false }
+        return normalized(albumName) == normalized(title) && normalized(artistName) == normalized(artist)
+    }
+
+    static func artistAlbumCover(_ message: JSON) -> Int32? {
+        guard let content = message["content"] as? JSON, type(content) == "messagePhoto",
+              let photo = content["photo"] as? JSON, let sizes = photo["sizes"] as? [JSON] else { return nil }
+        return sizes.reversed().compactMap { size in
+            thumbnailFile(["file": size["photo"] as Any], permitsUnknownSize:true)
+        }.first
+    }
+
+    static func albumButton(_ message: JSON, getAll: Bool) -> TelegramMusicChoice? {
+        let allowed: Set<String> = getAll ? ["get all"] : ["tracks", "track list", "tracklist", "list tracks", "show tracks", "show track list", "list of tracks", "show tracklist"]
+        let matching = choices(message).filter {
+            let undecorated = $0.label.replacingOccurrences(of: "\u{FE0F}", with: "")
+                .replacingOccurrences(of: "\u{FE0E}", with: "")
+            return allowed.contains(normalized(undecorated))
+        }
+        return matching.count == 1 ? matching.first : nil
+    }
+
+    static func albumLineage(_ message: JSON, chat: Int64, allowedParents: Set<Int64>) -> Bool {
+        guard let reply = message["reply_to"] as? JSON else { return false }
+        guard type(reply) == "messageReplyToMessage", !(reply["origin"] is JSON),
+              [0, chat].contains(int(reply["chat_id"]) ?? 0),
+              let parent = int(reply["message_id"]) else { return false }
+        return allowedParents.contains(parent)
+    }
+
+    static func albumReplyHasConflictingParent(_ message: JSON, chat: Int64, allowedParents: Set<Int64>) -> Bool {
+        return message["reply_to"] is JSON && !albumLineage(message, chat: chat, allowedParents: allowedParents)
+    }
+
+    static func albumIdentity(_ title: String, _ artist: String, _ duration: Double, _ expected: AlbumTrack) -> Bool {
+        let performer = normalized(artist)
+        let track = normalized(title)
+        guard !performer.isEmpty, !track.isEmpty,
+              performer == normalized(expected.artist),
+              expected.duration.map({ $0 <= 0 || duration <= 0 || abs($0 - duration) <= 12 }) != false else { return false }
+        if track == normalized(expected.title) { return true }
+        // Metadata providers disagree about whether a guest is listed in the
+        // title. Don't drop version information such as Live, Remix, or Demo.
+        func omitGuest(_ value: String) -> String {
+            normalized(value.replacingOccurrences(
+                of: #"(?i)\s*[\(\[](?:feat\.?|featuring|ft\.?)\s+[^)\]]+[\)\]]\s*$"#,
+                with: "", options:.regularExpression))
+        }
+        let plain = omitGuest(title)
+        guard !plain.isEmpty else { return false }
+        // Only one listing may omit the guest; don't merge different guests.
+        return (plain == track || omitGuest(expected.title) == normalized(expected.title))
+            && plain == omitGuest(expected.title)
+    }
+
+    static func albumTrackIndex(_ track: TelegramMusicTrack, _ expected: [AlbumTrack]) -> Int? {
+        let matches = expected.indices.filter {
+            albumIdentity(track.title, track.artist, Double(track.duration), expected[$0])
+        }
+        return matches.count == 1 ? matches.first : nil
+    }
+
+    static func recognizableAlbumList(_ message: JSON, expected: [AlbumTrack]) -> Bool {
+        guard let content = message["content"] as? JSON else { return false }
+        let body = ((content["caption"] ?? content["text"]) as? JSON)?["text"] as? String ?? ""
+        guard !body.isEmpty, body.utf8.count <= 16_000 else { return false }
+        let matches = Set(body.split(whereSeparator: \.isNewline).compactMap { line -> Int? in
+            let parts = line.split(separator:"|", maxSplits:1)
+            guard parts.count == 2 else { return nil }
+            let clock = parts[0].trimmingCharacters(in:.whitespaces)
+                .split(separator:":").compactMap { Int($0) }
+            guard (2...3).contains(clock.count), clock.allSatisfy({ (0..<60).contains($0) }) else { return nil }
+            let seconds = clock.reduce(0) { $0 * 60 + $1 }
+            let label = normalized(String(parts[1]))
+            let matches = expected.indices.filter {
+                normalized(expected[$0].artist + " " + expected[$0].title) == label
+                    && (expected[$0].duration.map({ abs($0 - Double(seconds)) <= 12 }) ?? true)
+            }
+            return matches.count == 1 ? matches[0] : nil
+        })
+        return !matches.isEmpty && matches.count >= min(expected.count, 3)
+    }
+
+    static func exactAlbumKeyboard(_ message: JSON, chat: Int64, bot: Int64, request: Int64, card: Int64,
+                                   title: String, artist: String, total: Int, expected: [AlbumTrack]) -> TelegramMusicChoice? {
+        guard accepts(message, chatID:chat, senderID:bot, after:request),
+              let id = int(message["id"]), id >= card,
+              !albumReplyHasConflictingParent(message, chat:chat, allowedParents:[request, card]),
+              exactAlbumCard(message, title:title, artist:artist, total:total)
+                  || albumLineage(message, chat:chat, allowedParents:[card])
+                  || recognizableAlbumList(message, expected:expected) else { return nil }
+        return albumButton(message, getAll:true)
+    }
+
 }

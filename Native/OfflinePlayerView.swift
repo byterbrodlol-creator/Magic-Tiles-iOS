@@ -68,6 +68,7 @@ import AVFoundation
                     .frame(width: width)
                     .frame(maxWidth: .infinity)
                 }.zIndex(0)
+                 .offset(x: !reduced && artistName != nil ? -geo.size.width * 0.22 : 0)
                  .allowsHitTesting(!libraryVisible && !queue && !lyrics && !settingsVisible && artistName == nil)
                  .accessibilityHidden(libraryVisible || queue || lyrics || settingsVisible || artistName != nil)
                 if let name = artistName {
@@ -100,6 +101,7 @@ import AVFoundation
                             vinylStyle: vinylStyle, artworkAction: hideLyrics)
                         OfflinePlayerLyrics(raw: track.displayLyrics, accent: accent, clock: player.clock,
                             full: true, vinyl: vinylStyle, seek: player.seek, expand: {})
+                            .id(track.id)
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     }.padding(.horizontal, 16).frame(maxWidth: 540)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -157,6 +159,11 @@ import AVFoundation
             }
 #if SPECTRUM_VISUAL_CAPTURE
             .task { await driveVisualFixture() }
+#else
+            .task(id: automaticLyricsKey) { [key = automaticLyricsKey] in
+                guard let key, !Task.isCancelled else { return }
+                await game.fetchAutomaticPlayerLyrics(for: key)
+            }
 #endif
             .onDisappear { cancelCoverSettlement(); player.stop() }
             .onReceive(NotificationCenter.default.publisher(for:CloudPlaybackHistory.restored)) { _ in player.restoreQueue() }
@@ -216,7 +223,19 @@ import AVFoundation
             if coverSettlement == nil && player.duration > 0 && !player.seekPeaks.isEmpty { break }
             try? await Task.sleep(nanoseconds: 100_000_000)
         }
-        let state = "mode=\(scenario ?? "none") wave=\(wave) queue=\(queue) peaks=\(player.seekPeaks.count) duration=\(player.duration) repeat=\(player.queue.repeatMode.rawValue) shuffle=\(player.queue.shuffle)\n"
+        var lyricsState = ""
+        if scenario == "lyrics-words" || scenario == "lyrics-lines" {
+            guard let track = player.track, player.duration > 5 else { return }
+            player.remotePause()
+            player.seek(scenario == "lyrics-words" ? 1.25 : 3.60)
+            lyrics = true
+            let lines = TimedLyrics.parse(track.displayLyrics)
+            let index = TimedLyrics.index(at: player.clock.time, in: lines)
+            guard let index else { return }
+            let words = lines[index].words.count
+            lyricsState = " lyrics=\(lyrics) lyricLine=\(index) explicitWords=\(words)"
+        }
+        let state = "mode=\(scenario ?? "none") wave=\(wave) queue=\(queue) peaks=\(player.seekPeaks.count) duration=\(player.duration) repeat=\(player.queue.repeatMode.rawValue) shuffle=\(player.queue.shuffle)\(lyricsState)\n"
         let destination = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Documents/spectrum-visual-state.txt")
         try? state.write(to: destination, atomically: true, encoding: .utf8)
     }
@@ -280,7 +299,15 @@ import AVFoundation
         if let track = player.track {
             OfflinePlayerLyrics(raw: track.displayLyrics, accent: accent, clock: player.clock, full: false, vinyl: vinylStyle,
                 seek: player.seek, expand: { withAnimation(motion) { lyrics = true } })
+                .id(track.id)
         }
+    }
+
+    private var automaticLyricsKey: PlayerLyricsLookupKey? {
+        // Only the current saved recording, never the whole library or a transient preview.
+        guard scenePhase == .active, !gameplayAudioActive, player.archiveSong == nil,
+              let track = player.track else { return nil }
+        return PlayerLyricsLookupKey(track)
     }
 
     private var settingsMenu: some View {
@@ -386,12 +413,13 @@ import AVFoundation
     }
 
     private func dismissArtist() {
-        withAnimation(reduced ? nil : .easeOut(duration: 0.24)) { artistName = nil }
+        withAnimation(reduced ? nil : .timingCurve(0.16, 0.76, 0.25, 1, duration: 0.28)) { artistName = nil }
     }
 
     private func artistScreen(_ name: String) -> some View {
         PlayerArtistScreen(name: name, game: game, player: player, imports: artistImports,
-            fallback: accent, back: {
+            fallback: accent, vinyl: vinylStyle && vinylMotion, vinylStyle: vinylStyle,
+            gameplayAudioActive: gameplayAudioActive, back: {
                 if artistPath.isEmpty { dismissArtist() } else { artistPath.removeLast() }
             }, returnToSong: dismissArtist)
     }
@@ -405,7 +433,7 @@ import AVFoundation
                !info.artist.isEmpty, track.artist != "Unknown artist" {
                 Button {
                     artistPath = []
-                    withAnimation(reduced ? nil : SpectrumStyle.motion(0.38)) { artistName = track.artist }
+                    withAnimation(reduced ? nil : .timingCurve(0.16, 0.76, 0.25, 1, duration: 0.395)) { artistName = track.artist }
                 } label: {
                     HStack(spacing: 5) {
                         Text(info.artist).lineLimit(1)

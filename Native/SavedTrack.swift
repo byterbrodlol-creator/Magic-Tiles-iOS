@@ -31,12 +31,19 @@ struct SavedTrack: Codable, Identifiable {
     var customCover: Bool? = nil
     var customCoverVersion: UUID? = nil
     var userLyrics:String? = nil
+    var downloadedTimedLyrics: String? = nil
+    var downloadedPlainLyrics: String? = nil
     var archiveCredit: ArchiveSourceCredit? = nil
     var vionLyricsEdited:Bool? = nil
     var vionImported:Bool? = nil
     var vionSignerFingerprint:String? = nil
     var vionTheme:SavedGameTheme? = nil
-    var displayLyrics:String {userLyrics ?? metadata?.lyrics ?? ""}
+    var displayLyrics:String {
+        if let downloadedTimedLyrics { return downloadedTimedLyrics }
+        if let userLyrics { return userLyrics }
+        if let imported = metadata?.lyrics, !imported.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return imported }
+        return downloadedPlainLyrics ?? ""
+    }
     var displayTitle: String { if let value=userTitle, !value.isEmpty{return value};if let value=metadata?.title, !value.isEmpty { return value }; return title }
     var artist: String { if let value=userArtist{return value.isEmpty ? "Unknown artist":value};if let value=metadata?.artist, !value.isEmpty { return value }; return "Unknown artist" }
     func record(for mode: Difficulty,engine:ChartEngine=ChartEngine.saved) -> Int { RecordIdentity.best(modeBests ?? [:],engine:engine,mode:mode) }

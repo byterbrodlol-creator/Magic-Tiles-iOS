@@ -9,12 +9,24 @@ struct SavedTrack:Codable,Identifiable {
     var customCover:Bool?
     var favorite:Bool?
     var userLyrics:String?
+    var downloadedTimedLyrics:String?
+    var downloadedPlainLyrics:String?
     var vionLyricsEdited:Bool?
+    var metadata: FixtureTrackMetadata?
+    var duration = 180.0
+    var artist = "Fixture artist"
+    var displayTitle: String { filename }
+    var displayLyrics: String { downloadedTimedLyrics ?? userLyrics ?? metadata?.lyrics ?? downloadedPlainLyrics ?? "" }
+}
+struct FixtureTrackMetadata: Codable {
+    var album: String?
+    var lyrics: String?
 }
 struct SongPlaylist:Codable,Identifiable {
     var id=UUID()
     var name:String
     var fingerprints:[String]=[]
+    var importedAlbumID: Int64? = nil
 }
 enum LocalProgressStore {
     static func read<T:Decodable>(_ key:String,fallback:T)->T {fatalError("Fixture must inject persistence")}
@@ -25,18 +37,22 @@ enum LocalProgressStore {
     static func check(_ value:@autoclosure ()->Bool,_ message:String){precondition(value(),message);checks+=1}
     static func main(){
         let a=SavedTrack(id:UUID(),filename:"a.wav",fingerprint:"a"), b=SavedTrack(id:UUID(),filename:"b.wav",fingerprint:"b")
+        var withDownloadedLyrics=a
+        withDownloadedLyrics.downloadedTimedLyrics="[00:02.30] Previously downloaded"
         var saved:[SavedTrack]=[], playlists:[SongPlaylist]=[]
         var trackWrites=0,playlistWrites=0
-        let library=SongLibrary(tracks:[a,b],playlists:[],saveTracks:{saved=$0;trackWrites+=1},savePlaylists:{playlists=$0;playlistWrites+=1})
+        let library=SongLibrary(tracks:[withDownloadedLyrics,b],playlists:[],saveTracks:{saved=$0;trackWrites+=1},savePlaylists:{playlists=$0;playlistWrites+=1})
         check(library.track(id:a.id)?.fingerprint=="a","lookup by ID")
         check(library.duplicate(fingerprint:"b")?.id==b.id,"duplicate fingerprint")
         check(library.duplicate(fingerprint:"absent")==nil,"absent duplicate")
         library.toggleFavorite(a.id);check(library.track(id:a.id)?.favorite==true && saved.first?.favorite==true,"favorite persisted")
         library.toggleFavorite(a.id);check(library.track(id:a.id)?.favorite==false && trackWrites==2,"favorite toggled back")
         library.toggleFavorite(UUID());check(trackWrites==2,"unknown track no write")
+        check(library.track(id:a.id)?.downloadedTimedLyrics != nil,"downloaded lyrics start in library")
         library.setStudioLyrics(a.id,lyrics:"sample")
+        check(library.track(id:a.id)?.downloadedTimedLyrics == nil,"manual timing replaces downloaded override")
         check(library.track(id:a.id)?.userLyrics=="sample" && library.track(id:a.id)?.vionLyricsEdited==true,"lyrics edit")
-        library.persist();check(saved.first?.userLyrics=="sample" && trackWrites==3,"lyrics persist on commit")
+        library.persist();check(saved.first?.userLyrics=="sample" && saved.first?.downloadedTimedLyrics==nil && trackWrites==3,"lyrics persist on commit")
         let p=library.createPlaylist("Test")
         check(playlists.first?.id==p && playlistWrites==1,"playlist creation")
         library.togglePlaylistTrack(p,"a");library.togglePlaylistTrack(p,"b")
@@ -45,6 +61,22 @@ enum LocalProgressStore {
         library.togglePlaylistTrack(p,"a");library.removeFromPlaylists("a")
         check(playlists.first?.fingerprints==["b"],"deleted song removed from playlist")
         library.removePlaylist(p);check(playlists.isEmpty && library.playlists.isEmpty,"playlist removal persisted")
+        let legacy = Data(#"{"id":"10000000-0000-0000-0000-000000000001","name":"Legacy","fingerprints":["a"]}"#.utf8)
+        check((try? JSONDecoder().decode(SongPlaylist.self,from:legacy))?.importedAlbumID == nil,"legacy playlists decode without album identity")
+        let manual = library.createPlaylist("Album")
+        let beforeAlbum = playlistWrites
+        library.upsertAlbumPlaylist(428168987,name:"Album",orderedFingerprints:[])
+        check(playlistWrites==beforeAlbum,"an empty album does not create a playlist")
+        library.upsertAlbumPlaylist(428168987,name:"Album",orderedFingerprints:["b","b"])
+        let album = library.playlists.first(where: { $0.importedAlbumID == 428168987 })!
+        check(album.id != manual && album.fingerprints==["b"],"partial album is separate from same-named manual playlist")
+        library.togglePlaylistTrack(album.id,"extra")
+        library.upsertAlbumPlaylist(428168987,name:"Album",orderedFingerprints:["a","b"])
+        check(library.playlists.count==2 && playlists.last?.id==album.id && playlists.last?.fingerprints==["a","b","extra"],
+              "retry fills canonical order without duplicate membership or dropping custom additions")
+        let beforeRepeat = playlistWrites
+        library.upsertAlbumPlaylist(428168987,name:"Album",orderedFingerprints:["a","b"])
+        check(playlistWrites==beforeRepeat,"repeated album with same tracks is an idempotent no-op")
         check(library.tracks.count==2,"playlist edits do not mutate tracks")
         check(SongLibrary.coverURL(a)?.lastPathComponent==a.id.uuidString+".jpg","original cover path")
         check(SongLibrary.customCoverURL(a)?.lastPathComponent==a.id.uuidString+"-custom.jpg","custom cover path")
@@ -65,6 +97,39 @@ enum LocalProgressStore {
         library.setFavorite(a.id, value: false)
         library.setFavorite(UUID(), value: true)
         check(library.track(id:a.id)?.favorite==false && saved.first?.favorite==false && trackWrites==beforeFeedback+2,"negative feedback is idempotent; unknown songs ignored")
+        let migrated = try! JSONDecoder().decode(SavedTrack.self, from: JSONEncoder().encode(a))
+        check(migrated.downloadedPlainLyrics == nil,"legacy saved tracks need no plaintext migration")
+        let empty = SavedTrack(id: UUID(), filename: "New song", fingerprint: "a1")
+        var imported = SavedTrack(id: UUID(), filename: "Telegram song", fingerprint: "b2")
+        imported.metadata = .init(album: "Album", lyrics: "Original Telegram text")
+        let request = PlayerLyricsLookupKey(imported)!
+        let emptyRequest = PlayerLyricsLookupKey(empty)!
+        var latest: [SavedTrack] = []
+        let lookupLibrary = SongLibrary(tracks: [empty, imported], playlists: [], saveTracks: { latest = $0 }, savePlaylists: { _ in })
+        var changeEvents = 0
+        check(!lookupLibrary.applyPlayerLyrics(.plain("Wrong fallback"), to: request, expected: "Original Telegram text",
+              willMutate: { changeEvents += 1 }),"plain fallback overwrote Telegram import")
+        check(changeEvents == 0,"rejected result published a change")
+        check(lookupLibrary.applyPlayerLyrics(.plain("Verified source text"), to: emptyRequest, expected: "",
+              willMutate: { changeEvents += 1 }),"plain fallback not applied to empty track")
+        check(lookupLibrary.track(id: empty.id)?.displayLyrics == "Verified source text" && changeEvents == 1,"plain fallback not displayed")
+        check(lookupLibrary.applyPlayerLyrics(.timed("[00:05:12] Text"), to: emptyRequest, expected: "Verified source text"),"timed text could not upgrade fallback")
+        check(lookupLibrary.track(id: empty.id)?.downloadedPlainLyrics == nil,"obsolete plain fallback retained")
+        check(lookupLibrary.applyPlayerLyrics(.timed("[00:05:12] Matching"), to: request, expected: "Original Telegram text"),"timed Telegram upgrade rejected")
+        lookupLibrary.persist()
+        check(latest.last?.metadata?.lyrics == "Original Telegram text","import was overwritten on disk")
+        check(latest.last?.displayLyrics == "[00:05:12] Matching","timed Telegram upgrade was not persisted")
+        lookupLibrary.setStudioLyrics(imported.id, lyrics: "Manual edit")
+        check(!lookupLibrary.applyPlayerLyrics(.timed("[00:05:12] Stale"), to: request, expected: "Original Telegram text"),"stale request replaced manual edit")
+        check(lookupLibrary.track(id: imported.id)?.displayLyrics == "Manual edit","manual lyrics lost priority")
+        var ledger = PlayerLyricsLookupLedger()
+        let now = Date(timeIntervalSince1970: 100)
+        check(ledger.begin(request, now: now) && !ledger.begin(request, now: now),"duplicate in-flight lookup")
+        ledger.finish(request, delay: nil, now: now)
+        check(ledger.begin(request, now: now),"cancelled lookup consumed retry")
+        ledger.finish(request, delay: 120, now: now)
+        check(!ledger.begin(request, now: now.addingTimeInterval(119)) && ledger.begin(request, now: now.addingTimeInterval(120)),
+              "lookup ignored retry backoff")
         print("SongLibrary fixture: \(checks) assertions passed")
     }
 }

@@ -1,5 +1,58 @@
 import Foundation
 
+enum PlayerLyricsDownload {
+    case timed(String)
+    case plain(String)
+}
+
+/// Equality is local only. The network receives just recording metadata.
+struct PlayerLyricsLookupKey: Hashable {
+    let trackID: UUID
+    let fingerprint: String
+    let title: String
+    let artist: String
+    let album: String
+    let duration: Double
+
+    init?(_ track: SavedTrack) {
+        let title = track.displayTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        let artist = track.artist.trimmingCharacters(in: .whitespacesAndNewlines)
+        let album = track.metadata?.album?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !title.isEmpty, title.utf8.count <= 512,
+              !artist.isEmpty, artist != "Unknown artist", artist.utf8.count <= 512,
+              album.utf8.count <= 512, track.duration.isFinite, (1...3_600).contains(track.duration) else { return nil }
+        trackID = track.id
+        fingerprint = track.fingerprint
+        self.title = title
+        self.artist = artist
+        self.album = album
+        duration = track.duration
+    }
+}
+
+/// Process-local, bounded negative cache. Cancellation does not consume an attempt.
+struct PlayerLyricsLookupLedger {
+    private var running = Set<PlayerLyricsLookupKey>()
+    private var retry = [PlayerLyricsLookupKey: Date]()
+
+    mutating func begin(_ key: PlayerLyricsLookupKey, now: Date = Date()) -> Bool {
+        guard !running.contains(key), (retry[key] ?? .distantPast) <= now else { return false }
+        retry.removeValue(forKey: key)
+        running.insert(key)
+        return true
+    }
+
+    mutating func finish(_ key: PlayerLyricsLookupKey, delay: TimeInterval?, now: Date = Date()) {
+        running.remove(key)
+        guard let delay else { return }
+        retry = retry.filter { $0.value > now }
+        if retry.count >= 128, let oldest = retry.min(by: { $0.value < $1.value })?.key {
+            retry.removeValue(forKey: oldest)
+        }
+        retry[key] = now.addingTimeInterval(delay)
+    }
+}
+
 /// Main-thread owner of the saved catalogue and playlists. Game remains the
 /// selection/presentation coordinator and publishes changes to existing views.
 final class SongLibrary {
@@ -69,6 +122,23 @@ final class SongLibrary {
     func createPlaylist(_ name:String)->UUID {
         let item=SongPlaylist(name:name);playlists.append(item);persistPlaylists();return item.id
     }
+    /// Re-running an album fills its existing playlist without toggling any
+    /// membership off or merging a manually named playlist with the same title.
+    func upsertAlbumPlaylist(_ albumID: Int64, name: String, orderedFingerprints: [String]) {
+        guard albumID > 0 else { return }
+        var seen = Set<String>()
+        let album = orderedFingerprints.filter { !$0.isEmpty && seen.insert($0).inserted }
+        guard !album.isEmpty else { return }
+        if let index = playlists.firstIndex(where: { $0.importedAlbumID == albumID }) {
+            let existing = playlists[index].fingerprints
+            let combined = album + existing.filter { seen.insert($0).inserted }
+            guard combined != existing else { return }
+            playlists[index].fingerprints = combined
+        } else {
+            playlists.append(SongPlaylist(name:name, fingerprints:album, importedAlbumID:albumID))
+        }
+        persistPlaylists()
+    }
     func removePlaylist(_ id:UUID){playlists.removeAll{$0.id==id};persistPlaylists()}
     func togglePlaylistTrack(_ id:UUID,_ fingerprint:String){
         guard let i=playlists.firstIndex(where:{$0.id==id})else{return}
@@ -79,8 +149,31 @@ final class SongLibrary {
         for i in playlists.indices{playlists[i].fingerprints.removeAll{$0==fingerprint}}
         persistPlaylists()
     }
+    /// Avoid overwriting imported lyrics, or an edit/replacement that happened during lookup.
+    /// The caller validates timing and publishes the committed catalogue change.
+    func applyPlayerLyrics(_ result: PlayerLyricsDownload, to key: PlayerLyricsLookupKey, expected: String,
+                           willMutate: () -> Void = {}) -> Bool {
+        guard let index = tracks.firstIndex(where: { $0.id == key.trackID }),
+              PlayerLyricsLookupKey(tracks[index]) == key,
+              tracks[index].userLyrics == nil, tracks[index].vionLyricsEdited != true,
+              tracks[index].displayLyrics == expected else { return false }
+        switch result {
+        case .timed(let text):
+            willMutate()
+            tracks[index].downloadedTimedLyrics = text
+            tracks[index].downloadedPlainLyrics = nil
+        case .plain(let text):
+            guard expected.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return false }
+            willMutate()
+            tracks[index].downloadedPlainLyrics = text
+        }
+        return true
+    }
+
     func setStudioLyrics(_ id:UUID,lyrics:String){
         guard let i=tracks.firstIndex(where:{$0.id==id}) else{return}
+        tracks[i].downloadedTimedLyrics = nil
+        tracks[i].downloadedPlainLyrics = nil
         tracks[i].userLyrics=lyrics;tracks[i].vionLyricsEdited=true
     }
     func toggleFavorite(_ id:UUID){

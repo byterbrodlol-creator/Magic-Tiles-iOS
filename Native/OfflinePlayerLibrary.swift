@@ -51,6 +51,7 @@ private enum OfflineLibrarySource: String, CaseIterable, Hashable {
     @State private var dragged: UUID?
     @State private var deleteTrack: SavedTrack?
     @State private var playlistTrack: SavedTrack?
+    @State private var statsTrack: SavedTrack?
     @State private var deleteError = ""
     @Environment(\.accessibilityReduceMotion) private var reduced
 
@@ -109,7 +110,19 @@ private enum OfflineLibrarySource: String, CaseIterable, Hashable {
         }
 #if SPECTRUM_VISUAL_CAPTURE
         .task {
-            guard let mode = waveCaptureMode, !addOnly else { return }
+            guard !addOnly else { return }
+            if ProcessInfo.processInfo.environment["SPECTRUM_QA_CASE"] == "library-playlist" {
+                for _ in 0..<40 {
+                    if Task.isCancelled { return }
+                    if let track = tracks.first {
+                        playlistTrack = track
+                        return
+                    }
+                    try? await Task.sleep(nanoseconds: 100_000_000)
+                }
+                return
+            }
+            guard let mode = waveCaptureMode else { return }
             if mode == "wave-opening" {
                 do { try await Task.sleep(nanoseconds: 600_000_000) } catch { return }
             }
@@ -200,6 +213,7 @@ private enum OfflineLibrarySource: String, CaseIterable, Hashable {
                 }
                 ScrollView {
                     let visible = tracks
+                    let medals = addOnly ? [:] : spectrumLibraryMedalIndex(game.history)
                     LazyVStack(spacing: 0) {
                         if visible.isEmpty {
                             Text(L10n.text("No results")).font(.subheadline)
@@ -207,25 +221,8 @@ private enum OfflineLibrarySource: String, CaseIterable, Hashable {
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
                         ForEach(Array(visible.enumerated()), id: \.element.id) { index, track in
-                            OfflineTrackRow(track: track, number: index + 1,
-                                current: track.id == player.track?.id, accent: accent,
-                                vinylOpen: vinyl && player.artworkPlaying && track.id == player.track?.id,
-                                select: {
-                                    if addOnly { player.enqueue(track.id); close() }
-                                    else if track.id != player.track?.id {
-                                        player.select(track.id, source: visible.map(\.id), autoplay: player.artworkPlaying)
-                                    }
-                                },
-                                trailing: { player.enqueue(track.id); if addOnly { close() } },
-                                trailingIcon: "plus", trailingLabel: "Offline add to queue",
-                                grip: {
-                                    dragged = track.id
-                                    return NSItemProvider(object: track.id.uuidString as NSString)
-                                },
-                                playNext: addOnly ? nil : { player.playNext(track.id) },
-                                toggleFavorite: addOnly ? nil : { game.toggleFavorite(track) },
-                                delete: addOnly ? nil : { deleteTrack = track },
-                                addToPlaylist: addOnly ? nil : { playlistTrack = track })
+                            librarySongRow(track, number: index + 1, visible: visible,
+                                           medals: medals[track.fingerprint] ?? (0, 0))
                             .onDrop(of: [.plainText], delegate: OfflineReorderDrop(target: track.id, dragged: $dragged, move: { id, target in
                                 let moved = OfflineQueue.moving(visible.map(\.id), id: id, before: target)
                                 withAnimation(reduced ? nil : .easeOut(duration: 0.18)) {
@@ -243,8 +240,22 @@ private enum OfflineLibrarySource: String, CaseIterable, Hashable {
             }
         }.foregroundStyle(.white)
             .task(id: songQuery) { await songs.update(songQuery, game: game) }
-            .sheet(item: $playlistTrack) { track in AddSongPlaylist(game: game, track: track) }
-            .confirmationDialog(L10n.text("Delete song?"), isPresented: Binding(
+            .sheet(item: $playlistTrack) { track in
+                AddSongPlaylist(game: game, track: track)
+#if SPECTRUM_VISUAL_CAPTURE
+                    .onAppear {
+                        guard ProcessInfo.processInfo.environment["SPECTRUM_QA_CASE"] == "library-playlist",
+                              game.playlists.contains(where: { $0.name == "Fixture album" }) else { return }
+                        let file = URL(fileURLWithPath: NSHomeDirectory())
+                            .appendingPathComponent("Documents/library-playlist-verified")
+                        try? "library-playlist visible\n".write(to: file, atomically: true, encoding: .utf8)
+                    }
+#endif
+            }
+            .sheet(item: $statsTrack, onDismiss: { player.reconcile() }) { track in
+                TrackResultsScreen(game: game, trackID: track.id)
+            }
+            .alert(L10n.text("Delete song?"), isPresented: Binding(
                 get: { deleteTrack != nil }, set: { if !$0 { deleteTrack = nil } }
             ), presenting: deleteTrack) { track in
                 Button(L10n.text("Delete"), role: .destructive) {
@@ -262,6 +273,33 @@ private enum OfflineLibrarySource: String, CaseIterable, Hashable {
                 Button(L10n.text("OK"), role: .cancel) { deleteError = "" }
             } message: { Text(L10n.notice(deleteError)) }
 
+    }
+
+    @ViewBuilder private func librarySongRow(_ track: SavedTrack, number: Int, visible: [SavedTrack],
+                                             medals: (Int, Int)) -> some View {
+        let current = track.id == player.track?.id
+        let reorder: () -> NSItemProvider = {
+            dragged = track.id
+            return NSItemProvider(object: track.id.uuidString as NSString)
+        }
+        if addOnly {
+            OfflineTrackRow(track: track, number: number, current: current, accent: accent,
+                            vinylOpen: vinyl && player.artworkPlaying && current,
+                            select: { player.enqueue(track.id); close() },
+                            trailing: { player.enqueue(track.id); close() },
+                            trailingIcon: "plus", trailingLabel: "Offline add to queue", grip: reorder)
+        } else {
+            SpectrumSongRow(track: track, index: number, stars: medals.0, crowns: medals.1,
+                selected: current, busy: game.loading, accent: accent,
+                select: {
+                    if !current { player.select(track.id, source: visible.map(\.id), autoplay: player.artworkPlaying) }
+                }, favorite: { game.toggleFavorite(track) }, stats: { statsTrack = track },
+                remove: { deleteTrack = track }, addPlaylist: { playlistTrack = track },
+                playerActions: .init(enqueue: { player.enqueue(track.id) },
+                                     playNext: { player.playNext(track.id) },
+                                     reorder: sort == "Queue" ? reorder : nil))
+                .modifier(SpectrumLibraryScrollMotion())
+        }
     }
 
     private var playlistCollections: some View {

@@ -16,7 +16,9 @@ import UIKit
     var body: some Scene {
         WindowGroup {
             Group {
-                if ready {
+                if scenario == "artist-album-empty" {
+                    ArtistAlbumVisualFixture(game: game)
+                } else if ready {
                     SpectrumModeHost(
                         musicMode: $music, gameTab: $gameTab, musicTab: $tab,
                         accent: surfaceAccent ?? .cyan,
@@ -28,7 +30,7 @@ import UIKit
                         }
                     )
                     .task {
-                        guard scenario == "library" || scenario == "settings" || scenario.hasPrefix("wave-") else { return }
+                        guard scenario.hasPrefix("library") || scenario == "settings" || scenario.hasPrefix("wave-") else { return }
                         try? await Task.sleep(nanoseconds: 300_000_000)
                         if !Task.isCancelled { tab = scenario == "settings" ? 2 : 0 }
                     }
@@ -36,7 +38,7 @@ import UIKit
                     Text(failed ? "Fixture audio import failed" : "Loading fixture")
                 }
             }
-            .task { if !ready && !failed { await prepare() } }
+            .task { if scenario != "artist-album-empty", !ready && !failed { await prepare() } }
         }
     }
 
@@ -47,6 +49,7 @@ import UIKit
         UserDefaults.standard.set(scenario != "spectrum" && scenario != "optical-border", forKey: "MT.offlinePlayer.vinylStyle")
         UserDefaults.standard.set(true, forKey: "MT.offlinePlayer.vinylMotion")
         UserDefaults.standard.set("Adaptive", forKey: "MT.theme")
+        UserDefaults.standard.set(scenario.hasPrefix("lyrics-"), forKey: "offline.wordMode")
         guard let creditURL = URL(string: "https://example.invalid/synthetic-fixture") else { failed = true; return }
         let credit = ArchiveSourceCredit(details: creditURL, license: creditURL, album: "Synthetic Audio QA")
         let titles = [
@@ -70,7 +73,7 @@ import UIKit
                 }
                 _ = try await game.importExternalAudio(file, title: titles[i], artist: "Spectrum QA",
                     archive: credit, fallbackCover: cover.jpegData(compressionQuality: 0.85),
-                    synchronizedLyrics: "[00:00.00]<00:00.00>Test <00:01.00>lyrics\n[00:03.00]Second line\n[00:06.00]Третья строка")
+                    synchronizedLyrics: "[00:00.00]<00:00.00>Test <00:01.00>lyrics\n[00:03:00]Second sample line\n[00:06.00]Третья строка")
             } catch {
                 failed = true
                 return
@@ -96,6 +99,9 @@ import UIKit
             let url = URL(fileURLWithPath: NSHomeDirectory())
                 .appendingPathComponent("Documents/wave-reference-cover.jpg")
             try? cover.jpegData(compressionQuality: 0.9)?.write(to: url, options: .atomic)
+        }
+        if scenario == "library-playlist", !game.playlists.contains(where: { $0.name == "Fixture album" }) {
+            _ = game.createPlaylist("Fixture album")
         }
         ready = true
     }

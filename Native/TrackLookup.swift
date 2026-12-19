@@ -248,6 +248,61 @@ enum TrackLookup {
         throw MetadataLookupError.sourcesFailed(failures.joined(separator:"\n"))
     }
 
+    // Player-only lookup: timed first, no permissive matches or second-provider query.
+    @MainActor private static var playerLyricsRetryAt = Date.distantPast
+    @MainActor static func automaticPlayerLyrics(_ query: Query, allowPlain: Bool) async throws -> PlayerLyricsDownload? {
+        let title = clean(query.title), artist = clean(query.artist), album = clean(query.album)
+        guard !title.isEmpty, query.knownArtist, artist != "Unknown artist",
+              query.duration.isFinite, (1...3_600).contains(query.duration) else { throw MetadataLookupError.noMatch }
+        let search = [URLQueryItem(name: "track_name", value: title), URLQueryItem(name: "artist_name", value: artist)]
+        var signature = search + [URLQueryItem(name: "duration", value: String(Int(query.duration.rounded())))]
+        if !album.isEmpty { signature.append(.init(name: "album_name", value: album)) }
+
+        func fetch(_ path: String, _ params: [URLQueryItem]) async throws -> Data {
+            guard Date() >= playerLyricsRetryAt else { throw MetadataLookupError.http(429) }
+            let endpoint = try url("https://lrclib.net/api/\(path)", params)
+            var request = URLRequest(url: endpoint, timeoutInterval: 8)
+            let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "iOS"
+            request.setValue("MagicTiles/\(version) (https://github.com/byterbrodlol-creator/Magic-Tiles-iOS)", forHTTPHeaderField: "User-Agent")
+            let (bytes, response) = try await URLSession.shared.data(for: request)
+            try Task.checkCancellation()
+            guard let http = response as? HTTPURLResponse, http.url?.scheme == "https",
+                  http.url?.host?.lowercased() == "lrclib.net" else { throw MetadataLookupError.invalidResponse }
+            if http.statusCode == 429 || http.statusCode == 503 {
+                let retry = Double(http.value(forHTTPHeaderField: "Retry-After") ?? "")
+                let delay = retry.map { $0.isFinite && $0 >= 0 ? $0 : 30 } ?? 30
+                playerLyricsRetryAt = Date().addingTimeInterval(delay + Double.random(in: 0...delay * 0.1))
+            }
+            guard http.statusCode == 200 else { throw MetadataLookupError.http(http.statusCode) }
+            guard !bytes.isEmpty, bytes.count <= 512 * 1_024 else { throw MetadataLookupError.invalidResponse }
+            return bytes
+        }
+        func verified(_ values: [OfflineSyncedLyrics.Recording]) -> String? {
+            OfflineSyncedLyrics.match(values, title: title, artist: artist, album: album, duration: query.duration)
+        }
+        // When the album is known, prefer LRCLIB's exact recording lookup.
+        // Otherwise compare all results rather than accepting an ambiguous version.
+        var rows: [OfflineSyncedLyrics.Recording] = []
+        if !album.isEmpty {
+            do {
+                let bytes = try await fetch("get", signature)
+                let record = try JSONDecoder().decode(OfflineSyncedLyrics.Recording.self, from: bytes)
+                if let lyrics = verified([record]) { return .timed(lyrics) }
+                rows.append(record)
+            } catch MetadataLookupError.http(404) {
+                // A missing exact signature can still have a validated search match.
+            }
+            try await Task.sleep(nanoseconds: 300_000_000)
+        }
+        let bytes = try await fetch("search", search)
+        rows += try JSONDecoder().decode([OfflineSyncedLyrics.Recording].self, from: bytes)
+        if let lyrics = verified(rows) { return .timed(lyrics) }
+        if allowPlain, let lyrics = OfflineSyncedLyrics.matchPlain(rows, title: title, artist: artist, album: album, duration: query.duration) {
+            return .plain(lyrics)
+        }
+        return nil
+    }
+
     private struct ArtworkCandidate{
         let title:String,artist:String,album:String
         let duration:Double?

@@ -16,6 +16,7 @@ done < Scripts/ios-swift-sources.txt
 xcrun --sdk iphonesimulator swiftc -swift-version 5 -D SPECTRUM_VISUAL_CAPTURE -parse-as-library -Onone -module-name MagicTiles -target "$target" -sdk "$sdk" -I PhononCore/include -Xlinker -lc++ "${sources[@]}" Tests/SpectrumVisualFixture.swift "$root"/objects/*.o -o "$app/SpectrumVisual"
 bash Scripts/cloud-assets.sh "$app" iphonesimulator
 cp -R Native/Localization/*.lproj "$app/"
+cp Native/ArtistITunesBadge.png "$app/"
 python3 - "$app" <<'PY'
 import math, pathlib, plistlib, struct, sys, wave
 app = pathlib.Path(sys.argv[1])
@@ -53,12 +54,16 @@ marker="$container/Documents/spectrum-visual-state.txt"
 mkdir -p "$(dirname "$marker")"
 wave_marker="$container/Documents/wave-visual-state.txt"
 wave_rail_marker="$container/Documents/wave-rail-verified"
-for mode in vinyl spectrum rail queue library settings prism-all prism-one crosslight optical-border motion wave-energy wave-dark wave-rail wave-loading wave-opening wave-empty wave-search wave-rail-empty; do
+library_playlist_marker="$container/Documents/library-playlist-verified"
+artist_album_marker="$container/Documents/artist-album-verified"
+for mode in artist-album-empty vinyl spectrum rail queue library library-playlist settings prism-all prism-one crosslight optical-border motion lyrics-words lyrics-lines wave-energy wave-dark wave-rail wave-loading wave-opening wave-empty wave-search wave-rail-empty; do
   xcrun simctl terminate "$device" "$id" 2>/dev/null || true
-  rm -f "$marker" "$wave_marker" "$wave_rail_marker"
+  rm -f "$marker" "$wave_marker" "$wave_rail_marker" "$library_playlist_marker" "$artist_album_marker"
   state="$marker"
   if [[ "$mode" == wave-* ]]; then state="$wave_marker"; fi
   if [[ "$mode" == wave-rail ]]; then state="$wave_rail_marker"; fi
+  if [[ "$mode" == library-playlist ]]; then state="$library_playlist_marker"; fi
+  if [[ "$mode" == artist-album-empty ]]; then state="$artist_album_marker"; fi
   if [[ "$mode" == motion || "$mode" == wave-opening || "$mode" == wave-empty ]]; then
     xcrun simctl io "$device" recordVideo --codec=h264 "$root/captures/$mode.mp4" &
     recorder=$!
@@ -89,6 +94,14 @@ for mode in vinyl spectrum rail queue library settings prism-all prism-one cross
     if [[ "$mode" == wave-search ]]; then grep -Fq 'ready=0 current=false search=true' "$wave_marker"; fi
     continue
   fi
+  if [[ "$mode" == artist-album-empty ]]; then
+    grep -Fq "get-all visible tracks=0" "$state"
+    continue
+  fi
+  if [[ "$mode" == library-playlist ]]; then
+    grep -Fq "library-playlist visible" "$state"
+    continue
+  fi
   grep -Eq 'peaks=[1-9][0-9]*' "$marker"
   if [[ "$mode" == rail ]]; then
     grep -Fq 'wave=false' "$marker"
@@ -98,6 +111,8 @@ for mode in vinyl spectrum rail queue library settings prism-all prism-one cross
   case "$mode" in
     prism-all) grep -Fq 'repeat=1 shuffle=false' "$marker" ;;
     prism-one) grep -Fq 'repeat=2 shuffle=false' "$marker" ;;
+    lyrics-words) grep -Fq 'lyrics=true lyricLine=0 explicitWords=2' "$marker" ;;
+    lyrics-lines) grep -Fq 'lyrics=true lyricLine=1 explicitWords=0' "$marker" ;;
     crosslight) grep -Fq 'repeat=0 shuffle=true' "$marker" ;;
     optical-border) grep -Fq 'repeat=2 shuffle=true' "$marker" ;;
   esac
