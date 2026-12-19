@@ -1,0 +1,101 @@
+import XCTest
+
+final class ApplePlayerUITests: XCTestCase {
+    @MainActor private lazy var app = XCUIApplication(bundleIdentifier: "com.byterbrod.spectrum.visual")
+
+    override func setUp() {
+        super.setUp()
+        continueAfterFailure = false
+    }
+
+    @MainActor private func control(_ id: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(identifier: id).firstMatch
+    }
+
+    @MainActor func testClassicInteractions() { exercise("Apple Music Classic") }
+    @MainActor func testLiquidInteractions() throws {
+        if #unavailable(iOS 26) { throw XCTSkip("Liquid Glass requires iOS 26.") }
+        exercise("Apple Music Liquid Glass")
+    }
+
+    @MainActor private func exercise(_ appearance: String) {
+        app.launchEnvironment["SPECTRUM_QA_CASE"] = "apple-gestures"
+        app.launchArguments = ["-MT.offlinePlayer.appearance", appearance,
+                               "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launch()
+        defer { app.terminate() }
+        let grabber = control("apple-player-grabber")
+        let mini = control("apple-player-open")
+        XCTAssertTrue(grabber.waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertTrue(grabber.isHittable)
+        // The small grabber is outside the scrolling content and remains a button.
+        grabber.tap()
+        XCTAssertTrue(mini.waitForExistence(timeout: 5))
+        XCTAssertTrue(mini.isHittable)
+        if appearance == "Apple Music Liquid Glass", #available(iOS 26, *) {
+            let from = control("apple-dock-library"), to = control("apple-dock-settings")
+            XCTAssertTrue(from.isHittable && to.isHittable)
+            from.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.5))
+                .press(forDuration: 0.12, thenDragTo: to.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.5)))
+            XCTAssertTrue(app.buttons.containing(.staticText, identifier: "Appearance").firstMatch.waitForExistence(timeout: 5))
+            XCTAssertFalse(grabber.exists)
+        }
+        mini.tap()
+        XCTAssertTrue(grabber.waitForExistence(timeout: 5))
+
+        let start = grabber.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.5))
+        // A short, slow drag should settle without closing. The longer drag should close.
+        start.press(forDuration: 0.15, thenDragTo: start.withOffset(.init(dx: 0, dy: 20)),
+                    withVelocity: .slow, thenHoldForDuration: 0.2)
+        XCTAssertTrue(grabber.isHittable)
+        start.press(forDuration: 0.15, thenDragTo: start.withOffset(.init(dx: 0, dy: 155)))
+        XCTAssertTrue(mini.waitForExistence(timeout: 5))
+        mini.tap()
+        XCTAssertTrue(grabber.waitForExistence(timeout: 5))
+
+        // Tap actual positions on the paused 15s fixture. A changed label alone
+        // is not enough: after release the displayed position must match both taps.
+        let rail = control("apple-player-seek")
+        XCTAssertTrue(rail.isHittable)
+        for (fraction, range) in [(0.8, 10...14), (0.25, 2...5)] {
+            rail.coordinate(withNormalizedOffset: .init(dx: fraction, dy: 0.5)).tap()
+            let committed = NSPredicate(format: "value IN %@", range.map { String(format: "0:%02d", $0) })
+            XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: committed, object: rail)], timeout: 4), .completed)
+        }
+
+        for pane in ["lyrics", "queue"] {
+            let switcher = control("apple-pane-" + pane)
+            XCTAssertTrue(switcher.isHittable)
+            switcher.tap()
+            if pane == "lyrics" {
+                let line = app.buttons["Second sample line"].firstMatch
+                XCTAssertTrue(line.waitForExistence(timeout: 5))
+                line.tap()
+                XCTAssertTrue(line.isSelected)
+            }
+            let avatar = control("apple-player-artwork-menu")
+            XCTAssertTrue(avatar.waitForExistence(timeout: 5))
+            XCTAssertTrue(avatar.isHittable)
+            avatar.tap()
+            // Distinguish opening the track-action menu from just toggling the pane.
+            let add = app.buttons["Add to playlist"].firstMatch
+            XCTAssertTrue(add.waitForExistence(timeout: 4), app.debugDescription)
+            add.tap()
+            let sheet = app.navigationBars["Add to playlist"].firstMatch
+            XCTAssertTrue(sheet.waitForExistence(timeout: 4))
+            sheet.buttons["Done"].firstMatch.tap()
+            XCTAssertTrue(grabber.waitForExistence(timeout: 5))
+        }
+
+        grabber.tap()
+        let settings = app.buttons["Settings"].firstMatch
+        XCTAssertTrue(settings.waitForExistence(timeout: 5))
+        settings.tap()
+        // The last settings row must scroll above the dock, not underneath it.
+        let help = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Help")).firstMatch
+        for _ in 0..<4 where !help.isHittable { app.swipeUp() }
+        XCTAssertTrue(help.isHittable)
+        help.tap()
+        XCTAssertTrue(app.staticTexts["Hold Play to switch modes"].firstMatch.waitForExistence(timeout: 4))
+    }
+}

@@ -1,0 +1,32 @@
+// !$*UTF8*$!
+{
+archiveVersion = 1;
+classes = {};
+objectVersion = 56;
+objects = {
+000000000000000000000001 = {isa = PBXProject; attributes = {LastUpgradeCheck = 1600; TargetAttributes = {000000000000000000000012 = {TestTargetID = 000000000000000000000011;};};}; buildConfigurationList = 000000000000000000000017; compatibilityVersion = "Xcode 14.0"; developmentRegion = en; knownRegions = (en,Base); mainGroup = 000000000000000000000007; productRefGroup = 000000000000000000000008; projectDirPath = ""; projectRoot = ""; targets = (000000000000000000000011,000000000000000000000012,); };
+000000000000000000000003 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Harness.swift; sourceTree = "<group>"; };
+000000000000000000000004 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ApplePlayerUITests.swift; sourceTree = "<group>"; };
+000000000000000000000005 = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Harness.app; sourceTree = BUILT_PRODUCTS_DIR; };
+000000000000000000000006 = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = ApplePlayerUI.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+000000000000000000000007 = {isa = PBXGroup; children = (000000000000000000000003,000000000000000000000004,000000000000000000000008,); sourceTree = "<group>"; };
+000000000000000000000008 = {isa = PBXGroup; children = (000000000000000000000005,000000000000000000000006,); name = Products; sourceTree = "<group>"; };
+000000000000000000000009 = {isa = PBXBuildFile; fileRef = 000000000000000000000003; };
+00000000000000000000000A = {isa = PBXBuildFile; fileRef = 000000000000000000000004; };
+00000000000000000000000B = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (000000000000000000000009,); runOnlyForDeploymentPostprocessing = 0; };
+00000000000000000000000C = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (00000000000000000000000A,); runOnlyForDeploymentPostprocessing = 0; };
+00000000000000000000000D = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+00000000000000000000000E = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+00000000000000000000000F = {isa = PBXContainerItemProxy; containerPortal = 000000000000000000000001; proxyType = 1; remoteGlobalIDString = 000000000000000000000011; remoteInfo = Harness; };
+000000000000000000000010 = {isa = PBXTargetDependency; target = 000000000000000000000011; targetProxy = 00000000000000000000000F; };
+000000000000000000000011 = {isa = PBXNativeTarget; buildConfigurationList = 000000000000000000000018; buildPhases = (00000000000000000000000B,00000000000000000000000D,); buildRules = (); dependencies = (); name = Harness; productName = Harness; productReference = 000000000000000000000005; productType = "com.apple.product-type.application"; };
+000000000000000000000012 = {isa = PBXNativeTarget; buildConfigurationList = 000000000000000000000019; buildPhases = (00000000000000000000000C,00000000000000000000000E,); buildRules = (); dependencies = (000000000000000000000010,); name = ApplePlayerUI; productName = ApplePlayerUI; productReference = 000000000000000000000006; productType = "com.apple.product-type.bundle.ui-testing"; };
+000000000000000000000013 = {isa = XCBuildConfiguration; buildSettings = {SDKROOT = iphoneos; IPHONEOS_DEPLOYMENT_TARGET = 16.0; SWIFT_VERSION = 5.0; CLANG_ENABLE_MODULES = YES;}; name = Debug; };
+000000000000000000000014 = {isa = XCBuildConfiguration; buildSettings = {PRODUCT_NAME = Harness; PRODUCT_BUNDLE_IDENTIFIER = com.byterbrod.spectrum.uiharness; GENERATE_INFOPLIST_FILE = YES; INFOPLIST_KEY_UILaunchScreen_Generation = YES; INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES; TARGETED_DEVICE_FAMILY = "1,2";}; name = Debug; };
+000000000000000000000015 = {isa = XCBuildConfiguration; buildSettings = {PRODUCT_NAME = ApplePlayerUI; PRODUCT_BUNDLE_IDENTIFIER = com.byterbrod.spectrum.uitests; GENERATE_INFOPLIST_FILE = YES; TARGETED_DEVICE_FAMILY = "1,2"; TEST_TARGET_NAME = Harness;}; name = Debug; };
+000000000000000000000017 = {isa = XCConfigurationList; buildConfigurations = (000000000000000000000013,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Debug; };
+000000000000000000000018 = {isa = XCConfigurationList; buildConfigurations = (000000000000000000000014,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Debug; };
+000000000000000000000019 = {isa = XCConfigurationList; buildConfigurations = (000000000000000000000015,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Debug; };
+};
+rootObject = 000000000000000000000001;
+}

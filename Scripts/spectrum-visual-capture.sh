@@ -56,7 +56,7 @@ wave_marker="$container/Documents/wave-visual-state.txt"
 wave_rail_marker="$container/Documents/wave-rail-verified"
 library_playlist_marker="$container/Documents/library-playlist-verified"
 artist_album_marker="$container/Documents/artist-album-verified"
-for mode in classic library-classic liquid library-liquid artist-liquid wave-search-liquid artist-album-empty vinyl spectrum rail queue library library-playlist settings prism-all prism-one crosslight optical-border motion lyrics-words lyrics-lines wave-energy wave-dark wave-rail wave-loading wave-opening wave-empty wave-search wave-rail-empty; do
+for mode in classic library-classic settings-classic liquid library-liquid settings-liquid artist-liquid wave-search-liquid artist-album-empty vinyl spectrum rail queue library library-playlist settings prism-all prism-one crosslight optical-border motion lyrics-words lyrics-lines wave-energy wave-dark wave-rail wave-loading wave-opening wave-empty wave-search wave-rail-empty; do
   xcrun simctl terminate "$device" "$id" 2>/dev/null || true
   rm -f "$marker" "$wave_marker" "$wave_rail_marker" "$library_playlist_marker" "$artist_album_marker"
   state="$marker"
@@ -136,3 +136,13 @@ for pair in 'classic liquid' 'classic library-classic' 'liquid library-liquid' '
   fi
 done
 python3 Tests/SpectrumCaptureChecks.py "$root/captures"
+
+
+# Driver taps/presses are deliberately separate from the scripted capture path.
+# Reuse this exact installed fixture/device, never a clone without the fixture.
+xcrun simctl terminate "$device" "$id" 2>/dev/null || true
+xcodebuild test -project Tests/ApplePlayerUI/Harness.xcodeproj -scheme ApplePlayerUI \
+  -configuration Debug -destination "platform=iOS Simulator,id=$device" \
+  -destination-timeout 60 -parallel-testing-enabled NO -test-timeouts-enabled YES \
+  -maximum-test-execution-time-allowance 120 -derivedDataPath "$root/ui-derived" \
+  -resultBundlePath "$root/captures/apple-player-interactions.xcresult"

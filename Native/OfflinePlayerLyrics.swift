@@ -1,5 +1,45 @@
 import SwiftUI
 
+/// Built once per lyric revision, not on the render thread or playback ticks.
+/// Player timing is the same as the game; schedules remain display-only.
+private struct PreparedPlayerLyrics: Sendable {
+    let lines: [TimedLyricLine]
+    let words: [[TimedLyricWord]]
+    let ends: [Double]
+    let hasVisualWords: Bool
+    let blank: Bool
+
+    init?(_ raw: String) {
+        guard !Task.isCancelled else { return nil }
+        let lines = TimedLyrics.parse(raw)
+        var ends: [Double] = [], words: [[TimedLyricWord]] = []
+        var visual = false
+        ends.reserveCapacity(lines.count)
+        words.reserveCapacity(lines.count)
+        for i in lines.indices {
+            guard !Task.isCancelled else { return nil }
+            let end = TimedLyrics.displayEnd(i, in: lines)
+            let cues = LyricWords.playerAnimationSchedule(lines[i], end: end)
+            ends.append(end)
+            words.append(cues)
+            if !visual && !cues.isEmpty && !cues.contains(where: \.linked) { visual = true }
+        }
+        self.lines = lines
+        self.words = words
+        self.ends = ends
+        hasVisualWords = visual
+        blank = raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    /// Same checks as TimedLyrics.visibleIndex, but duration/word counts
+    /// are cached rather than re-tokenized every 100 ms.
+    func visibleIndex(at time: Double) -> Int? {
+        guard time.isFinite, let i = TimedLyrics.index(at: time, in: lines),
+              !lines[i].text.isEmpty, time < ends[i] else { return nil }
+        return i
+    }
+}
+
 /// The original LRC parser remains the source of truth. Untimed lyrics
 /// are shown as plain text, never assigned invented timestamps.
 struct OfflinePlayerLyrics: View {
@@ -8,13 +48,17 @@ struct OfflinePlayerLyrics: View {
     let clock: OfflinePlaybackClock
     let full: Bool
     var vinyl = false
+    var appleMotion = false
     var seek: (Double) -> Void
     var expand: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduced
-    @State private var parsed: [TimedLyricLine] = []
+    @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
+    @ScaledMetric(relativeTo: .title) private var appleLineSize: CGFloat = 31
+    @State private var document: PreparedPlayerLyrics?
+    private var parsed: [TimedLyricLine] { document?.lines ?? [] }
     @State private var active: Int?
     @State private var manualScroll = false
-    @State private var animatedWords: [[TimedLyricWord]] = []
+
     @AppStorage("offline.wordMode") private var wordMode = false
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -26,14 +70,17 @@ struct OfflinePlayerLyrics: View {
                         .buttonStyle(.plain).accessibilityLabel(L10n.text("Offline expand lyrics"))
                 }
             }
-            if wordMode && !raw.isEmpty {
+            if wordMode, let document, !document.blank {
                 // Keep the disclosure stable while transitioning across lines.
-                if parsed.isEmpty || animatedWords.contains(where: { !$0.isEmpty && !$0.contains(where: \.linked) }) {
+                if parsed.isEmpty || document.hasVisualWords {
                     Text(L10n.text(parsed.isEmpty ? "Offline no word times" : "Offline visual word animation"))
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
-            if raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            if document == nil {
+                // In particular, do not briefly display raw LRC markup as plain text.
+                Color.clear.frame(height: 44).accessibilityHidden(true)
+            } else if document?.blank == true {
                 Text(L10n.text("No lyrics available")).font(.subheadline).foregroundStyle(.secondary)
             } else if parsed.isEmpty {
                 if full {
@@ -46,28 +93,30 @@ struct OfflinePlayerLyrics: View {
                 }
             } else {
                 ScrollViewReader { proxy in
+                    let snapshot = document
+                    let lines = snapshot?.lines ?? []
                     let rows = LazyVStack(alignment: .leading, spacing: 3) {
-                        ForEach(parsed.indices, id: \.self) { i in
-                            let line = parsed[i]
+                        ForEach(lines.indices, id: \.self) { i in
+                            let line = lines[i]
                             Button { manualScroll = false; seek(line.time) } label: {
-                                Group {
-                                    if i == active && wordMode && animatedWords.indices.contains(i) && !animatedWords[i].isEmpty {
-                                        OfflineWordLine(text: line.text, words: animatedWords[i], clock: clock, accent: accent)
-                                    } else {
-                                        Text(line.text).foregroundColor(i == active ? accent : .white.opacity(0.54))
-                                    }
-                                }.font(lyricFont(i == active)).multilineTextAlignment(.leading)
+                                lyricRow(line, index: i, words: snapshot?.words[i] ?? [])
+                                    .multilineTextAlignment(.leading)
                                     .fixedSize(horizontal: false, vertical: true)
                                     .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                                     .contentShape(Rectangle())
-                            }.buttonStyle(.plain).id(i)
+                            }.buttonStyle(.plain)
+                                .accessibilityLabel(Text(line.text))
+                                .accessibilityAddTraits(i == active ? .isSelected : [])
+                                .id(i)
                         }
                     }
                     if full {
                         ScrollView { rows }
                             .simultaneousGesture(DragGesture(minimumDistance: 8).onChanged { _ in manualScroll = true })
                             .onChange(of: active) { i in
-                                if !manualScroll, let i = i { withAnimation(reduced ? nil : .easeOut(duration: 0.25)) { proxy.scrollTo(i, anchor: .center) } }
+                                guard !manualScroll, !(appleMotion && voiceOver), let i else { return }
+                                let motion: Animation = appleMotion ? .easeInOut(duration: 0.36) : .easeOut(duration: 0.25)
+                                withAnimation(reduced ? nil : motion) { proxy.scrollTo(i, anchor: .center) }
                             }
                             .onAppear { if let i = active { proxy.scrollTo(i, anchor: .center) } }
                     } else { rows.animation(reduced ? nil : .easeOut(duration: 0.22), value: active) }
@@ -78,18 +127,48 @@ struct OfflinePlayerLyrics: View {
             .background(full ? Color.clear : SpectrumStyle.mix(SpectrumStyle.surface, accent, 0.12))
             .animation(reduced ? nil : OfflineAccentMotion.transition, value: accent)
             .task(id: raw) {
-                let lines = TimedLyrics.parse(raw)
-                parsed = lines
-                animatedWords = lines.indices.map {
-                    LyricWords.playerAnimationSchedule(lines[$0], end: TimedLyrics.displayEnd($0, in: lines))
-                }
+                document = nil
                 manualScroll = false
-                active = TimedLyrics.visibleIndex(at: clock.time, in: lines)
+                active = nil
+                let input = raw
+                let job = Task.detached(priority: .userInitiated) { PreparedPlayerLyrics(input) }
+                let next = await withTaskCancellationHandler(operation: { await job.value }, onCancel: { job.cancel() })
+                guard !Task.isCancelled, let next else { return }
+                document = next
+                active = next.visibleIndex(at: clock.time)
             }
             .onReceive(clock.$time) { time in
-                let next = TimedLyrics.visibleIndex(at: time, in: parsed)
+                let next = document?.visibleIndex(at: time)
                 if next != active { active = next }
             }
+    }
+
+    @ViewBuilder private func lyricRow(_ line: TimedLyricLine, index: Int, words: [TimedLyricWord]) -> some View {
+        let selected = active == index
+        let showWords = wordMode && selected && !words.isEmpty
+        if appleMotion {
+            // Fixed typography keeps line breaks and row heights unchanged.
+            // The overlay is paint only and never contributes a second layout.
+            Text(line.text)
+                .foregroundColor(accent)
+                .opacity(showWords ? 0 : selected ? 1 : 0.55)
+                .overlay(alignment: .leading) {
+                    if showWords {
+                        OfflineWordLine(text: line.text, words: words, clock: clock, accent: accent, smooth: true)
+                            .transition(.opacity).accessibilityHidden(true)
+                    }
+                }
+                .font(.system(size: appleLineSize, weight: .bold))
+                .animation(reduced ? nil : .easeInOut(duration: 0.24), value: selected)
+        } else {
+            Group {
+                if showWords {
+                    OfflineWordLine(text: line.text, words: words, clock: clock, accent: accent)
+                } else {
+                    Text(line.text).foregroundColor(selected ? accent : .white.opacity(0.54))
+                }
+            }.font(lyricFont(selected))
+        }
     }
 
     private func lyricFont(_ highlighted: Bool) -> Font {
@@ -106,11 +185,18 @@ private struct OfflineWordLine: View {
     let words: [TimedLyricWord]
     let clock: OfflinePlaybackClock
     let accent: Color
+    var smooth = false
     @State private var current: Int?
     @Environment(\.accessibilityReduceMotion) private var reduced
 
     var body: some View {
-        highlighted
+        Group {
+            if smooth && !reduced {
+                ZStack(alignment: .leading) {
+                    highlighted.id(current).transition(.opacity)
+                }
+            } else { highlighted }
+        }
             .accessibilityLabel(text)
             .animation(reduced ? nil : .easeOut(duration: 0.18), value: current)
             .onReceive(clock.$time) { time in

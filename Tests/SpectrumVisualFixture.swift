@@ -30,9 +30,9 @@ import UIKit
                         }
                     )
                     .task {
-                        guard scenario.hasPrefix("library") || scenario == "settings" || scenario.hasPrefix("wave-") else { return }
+                        guard scenario.hasPrefix("library") || (scenario == "settings" || scenario.hasPrefix("settings-")) || scenario.hasPrefix("wave-") else { return }
                         try? await Task.sleep(nanoseconds: 300_000_000)
-                        if !Task.isCancelled { tab = scenario == "settings" ? 2 : 0 }
+                        if !Task.isCancelled { tab = scenario.hasPrefix("settings") ? 2 : 0 }
                     }
                 } else {
                     Text(failed ? "Fixture audio import failed" : "Loading fixture")

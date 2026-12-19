@@ -21,11 +21,13 @@ import AVFoundation
     private var skin: MusicAppearance { appearance.effective }
     @State private var appleWave = false
     @State private var compactDock = false
+    @State private var standaloneTab = 1
+    private var musicTab: Binding<Int> { embeddedTab ?? $standaloneTab }
     private var compactBar: Bool { compactDock && skin.glass && activeTab == 0 && !appleWave }
     private var chromeHeight: CGFloat {
-        (skin.glass ? 72 : 52) + (player.track == nil || appleWave || compactBar ? 0 : 64)
+        (skin.glass ? 72 : 52) + (player.track == nil || appleWave ? 0 : 64)
     }
-    private var activeTab: Int { embeddedTab?.wrappedValue ?? 1 }
+    private var activeTab: Int { skin.apple ? musicTab.wrappedValue : (embeddedTab?.wrappedValue ?? 1) }
     private var libraryVisible: Bool { library || activeTab == 0 }
     private var settingsVisible: Bool { settings || activeTab == 2 }
     @AppStorage("MT.volume") private var playbackVolume = 1.0
@@ -132,10 +134,8 @@ import AVFoundation
                 if settingsVisible {
                     OfflinePlayerSettings(theme: $theme, vinylStyle: $vinylStyle, vinylMotion: $vinylMotion,
                         accent: accent, sleepMinutes: player.sleepMinutes, setSleep: player.setSleep, close: hideSettings,
-                        embedded: embeddedTab != nil, openTelegram: { telegram = true }, openCloud: { cloudSettings = true })
+                        embedded: embeddedTab != nil || skin.apple, dockInset: skin.apple ? chromeHeight : 0, openTelegram: { telegram = true }, openCloud: { cloudSettings = true })
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .background(skin.apple ? Color.black : SpectrumStyle.base)
-                        .padding(.bottom, skin.apple ? chromeHeight : 0)
                         .transition(reduced ? .identity : .opacity.combined(with: .offset(x: 12))).zIndex(skin.apple ? 4 : 41)
                 }
             }
@@ -203,6 +203,7 @@ import AVFoundation
         OfflinePlayerLibrary(game: game, player: player, imports: artistImports, accent: accent,
             close: hideLibrary, waveAccentChanged: { appleWave = $0 != nil }, openTelegramSetup: { telegram = true },
             inactive: expanded || settingsVisible, minimizeDock: { compact in
+                guard compactDock != compact else { return }
                 withAnimation(reduced ? nil : .spring(response: 0.32, dampingFraction: 0.9)) { compactDock = compact }
             })
             .safeAreaInset(edge: .bottom, spacing: 0) { Color.clear.frame(height: chromeHeight).allowsHitTesting(false) }
@@ -210,7 +211,7 @@ import AVFoundation
             .allowsHitTesting(!expanded && !settingsVisible && artistName == nil)
             .accessibilityHidden(expanded || settingsVisible || artistName != nil)
         MusicPlayerChrome(game: game, player: player, imports: artistImports,
-            tab: embeddedTab ?? .constant(1), waveActive: appleWave, compact: compactBar,
+            tab: musicTab, waveActive: appleWave, compact: compactBar,
             restoreBar: { compactDock = false }, artist: { name in
                 withAnimation(reduced ? nil : .spring(response: 0.41, dampingFraction: 0.93)) { artistName = name }
             }, exit: close, telegram: { telegram = true })
@@ -702,7 +703,7 @@ import AVFoundation
     private func showLibrary(_ add: Bool) { addOnly = add; withAnimation(reduced ? nil : .easeOut(duration: 0.38)) { library = true } }
     private func hideLibrary() { withAnimation(reduced ? nil : .easeInOut(duration: 0.24)) { library = false; embeddedTab?.wrappedValue = 1; if addOnly { queue = true; addOnly = false } } }
     private func hideLyrics() { withAnimation(reduced ? nil : .easeInOut(duration: 0.24)) { lyrics = false } }
-    private func hideSettings() { withAnimation(reduced ? nil : .easeInOut(duration: 0.24)) { settings = false; embeddedTab?.wrappedValue = 1 }; react(.theme) }
+    private func hideSettings() { withAnimation(reduced ? nil : .easeInOut(duration: 0.24)) { settings = false; if skin.apple { musicTab.wrappedValue = 1 } else { embeddedTab?.wrappedValue = 1 } }; react(.theme) }
     private func react(_ kind: OfflineCoverEvent.Kind) { coverEvent = OfflineCoverEvent(kind: kind, serial: coverEvent.serial + 1) }
     private func hideQueue() { withAnimation(reduced ? nil : .easeInOut(duration: 0.24)) { queue = false } }
 }

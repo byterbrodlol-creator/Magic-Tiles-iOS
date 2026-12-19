@@ -104,6 +104,7 @@ struct OfflinePlayerSettings: View {
     let close: () -> Void
     @Environment(\.accessibilityReduceMotion) private var reduced
     var embedded = false
+    var dockInset: CGFloat = 0
     var openTelegram: () -> Void = {}
     var openCloud: () -> Void = {}
     @AppStorage("MT.startupMode") private var startup = "game"
@@ -152,10 +153,18 @@ struct OfflinePlayerSettings: View {
                     Spacer(minLength: 0)
                 }.padding(.bottom, 8)
                 Group {
-                    if page == "root" { categories } else { detail }
+                    if page == "root" {
+                        if skin.apple { appleCategories } else { categories }
+                    } else { detail }
                 }.id(page).transition(reduced ? .identity : .opacity.combined(with: .offset(x: 12)))
             }.padding(16).buttonStyle(.plain)
-        }.background(skin.apple ? Color.black : SpectrumStyle.base)
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if dockInset > 0 { Color.clear.frame(height: dockInset).allowsHitTesting(false) }
+        }
+        .background {
+            (skin.apple ? Color(uiColor: .systemGroupedBackground) : SpectrumStyle.base).ignoresSafeArea()
+        }
     }
 
     private func navigate(_ destination: String) {
@@ -185,6 +194,44 @@ struct OfflinePlayerSettings: View {
         }
     }
 
+    private var appleCategories: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            appleSection("Personalize") {
+                category("appearance", "Appearance", "Player style and themes")
+                settingsDivider
+                category("lyrics", "Lyrics", "Sync to word timestamps")
+            }
+            appleSection("Playback") {
+                category("timer", "Offline sleep timer", sleepMinutes == 0 ? L10n.text("Off") : L10n.format("Offline minutes %lld", Int64(sleepMinutes)), localized: true)
+                settingsDivider
+                category("audio", "Audio & haptics", "Volume")
+            }
+            appleSection("System") {
+                category("launch", "Startup", startup == "music" ? "Open music player" : "Open game menu")
+                settingsDivider
+                category("lockScreen", "Lock Screen", "Cover artwork and favorites")
+                settingsDivider
+                category("cloud", "CLOUD", "Cloud menu summary")
+                settingsDivider
+                category("telegram", "Telegram", "Connect music source")
+                settingsDivider
+                category("help", "Help", "Controls and mode switching")
+            }
+        }
+    }
+
+    private var settingsDivider: some View { Divider().padding(.leading, 54).accessibilityHidden(true) }
+
+    private func appleSection<Content: View>(_ key: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(L10n.text(key)).font(.footnote.weight(.semibold))
+                .foregroundStyle(.secondary).padding(.leading, 12).accessibilityAddTraits(.isHeader)
+            VStack(spacing: 0, content: content)
+                .background(Color(uiColor: .secondarySystemGroupedBackground),
+                            in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        }
+    }
+
     private func category(_ key: String, _ label: String, _ description: String, localized: Bool = false) -> some View {
         Button {
             if key == "telegram" { openTelegram() }
@@ -204,13 +251,14 @@ struct OfflinePlayerSettings: View {
                 }
                 }
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(L10n.text(label)).font(.system(size: 15, weight: .semibold))
-                    Text(localized ? description : L10n.text(description)).font(.system(size: 11)).foregroundStyle(.secondary)
+                    Text(L10n.text(label)).font(skin.apple ? .body : .system(size: 15, weight: .semibold))
+                    Text(localized ? description : L10n.text(description)).font(skin.apple ? .caption : .system(size: 11)).foregroundStyle(.secondary)
                 }.multilineTextAlignment(.leading)
                 Spacer(minLength: 0)
-                if skin.apple { Image(systemName: "chevron.right").foregroundStyle(.secondary) }
+                if skin.apple { Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.secondary).accessibilityHidden(true) }
                 else { V19SettingsMark(name: "right").stroke(.secondary, lineWidth: 1.6).frame(width: 18, height: 18) }
-            }.padding(.horizontal, 12).frame(minHeight: 58).musicPanel(skin).contentShape(Rectangle())
+            }.padding(.horizontal, 12).frame(minHeight: 58).contentShape(Rectangle())
+                .background { if !skin.apple { SpectrumStyle.surface } }
         }
     }
 
@@ -263,6 +311,24 @@ struct OfflinePlayerSettings: View {
         case "lyrics": switchRow("Sync to word timestamps", value: $wordMode)
         case "performance": switchRow("Offline vinyl animations", value: $vinylMotion)
         case "timer":
+            if skin.apple {
+                VStack(spacing: 0) {
+                    ForEach([0,5,15,30,60], id: \.self) { minutes in
+                        Button { setSleep(minutes) } label: {
+                            HStack(spacing: 12) {
+                                Text(minutes == 0 ? L10n.text("Offline timer off") : L10n.format("Offline minutes %lld", Int64(minutes)))
+                                    .font(.body)
+                                Spacer(minLength: 4)
+                                if sleepMinutes == minutes { Image(systemName: "checkmark").foregroundStyle(accent) }
+                            }.padding(.horizontal, 14).frame(minHeight: 48).contentShape(Rectangle())
+                        }
+                        .accessibilityAddTraits(sleepMinutes == minutes ? .isSelected : [])
+                        if minutes != 60 { Divider().padding(.leading, 14).accessibilityHidden(true) }
+                    }
+                }
+                .background(Color(uiColor: .secondarySystemGroupedBackground),
+                            in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            } else {
             ForEach([0,5,15,30,60], id: \.self) { minutes in
                 Button { setSleep(minutes) } label: {
                     HStack {
@@ -273,6 +339,7 @@ struct OfflinePlayerSettings: View {
                         .foregroundStyle(sleepMinutes == minutes ? SpectrumStyle.ink(accent) : Color.white)
                         .background(sleepMinutes == minutes ? accent : SpectrumStyle.surface).clipShape(RoundedRectangle(cornerRadius: skin.apple ? 14 : 0))
                 }
+            }
             }
         default:
             Text(L10n.text("Hold Play to switch modes")).font(.headline)
@@ -296,7 +363,12 @@ struct OfflinePlayerSettings: View {
         }
     }
     @ViewBuilder private func switchRow(_ title: String, value: Binding<Bool>) -> some View {
-        if skin.apple { Toggle(L10n.text(title), isOn: value).toggleStyle(.switch).tint(accent).padding(12).musicPanel(skin) }
+        if skin.apple {
+            Toggle(L10n.text(title), isOn: value)
+                .toggleStyle(.switch).tint(accent).padding(.horizontal, 14).frame(minHeight: 50)
+                .background(Color(uiColor: .secondarySystemGroupedBackground),
+                            in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        }
         else {
         Button { value.wrappedValue.toggle() } label: {
             HStack {

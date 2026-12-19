@@ -45,7 +45,7 @@ import SwiftUI
                             .accessibilityHidden(!musicMode || transitioning)
                     }
                 }
-                .clipShape(Rectangle().inset(by: musicMode && skin.apple && musicTab == 1 && !transitioning ? -100 : 0))
+                .clipShape(Rectangle().inset(by: musicMode && skin.apple && !transitioning ? -100 : 0))
             }
             if (showDock || musicMode || transitioning) && !(musicMode && skin.apple) {
                 SpectrumModePanel(

@@ -69,7 +69,14 @@ struct MusicAppearanceChoices: View {
                 .accessibilityAddTraits(choice.effective == item ? .isSelected : [])
                 if item != .liquid { Divider().padding(.leading, 50) }
             }
-        }.musicPanel(choice.effective)
+        }.background {
+            if choice.effective.apple {
+                Color(uiColor: .secondarySystemGroupedBackground)
+                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            } else {
+                SpectrumStyle.surface
+            }
+        }
     }
 }
 
@@ -101,7 +108,7 @@ private enum MusicPane { case artwork, lyrics, queue }
     @State private var speech = "Device"
     @State private var cover = "Auto"
     @State private var lyrics = "Auto"
-    @State private var drift = false
+    @State private var backdropTint = Color(white: 0.30)
 
     private var motion: Animation? {
         reduced ? nil : .spring(response: 0.46, dampingFraction: 0.92)
@@ -121,6 +128,16 @@ private enum MusicPane { case artwork, lyrics, queue }
                     dock.transition(.opacity)
                 }
             }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+        }
+        .background {
+            if expanded {
+                playerBackdrop
+                    .ignoresSafeArea(.container)
+                    .opacity(1 - min(0.50, Double(drag) / 400))
+                    .transition(.opacity)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
         }
         .overlayPreferenceValue(MusicCoverAnchors.self) { anchors in
             GeometryReader { geo in
@@ -147,7 +164,13 @@ private enum MusicPane { case artwork, lyrics, queue }
             if id == nil && tab == 1 { collapse() }
         }
         .onChange(of: tab) { if $0 != 1 { previousTab = $0 } }
-        .onAppear { if tab != 1 { previousTab = tab } }
+        .onAppear {
+            if tab != 1 { previousTab = tab }
+            if let color = player.adaptiveAccent { backdropTint = color }
+        }
+        .onChange(of: player.adaptiveAccent) { color in
+            if let color { backdropTint = color }
+        }
 #if SPECTRUM_VISUAL_CAPTURE
         .onReceive(NotificationCenter.default.publisher(for: Notification.Name("QA.MusicTransition"))) { _ in
             Task { @MainActor in
@@ -184,7 +207,16 @@ private enum MusicPane { case artwork, lyrics, queue }
     }
     private func collapse() { withAnimation(motion) { tab = previousTab } }
 
-    private var dock: some View {
+    @ViewBuilder private var dock: some View {
+        if #available(iOS 26, *), style.glass {
+            // Share the material render pass without fusing the separated capsules.
+            GlassEffectContainer(spacing: 0) { dockContents }
+        } else {
+            dockContents
+        }
+    }
+
+    private var dockContents: some View {
         let layout = compact ? AnyLayout(HStackLayout(spacing: 8)) : AnyLayout(VStackLayout(spacing: style.glass ? 8 : 0))
         return layout {
             if compact {
@@ -209,39 +241,70 @@ private enum MusicPane { case artwork, lyrics, queue }
                         } else if v.translation.height < -30 { open() }
                     })
                     .contextMenu { actions(track) }
+                    .accessibilityIdentifier("apple-player-open")
                     MiniTransport(player: player)
                 }.padding(.leading, style.glass ? 15 : 18).padding(.trailing, 10)
                     .frame(height: style.glass ? 56 : 64)
                     .modifier(MiniSurface(glass: style.glass))
             }
-            if !compact {
-            HStack(spacing: 0) {
-                dockItem("square.stack.fill", "Music library", selected: tab != 2) { tab = 0 }
-                ZStack {
-                    ModeHoldButton(accent: tint, selected: false, enabled: true, reduced: reduced,
-                        tracking: $holdingPlayer, select: open, commit: exit)
-                        .clipShape(Capsule())
-                    dockItem("play.fill", "Player", selected: false, action: open).allowsHitTesting(false)
-                }.frame(maxWidth: .infinity).frame(height: style.glass ? 50 : 44)
-                    .accessibilityElement(children: .ignore).accessibilityLabel(L10n.text("Player"))
-                    .accessibilityAddTraits(.isButton).accessibilityAction { open() }
-                    .accessibilityAction(named: Text(L10n.text("Return to game")), exit)
-                dockItem("gearshape.fill", "Settings", selected: tab == 2) { tab = 2 }
-            }.padding(4).modifier(MiniSurface(glass: style.glass))
-            }
+            if !compact { bottomDock }
         }.padding(.horizontal, style.glass ? 14 : 0).padding(.bottom, style.glass ? 6 : 0)
     }
 
-    private func dockItem(_ icon: String, _ key: String, selected: Bool, action: @escaping () -> Void) -> some View {
+    private var selectedDockTab: Int { tab == 2 ? 2 : 0 }
+
+    @ViewBuilder private var bottomDock: some View {
+        if #available(iOS 26, *), style.glass {
+            MusicGlassTabSelection(selected: selectedDockTab, reduced: reduced, select: chooseDockTab) {
+                dockButtons(highlighted: $0)
+            }
+        } else {
+            dockButtons(highlighted: selectedDockTab).padding(4)
+                .background {
+                    Rectangle().fill(.regularMaterial).ignoresSafeArea(.container, edges: .bottom)
+                        .overlay(alignment: .top) { Divider() }
+                }
+        }
+    }
+
+    private func chooseDockTab(_ index: Int) {
+        switch index {
+        case 0, 2: tab = index
+        case 1: open()
+        default: break
+        }
+    }
+
+    private func dockButtons(highlighted: Int) -> some View {
+        HStack(spacing: 0) {
+            dockItem("square.stack.fill", "Music library", selected: selectedDockTab == 0,
+                     highlighted: highlighted == 0) { chooseDockTab(0) }
+            ZStack {
+                ModeHoldButton(accent: tint, selected: false, enabled: true, reduced: reduced,
+                    tracking: $holdingPlayer, select: open, commit: exit)
+                    .clipShape(Capsule())
+                dockItem("play.fill", "Player", selected: false, highlighted: highlighted == 1, action: open)
+                    .allowsHitTesting(false)
+            }.frame(maxWidth: .infinity).frame(height: style.glass ? 50 : 44)
+                .accessibilityElement(children: .ignore).accessibilityLabel(L10n.text("Player"))
+                .accessibilityAddTraits(.isButton).accessibilityAction { open() }
+                .accessibilityAction(named: Text(L10n.text("Return to game")), exit)
+            dockItem("gearshape.fill", "Settings", selected: selectedDockTab == 2,
+                     highlighted: highlighted == 2) { chooseDockTab(2) }
+        }
+    }
+
+    private func dockItem(_ icon: String, _ key: String, selected: Bool, highlighted: Bool,
+                          action: @escaping () -> Void) -> some View {
         Button(action: action) {
             VStack(spacing: 3) {
                 Image(systemName: icon).font(.system(size: 20, weight: .medium))
                 Text(L10n.text(key)).font(.system(size: 11, weight: .medium)).lineLimit(1).minimumScaleFactor(0.7)
             }.frame(maxWidth: .infinity).frame(height: style.glass ? 50 : 44)
-                .foregroundStyle(selected ? tint : Color.white.opacity(0.75))
-                .background(.white.opacity(selected && style.glass ? 0.12 : 0), in: Capsule())
+                .foregroundStyle(highlighted ? tint : Color.white.opacity(0.75))
                 .contentShape(Rectangle())
         }.accessibilityAddTraits(selected ? .isSelected : [])
+            .accessibilityIdentifier(key == "Settings" ? "apple-dock-settings" : key == "Music library" ? "apple-dock-library" : "apple-dock-player")
     }
 
     @ViewBuilder private func coverImage(_ track: SavedTrack, side: CGFloat) -> some View {
@@ -260,95 +323,126 @@ private enum MusicPane { case artwork, lyrics, queue }
             .lineLimit(1).truncationMode(.tail)
     }
 
-    private func backdrop(_ track: SavedTrack, size: CGSize) -> some View {
-        ZStack {
-            Color(white: 0.18)
-            coverImage(track, side: max(size.width, size.height) * 1.6)
-                .rotationEffect(.degrees(drift && !reduced ? 26 : -12))
-                .offset(x: drift && !reduced ? 55 : -55)
-                .saturation(1.55).blur(radius: 70, opaque: true)
-                .id(track.id).transition(.opacity)
-            LinearGradient(colors: [.black.opacity(0.24), .black.opacity(0.54)], startPoint: .top, endPoint: .bottom)
-        }.frame(width: size.width, height: size.height + 200).clipped()
-            .animation(reduced ? nil : .easeInOut(duration: 0.65), value: track.id)
-            .onAppear {
-                if !reduced { withAnimation(.easeInOut(duration: 14).repeatForever(autoreverses: true)) { drift = true } }
-            }.onDisappear { drift = false }
+    // The existing player extracts the cover color asynchronously. A static
+    // gradient uses that result without continuously blurring a screen-sized image.
+    private var playerBackdrop: some View {
+        LinearGradient(colors: [
+            SpectrumStyle.mix(Color(white: 0.12), backdropTint, 0.39),
+            SpectrumStyle.mix(Color(white: 0.09), backdropTint, 0.20),
+            SpectrumStyle.mix(Color(white: 0.07), backdropTint, 0.13)
+        ], startPoint: .topLeading, endPoint: .bottomTrailing)
+        .animation(reduced ? nil : .easeInOut(duration: 0.34), value: backdropTint)
     }
 
-    private var dismissDrag: some Gesture {
+    private func dismissDrag(allowsTrackSkip: Bool) -> some Gesture {
         DragGesture(minimumDistance: 12)
-            .updating($drag) { v, offset, _ in
-                if !reduced && v.translation.height > abs(v.translation.width) { offset = v.translation.height }
-            }.onEnded { v in
-                if v.translation.height > 100 || (v.translation.height > 32 && v.predictedEndTranslation.height > 220) {
+            .updating($drag) { value, offset, transaction in
+                transaction.animation = nil
+                let dy = value.translation.height
+                offset = !reduced && dy > abs(value.translation.width) ? dy : 0
+            }.onEnded { value in
+                let dx = value.translation.width
+                let dy = value.translation.height
+                if dy > abs(dx), dy > 100 || (dy > 32 && value.predictedEndTranslation.height > 220) {
                     collapse()
-                } else if abs(v.translation.width) > max(65, abs(v.translation.height)) {
-                    skip(v.translation.width < 0 ? 1 : -1)
+                } else if allowsTrackSkip && abs(dx) > max(65, abs(dy)) {
+                    skip(dx < 0 ? 1 : -1)
                 }
             }
+    }
+
+    private var grabber: some View {
+        Capsule().fill(.white.opacity(0.52)).frame(width: style.glass ? 40 : 35, height: 5)
+            .frame(maxWidth: .infinity).frame(height: 44).contentShape(Rectangle())
+            .gesture(dismissDrag(allowsTrackSkip: false).exclusively(before: TapGesture().onEnded { _ in collapse() }))
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(L10n.text("Back"))
+            .accessibilityAddTraits(.isButton)
+            .accessibilityIdentifier("apple-player-grabber")
+            .accessibilityAction { collapse() }
     }
 
     private func full(_ track: SavedTrack, size: CGSize) -> some View {
         let compact = size.height < 670
         let width = min(size.width, 540)
         let side: CGFloat = max(80, min(width - 64, size.height - (compact ? 320 : 385)))
-        return ScrollView(showsIndicators: false) {
-            VStack(spacing: 0) {
-                Button(action: collapse) {
-                    Capsule().fill(.white.opacity(0.52)).frame(width: style.glass ? 40 : 35, height: 5)
-                        .frame(maxWidth: .infinity).frame(height: 40).contentShape(Rectangle())
-                }.accessibilityLabel(L10n.text("Back")).simultaneousGesture(dismissDrag)
-                if pane == .artwork {
-                    Spacer(minLength: 0).frame(maxHeight: 22)
-                    coverSpace(.large, side: side)
-                        .frame(maxWidth: .infinity).contentShape(Rectangle()).gesture(dismissDrag)
-                    Spacer(minLength: compact ? 12 : 26)
+        return VStack(spacing: 0) {
+            grabber
+            if pane == .artwork {
+                ScrollView(showsIndicators: false) {
+                    VStack(spacing: 0) {
+                        Spacer(minLength: 0).frame(maxHeight: 22)
+                        coverSpace(.large, side: side)
+                            .frame(maxWidth: .infinity).contentShape(Rectangle())
+                            .gesture(dismissDrag(allowsTrackSkip: true))
+                        Spacer(minLength: compact ? 12 : 26)
+                        metadata(track)
+                        Spacer(minLength: 10)
+                        playerControls(track, compact: compact)
+                    }.frame(minHeight: max(0, size.height - 44))
                 }
-                metadata(track).simultaneousGesture(dismissDrag)
-                if pane != .artwork {
-                    Group {
-                        if pane == .queue { upcoming }
-                        else {
-                            OfflinePlayerLyrics(raw: track.displayLyrics, accent: .white, clock: player.clock,
-                                full: true, vinyl: true, seek: player.seek, expand: {})
-                                .id(track.id).padding(.horizontal, 24)
-                        }
-                    }.frame(height: max(135, size.height - (compact ? 338 : 390)))
-                        .padding(.top, 12).clipped().transition(.opacity)
-                }
-                Spacer(minLength: 10)
-                MusicTimeline(clock: player.clock, duration: player.duration, peaks: player.seekPeaks, seek: player.seek)
-                    .id(track.id).padding(.horizontal, 30)
-                HStack(spacing: compact ? 22 : 34) {
-                    skipButton(-1, size: compact ? 28 : 34)
-                    playButton(compact ? 42 : 52)
-                    skipButton(1, size: compact ? 28 : 34)
-                }.frame(height: compact ? 68 : 94).buttonStyle(TransportPress())
-                Spacer(minLength: 2)
-                HStack(spacing: 12) {
-                    Image(systemName: "speaker.fill")
-                    MusicBar(value: $volume).accessibilityLabel(L10n.text("Volume"))
-                    Image(systemName: "speaker.wave.3.fill")
-                }.font(.caption).foregroundStyle(.white.opacity(0.72)).padding(.horizontal, 30)
-                Spacer(minLength: 4)
-                HStack(spacing: compact ? 40 : 58) {
-                    paneButton(.lyrics, "quote.bubble", "Lyrics")
-                    Button { tab = 0 } label: { Image(systemName: "music.note.list").font(.title2).frame(width: 44, height: 44) }
-                        .accessibilityLabel(L10n.text("Music library"))
-                    paneButton(.queue, "list.bullet", "Queue")
-                }.padding(.horizontal, 15).padding(.vertical, 4)
-                    .padding(.bottom, compact ? 4 : 14)
-            }.frame(width: width).frame(minHeight: size.height)
-                .frame(maxWidth: .infinity)
-        }.scrollDisabled(size.height >= 520 && pane == .artwork)
-            .background(backdrop(track, size: size).allowsHitTesting(false))
+            } else {
+                // In Lyrics/Queue only the selected pane scrolls. A second
+                // vertical scroll container competes with the user's gesture.
+                metadata(track)
+                Group {
+                    if pane == .queue { upcoming }
+                    else {
+                        OfflinePlayerLyrics(raw: track.displayLyrics, accent: .white, clock: player.clock,
+                            full: true, vinyl: true, appleMotion: true, seek: player.seek, expand: {})
+                            .id(track.id).padding(.horizontal, 24)
+                    }
+                }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .padding(.top, 8).clipped().transition(.opacity)
+                playerControls(track, compact: compact)
+            }
+        }.frame(width: width)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .accessibilityAction(.escape, collapse)
+    }
+
+    private func playerControls(_ track: SavedTrack, compact: Bool) -> some View {
+        VStack(spacing: 2) {
+            MusicTimeline(clock: player.clock, duration: player.duration, peaks: player.seekPeaks, seek: player.seek)
+                .id(track.id).padding(.horizontal, 30)
+            HStack(spacing: compact ? 22 : 34) {
+                skipButton(-1, size: compact ? 28 : 34)
+                playButton(compact ? 42 : 52)
+                skipButton(1, size: compact ? 28 : 34)
+            }.frame(height: compact ? 64 : 90).buttonStyle(TransportPress())
+            HStack(spacing: 12) {
+                Image(systemName: "speaker.fill")
+                MusicBar(value: $volume).accessibilityLabel(L10n.text("Volume"))
+                Image(systemName: "speaker.wave.3.fill")
+            }.font(.caption).foregroundStyle(.white.opacity(0.72)).padding(.horizontal, 30)
+            HStack(spacing: compact ? 40 : 58) {
+                paneButton(.lyrics, "quote.bubble", "Lyrics")
+                Button { withAnimation(motion) { tab = 0 } } label: {
+                    Image(systemName: "music.note.list").font(.title2).frame(width: 44, height: 44)
+                }.accessibilityLabel(L10n.text("Music library"))
+                paneButton(.queue, "list.bullet", "Queue")
+            }.padding(.horizontal, 15).padding(.vertical, 4)
+                .padding(.bottom, compact ? 2 : 12)
+        }
     }
 
     private func metadata(_ track: SavedTrack) -> some View {
         HStack(spacing: 8) {
-            if pane != .artwork { coverSpace(.small, side: 52) }
+            if pane != .artwork {
+                ZStack {
+                    coverSpace(.small, side: 52).allowsHitTesting(false)
+                    Menu {
+                        Button { withAnimation(motion) { pane = .artwork } } label: {
+                            Label(L10n.text("Player"), systemImage: "music.note")
+                        }
+                        Divider()
+                        actions(track)
+                    } label: {
+                        Color.clear.frame(width: 52, height: 52).contentShape(Rectangle())
+                    }.accessibilityLabel(track.displayTitle)
+                        .accessibilityIdentifier("apple-player-artwork-menu")
+                }
+            }
             VStack(alignment: .leading, spacing: 3) {
                 title(track, size: pane == .artwork ? 21 : 17)
                 Button { artist(track.artist) } label: {
@@ -399,6 +493,7 @@ private enum MusicPane { case artwork, lyrics, queue }
                 .symbolVariant(pane == target ? .fill : .none)
                 .musicSymbolResponse(pane == target, reduced: reduced)
         }.accessibilityLabel(L10n.text(key)).accessibilityAddTraits(pane == target ? .isSelected : [])
+            .accessibilityIdentifier(target == .lyrics ? "apple-pane-lyrics" : "apple-pane-queue")
     }
     private func playButton(_ size: CGFloat) -> some View {
         Button { player.toggle() } label: {
@@ -423,22 +518,24 @@ private enum MusicPane { case artwork, lyrics, queue }
                 Text(L10n.text("Next")).font(.headline)
                 Spacer()
                 Button { player.toggleShuffle() } label: {
-                    Image(systemName: "shuffle").musicSymbolResponse(player.queue.shuffle, reduced: reduced).frame(width: 40, height: 40)
+                    Image(systemName: "shuffle").musicSymbolResponse(player.queue.shuffle, reduced: reduced).frame(width: 44, height: 44).contentShape(Rectangle())
                         .background(.white.opacity(player.queue.shuffle ? 0.28 : 0), in: Circle())
                 }.accessibilityLabel(L10n.text("Offline shuffle")).disabled(player.archiveRecording != nil)
                 Button { player.cycleRepeat() } label: {
                     Image(systemName: player.queue.repeatMode == .one ? "repeat.1" : "repeat")
                         .musicSymbolResponse(player.queue.repeatMode, reduced: reduced)
-                        .frame(width: 40, height: 40)
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
                         .background(.white.opacity(player.queue.repeatMode != .off ? 0.28 : 0), in: Circle())
                 }.accessibilityLabel(L10n.text("Offline repeat")).disabled(player.archiveRecording != nil)
-                Button { add = true } label: { Image(systemName: "plus").frame(width: 40, height: 40) }
+                Button { add = true } label: { Image(systemName: "plus").frame(width: 44, height: 44).contentShape(Rectangle()) }
                     .accessibilityLabel(L10n.text("Offline add to queue"))
             }.padding(.horizontal, 24)
-            let ids = player.queue.upcoming
+            let indexedLibrary = Dictionary(game.library.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            let songs = player.queue.upcoming.compactMap { indexedLibrary[$0] }
+            let ids = songs.map(\.id)
             List {
-                ForEach(ids, id: \.self) { id in
-                    if let song = player.track(id) {
+                ForEach(songs, id: \.id) { song in
+                    let id = song.id
                         Button { player.select(id) } label: {
                             MusicRowLabel(track: song, current: false)
                         }.swipeActions {
@@ -447,7 +544,6 @@ private enum MusicPane { case artwork, lyrics, queue }
                             Button(L10n.text("Offline play next")) { player.playNext(id) }
                             Button(L10n.text("Remove"), role: .destructive) { player.removeUpcoming(id) }
                         }.listRowBackground(Color.clear)
-                    }
                 }.onMove { from, to in
                     guard let i = from.first, ids.indices.contains(i) else { return }
                     let j = to > i ? to - 1 : to
@@ -456,6 +552,86 @@ private enum MusicPane { case artwork, lyrics, queue }
             }.listStyle(.plain).scrollContentBackground(.hidden)
                 .overlay { if ids.isEmpty { Text(L10n.text("No results")).foregroundStyle(.secondary) } }
         }
+    }
+}
+
+/// The tab buttons keep their normal hit targets and selected VoiceOver state.
+/// Only a drag starting on the current lens can reselect, so a press on Play
+/// remains the existing UIKit hold gesture rather than becoming a dock drag.
+@available(iOS 26.0, *)
+private struct MusicGlassTabSelection<Content: View>: View {
+    let selected: Int
+    let reduced: Bool
+    let select: (Int) -> Void
+    let content: (Int) -> Content
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Namespace private var trackSpace
+    @GestureState private var travel: CGFloat?
+
+    init(selected: Int, reduced: Bool, select: @escaping (Int) -> Void,
+         @ViewBuilder content: @escaping (Int) -> Content) {
+        self.selected = selected
+        self.reduced = reduced
+        self.select = select
+        self.content = content
+        _travel = GestureState(wrappedValue: nil, resetTransaction: Transaction(
+            animation: reduced ? nil : .spring(response: 0.32, dampingFraction: 0.87)
+        ))
+    }
+
+    var body: some View {
+        GeometryReader { geo in
+            let cell = geo.size.width / 3
+            let origin = cell * (CGFloat(selected) + 0.5)
+            let x = cell > 0 ? min(max(origin + (reduced ? 0 : (travel ?? 0)), cell * 0.5), cell * 2.5) : 0
+            let followingFinger = !reduced && travel != nil
+            let preview = followingFinger ? index(at: x, width: cell) : selected
+            ZStack {
+                Capsule()
+                    .fill(Color(uiColor: .secondarySystemGroupedBackground).opacity(reduceTransparency ? 1 : 0.68))
+                    .overlay { Capsule().strokeBorder(.white.opacity(0.12), lineWidth: 1) }
+                    .padding(-4)
+                    .allowsHitTesting(false)
+                Color.clear
+                    .frame(width: max(1, cell - (followingFinger ? 1 : 7)), height: followingFinger ? 49 : 45)
+                    .glassEffect(.regular.tint(.white.opacity(0.12)).interactive(), in: Capsule())
+                    .animation(reduced ? nil : .spring(response: 0.25, dampingFraction: 0.87), value: followingFinger)
+                    .position(x: x, y: geo.size.height * 0.5)
+                    .animation(reduced ? nil : .spring(response: 0.32, dampingFraction: 0.87), value: selected)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                content(preview)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            .contentShape(Rectangle())
+            .coordinateSpace(name: trackSpace)
+            .simultaneousGesture(DragGesture(minimumDistance: 14, coordinateSpace: .named(trackSpace))
+                .updating($travel) { drag, value, transaction in
+                    guard cell.isFinite, cell > 0, index(at: drag.startLocation.x, width: cell) == selected,
+                          value != nil || isHorizontal(drag.translation) else { return }
+                    transaction.animation = nil
+                    value = drag.translation.width
+                }
+                .onEnded { drag in
+                    guard cell.isFinite, cell > 0, index(at: drag.startLocation.x, width: cell) == selected,
+                          isHorizontal(drag.translation) else { return }
+                    // Release to the nearest actual cell, not a velocity projection.
+                    let destination = index(at: origin + drag.translation.width, width: cell)
+                    if destination != selected { select(destination) }
+                })
+        }
+        .frame(height: 50)
+        .padding(4)
+    }
+
+    private func isHorizontal(_ delta: CGSize) -> Bool {
+        abs(delta.width) >= 14 && abs(delta.width) > abs(delta.height) * 1.25
+    }
+
+    private func index(at x: CGFloat, width: CGFloat) -> Int {
+        guard x.isFinite, width.isFinite, width > 0 else { return selected }
+        if x < width { return 0 }
+        return x < width * 2 ? 1 : 2
     }
 }
 
@@ -496,66 +672,166 @@ private struct MusicTimeline: View {
     @ObservedObject var clock: OfflinePlaybackClock
     let duration: Double
     let peaks: [CGFloat]
-    @State private var waveform = false
     let seek: (Double) -> Void
-    @State private var preview: Double?
+    @GestureState private var draft: Double? = nil
+    @State private var waveform = false
+    @State private var waveformPreview: Double?
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    private var expanded: Bool { waveform && !peaks.isEmpty }
+
+    private var length: Double { duration.isFinite ? max(0, duration) : 0 }
+    private func bounded(_ value: Double) -> Double { value.isFinite ? min(length, max(0, value)) : 0 }
     private func stamp(_ value: Double) -> String {
         let seconds = Int(value.isFinite ? min(8640000, max(0, value)) : 0)
         return String(format: "%d:%02d", seconds / 60, seconds % 60)
     }
+
     var body: some View {
-        let position = preview ?? clock.time
-        VStack(spacing: -7) {
-            OfflineSeekRail(elapsed: clock.time, duration: duration, peaks: peaks, accent: .white.opacity(0.82),
-                centered: false, expectsSamples: false, closedHeight: 34, openHeight: 42, compactWaveStyle: true, musicStyle: true,
-                expanded: $waveform, seek: seek, previewChanged: { preview = $0 })
-                .accessibilityElement().accessibilityLabel(L10n.text("Offline seek")).accessibilityValue(stamp(position))
+        let position = bounded((expanded ? waveformPreview : draft.map { $0 * length }) ?? clock.time)
+        let progress = length > 0 ? position / length : 0
+        VStack(spacing: -3) {
+            Group {
+                if expanded {
+                    OfflineSeekRail(elapsed: clock.time, duration: length, peaks: peaks,
+                        accent: .white.opacity(0.82), centered: false, expectsSamples: false,
+                        closedHeight: 44, openHeight: 44, compactWaveStyle: true, musicStyle: true,
+                        expanded: $waveform, seek: seek, previewChanged: { waveformPreview = $0 })
+                } else {
+                    GeometryReader { geo in
+                        ApplePlayerSliderRail(progress: progress, active: draft != nil)
+                            .gesture(DragGesture(minimumDistance: 0)
+                                .updating($draft) { value, draft, transaction in
+                                    transaction.animation = nil
+                                    if length > 0, !Self.vertical(value.translation) {
+                                        draft = ApplePlayerSliderRail.fraction(value.location.x, width: geo.size.width)
+                                    } else { draft = nil }
+                                }
+                                .onEnded { value in
+                                    if Self.vertical(value.translation) {
+                                        guard !peaks.isEmpty, OfflineSeekGeometry.expandedAfterVerticalPull(value.translation.height) == true else { return }
+                                        withAnimation(reduced ? nil : .easeInOut(duration: 0.24)) { waveform = true }
+                                    } else if length > 0 {
+                                        seek(ApplePlayerSliderRail.fraction(value.location.x, width: geo.size.width) * length)
+                                    }
+                                })
+                    }
+                }
+            }.frame(height: 44)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(L10n.text("Offline seek"))
+                .accessibilityValue(stamp(position))
+                .accessibilityIdentifier("apple-player-seek")
                 .accessibilityAdjustableAction { direction in
-                    seek(min(duration, max(0, position + (direction == .increment ? 5 : -5))))
+                    guard length > 0 else { return }
+                    switch direction {
+                    case .increment: seek(bounded(position + 5))
+                    case .decrement: seek(bounded(position - 5))
+                    @unknown default: break
+                    }
+                }
+                .accessibilityAction(named: Text(L10n.text("Wave"))) {
+                    guard !peaks.isEmpty else { return }
+                    withAnimation(reduced ? nil : .easeInOut(duration: 0.24)) { waveform.toggle() }
                 }
             HStack {
                 Text(verbatim: stamp(position))
                 Spacer()
-                Text(verbatim: "−" + stamp(duration - position))
+                Text(verbatim: "−" + stamp(length - position))
             }.font(.system(size: 12, weight: .semibold).monospacedDigit()).foregroundStyle(.white.opacity(0.62))
         }
+    }
+    private static func vertical(_ delta: CGSize) -> Bool {
+        abs(delta.height) > max(8, abs(delta.width))
+    }
+}
+
+private struct ApplePlayerSliderRail: View {
+    let progress: Double
+    let active: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduced
+
+    static func fraction(_ location: CGFloat, width: CGFloat) -> Double {
+        guard location.isFinite, width.isFinite, width > 0 else { return 0 }
+        return Double(min(1, max(0, location / width)))
+    }
+
+    var body: some View {
+        GeometryReader { geometry in
+            // Animate thickness only; the fill stays under the finger.
+            Capsule().fill(.white.opacity(active ? 0.33 : 0.25))
+                .overlay(alignment: .leading) {
+                    Capsule().fill(.white.opacity(active ? 1 : 0.80))
+                        .frame(width: geometry.size.width * CGFloat(progress))
+                }
+                .frame(height: active ? 13 : 6)
+                .animation(reduced ? nil : .spring(response: 0.27, dampingFraction: 0.85), value: active)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .contentShape(Rectangle())
+        }.contentShape(Rectangle())
     }
 }
 
 private struct MusicBar: View {
     @Binding var value: Double
-    @GestureState private var active = false
+    @GestureState private var draft: Double? = nil
+
     var body: some View {
         GeometryReader { geo in
-            let progress = CGFloat(max(0, min(1, value)))
-            Capsule().fill(.white.opacity(0.24))
-                .overlay(alignment: .leading) {
-                    Capsule().fill(.white.opacity(active ? 1 : 0.74)).frame(width: geo.size.width * progress)
-                }.frame(height: active ? 11 : 5)
-                .animation(.easeOut(duration: 0.16), value: active)
-                .frame(maxHeight: .infinity).contentShape(Rectangle())
+            ApplePlayerSliderRail(progress: draft ?? min(1, max(0, value.isFinite ? value : 0)), active: draft != nil)
                 .gesture(DragGesture(minimumDistance: 0)
-                    .updating($active) { _, flag, _ in flag = true }
-                    .onChanged { v in value = Double(max(0, min(1, v.location.x / max(1, geo.size.width)))) }
-                )
-        }.frame(height: 32)
-            .accessibilityElement().accessibilityValue(Text(value, format: .percent))
+                    .updating($draft) { event, draft, transaction in
+                        transaction.animation = nil
+                        draft = ApplePlayerSliderRail.fraction(event.location.x, width: geo.size.width)
+                    }
+                    .onChanged { event in
+                        let step = (ApplePlayerSliderRail.fraction(event.location.x, width: geo.size.width) * 100).rounded() / 100
+                        if step != value { value = step }
+                    }
+                    .onEnded { event in value = ApplePlayerSliderRail.fraction(event.location.x, width: geo.size.width) })
+        }.frame(height: 44)
+            .accessibilityElement(children: .ignore).accessibilityValue(Text(value, format: .percent))
             .accessibilityAdjustableAction { direction in
-                value = min(1, max(0, value + (direction == .increment ? 0.05 : -0.05)))
+                switch direction {
+                case .increment: value = min(1, value + 0.05)
+                case .decrement: value = max(0, value - 0.05)
+                @unknown default: break
+                }
             }
     }
 }
 
 struct MusicScrollObserver: ViewModifier {
     let minimize: ((Bool) -> Void)?
+    @State private var compact = false
+    @State private var turningPoint = 0.0
+
     @ViewBuilder func body(content: Content) -> some View {
         if #available(iOS 26, *), let minimize {
             content.onScrollGeometryChange(for: Int.self) { geometry in
                 let y = geometry.contentOffset.y + geometry.contentInsets.top
-                return Int(max(0, y) / 42)
-            } action: { old, new in
-                minimize(new > old && new > 1)
-            }.onDisappear { minimize(false) }
+                return y.isFinite ? Int(max(0, min(y, 10_000_000)) / 8) * 8 : 0
+            } action: { _, next in
+                let y = Double(next)
+                if compact {
+                    turningPoint = max(turningPoint, y)
+                    if y <= 8 || turningPoint - y >= 48 {
+                        compact = false
+                        turningPoint = y
+                        minimize(false)
+                    }
+                } else {
+                    turningPoint = min(turningPoint, y)
+                    if y >= 56, y - turningPoint >= 56 {
+                        compact = true
+                        turningPoint = y
+                        minimize(true)
+                    }
+                }
+            }.onDisappear {
+                compact = false
+                turningPoint = 0
+                minimize(false)
+            }
         } else { content }
     }
 }
@@ -570,6 +846,24 @@ struct MiniTransportButton: UIViewRepresentable {
     final class Control: UIButton {
         var invoke: () -> Void = {}
         @objc func activate() { invoke() }
+
+        override var isHighlighted: Bool {
+            didSet {
+                guard oldValue != isHighlighted else { return }
+                let color = isHighlighted ? UIColor.white.withAlphaComponent(0.12) : .clear
+                if isHighlighted || UIAccessibility.isReduceMotionEnabled {
+                    backgroundColor = color
+                } else {
+                    UIView.animate(withDuration: 0.14, delay: 0,
+                        options: [.beginFromCurrentState, .allowUserInteraction]) { self.backgroundColor = color }
+                }
+            }
+        }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            layer.cornerRadius = min(bounds.height, bounds.width) * 0.5
+        }
     }
 
     func makeUIView(context: Context) -> Control {
@@ -623,9 +917,12 @@ private struct TransportPress: ButtonStyle {
     @Environment(\.accessibilityReduceMotion) private var reduced
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .opacity(configuration.isPressed ? 0.6 : 1)
-            .scaleEffect(configuration.isPressed && !reduced ? 0.88 : 1)
-            .animation(reduced ? nil : .spring(response: 0.26, dampingFraction: 0.78), value: configuration.isPressed)
+            .contentShape(Rectangle())
+            .background {
+                Circle().fill(.white.opacity(configuration.isPressed ? 0.12 : 0))
+                    .allowsHitTesting(false)
+            }
+            .animation(reduced || configuration.isPressed ? nil : .easeOut(duration: 0.14), value: configuration.isPressed)
     }
 }
 
@@ -650,37 +947,73 @@ struct MusicPlaySymbol: View {
     }
 }
 
-/// Each skip advances exactly one triangle. A new tap continues from the
-/// current presentation value instead of resetting a timer mid-animation.
+/// Keep the native SF Symbols silhouette at rest. During a skip the leading
+/// triangle advances to the trailing slot, the old tip recedes, and a new
+/// triangle enters at the opposite edge. The tap target does not move.
 struct MusicSkipSymbol: View {
     let forward: Bool
     let size: CGFloat
     let count: Int
     @Environment(\.accessibilityReduceMotion) private var reduced
+
     var body: some View {
-        Triangles(phase: reduced ? 0 : Double(count), size: size)
+        SkipHandoff(phase: reduced ? 0 : Double(count), size: size)
             .scaleEffect(x: forward ? 1 : -1, y: 1)
-            .animation(reduced ? nil : .timingCurve(0.25, 0.8, 0.35, 1, duration: 0.29), value: count)
+            .animation(reduced ? nil : .timingCurve(0.32, 0, 0.18, 1, duration: 0.30), value: count)
             .accessibilityHidden(true)
     }
-    private struct Triangles: View, Animatable {
+
+    private struct SkipHandoff: View, Animatable {
         var phase: Double
         let size: CGFloat
         var animatableData: Double {
             get { phase }
             set { phase = newValue }
         }
+
         var body: some View {
-            let t = CGFloat(phase - floor(phase))
-            let stride = size * 0.76
-            ZStack {
-                ForEach(0..<3, id: \.self) { i in
-                    let scale: CGFloat = i == 0 ? t : i == 1 ? 1 : 1 - t
-                    Image(systemName: "play.fill").font(.system(size: size * 0.91, weight: .semibold))
-                        .scaleEffect(scale)
-                        .offset(x: (CGFloat(i) - 1.5 + t) * stride)
+            Canvas { context, canvas in
+                guard let glyph = context.resolveSymbol(id: 0) else { return }
+                let w = glyph.size.width, h = glyph.size.height
+                guard w > 0, h > 0 else { return }
+                let fit = min(1, canvas.width / w, canvas.height / h)
+                var base = context
+                base.translateBy(x: (canvas.width - w * fit) * 0.5, y: (canvas.height - h * fit) * 0.5)
+                base.scaleBy(x: fit, y: fit)
+                // No work between taps: at rest, paint the single native glyph.
+                let t = CGFloat(phase - floor(phase))
+                if t < 0.001 || t > 0.999 {
+                    base.draw(glyph, at: .zero, anchor: .topLeading)
+                    return
                 }
-            }.frame(width: size * 1.6, height: size)
+                base.clip(to: Path(CGRect(x: 0, y: 0, width: w, height: h)))
+                func half(_ trailing: Bool, center: CGFloat, scale: CGFloat) {
+                    guard scale > 0.001 else { return }
+                    let sourceX: CGFloat = trailing ? w / 2 : 0
+                    var part = base
+                    part.translateBy(x: w * center, y: h * 0.5)
+                    part.scaleBy(x: scale, y: scale)
+                    part.translateBy(x: -(sourceX + w * 0.25), y: -h * 0.5)
+                    part.clip(to: Path(CGRect(x: sourceX, y: 0, width: w / 2, height: h)))
+                    part.draw(glyph, at: .zero, anchor: .topLeading)
+                }
+                func ramp(_ x: CGFloat) -> CGFloat {
+                    let u = min(1, max(0, x))
+                    return u * u * (3 - 2 * u)
+                }
+                let entering = ramp((t - 0.06) / 0.79)
+                let leaving = 1 - ramp(t / 0.79)
+                // Keep all three shapes anchored to the footprint of two;
+                // there is no travelling third arrow outside the button.
+                half(true, center: 1 - 0.25 * leaving, scale: leaving)
+                half(false, center: 0.25 * entering, scale: entering)
+                half(t >= 0.5, center: 0.25 + 0.5 * t, scale: 1)
+            } symbols: {
+                Image(systemName: "forward.fill")
+                    .font(.system(size: size, weight: .medium))
+                    .foregroundStyle(.white).fixedSize().tag(0)
+            }
+            .frame(width: size * 1.65, height: size * 1.25)
         }
     }
 }
