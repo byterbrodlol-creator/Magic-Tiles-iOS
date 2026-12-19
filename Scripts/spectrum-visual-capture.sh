@@ -56,7 +56,7 @@ wave_marker="$container/Documents/wave-visual-state.txt"
 wave_rail_marker="$container/Documents/wave-rail-verified"
 library_playlist_marker="$container/Documents/library-playlist-verified"
 artist_album_marker="$container/Documents/artist-album-verified"
-for mode in artist-album-empty vinyl spectrum rail queue library library-playlist settings prism-all prism-one crosslight optical-border motion lyrics-words lyrics-lines wave-energy wave-dark wave-rail wave-loading wave-opening wave-empty wave-search wave-rail-empty; do
+for mode in classic library-classic liquid library-liquid artist-album-empty vinyl spectrum rail queue library library-playlist settings prism-all prism-one crosslight optical-border motion lyrics-words lyrics-lines wave-energy wave-dark wave-rail wave-loading wave-opening wave-empty wave-search wave-rail-empty; do
   xcrun simctl terminate "$device" "$id" 2>/dev/null || true
   rm -f "$marker" "$wave_marker" "$wave_rail_marker" "$library_playlist_marker" "$artist_album_marker"
   state="$marker"
@@ -69,7 +69,12 @@ for mode in artist-album-empty vinyl spectrum rail queue library library-playlis
     recorder=$!
     sleep 1
   fi
-  SIMCTL_CHILD_SPECTRUM_QA_CASE="$mode" xcrun simctl launch "$device" "$id"
+  appearance="Spectrum"
+  case "$mode" in
+    *classic) appearance="Apple Music Classic" ;;
+    *liquid) appearance="Apple Music Liquid Glass" ;;
+  esac
+  SIMCTL_CHILD_SPECTRUM_QA_CASE="$mode" xcrun simctl launch "$device" "$id" -MT.offlinePlayer.appearance "$appearance"
   for attempt in {1..60}; do
     [[ ! -s "$state" ]] || break
     sleep 1
@@ -119,4 +124,12 @@ for mode in artist-album-empty vinyl spectrum rail queue library library-playlis
   if [[ "$mode" == queue ]]; then grep -Fq 'queue=true' "$marker"; fi
 done
 
+# Catch both an ignored appearance selection and a missing mini-to-full transition.
+for pair in 'classic liquid' 'classic library-classic' 'liquid library-liquid' 'library-classic library-liquid'; do
+  read -r first second <<< "$pair"
+  if cmp -s "$root/captures/$first.png" "$root/captures/$second.png"; then
+    echo "Unexpected identical screenshots for $first and $second" >&2
+    exit 1
+  fi
+done
 python3 Tests/SpectrumCaptureChecks.py "$root/captures"
