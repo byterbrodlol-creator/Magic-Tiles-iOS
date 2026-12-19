@@ -3,7 +3,7 @@ on:
   push:
     branches: [codex/wave-personalization]
   pull_request:
-    branches: [codex/native-wave-spectrum]
+    branches: [main, codex/native-wave-spectrum]
 permissions:
   contents: read
 jobs:
