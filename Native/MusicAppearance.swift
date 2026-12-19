@@ -142,7 +142,7 @@ private enum MusicPane { case artwork, lyrics, queue }
         .overlayPreferenceValue(MusicCoverAnchors.self) { anchors in
             GeometryReader { geo in
                 let slot: CoverSlot = expanded ? (pane == .artwork ? .large : .small) : .mini
-                if let anchor = anchors[slot], let track = player.track {
+                if slot != .small, let anchor = anchors[slot], let track = player.track {
                     let rect = geo[anchor]
                     let paused = slot == .large && !player.artworkPlaying && !reduced
                     let side = rect.width * (paused ? 0.78 : 1)
@@ -430,19 +430,21 @@ private enum MusicPane { case artwork, lyrics, queue }
     private func metadata(_ track: SavedTrack) -> some View {
         HStack(spacing: 8) {
             if pane != .artwork {
-                ZStack {
-                    coverSpace(.small, side: 52).allowsHitTesting(false)
-                    Menu {
-                        Button { withAnimation(motion) { pane = .artwork } } label: {
-                            Label(L10n.text("Player"), systemImage: "music.note")
-                        }
-                        Divider()
-                        actions(track)
-                    } label: {
-                        Color.clear.frame(width: 52, height: 52).contentShape(Rectangle())
-                    }.accessibilityLabel(track.displayTitle)
-                        .accessibilityIdentifier("apple-player-artwork-menu")
+                Menu {
+                    Button { withAnimation(motion) { pane = .artwork } } label: {
+                        Label(L10n.text("Player"), systemImage: "music.note")
+                    }
+                    Divider()
+                    actions(track)
+                } label: {
+                    coverImage(track, side: 52)
+                        .frame(width: 52, height: 52)
+                        .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                        .accessibilityHidden(true)
+                        .contentShape(Rectangle())
                 }
+                .accessibilityLabel(track.displayTitle)
+                .accessibilityIdentifier("apple-player-artwork-menu")
             }
             VStack(alignment: .leading, spacing: 3) {
                 title(track, size: pane == .artwork ? 21 : 17)

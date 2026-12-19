@@ -12,6 +12,12 @@ final class ApplePlayerUITests: XCTestCase {
         app.descendants(matching: .any).matching(identifier: id).firstMatch
     }
 
+    @MainActor private func waitForHittable(_ control: XCUIElement, timeout: TimeInterval = 5) {
+        let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == true AND hittable == true"), object: control)
+        let result = XCTWaiter.wait(for: [ready], timeout: timeout)
+        XCTAssertEqual(result, .completed, app.debugDescription)
+    }
+
     @MainActor func testClassicInteractions() { exercise("Apple Music Classic") }
     @MainActor func testLiquidInteractions() throws {
         if #unavailable(iOS 26) { throw XCTSkip("Liquid Glass requires iOS 26.") }
@@ -27,7 +33,7 @@ final class ApplePlayerUITests: XCTestCase {
         let grabber = control("apple-player-grabber")
         let mini = control("apple-player-open")
         XCTAssertTrue(grabber.waitForExistence(timeout: 20), app.debugDescription)
-        XCTAssertTrue(grabber.isHittable)
+        waitForHittable(grabber)
         // The small grabber is outside the scrolling content and remains a button.
         grabber.tap()
         XCTAssertTrue(mini.waitForExistence(timeout: 5))
@@ -74,8 +80,7 @@ final class ApplePlayerUITests: XCTestCase {
                 XCTAssertTrue(line.isSelected)
             }
             let avatar = control("apple-player-artwork-menu")
-            XCTAssertTrue(avatar.waitForExistence(timeout: 5))
-            XCTAssertTrue(avatar.isHittable)
+            waitForHittable(avatar)
             avatar.tap()
             // Distinguish opening the track-action menu from just toggling the pane.
             let add = app.buttons["Add to playlist"].firstMatch
