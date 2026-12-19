@@ -83,6 +83,7 @@ import Network
     private var musicBrainzEnabled: Bool { UserDefaults.standard.bool(forKey: MusicBrainzClient.enabledKey) }
 
     func cataloguePermissionChanged() {
+        radio.forgetGraph()
         invalidateFill(clearBuffer: false)
         pool.removeAll()
         lastSearch = nil
@@ -133,6 +134,9 @@ import Network
         let asset: AVURLAsset
         let file: WaveTemporaryFile?
         let digest: String?
+        var source: WavePersonalization.Source = .telegram
+        var reason = "Wave discovery reason"
+        var quality = 0.0
         var exploration: WaveExploration.Exposure? = nil
         var cover: WaveTemporaryFile? = nil
     }
@@ -141,6 +145,78 @@ import Network
     private static let bufferLimit: Int64 = 100 * 1024 * 1024
     private static let spareSpace: Int64 = 32 * 1024 * 1024
     private let audio = InternetArchivePlayback()
+    private var radio = WavePersonalization()
+    private var sources: [String: WavePersonalization.Source] = [:]
+    private var reasons: [String: String] = [:]
+    @Published private(set) var gameMix = false
+    @Published private(set) var explanation = "Wave discovery reason"
+
+    func setGameMix(_ enabled: Bool) {
+        guard enabled != gameMix else { return }
+        if active != nil { finishBehavior(.contextChange); settleExploration() }
+        gameMix = enabled
+        radio.gaming = enabled
+        radio.resetSession()
+        radio.forgetGraph()
+        sessionTaste.reset()
+        recentTracks.removeAll()
+        refreshPalette()
+        if let item = active { beginBehavior(item.song) }
+        invalidateFill(clearBuffer: true)
+        lastSearch = nil
+        requestFill()
+    }
+
+    func guide(_ choice: WavePersonalization.Choice) {
+        guard let song = active?.song else { return }
+        radio.feedback(choice, for: song)
+        if choice == .sound {
+            let id = key(song)
+            likedAudioKeys = Array((likedAudioKeys.filter { $0 != id } + [id]).suffix(8))
+        }
+        radio.save(profileKey)
+        reorderReady()
+        rerankPool()
+        if choice == .later || choice == .tired {
+            // Temporary feedback is not a permanent skip or an exploration failure.
+            advance(reason: .userChange)
+        }
+    }
+
+    private func reorderReady() {
+        guard buffer.count > 1 else { return }
+        var audio: [String: WaveAudioFeatures] = [:]
+        var origins: [String: WavePersonalization.Source] = [:]
+        var quality: [String: Double] = [:]
+        for item in buffer {
+            audio[item.song.id] = audioFeatures[key(item.song)]
+            origins[item.song.id] = item.source
+            quality[item.song.id] = item.quality
+        }
+        let order = radio.plan(buffer.map(\.song), sources: origins, features: audio,
+                               previous: active.flatMap { audioFeatures[key($0.song)] },
+                               quality: quality, avoiding: active?.song.artist ?? prior?.song.artist)
+        buffer = order.map { buffer[$0] }
+        publishBuffer()
+    }
+
+    private func rerankPool() {
+        guard !pool.isEmpty else { return }
+        pool = WaveRanking.rank(pool, mood: mood, known: [], blocked: prefs.blocked,
+                                preferredArtists: rankArtists, preferredGenres: rankGenres,
+                                limit: 28, taste: longTaste, context: rankingContext(for: pool))
+    }
+
+#if DEBUG
+    func diagnostics(skips: Int) -> String {
+        let songs = buffer.map(\.song) + pool
+        return "Offered → attempted → ready · last 256 outcomes (*completion signal)\n" + radio.report +
+            "\n\nPool \(pool.count) · ready \(buffer.count) · streak \(radio.streak)\n" +
+            "Simulated skips \(skips) · score adjustments\n" + radio.simulate(songs, sources: sources, skips: skips)
+    }
+#endif
+
+
     private var prefs = WaveHistory.load()
     private var profileKey = WaveHistory.key
     private var profileEpoch = UUID()
@@ -213,6 +289,10 @@ import Network
         for job in saveJobs.values { job.cancel() }
         saveJobs.removeAll(); savePins.removeAll(); importing.removeAll(); saving.removeAll()
         profileKey = next
+        radio.load(next)
+        gameMix = false
+        audioFeatures.removeAll()
+        audioFeatureKeys.removeAll()
         prefs = WaveHistory.load(storageKey: profileKey)
         rankingAdaptation = Self.loadAdaptation(adaptationKey)
         sessionTaste.reset(); recentTracks.removeAll(); likedAudioKeys.removeAll()
@@ -262,6 +342,8 @@ import Network
     func onEnter() {
         guard !entered else { return }
         entered = true
+        radio.load(profileKey)
+        radio.gaming = gameMix
         analyzedMusicTrackCount = prefs.libraryAnalysis?.trackCount
         sessionTaste.reset()
         recentTracks.removeAll()
@@ -312,6 +394,7 @@ import Network
             return
         }
         entered = false
+        radio.save(profileKey)
         cancelTasteAnalysis()
         invalidateFill(clearBuffer: true)
         monitor?.cancel()
@@ -361,6 +444,7 @@ import Network
             settleExploration()
         }
         mood = value
+        radio.resetSession()
         sessionTaste.reset()
         recentTracks.removeAll()
         refreshPalette()
@@ -426,6 +510,7 @@ import Network
         // Selecting a concrete queue row or cover is an explicit Play action.
         wantPlayback = true
         open(item)
+        radio.manual = true
         requestFill()
     }
 
@@ -445,12 +530,14 @@ import Network
             if buffer.count > Self.readyTarget { buffer.removeLast(buffer.count - Self.readyTarget) }
             publishBuffer()
             open(prior)
+            radio.manual = true
         } else { seek(0) }
         requestFill()
     }
 
     func seek(_ seconds: Double) {
         guard active != nil, seconds.isFinite, duration > 0 else { return }
+        if elapsed - seconds >= 5 { radio.rewound = true }
         evidence.markSeek()
         settleAfterSeek = ProcessInfo.processInfo.systemUptime + 0.6
         elapsed = max(0, min(seconds, duration))
@@ -492,6 +579,7 @@ import Network
 
     private func open(_ item: Prepared) {
         active = item
+        explanation = item.reason
         activeExposure = settledExploration.contains(key(item.song)) ? nil : item.exploration
         needsItem = false
         current = item.song
@@ -580,6 +668,8 @@ import Network
 
     private func beginBehavior(_ song: WaveCandidate) {
         behaviorID = UUID()
+        radio.manual = false
+        radio.rewound = false
         explicitFeedback = false
         recordedExposure = false
         evidence.reset()
@@ -634,6 +724,11 @@ import Network
         case .earlySkip: reward = -0.4
         default: reward = 0
         }
+        if let item = active, reward != 0 {
+            radio.record(song, exposure: behaviorID, source: item.source, reward: reward, audio: audioFeatures[id],
+                         discovered: explorationArm(song) != .familiar)
+            radio.save(profileKey)
+        }
         if let rankFactors, reward != 0 {
             rankingAdaptation.observe(reward, factors: rankFactors)
             if let data = try? JSONEncoder().encode(rankingAdaptation) {
@@ -647,11 +742,12 @@ import Network
         }
         prefs.write(storageKey: profileKey)
         refreshPalette()
-        if !pool.isEmpty {
-            pool = WaveRanking.rank(pool, mood: mood, known: [], blocked: prefs.blocked,
-                                    preferredArtists: rankArtists, preferredGenres: rankGenres,
-                                    limit: 28, taste: longTaste, context: rankingContext(for: pool))
+        if radio.streak == 5 {
+            // Drop stale queries, retain playable audio and the existing network throttle.
+            pool.removeAll()
         }
+        rerankPool()
+        reorderReady()
     }
 
     private func rankingContext(for candidates: [WaveCandidate], includeQueue: Bool = true) -> WaveRanking.Context {
@@ -670,8 +766,10 @@ import Network
                 if !values.isEmpty { acoustic[song.id] = values.reduce(0, +) / Double(values.count) }
             }
         }
+        let details = includeQueue ? radio.evaluate(candidates, sources: sources) : [:]
+        if includeQueue { reasons = details.mapValues(\.reason) }
         return .init(sessionTaste: shortTaste, recent: Array((recentTracks + preceding).suffix(8)),
-                     adaptive: rankingAdaptation, acousticSimilarity: acoustic)
+                     adaptive: rankingAdaptation, acousticSimilarity: acoustic, adjustments: details.mapValues(\.score))
     }
 
     private func rememberAudio(_ features: WaveAudioFeatures, key: String) {
@@ -734,6 +832,8 @@ import Network
         fillTask?.cancel()
         if clearBuffer {
             pool.removeAll()
+            sources.removeAll()
+            reasons.removeAll()
             attempted.removeAll()
             buffer.removeAll()
             publishBuffer()
@@ -791,7 +891,14 @@ import Network
         }.map(\.artist)
         let recentArtists = prefs.discoveryArtists()
         let ownLibrary = profileKey == WaveHistory.key ? library : library.filter { ownFavorites.contains($0.id) }
-        let artists = recentArtists + Array(favorites.prefix(24)) + Array(ownLibrary.prefix(48).map(\.artist))
+        // Signed-in profiles use only their own saved rows, never device-wide play counts.
+        let played = ownLibrary.filter { $0.completions > 0 || $0.lastPlayed != nil }
+            .sorted { $0.completions > $1.completions }.prefix(24).map(\.artist)
+        let gameSeeds = gameMix ? played : []
+        radio.setGameArtists(gameSeeds)
+        var artists = gameSeeds + recentArtists
+        artists += favorites.prefix(24)
+        artists += ownLibrary.prefix(48).map(\.artist)
         var searched = false, lookupFailed = false, playabilityFailed = false, deferred = false
         var sendAttempts = 0
         while valid(), buffer.count < Self.readyTarget, sendAttempts < WaveCatalog.maximumRequestsPerFill {
@@ -800,11 +907,20 @@ import Network
             let eligible = pool.indices.filter {
                 WaveCatalog.permitsArtist(pool[$0].artist, active: activeArtist, upcoming: queuedArtists)
             }
-            if let selection = prefs.exploration.choose(in: eligible.map { explorationArm(pool[$0]) }, mood: searchMood,
-                                                       budget: explorationBudget) {
+            let bias = radio.explorationBias
+            var rng = SystemRandomNumberGenerator()
+            let pick = prefs.exploration.choose(in: eligible.map { explorationArm(pool[$0]) }, mood: searchMood,
+                                                budget: explorationBudget) { arm, posterior in
+                let shift = arm == .familiar ? -bias : arm == .discovery ? bias : 0
+                return min(1, max(0, posterior.draw(using: &rng) + shift))
+            }
+            if let selection = pick {
                 let next = pool.remove(at: eligible[selection.index])
                 let id = key(next)
                 guard !handled.contains(id), !isBlocked(next), attempted.insert(id).inserted else { continue }
+                let origin = sources[next.id] ?? .telegram
+                let reason = reasons[next.id] ?? "Wave discovery reason"
+                radio.count(origin, at: \.attempts)
                 sendAttempts += 1
                 do {
                     let suggestion = WaveTelegramSuggestion(artist: next.artist, title: next.title,
@@ -815,6 +931,9 @@ import Network
                           !isBlocked(result) else { continue }
                     var prepared = try await prepare(result, revision: revision, expectedDuration: next.duration)
                     guard valid(), !isBlocked(result) else { continue }
+                    prepared.source = origin
+                    prepared.reason = reason
+                    radio.count(origin, at: \.ready)
                     prepared.exploration = .init(mood: searchMood, arm: selection.arm)
                     explorationBudget.commit(selection)
                     buffer.append(prepared)
@@ -856,6 +975,18 @@ import Network
                 guard valid() else { return }
                 related = WaveMusicBrainzMetadata.relatedNames(matches ?? [], tagged: tag)
             }
+            if includeMusicBrainz, searchMood == .any,
+               UserDefaults.standard.bool(forKey: ListenBrainzClient.enabledKey) {
+                let seeds = radio.anchors
+                if !seeds.isEmpty {
+                    let anchor = seeds[discoveryOffset / WaveCatalog.maximumArtistLookups % seeds.count]
+                    let names = await ListenBrainzClient.shared.neighbors(anchor)
+                    guard valid() else { return }
+                    radio.connect(anchor, names: names)
+                    related = radio.neighbors + related
+                }
+            }
+            let neighborKeys = Set(radio.neighbors.compactMap(WaveTasteFeatureKey.artist))
             let seeds = WaveCatalog.discoverySeeds(artists, related: related,
                                                    fallback: WaveMusicBrainzMetadata.starterArtists,
                                                    startAt: discoveryOffset)
@@ -865,6 +996,7 @@ import Network
             let anyMood = searchMood == .any
             let work = WaveSearchWork(sourceCount: seeds.count * ((anyMood ? 1 : 0) + (includeMusicBrainz ? 1 : 0)))
             searchProgress = work.fraction(completedSources: 0)
+            sources.removeAll(keepingCapacity: true)
             var found: [WaveCandidate] = []
             var completed = 0
             var readSource = false
@@ -906,8 +1038,15 @@ import Network
                         cataloguePages[pageKey] = recordings.count >= 16 && offset < 48 ? offset + 16 : 0
                     }
                 }
-                found += WaveMusicBrainzMetadata.shortlisted(telegram: telegram, recordings: recordings ?? [],
-                                                              preferredArtist: seed, mood: searchMood)
+                let batch = WaveMusicBrainzMetadata.shortlisted(telegram: telegram, recordings: recordings ?? [],
+                                                                  preferredArtist: seed, mood: searchMood)
+                for song in batch {
+                    let artist = WaveTasteFeatureKey.artist(song.artist) ?? ""
+                    if neighborKeys.contains(artist) { sources[song.id] = .listenBrainz }
+                    else if gameMix && radio.gameArtists.contains(artist) { sources[song.id] = .game }
+                    else { sources[song.id] = song.musicBrainzRecordingID == nil ? .telegram : .musicBrainz }
+                }
+                found += batch
                 if includeMusicBrainz {
                     completed += 1
                     receiveSearchProgress(work.fraction(completedSources: completed), revision: revision)
@@ -925,6 +1064,17 @@ import Network
                     for: searchMood, startAt: prefs.discoveryOffset(for: searchMood)
                 ).filter { candidateIDs.insert($0.id).inserted }
                 readSource = true
+            }
+            if anyMood && !lookupFailed {
+                var ids = Set(found.map(\.id))
+                for song in radio.rediscover() where ids.insert(song.id).inserted {
+                    sources[song.id] = .rediscovery
+                    found.append(song)
+                }
+            }
+            for song in found {
+                if sources[song.id] == nil { sources[song.id] = .editorial }
+                radio.count(sources[song.id] ?? .editorial, at: \.offered)
             }
             if readSource {
                 prefs.advanceDiscovery(for: searchMood, by: anyMood ? seeds.count : 5)
@@ -1025,8 +1175,11 @@ import Network
                 cover = image
             }
         }
+        let kbps = Double(bytes) * 8 / measuredDuration / 1000
+        let confidence = expectedDuration > 0 && abs(expectedDuration - measuredDuration) < 2 ? 0.012 : 0
+        let quality = confidence + min(0.018, max(-0.035, (kbps - 112) / 3000))
         return Prepared(song: cover.map { song.withArtwork($0.url) } ?? song,
-                        asset: asset, file: file, digest: hash, cover: cover)
+                        asset: asset, file: file, digest: hash, quality: quality, cover: cover)
     }
 
     private nonisolated static func coverJPEG(audio: URL, thumbnail: Data?) async -> Data? {

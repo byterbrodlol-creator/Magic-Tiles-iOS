@@ -30,6 +30,12 @@ private enum OfflineLibrarySource: String, CaseIterable, Hashable {
     @AppStorage(WaveTelegram.enabledKey) private var waveTelegramEnabled = false
     @AppStorage(WaveTelegram.automaticEnabledKey) private var waveTelegramAutomatic = false
     @AppStorage(MusicBrainzClient.enabledKey) private var waveMusicBrainzEnabled = false
+    @AppStorage(ListenBrainzClient.enabledKey) private var waveListenBrainz = false
+    @State private var confirmRadio = false
+#if DEBUG
+    @State private var waveDebug = false
+    @State private var debugSkips = 0
+#endif
     @State private var confirmWaveMusicBrainz = false
     private var allowsWaveTelegram: Bool { waveTelegramEnabled && waveTelegramAutomatic }
     @State private var waveActive = false
@@ -117,6 +123,7 @@ private enum OfflineLibrarySource: String, CaseIterable, Hashable {
         }
         .onChange(of: reportedWaveAccent) { value in waveAccentChanged?(value) }
         .onChange(of: allowsWaveTelegram) { _ in waveSession.telegramPermissionChanged() }
+        .onChange(of: waveListenBrainz) { _ in waveSession.cataloguePermissionChanged() }
         .onChange(of: waveMusicBrainzEnabled) { _ in waveSession.cataloguePermissionChanged() }
         .onChange(of: game.accountOwner) { _ in
             if waveActive { waveSession.configure(game: game) }
@@ -430,8 +437,37 @@ private enum OfflineLibrarySource: String, CaseIterable, Hashable {
         return { confirmWaveTelegram = true }
     }
 
+    @ViewBuilder private var waveLearningOptions: some View {
+        if let track = waveSession.current {
+            Menu(L10n.text("Wave why")) {
+                Text(L10n.text(waveSession.explanation))
+                Button(L10n.text("Wave more artist")) { waveSession.guide(.artist) }
+                Button(L10n.text("Wave more sound")) { waveSession.guide(.sound) }
+                if track.genre != nil {
+                    Button(L10n.text("Wave less genre")) { waveSession.guide(.lessGenre) }
+                }
+                Button(L10n.text("Wave not now")) { waveSession.guide(.later) }
+                Button(L10n.text("Wave rest")) { waveSession.guide(.tired) }
+                Button(L10n.text("Wave never"), role: .destructive) { waveSession.dislike() }
+            }
+        }
+        Toggle(L10n.text("Wave gaming"), isOn: Binding(
+            get: { waveSession.gameMix }, set: { waveSession.setGameMix($0) }
+        ))
+        if allowsWaveTelegram && waveMusicBrainzEnabled {
+            Toggle(L10n.text("Wave radio"), isOn: Binding(
+                get: { waveListenBrainz },
+                set: { if $0 { confirmRadio = true } else { waveListenBrainz = false } }
+            ))
+        }
+#if DEBUG
+        Button("Wave Debug") { waveDebug = true }
+#endif
+    }
+
     private var waveTelegramMenu: some View {
         Menu {
+            waveLearningOptions
             Button {
                 waveSession.analyzeMusicTaste()
             } label: {
@@ -472,6 +508,20 @@ private enum OfflineLibrarySource: String, CaseIterable, Hashable {
                 .contentShape(Rectangle())
         }
         .accessibilityLabel(L10n.text("Wave options"))
+#if DEBUG
+        .sheet(isPresented: $waveDebug) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    Stepper("Simulated skips \(debugSkips)", value: $debugSkips, in: 0...6)
+                    Text(verbatim: waveSession.diagnostics(skips: debugSkips)).font(.system(.footnote, design: .monospaced))
+                }.padding()
+            }
+        }
+#endif
+        .confirmationDialog(L10n.text("Wave radio"), isPresented: $confirmRadio, titleVisibility: .visible) {
+            Button(L10n.text("Wave enable radio")) { waveListenBrainz = true }
+            Button(L10n.text("Cancel"), role: .cancel) {}
+        } message: { Text(L10n.text("Wave radio permission")) }
         .alert(L10n.text("Wave enable Telegram?"), isPresented: $confirmWaveTelegram) {
             Button(L10n.text("Wave enable Telegram")) {
                 waveTelegramEnabled = true
