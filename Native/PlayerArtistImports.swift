@@ -44,40 +44,56 @@ import SwiftUI
         }
     }
 
-    private func alreadySaved(_ track: TelegramMusicResults.AlbumTrack, in game: Game) -> Bool {
-        game.library.contains {
-            $0.unavailable != true && PlayerArtistCatalog.same($0.artist, track.artist)
-                && PlayerArtistCatalog.same($0.displayTitle, track.title)
+    private func savedAlbumFingerprint(_ tracks: [SavedTrack], target: TelegramMusicResults.AlbumTrack, game: Game) -> String? {
+        let matches = tracks.filter {
+            $0.cloud == nil && $0.unavailable != true
+                && TelegramMusicResults.albumIdentity($0.displayTitle, $0.artist, $0.duration, target)
+                && game.audioURL(for:$0.id) != nil
         }
+        // Don't skip a download on ambiguous editions in the local library.
+        let fingerprints = Set(matches.map(\.fingerprint))
+        return fingerprints.count == 1 ? fingerprints.first : nil
     }
 
-    func enqueueAlbum(_ album: PlayerArtistCatalog.Release, tracks: [Song], game: Game, player: OfflinePlayback) {
-        var seen = Set<Int64>()
-        let tracks = Array(tracks.filter { seen.insert($0.id).inserted }.prefix(Self.batchLimit))
-        guard !running, !tracks.isEmpty else { return }
+    func enqueueAlbum(_ album: PlayerArtistCatalog.Release, game: Game, player: OfflinePlayback) {
+        guard !running else { return }
         running = true
         progress = nil
         progressText = L10n.text("Artist looking for album")
         worker = Task {
             defer { running = false; worker = nil; progress = nil }
+            var referenceID: Int64?
+            var fingerprints: [Int: String] = [:]
+            var total = 0
+            @MainActor func persistAlbum() {
+                guard let referenceID else { return }
+                let ordered = fingerprints.keys.sorted().compactMap { fingerprints[$0] }
+                game.upsertAlbumPlaylist(referenceID, name:album.collectionName, orderedFingerprints:ordered)
+            }
             do {
-                let total = max(tracks.count, album.trackCount ?? tracks.count)
-                // Validate an exact metadata-only Deezer result and use its
-                // canonical track list before touching Telegram. Never download the
-                // paid ZIP or replace the album with a fan-out of song searches.
-                guard total <= Self.batchLimit,
-                      let reference = try? await PlayerArtistCatalog.telegramAlbumReference(album, count:total) else {
-                    try Task.checkCancellation()
-                    progressText = L10n.text("Artist album unavailable")
+                // Canonical Deezer list, independent of the Apple rows in the UI.
+                // We never request a paid ZIP or fan out bot song searches.
+                guard let reference = try await PlayerArtistCatalog.telegramAlbumReference(album, maximumCount:Self.batchLimit) else {
+                    progressText = L10n.text("Artist album metadata unavailable")
                     return
                 }
+                try Task.checkCancellation()
+                referenceID = reference.id
                 let targets = reference.tracks.map {
                     TelegramMusicResults.AlbumTrack(title:$0.title, artist:$0.artist.name, duration:$0.duration)
                 }
-                let needed = Set(targets.indices.filter { !alreadySaved(targets[$0], in: game) })
-                var saved = targets.count - needed.count
-                guard !needed.isEmpty else {
-                    progressText = L10n.text("Artist in library") + " \(saved)/\(total)"
+                total = targets.count
+                let local = game.library
+                var claimed = Set<String>()
+                for (index,target) in targets.enumerated() {
+                    if let value = savedAlbumFingerprint(local, target:target, game:game), claimed.insert(value).inserted {
+                        fingerprints[index] = value
+                    }
+                }
+                let needed = Set(targets.indices.filter { fingerprints[$0] == nil })
+                persistAlbum()
+                if needed.isEmpty {
+                    progressText = String(format:L10n.text("Artist album playlist saved"), fingerprints.count, total)
                     return
                 }
                 guard try await ready() else { progressText = L10n.text("Artist login"); return }
@@ -97,22 +113,33 @@ import SwiftUI
                     guard revision == session.artistSearchRevision else { throw CancellationError() }
                     progressText = "\(offset + 1)/\(resolved.count) · \(targets[index].title)"
                     progress = 0.35 + 0.65 * Double(offset) / Double(needed.count)
-                    if alreadySaved(targets[index], in: game) { saved += 1; continue }
                     do {
-                        try await importTrack(track, game:game, player:player, revision:revision)
-                        saved += 1
+                        let id = try await importTrack(track, game:game, player:player, revision:revision)
+                        if let imported = game.library.first(where: { $0.id == id }),
+                           claimed.insert(imported.fingerprint).inserted {
+                            fingerprints[index] = imported.fingerprint
+                            persistAlbum()
+                        }
                     } catch let error as TelegramMusicError {
                         try Task.checkCancellation()
                         switch error {
-                        case .invalidReply, .protectedAudio, .tooLarge: continue
+                        case .invalidReply, .protectedAudio, .tooLarge, .timeout: continue
                         default: throw error
                         }
+                    } catch is ExternalAudioImportError {
+                        try Task.checkCancellation()
+                        continue
                     }
                 }
-                progressText = L10n.text("Artist in library") + " \(saved)/\(total)"
-                if saved < total { progressText += " · " + L10n.text("Artist unmatched") }
+                persistAlbum()
+                progressText = String(format:L10n.text("Artist album playlist saved"), fingerprints.count, total)
+                if fingerprints.count < total { progressText += " · " + L10n.text("Artist unmatched") }
+                if fingerprints.isEmpty { progressText = L10n.text("Artist album no audio") }
             } catch {
-                progressText = Task.isCancelled || error is CancellationError ? L10n.text("Artist cancelled") : error.localizedDescription
+                persistAlbum()
+                let result = total > 0 && !fingerprints.isEmpty
+                    ? " · " + String(format:L10n.text("Artist album playlist saved"), fingerprints.count, total) : ""
+                progressText = (Task.isCancelled || error is CancellationError ? L10n.text("Artist cancelled") : error.localizedDescription) + result
             }
         }
     }
@@ -157,7 +184,8 @@ import SwiftUI
         }
     }
 
-    private func importTrack(_ track: TelegramMusicTrack, game: Game, player: OfflinePlayback, revision: UUID) async throws {
+    @discardableResult
+    private func importTrack(_ track: TelegramMusicTrack, game: Game, player: OfflinePlayback, revision: UUID) async throws -> UUID {
         try Task.checkCancellation()
         guard revision == session.artistSearchRevision else { throw CancellationError() }
         let url = try await download(track)
@@ -166,9 +194,10 @@ import SwiftUI
         let cover = await session.importArtwork(for: track)
         try Task.checkCancellation()
         guard revision == session.artistSearchRevision else { throw CancellationError() }
-        _ = try await game.importExternalAudio(url, title:track.title, artist:track.artist,
-                                              fallbackCover:cover, sourceName:"Telegram")
+        let id = try await game.importExternalAudio(url, title:track.title, artist:track.artist,
+                                                   fallbackCover:cover, sourceName:"Telegram")
         player.reconcile()
+        return id
     }
 
     private func download(_ track: TelegramMusicTrack) async throws -> URL {

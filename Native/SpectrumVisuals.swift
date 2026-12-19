@@ -366,13 +366,19 @@ struct SpectrumTransferRail: View {
                         .frame(width: geo.size.width * CGFloat(measurement))
                         .animation(reduced ? nil : SpectrumStyle.motion(0.28), value: measurement)
                 } else {
-                    TimelineView(.animation(minimumInterval: 1.0 / 24, paused: reduced || scene != .active)) { context in
+                    TimelineView(.animation(minimumInterval: 1.0 / 60, paused: reduced || scene != .active)) { context in
                         let progress = reduced ? 0.5 : context.date.timeIntervalSinceReferenceDate
-                            .truncatingRemainder(dividingBy: 1.35) / 1.35
-                        let width = geo.size.width * 0.32
+                            .truncatingRemainder(dividingBy: 1.72) / 1.72
+                        let width = geo.size.width * 0.40
+                        // The gradient reaches zero alpha at either edge. The
+                        // time phase wraps only while the whole band is offscreen.
                         SpectrumSlant(left: 0.4, right: 0.4)
-                            .fill(LinearGradient(colors: [accent.opacity(0.15), accent, accent.opacity(0.3)],
-                                                 startPoint: .leading, endPoint: .trailing))
+                            .fill(LinearGradient(stops: [
+                                .init(color: accent.opacity(0), location: 0),
+                                .init(color: accent.opacity(0.45), location: 0.28),
+                                .init(color: accent, location: 0.58),
+                                .init(color: accent.opacity(0), location: 1)
+                            ], startPoint: .leading, endPoint: .trailing))
                             .frame(width: width)
                             .offset(x: (geo.size.width + width) * CGFloat(progress) - width)
                     }

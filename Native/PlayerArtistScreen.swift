@@ -20,7 +20,8 @@ import ImageIO
     @Environment(\.accessibilityReduceMotion) private var reduced
     @State private var songs: [PlayerArtistCatalog.Song] = []
     @State private var albums: [PlayerArtistCatalog.Release] = []
-    @State private var related: [String] = []
+    @State private var related: [PlayerArtistCatalog.RelatedArtist] = []
+    @State private var relatedLoading = true
     @State private var article: PlayerArtistCatalog.Article?
     @State private var portrait: UIImage?
     @State private var portraitLoading = true
@@ -78,18 +79,7 @@ import ImageIO
                                 }.contentShape(Rectangle())
                             }
                         }
-                        if !related.isEmpty {
-                            heading("Artist similar")
-                            ForEach(related, id: \.self) { artist in
-                                NavigationLink(value: artist) {
-                                    HStack {
-                                        Text(artist).font(.headline)
-                                        Spacer()
-                                        Image(systemName: "chevron.right").foregroundStyle(accent)
-                                    }.frame(minHeight: 44).contentShape(Rectangle())
-                                }
-                            }
-                        }
+                        similarArtists
                     }.padding(16).frame(maxWidth: 650)
                 }.frame(maxWidth: .infinity)
             }
@@ -135,6 +125,7 @@ import ImageIO
         }
         .task(id: retry) { await loadCatalog() }
         .task { await loadPortrait() }
+        .task(id: name) { await loadRelated() }
         .sheet(isPresented: $showAll, onDismiss: {
             if let deferredPreview { preview.presented = deferredPreview; self.deferredPreview = nil }
         }) {
@@ -295,6 +286,47 @@ import ImageIO
             }
         }
     }
+    @ViewBuilder private var similarArtists: some View {
+        if relatedLoading || !related.isEmpty {
+            VStack(alignment: .leading, spacing: 10) {
+                heading("Artist similar")
+                ZStack(alignment: .topLeading) {
+                    if relatedLoading {
+                        VStack(alignment: .leading, spacing: 12) {
+                            GeometryReader { geo in
+                                HStack(spacing: 12) {
+                                    ForEach(0..<3) { _ in
+                                        Circle().fill(SpectrumStyle.surface)
+                                            .frame(width: 108, height: 108)
+                                    }
+                                }.frame(width: geo.size.width, alignment: .leading).clipped()
+                            }
+                            .frame(height: 108)
+                            .accessibilityHidden(true)
+                            SpectrumTransferRail(accent: accent)
+                        }
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityLabel(L10n.text("Artist similar loading"))
+                            .transition(.opacity)
+                    } else {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            LazyHStack(alignment: .top, spacing: 12) {
+                                ForEach(related) { artist in
+                                    NavigationLink(value: artist.name) {
+                                        ArtistRelatedTile(artist: artist, accent: accent)
+                                    }.accessibilityLabel(artist.name)
+                                }
+                            }
+                            .padding(.horizontal, 16).padding(.vertical, 6)
+                        }
+                        .padding(.horizontal, -16)
+                        .transition(.opacity)
+                    }
+                }
+            }
+        }
+    }
+
     private func cover(_ url: URL?, size: CGFloat) -> some View {
         ArtistCatalogArtwork(url: url, size: size, accent: accent)
     }
@@ -364,10 +396,20 @@ import ImageIO
             songs = hits
             loading = false
             albums = try await PlayerArtistCatalog.releases(name,artistID:hits.first?.artistId)
-            if let song = hits.first { related = await PlayerArtistCatalog.related(to:song) }
+
         } catch { failure = !Task.isCancelled }
         loading = false
     }
+    private func loadRelated() async {
+        relatedLoading = true
+        let hits = await PlayerArtistCatalog.related(to: name)
+        guard !Task.isCancelled else { return }
+        withAnimation(reduced ? nil : SpectrumStyle.motion(0.32)) {
+            related = hits
+            relatedLoading = false
+        }
+    }
+
     private func loadPortrait() async {
         defer { portraitLoading = false }
         let result = await PlayerArtistCatalog.article(name)
@@ -400,20 +442,25 @@ private struct ArtistPortraitImage: Sendable {
             && url.path.hasPrefix("/wikipedia/")
     }
 
-    static func fetch(_ url: URL) async -> ArtistPortraitImage? {
-        guard isWikimedia(url), !Task.isCancelled,
+    static func fetch(_ url: URL, thumbnail: Bool = false) async -> ArtistPortraitImage? {
+        let accepts: @Sendable (URL) -> Bool = if thumbnail && PlayerArtistCatalog.trustedArtistPortrait(url) != nil {
+            { $0 == url }
+        } else {
+            { isWikimedia($0) }
+        }
+        guard accepts(url), !Task.isCancelled,
               let (file, response) = try? await URLSession.shared.download(
-                for: URLRequest(url: url, timeoutInterval: 12), delegate: ArtistPortraitRedirect()) else { return nil }
+                for: URLRequest(url: url, timeoutInterval: 12), delegate: ArtistPortraitRedirect(accepts: accepts)) else { return nil }
         defer { try? FileManager.default.removeItem(at: file) }
         guard let http = response as? HTTPURLResponse, http.statusCode == 200,
-              let finalURL = http.url, isWikimedia(finalURL),
+              let finalURL = http.url, accepts(finalURL),
               let mime = http.mimeType?.lowercased(), imageTypes.contains(mime),
               http.expectedContentLength < 0 || http.expectedContentLength <= Int64(maximumFileBytes)
         else { return nil }
-        return await read(file)
+        return await read(file, thumbnail: thumbnail)
     }
 
-    static func read(_ url: URL) async -> ArtistPortraitImage? {
+    static func read(_ url: URL, thumbnail: Bool = false) async -> ArtistPortraitImage? {
         let work = Task.detached(priority: .utility) { () -> ArtistPortraitImage? in
             guard !Task.isCancelled,
                   let file = try? url.resourceValues(forKeys: [.fileSizeKey]), let bytes = file.fileSize,
@@ -430,8 +477,9 @@ private struct ArtistPortraitImage: Sendable {
                     kCGImageSourceCreateThumbnailFromImageAlways: true,
                     kCGImageSourceCreateThumbnailWithTransform: true,
                     kCGImageSourceShouldCacheImmediately: true,
-                    kCGImageSourceThumbnailMaxPixelSize: 960
+                    kCGImageSourceThumbnailMaxPixelSize: thumbnail ? 330 : 960
                   ] as CFDictionary), !Task.isCancelled else { return nil }
+            guard !thumbnail else { return ArtistPortraitImage(photo: photo, accent: 0) }
             let color = SpectrumStyle.accent(ThemeStyle.coverPalette(data: data).accent)
             return ArtistPortraitImage(photo: photo, accent: SavedGameTheme.encodeColor(color))
         }
@@ -439,11 +487,94 @@ private struct ArtistPortraitImage: Sendable {
     }
 }
 
-/// Keep Wikimedia portrait loads on the exact HTTPS image origin.
+/// Keep portrait loads within the selected provider's exact image origin.
 private final class ArtistPortraitRedirect: NSObject, URLSessionTaskDelegate, Sendable {
+    private let accepts: @Sendable (URL) -> Bool
+    init(accepts: @escaping @Sendable (URL) -> Bool) { self.accepts = accepts }
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
-        completionHandler(request.url.map(ArtistPortraitImage.isWikimedia) == true ? request : nil)
+        completionHandler(request.url.map(accepts) == true ? request : nil)
+    }
+}
+
+private actor ArtistRelatedPortraitCache {
+    static let shared = ArtistRelatedPortraitCache()
+    private var entries: [Int64: (expiry: Date, photo: CGImage?)] = [:]
+    private var inFlight: [Int64: Task<CGImage?, Never>] = [:]
+
+    func photo(for artist: PlayerArtistCatalog.RelatedArtist) async -> CGImage? {
+        guard !Task.isCancelled else { return nil }
+        // Fast artist-to-artist navigation cannot start an unbounded pile of
+        // downloads. Wait for one result and check visibility before adding work.
+        while inFlight.count >= 8, inFlight[artist.id] == nil, let other = inFlight.values.first {
+            _ = await other.value
+            guard !Task.isCancelled else { return nil }
+            // Yield back to the worker's owner so it can clear the entry.
+            await Task.yield()
+        }
+        let now = Date()
+        if let result = entries[artist.id], result.expiry > now { return result.photo }
+        if let pending = inFlight[artist.id] { return await pending.value }
+        let pending = Task { () -> CGImage? in
+            if let url = artist.portrait, let result = await ArtistPortraitImage.fetch(url, thumbnail: true) {
+                return result.photo
+            }
+            guard !Task.isCancelled,
+                  let url = await PlayerArtistCatalog.exactPortraitURL(artist.name),
+                  ArtistPortraitImage.isWikimedia(url) else { return nil }
+            return await ArtistPortraitImage.fetch(url, thumbnail: true)?.photo
+        }
+        inFlight[artist.id] = pending
+        let photo = await pending.value
+        inFlight[artist.id] = nil
+        if entries.count >= 32, let old = entries.min(by: { $0.value.expiry < $1.value.expiry }) {
+            entries[old.key] = nil
+        }
+        entries[artist.id] = (now.addingTimeInterval(photo == nil ? 90 : 3600), photo)
+        return photo
+    }
+}
+
+private struct ArtistRelatedTile: View {
+    let artist: PlayerArtistCatalog.RelatedArtist
+    let accent: Color
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @State private var photo: UIImage?
+
+    var body: some View {
+        VStack(spacing: 8) {
+            ZStack {
+                Circle().fill(SpectrumStyle.surface)
+                Text(initials)
+                    .font(.title2.bold()).foregroundStyle(accent.opacity(0.75))
+                    .opacity(photo == nil ? 1 : 0)
+                if let photo {
+                    Image(uiImage: photo).resizable().scaledToFill()
+                        .frame(width: 108, height: 108)
+                        .transition(reduced ? .identity : .opacity.combined(with: .scale(scale: 1.03)))
+                }
+            }
+            .frame(width: 108, height: 108)
+            .clipShape(Circle())
+            .accessibilityHidden(true)
+            Text(artist.name).font(.subheadline.bold()).lineLimit(2, reservesSpace: true)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: .infinity, alignment: .top)
+        }
+        .frame(width: 108)
+        .contentShape(Rectangle())
+        .task(id: artist.id) {
+            guard photo == nil, !Task.isCancelled,
+                  let downloaded = await ArtistRelatedPortraitCache.shared.photo(for: artist),
+                  !Task.isCancelled else { return }
+            let image = UIImage(cgImage: downloaded)
+            withAnimation(reduced ? nil : SpectrumStyle.motion(0.46)) { photo = image }
+        }
+    }
+
+    private var initials: String {
+        String(artist.name.split(whereSeparator: { $0.isWhitespace }).prefix(2).compactMap { $0.first })
+            .uppercased()
     }
 }
 
@@ -736,31 +867,38 @@ private struct ArtistRowEntrance: ViewModifier {
                         Text(album.artistName).font(.subheadline).foregroundStyle(.secondary)
                     }
                 }
+                Button {
+                    imports.enqueueAlbum(album, game: game, player: player)
+                } label: {
+                    HStack(spacing: 10) {
+                        Text(L10n.text("Artist album get all").uppercased())
+                            .font(.subheadline.bold()).italic()
+                        Spacer()
+                        Image(systemName: "arrow.down.to.line").font(.subheadline.bold())
+                    }
+                    .padding(.horizontal, 15).frame(maxWidth: .infinity, minHeight: 52)
+                    .foregroundStyle(SpectrumStyle.ink(accent))
+                    .background(SpectrumSlant(left: 0, right: 0.26).fill(accent))
+                }
+                .buttonStyle(MenuMotionButtonStyle())
+                .disabled(imports.running)
+                .accessibilityLabel(L10n.text("Artist album get all"))
+#if SPECTRUM_VISUAL_CAPTURE
+                .onAppear {
+                    guard ProcessInfo.processInfo.environment["SPECTRUM_QA_CASE"] == "artist-album-empty",
+                          tracks.isEmpty, !imports.running else { return }
+                    let file = URL(fileURLWithPath: NSHomeDirectory())
+                        .appendingPathComponent("Documents/artist-album-verified")
+                    try? "get-all visible tracks=0\n".write(to: file, atomically: true, encoding: .utf8)
+                }
+#endif
+                Text(L10n.text("Artist album playlist detail")).font(.caption).foregroundStyle(.secondary)
+                Text(L10n.text("Save only audio you have permission to use.")).font(.caption)
                 if loading { ArtistLoadingStatus(title: L10n.text("Artist loading tracks"), accent: accent) }
                 else if tracks.isEmpty {
                     Button(L10n.text("Artist retry")) { retry += 1 }
-                }
-                else {
-                    Button {
-                        imports.enqueueAlbum(album, tracks: tracks, game: game, player: player)
-                    } label: {
-                        HStack(spacing: 10) {
-                            Text(L10n.text("Artist album get all").uppercased())
-                                .font(.subheadline.bold()).italic()
-                            Spacer()
-                            Image(systemName: "arrow.down.to.line").font(.subheadline.bold())
-                        }
-                        .padding(.horizontal, 15).frame(maxWidth: .infinity, minHeight: 52)
-                        .foregroundStyle(SpectrumStyle.ink(accent))
-                        .background(SpectrumSlant(left: 0, right: 0.26).fill(accent))
-                    }
-                    .buttonStyle(MenuMotionButtonStyle())
-                    .disabled(imports.running)
-                    .accessibilityLabel(L10n.text("Artist album get all"))
-                    if let total = album.trackCount, total > tracks.count {
-                        Text(String(format: L10n.text("Artist tracks listed"), tracks.count, total)).font(.caption)
-                    }
-                    Text(L10n.text("Save only audio you have permission to use.")).font(.caption)
+                } else if let total = album.trackCount, total > tracks.count {
+                    Text(String(format: L10n.text("Artist tracks listed"), tracks.count, total)).font(.caption)
                 }
                 ArtistImportStatus(imports: imports, accent: accent)
                 ForEach(tracks) { song in
@@ -792,9 +930,31 @@ private struct ArtistRowEntrance: ViewModifier {
         }
         .onDisappear { preview.stop() }
         .task(id: retry) {
+#if SPECTRUM_VISUAL_CAPTURE
+            if ProcessInfo.processInfo.environment["SPECTRUM_QA_CASE"] == "artist-album-empty" {
+                loading = false
+                return
+            }
+#endif
             loading = true
             tracks = (try? await PlayerArtistCatalog.tracks(album)) ?? []
             loading = false
         }
     }
 }
+
+#if SPECTRUM_VISUAL_CAPTURE
+@MainActor struct ArtistAlbumVisualFixture: View {
+    @ObservedObject var game: Game
+    @StateObject private var player = OfflinePlayback()
+    @StateObject private var imports = PlayerArtistImports()
+
+    var body: some View {
+        NavigationStack {
+            PlayerArtistAlbum(album: .init(collectionId: 1, collectionName: "Unlisted fixture album",
+                artistName: "Spectrum QA", artistId: 1, artworkUrl100: nil, releaseDate: nil, trackCount: 20),
+                imports: imports, game: game, player: player, accent: .cyan, gameplayAudioActive: false)
+        }.preferredColorScheme(.dark)
+    }
+}
+#endif

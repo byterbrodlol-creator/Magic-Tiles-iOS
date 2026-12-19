@@ -16,7 +16,9 @@ import UIKit
     var body: some Scene {
         WindowGroup {
             Group {
-                if ready {
+                if scenario == "artist-album-empty" {
+                    ArtistAlbumVisualFixture(game: game)
+                } else if ready {
                     SpectrumModeHost(
                         musicMode: $music, gameTab: $gameTab, musicTab: $tab,
                         accent: surfaceAccent ?? .cyan,
@@ -28,7 +30,7 @@ import UIKit
                         }
                     )
                     .task {
-                        guard scenario == "library" || scenario == "settings" || scenario.hasPrefix("wave-") else { return }
+                        guard scenario.hasPrefix("library") || scenario == "settings" || scenario.hasPrefix("wave-") else { return }
                         try? await Task.sleep(nanoseconds: 300_000_000)
                         if !Task.isCancelled { tab = scenario == "settings" ? 2 : 0 }
                     }
@@ -36,7 +38,7 @@ import UIKit
                     Text(failed ? "Fixture audio import failed" : "Loading fixture")
                 }
             }
-            .task { if !ready && !failed { await prepare() } }
+            .task { if scenario != "artist-album-empty", !ready && !failed { await prepare() } }
         }
     }
 
@@ -97,6 +99,9 @@ import UIKit
             let url = URL(fileURLWithPath: NSHomeDirectory())
                 .appendingPathComponent("Documents/wave-reference-cover.jpg")
             try? cover.jpegData(compressionQuality: 0.9)?.write(to: url, options: .atomic)
+        }
+        if scenario == "library-playlist", !game.playlists.contains(where: { $0.name == "Fixture album" }) {
+            _ = game.createPlaylist("Fixture album")
         }
         ready = true
     }

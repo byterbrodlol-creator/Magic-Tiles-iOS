@@ -101,6 +101,27 @@ import Foundation
             .init(title:"Бэктон #1", artist:"Noize MC", duration:215),
             .init(title:"Ты не считаешь", artist:"Noize MC", duration:274),
             .init(title:"Красный октябрь", artist:"Noize MC", duration:231)]))
+        let exactTargets: [TelegramMusicResults.AlbumTrack] = [
+            .init(title:"Бэктон #1", artist:"Noize MC", duration:215),
+            .init(title:"Ты не считаешь", artist:"Noize MC", duration:274),
+            .init(title:"Красный октябрь", artist:"Noize MC", duration:231)]
+        var separateKeyboard = albumCard
+        separateKeyboard["id"] = 56
+        separateKeyboard.removeValue(forKey:"reply_to")
+        separateKeyboard["content"] = list["content"]
+        precondition(TelegramMusicResults.exactAlbumKeyboard(separateKeyboard, chat:9, bot:9, request:54, card:55,
+            title:"Последний альбом", artist:"Noize MC", total:20, expected:exactTargets)?.data == "ZnJlZQ==")
+        precondition(TelegramMusicResults.exactAlbumKeyboard(separateKeyboard, chat:9, bot:8, request:54, card:55,
+            title:"Последний альбом", artist:"Noize MC", total:20, expected:exactTargets) == nil)
+        precondition(TelegramMusicResults.exactAlbumKeyboard(separateKeyboard, chat:9, bot:9, request:56, card:57,
+            title:"Последний альбом", artist:"Noize MC", total:20, expected:exactTargets) == nil)
+        separateKeyboard["reply_to"] = ["@type":"messageReplyToMessage", "chat_id":9, "message_id":51]
+        precondition(TelegramMusicResults.exactAlbumKeyboard(separateKeyboard, chat:9, bot:9, request:54, card:55,
+            title:"Последний альбом", artist:"Noize MC", total:20, expected:exactTargets) == nil)
+        let baseSong = TelegramMusicResults.AlbumTrack(title:"Track (feat. Guest)", artist:"Noize MC", duration:200)
+        precondition(TelegramMusicResults.albumIdentity("Track", "Noize MC", 204, baseSong))
+        precondition(!TelegramMusicResults.albumIdentity("Track (feat. Someone)", "Noize MC", 204, baseSong))
+        precondition(!TelegramMusicResults.albumIdentity("Track (Live)", "Noize MC", 204, baseSong))
         let inlineResponse: [String:Any] = ["@type":"inlineQueryResults","inline_query_id":"9223372036854775806","results":[
             ["@type":"inlineQueryResultArticle","id":"a","title":"Fixture title","description":"Artist: Fixture\nAlbum: Fixture album","thumbnail":["file":["id":77,"size":0]]],
             ["@type":"inlineQueryResultAudio","id":"b","audio":["title":"Audio fixture","performer":"Fixture artist"]],

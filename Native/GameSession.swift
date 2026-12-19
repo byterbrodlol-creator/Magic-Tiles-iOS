@@ -343,6 +343,11 @@ final class Game: NSObject, ObservableObject {
     }
     func editorPlayer()->AVAudioPlayer?{guard let file=file else{return nil};return try? AVAudioPlayer(contentsOf:file)}
     func createPlaylist(_ name:String)->UUID {objectWillChange.send();return songLibrary.createPlaylist(name)}
+    func upsertAlbumPlaylist(_ albumID: Int64, name: String, orderedFingerprints: [String]) {
+        let revision = songLibrary.revision
+        songLibrary.upsertAlbumPlaylist(albumID, name:name, orderedFingerprints:orderedFingerprints)
+        if songLibrary.revision != revision { objectWillChange.send() }
+    }
     func removePlaylist(_ id:UUID){objectWillChange.send();songLibrary.removePlaylist(id)}
     func togglePlaylistTrack(_ id:UUID,_ fingerprint:String){objectWillChange.send();songLibrary.togglePlaylistTrack(id,fingerprint)}
     private func beginSession(){
@@ -450,27 +455,32 @@ final class Game: NSObject, ObservableObject {
         objectWillChange.send();songLibrary.setStudioLyrics(id,lyrics:lyrics)
         lyricTicker=LyricTimeline(lyrics);persistLibrary();return ""
     }
-    /// Keep the originally imported text intact. A manually edited version takes
-    /// precedence next time the editor saves, and an in-flight lookup cannot overwrite it.
-    @MainActor func fetchOfflineSyncedLyrics(for requested: SavedTrack) async throws {
-        guard !TimedLyrics.hasWords(requested.displayLyrics),
-              songLibrary.track(id: requested.id)?.fingerprint == requested.fingerprint else {
-            throw MetadataLookupError.noMatch
+    private var playerLyricsLedger = PlayerLyricsLookupLedger()
+
+    @MainActor func fetchAutomaticPlayerLyrics(for key: PlayerLyricsLookupKey) async {
+        guard let requested = songLibrary.track(id: key.trackID), PlayerLyricsLookupKey(requested) == key,
+              requested.userLyrics == nil, requested.vionLyricsEdited != true,
+              !TimedLyrics.hasWords(requested.displayLyrics), playerLyricsLedger.begin(key) else { return }
+        let original = requested.displayLyrics
+        var retry: TimeInterval?
+        defer { playerLyricsLedger.finish(key, delay: retry) }
+        do {
+            // Don't make requests for tracks glanced at while scrubbing through the queue.
+            try await Task.sleep(nanoseconds: 650_000_000)
+            let query = TrackLookup.Query(title: key.title, artist: key.artist, album: key.album, duration: key.duration)
+            let result = try await TrackLookup.automaticPlayerLyrics(query,
+                allowPlain: original.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            try Task.checkCancellation()
+            retry = 86_400
+            guard let result, songLibrary.applyPlayerLyrics(result, to: key, expected: original,
+                  willMutate: { objectWillChange.send() }) else { return }
+            if selectedTrackID == key.trackID, !playing, let track = songLibrary.track(id: key.trackID) {
+                lyricTicker = LyricTimeline(track.displayLyrics)
+            }
+            persistLibrary()
+        } catch {
+            if !Task.isCancelled { retry = 120 }
         }
-        let query = TrackLookup.Query(title: requested.displayTitle, artist: requested.artist,
-                                      album: requested.metadata?.album ?? "", duration: requested.duration)
-        let synced = try await TrackLookup.syncedPlayerLyrics(query)
-        try Task.checkCancellation()
-        guard let index = library.firstIndex(where: { $0.id == requested.id }) else { throw MetadataLookupError.noMatch }
-        let current = library[index]
-        guard current.fingerprint == requested.fingerprint, current.displayTitle == query.title,
-              current.artist == query.artist, (current.metadata?.album ?? "") == query.album,
-              current.duration == query.duration, current.displayLyrics == requested.displayLyrics else {
-            throw MetadataLookupError.noMatch
-        }
-        library[index].downloadedTimedLyrics = synced
-        if selectedTrackID == current.id && !playing { lyricTicker = LyricTimeline(synced) }
-        persistLibrary()
     }
     func updateSongInfo(_ id:UUID,title:String,artist:String,cover:Data?,restoreCover:Bool,lyrics:String?=nil)->String {
         objectWillChange.send()

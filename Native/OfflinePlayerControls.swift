@@ -52,12 +52,6 @@ private struct OfflineGlyphShape: Shape {
         case "line.3.horizontal": for y in [CGFloat(6),12,18] { move(4,y); line(20,y) }
         case "list.bullet": for y in [CGFloat(5),12,19] { move(3,y); line(5,y); move(9,y); line(21,y) }
         case "music.note.list": move(3,4); line(21,4); move(3,9); line(16,9); move(3,14); line(12,14); move(3,19); line(9,19); move(16,19); line(16,9); line(22,7); line(22,16); move(13,19); line(16,16); line(19,19); line(16,22); p.closeSubpath()
-        case "arrow.down.circle":
-            p.addEllipse(in: CGRect(x: pt(2,2).x, y: pt(2,2).y, width: r.width * 20 / 24, height: r.height * 20 / 24))
-            move(12,6); line(12,17); move(7,12); line(12,17); line(17,12)
-        case "waveform":
-            move(2,10); line(2,14); move(7,7); line(7,17)
-            move(12,3); line(12,21); move(17,6); line(17,18); move(22,9); line(22,15)
         case "arrow.up.left.and.arrow.down.right": move(3,10); line(3,3); line(10,3); move(14,3); line(21,3); line(21,10); move(21,14); line(21,21); line(14,21); move(10,21); line(3,21); line(3,14); move(3,3); line(9,9); move(21,21); line(15,15)
         default: move(8,18); line(8,4); line(20,2); line(20,15); move(5,18); line(8,15); line(11,18); line(8,21); p.closeSubpath(); move(17,15); line(20,12); line(23,15); line(20,18); p.closeSubpath()
         }

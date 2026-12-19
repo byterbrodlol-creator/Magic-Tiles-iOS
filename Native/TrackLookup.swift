@@ -248,9 +248,9 @@ enum TrackLookup {
         throw MetadataLookupError.sourcesFailed(failures.joined(separator:"\n"))
     }
 
-    // Explicit player lookup: no plaintext fallback and no permissive editor match.
+    // Player-only lookup: timed first, no permissive matches or second-provider query.
     @MainActor private static var playerLyricsRetryAt = Date.distantPast
-    @MainActor static func syncedPlayerLyrics(_ query: Query) async throws -> String {
+    @MainActor static func automaticPlayerLyrics(_ query: Query, allowPlain: Bool) async throws -> PlayerLyricsDownload? {
         let title = clean(query.title), artist = clean(query.artist), album = clean(query.album)
         guard !title.isEmpty, query.knownArtist, artist != "Unknown artist",
               query.duration.isFinite, (1...3_600).contains(query.duration) else { throw MetadataLookupError.noMatch }
@@ -262,7 +262,8 @@ enum TrackLookup {
             guard Date() >= playerLyricsRetryAt else { throw MetadataLookupError.http(429) }
             let endpoint = try url("https://lrclib.net/api/\(path)", params)
             var request = URLRequest(url: endpoint, timeoutInterval: 8)
-            request.setValue("MagicTiles-iOS/0.43.2 (https://github.com/byterbrodlol-creator/Magic-Tiles-iOS)", forHTTPHeaderField: "User-Agent")
+            let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "iOS"
+            request.setValue("MagicTiles/\(version) (https://github.com/byterbrodlol-creator/Magic-Tiles-iOS)", forHTTPHeaderField: "User-Agent")
             let (bytes, response) = try await URLSession.shared.data(for: request)
             try Task.checkCancellation()
             guard let http = response as? HTTPURLResponse, http.url?.scheme == "https",
@@ -281,20 +282,25 @@ enum TrackLookup {
         }
         // When the album is known, prefer LRCLIB's exact recording lookup.
         // Otherwise compare all results rather than accepting an ambiguous version.
+        var rows: [OfflineSyncedLyrics.Recording] = []
         if !album.isEmpty {
             do {
                 let bytes = try await fetch("get", signature)
                 let record = try JSONDecoder().decode(OfflineSyncedLyrics.Recording.self, from: bytes)
-                if let lyrics = verified([record]) { return lyrics }
+                if let lyrics = verified([record]) { return .timed(lyrics) }
+                rows.append(record)
             } catch MetadataLookupError.http(404) {
                 // A missing exact signature can still have a validated search match.
             }
             try await Task.sleep(nanoseconds: 300_000_000)
         }
         let bytes = try await fetch("search", search)
-        let rows = try JSONDecoder().decode([OfflineSyncedLyrics.Recording].self, from: bytes)
-        guard let lyrics = verified(rows) else { throw MetadataLookupError.noLyrics }
-        return lyrics
+        rows += try JSONDecoder().decode([OfflineSyncedLyrics.Recording].self, from: bytes)
+        if let lyrics = verified(rows) { return .timed(lyrics) }
+        if allowPlain, let lyrics = OfflineSyncedLyrics.matchPlain(rows, title: title, artist: artist, album: album, duration: query.duration) {
+            return .plain(lyrics)
+        }
+        return nil
     }
 
     private struct ArtworkCandidate{

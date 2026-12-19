@@ -100,8 +100,7 @@ import AVFoundation
                         OfflinePanelMini(track: track, player: player, accent: accent, vinyl: vinylStyle && vinylMotion,
                             vinylStyle: vinylStyle, artworkAction: hideLyrics)
                         OfflinePlayerLyrics(raw: track.displayLyrics, accent: accent, clock: player.clock,
-                            full: true, vinyl: vinylStyle, seek: player.seek, expand: {},
-                            download: lyricDownload(for: track))
+                            full: true, vinyl: vinylStyle, seek: player.seek, expand: {})
                             .id(track.id)
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                     }.padding(.horizontal, 16).frame(maxWidth: 540)
@@ -160,6 +159,11 @@ import AVFoundation
             }
 #if SPECTRUM_VISUAL_CAPTURE
             .task { await driveVisualFixture() }
+#else
+            .task(id: automaticLyricsKey) { [key = automaticLyricsKey] in
+                guard let key, !Task.isCancelled else { return }
+                await game.fetchAutomaticPlayerLyrics(for: key)
+            }
 #endif
             .onDisappear { cancelCoverSettlement(); player.stop() }
             .onReceive(NotificationCenter.default.publisher(for:CloudPlaybackHistory.restored)) { _ in player.restoreQueue() }
@@ -294,16 +298,16 @@ import AVFoundation
     @ViewBuilder private var lyricsCard: some View {
         if let track = player.track {
             OfflinePlayerLyrics(raw: track.displayLyrics, accent: accent, clock: player.clock, full: false, vinyl: vinylStyle,
-                seek: player.seek, expand: { withAnimation(motion) { lyrics = true } },
-                download: lyricDownload(for: track))
+                seek: player.seek, expand: { withAnimation(motion) { lyrics = true } })
                 .id(track.id)
         }
     }
 
-    private func lyricDownload(for track: SavedTrack) -> (() async throws -> Void)? {
-        // Transient previews and streams outside the library have no saved lyric slot.
-        guard player.track(track.id) != nil else { return nil }
-        return { try await game.fetchOfflineSyncedLyrics(for: track) }
+    private var automaticLyricsKey: PlayerLyricsLookupKey? {
+        // Only the current saved recording, never the whole library or a transient preview.
+        guard scenePhase == .active, !gameplayAudioActive, player.archiveSong == nil,
+              let track = player.track else { return nil }
+        return PlayerLyricsLookupKey(track)
     }
 
     private var settingsMenu: some View {

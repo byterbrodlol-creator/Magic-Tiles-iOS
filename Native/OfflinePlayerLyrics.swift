@@ -10,14 +10,11 @@ struct OfflinePlayerLyrics: View {
     var vinyl = false
     var seek: (Double) -> Void
     var expand: () -> Void
-    var download: (() async throws -> Void)? = nil
     @Environment(\.accessibilityReduceMotion) private var reduced
     @State private var parsed: [TimedLyricLine] = []
     @State private var active: Int?
     @State private var manualScroll = false
     @State private var animatedWords: [[TimedLyricWord]] = []
-    @State private var downloadTask: Task<Void, Never>?
-    @State private var lookupStatus: String?
     @AppStorage("offline.wordMode") private var wordMode = false
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -29,20 +26,6 @@ struct OfflinePlayerLyrics: View {
                         .buttonStyle(.plain).accessibilityLabel(L10n.text("Offline expand lyrics"))
                 }
             }
-            if let download, !TimedLyrics.hasWords(parsed) {
-                Button { startDownload(download) } label: {
-                    HStack(spacing: 8) {
-                        OfflineGlyph(downloadTask == nil ? "arrow.down.circle" : "waveform", size: 15)
-                        Text(L10n.text(downloadTask == nil ? "Download synced lyrics" : "Finding synced lyrics")).font(.subheadline.weight(.semibold))
-                        Spacer()
-                    }.padding(.horizontal, 12).frame(minHeight: 44)
-                        .foregroundStyle(accent)
-                        .background(accent.opacity(0.10), in: RoundedRectangle(cornerRadius: 9))
-                }.buttonStyle(.plain).disabled(downloadTask != nil)
-            }
-            if let lookupStatus {
-                Text(L10n.text(lookupStatus)).font(.caption).foregroundStyle(.secondary)
-            }
             if wordMode && !raw.isEmpty {
                 // Keep the disclosure stable while transitioning across lines.
                 if parsed.isEmpty || animatedWords.contains(where: { !$0.isEmpty && !$0.contains(where: \.linked) }) {
@@ -51,7 +34,7 @@ struct OfflinePlayerLyrics: View {
                 }
             }
             if raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                Text(L10n.text("No lyrics. Find or recognize them in Edit song.")).font(.subheadline).foregroundStyle(.secondary)
+                Text(L10n.text("No lyrics available")).font(.subheadline).foregroundStyle(.secondary)
             } else if parsed.isEmpty {
                 if full {
                     ScrollView {
@@ -107,30 +90,6 @@ struct OfflinePlayerLyrics: View {
                 let next = TimedLyrics.visibleIndex(at: time, in: parsed)
                 if next != active { active = next }
             }
-            .onDisappear {
-                downloadTask?.cancel()
-                downloadTask = nil
-            }
-    }
-    private func startDownload(_ lookup: @escaping () async throws -> Void) {
-        guard downloadTask == nil else { return }
-        lookupStatus = nil
-        downloadTask = Task { @MainActor in
-            defer { if !Task.isCancelled { downloadTask = nil } }
-            do {
-                try await lookup()
-                if !Task.isCancelled { lookupStatus = "Synced lyrics saved from LRCLIB" }
-            } catch {
-                guard !Task.isCancelled else { return }
-                if case MetadataLookupError.noLyrics = error {
-                    lookupStatus = "No matching synced lyrics found"
-                } else if case MetadataLookupError.noMatch = error {
-                    lookupStatus = "No matching synced lyrics found"
-                } else {
-                    lookupStatus = "Could not download synced lyrics"
-                }
-            }
-        }
     }
 
     private func lyricFont(_ highlighted: Bool) -> Font {

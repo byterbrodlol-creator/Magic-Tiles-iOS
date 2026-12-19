@@ -808,13 +808,25 @@ private enum TelegramCredentialStore {
             try ensureCurrent()
             return artistAlbumMessages.keys.sorted().compactMap { artistAlbumMessages[$0] }
         }
-        func callback(_ choice: TelegramMusicChoice, after: Int64, getAll: Bool) async throws -> Bool {
+        func callback(_ choice: TelegramMusicChoice, after: Int64, card: Int64, getAll: Bool) async throws -> Bool {
             let fresh = try await request(["@type":"getMessage","chat_id":cid,"message_id":choice.messageID],timeout:8)
             try ensureCurrent()
-            guard TelegramMusicResults.accepts(fresh, chatID:cid, senderID:uid, after:after),
-                  TelegramMusicResults.albumButton(fresh, getAll:getAll) == choice else { return false }
-            _ = try await request(["@type":"getCallbackQueryAnswer","chat_id":cid,"message_id":choice.messageID,
-                "payload":["@type":"callbackQueryPayloadData","data":choice.data]], timeout:12)
+            guard TelegramMusicResults.accepts(fresh, chatID:cid, senderID:uid, after:after) else { return false }
+            if getAll {
+                guard TelegramMusicResults.exactAlbumKeyboard(fresh, chat:cid, bot:uid, request:after, card:card,
+                    title:title, artist:artist, total:total, expected:expected) == choice else { return false }
+            } else {
+                guard TelegramMusicResults.exactAlbumCard(fresh, title:title, artist:artist, total:total),
+                      !TelegramMusicResults.albumReplyHasConflictingParent(fresh, chat:cid, allowedParents:[after, card]),
+                      TelegramMusicResults.albumButton(fresh, getAll:false) == choice else { return false }
+            }
+            do {
+                _ = try await request(["@type":"getCallbackQueryAnswer","chat_id":cid,"message_id":choice.messageID,
+                    "payload":["@type":"callbackQueryPayloadData","data":choice.data]], timeout:12)
+            } catch TelegramMusicError.timeout {
+                // The bot may have received the click even without an answer.
+                // Don't fire twice; continue waiting for correlated results.
+            }
             try ensureCurrent()
             return true
         }
@@ -880,6 +892,12 @@ private enum TelegramCredentialStore {
                         }) {
                             cardID = TelegramMusicResults.int(card["id"])
                             cardCover = TelegramMusicResults.artistAlbumCover(card)
+                        } else if let list = currentRows.first(where: {
+                            TelegramMusicResults.albumLineage($0, chat:cid, allowedParents:[requestID])
+                                && TelegramMusicResults.recognizableAlbumList($0, expected:expected)
+                                && TelegramMusicResults.albumButton($0, getAll:true) != nil
+                        }) {
+                            cardID = TelegramMusicResults.int(list["id"])
                         }
                     }
                     if let cardID {
@@ -887,18 +905,18 @@ private enum TelegramCredentialStore {
                             guard let id = TelegramMusicResults.int(message["id"]), id >= cardID,
                                   !TelegramMusicResults.albumReplyHasConflictingParent(message, chat:cid, allowedParents:[requestID, cardID])
                             else { continue }
-                            let confirmedList = id == cardID
-                                || TelegramMusicResults.albumLineage(message, chat:cid, allowedParents:[cardID])
-                                || (listRequested && TelegramMusicResults.recognizableAlbumList(message, expected:expected))
-                            if confirmedList, let choice = TelegramMusicResults.albumButton(message, getAll:true),
-                               try await callback(choice, after:requestID, getAll:true) {
+                            // The free keyboard may be a separate unthreaded
+                            // message sent without any prior navigation tap.
+                            if let choice = TelegramMusicResults.exactAlbumKeyboard(message, chat:cid, bot:uid,
+                                request:requestID, card:cardID, title:title, artist:artist, total:total, expected:expected),
+                               try await callback(choice, after:requestID, card:cardID, getAll:true) {
                                 dispatchID = id
                                 dispatchBaseline = messages.compactMap { TelegramMusicResults.int($0["id"]) }.max() ?? id
                                 deadline = ContinuousClock.now.advanced(by: .seconds(150))
                                 break
                             }
                             if id == cardID, !listRequested, let next = TelegramMusicResults.albumButton(message, getAll:false),
-                               try await callback(next, after:requestID, getAll:false) {
+                               try await callback(next, after:requestID, card:cardID, getAll:false) {
                                 listRequested = true
                                 break
                             }

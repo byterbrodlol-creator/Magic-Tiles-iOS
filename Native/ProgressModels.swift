@@ -59,6 +59,7 @@ struct SongPlaylist: Codable, Identifiable {
     var id=UUID()
     var name:String
     var fingerprints:[String]=[]
+    var importedAlbumID: Int64? = nil
 }
 struct ProgressEntry: Codable {
     var best:Int
@@ -383,6 +384,7 @@ enum OfflineSyncedLyrics {
         let duration: Double?
         let instrumental: Bool?
         let syncedLyrics: String?
+        var plainLyrics: String? = nil
     }
 
     private static func normalized(_ value: String?) -> String {
@@ -392,24 +394,38 @@ enum OfflineSyncedLyrics {
     }
 
     static func match(_ values: [Recording], title: String, artist: String, album: String, duration: Double) -> String? {
+        select(values, title: title, artist: artist, album: album, duration: duration) { row in
+            guard let lyrics = row.syncedLyrics?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  lyrics.utf8.count <= maxBytes else { return nil }
+            let lines = TimedLyrics.parse(lyrics)
+            return TimedLyrics.hasWords(lines) && lines.allSatisfy({ $0.time <= duration + 2 }) ? lyrics : nil
+        }
+    }
+
+    static func matchPlain(_ values: [Recording], title: String, artist: String, album: String, duration: Double) -> String? {
+        select(values, title: title, artist: artist, album: album, duration: duration) { row in
+            guard let lyrics = row.plainLyrics?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !lyrics.isEmpty, lyrics.utf8.count <= maxBytes, !TimedLyrics.hasWords(lyrics) else { return nil }
+            return lyrics
+        }
+    }
+
+    private static func select(_ values: [Recording], title: String, artist: String, album: String, duration: Double,
+                               payload: (Recording) -> String?) -> String? {
         let title = normalized(title), artist = normalized(artist), album = normalized(album)
         guard !title.isEmpty, !artist.isEmpty, duration.isFinite, (1...3_600).contains(duration) else { return nil }
         let candidates: [(album: String, lyrics: String)] = values.compactMap { row in
             guard row.instrumental != true, normalized(row.trackName) == title, normalized(row.artistName) == artist,
-                  let length = row.duration, length.isFinite, abs(length - duration) <= 2,
-                  let lyrics = row.syncedLyrics?.trimmingCharacters(in: .whitespacesAndNewlines),
-                  lyrics.utf8.count <= maxBytes else { return nil }
-            let lines = TimedLyrics.parse(lyrics)
-            guard TimedLyrics.hasWords(lines), lines.allSatisfy({ $0.time <= duration + 2 }) else { return nil }
-            // Don't accept a live/remix/single album just because the runtime is close.
+                  let length = row.duration, length.isFinite, abs(length - duration) <= 2 else { return nil }
             let release = normalized(row.albumName)
-            guard album.isEmpty || release.isEmpty || release == album else { return nil }
+            guard album.isEmpty || release.isEmpty || release == album, let lyrics = payload(row) else { return nil }
             return (release, lyrics)
         }
         let releaseMatches = album.isEmpty ? [] : candidates.filter { $0.album == album }
         let matches = Set((releaseMatches.isEmpty ? candidates : releaseMatches).map(\.lyrics))
         return matches.count == 1 ? matches.first : nil
     }
+
 }
 
 

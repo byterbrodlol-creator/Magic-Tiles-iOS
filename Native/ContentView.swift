@@ -726,12 +726,7 @@ struct ContentView: View {
         }
     }
     private var spectrumLibraryMedals:[String:(Int,Int)]{
-        var counts:[String:(Int,Int)]=[:]
-        for record in game.history where !record.custom{
-            let previous=counts[record.fingerprint] ?? (0,0)
-            counts[record.fingerprint]=(max(previous.0,record.stars),max(previous.1,record.crowns))
-        }
-        return counts
+        spectrumLibraryMedalIndex(game.history)
     }
     private var spectrumProfileTab:some View {
         ScrollView(showsIndicators:false){

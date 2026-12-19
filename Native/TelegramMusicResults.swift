@@ -497,7 +497,7 @@ extension TelegramMusicResults {
               let body = formatted["text"] as? String, body.utf8.count <= 12_000,
               let albumName = metadataValue(body, key: "Album"),
               let artistName = metadataValue(body, key: "Artist"),
-              let count = metadataValue(body, key: "Total tracks"),
+              let count = metadataValue(body, key: "Total tracks") ?? metadataValue(body, key: "Tracks amount"),
               Int(count) == total else { return false }
         return normalized(albumName) == normalized(title) && normalized(artistName) == normalized(artist)
     }
@@ -511,7 +511,7 @@ extension TelegramMusicResults {
     }
 
     static func albumButton(_ message: JSON, getAll: Bool) -> TelegramMusicChoice? {
-        let allowed: Set<String> = getAll ? ["get all"] : ["tracks", "track list", "tracklist", "list tracks", "show tracks", "show track list"]
+        let allowed: Set<String> = getAll ? ["get all"] : ["tracks", "track list", "tracklist", "list tracks", "show tracks", "show track list", "list of tracks", "show tracklist"]
         let matching = choices(message).filter {
             let undecorated = $0.label.replacingOccurrences(of: "\u{FE0F}", with: "")
                 .replacingOccurrences(of: "\u{FE0E}", with: "")
@@ -532,13 +532,30 @@ extension TelegramMusicResults {
         return message["reply_to"] is JSON && !albumLineage(message, chat: chat, allowedParents: allowedParents)
     }
 
+    static func albumIdentity(_ title: String, _ artist: String, _ duration: Double, _ expected: AlbumTrack) -> Bool {
+        let performer = normalized(artist)
+        let track = normalized(title)
+        guard !performer.isEmpty, !track.isEmpty,
+              performer == normalized(expected.artist),
+              expected.duration.map({ $0 <= 0 || duration <= 0 || abs($0 - duration) <= 12 }) != false else { return false }
+        if track == normalized(expected.title) { return true }
+        // Metadata providers disagree about whether a guest is listed in the
+        // title. Don't drop version information such as Live, Remix, or Demo.
+        func omitGuest(_ value: String) -> String {
+            normalized(value.replacingOccurrences(
+                of: #"(?i)\s*[\(\[](?:feat\.?|featuring|ft\.?)\s+[^)\]]+[\)\]]\s*$"#,
+                with: "", options:.regularExpression))
+        }
+        let plain = omitGuest(title)
+        guard !plain.isEmpty else { return false }
+        // Only one listing may omit the guest; don't merge different guests.
+        return (plain == track || omitGuest(expected.title) == normalized(expected.title))
+            && plain == omitGuest(expected.title)
+    }
+
     static func albumTrackIndex(_ track: TelegramMusicTrack, _ expected: [AlbumTrack]) -> Int? {
-        guard !normalized(track.artist).isEmpty, !normalized(track.title).isEmpty else { return nil }
-        let matches = expected.indices.filter { index in
-            let song = expected[index]
-            return normalized(song.title) == normalized(track.title)
-                && normalized(song.artist) == normalized(track.artist)
-                && (song.duration.map { $0 <= 0 || track.duration <= 0 || abs($0 - Double(track.duration)) <= 12 } ?? true)
+        let matches = expected.indices.filter {
+            albumIdentity(track.title, track.artist, Double(track.duration), expected[$0])
         }
         return matches.count == 1 ? matches.first : nil
     }
@@ -547,11 +564,32 @@ extension TelegramMusicResults {
         guard let content = message["content"] as? JSON else { return false }
         let body = ((content["caption"] ?? content["text"]) as? JSON)?["text"] as? String ?? ""
         guard !body.isEmpty, body.utf8.count <= 16_000 else { return false }
-        let lines = Set(body.split(whereSeparator: \.isNewline).map { normalized(String($0)) })
-        let wanted = Set(expected.map { normalized($0.artist + " " + $0.title) })
-        let matches = wanted.filter { entry in
-            !entry.isEmpty && lines.contains(where: { (" " + $0 + " ").contains(" " + entry + " ") })
-        }
-        return !matches.isEmpty && matches.count >= min(wanted.count, 3)
+        let matches = Set(body.split(whereSeparator: \.isNewline).compactMap { line -> Int? in
+            let parts = line.split(separator:"|", maxSplits:1)
+            guard parts.count == 2 else { return nil }
+            let clock = parts[0].trimmingCharacters(in:.whitespaces)
+                .split(separator:":").compactMap { Int($0) }
+            guard (2...3).contains(clock.count), clock.allSatisfy({ (0..<60).contains($0) }) else { return nil }
+            let seconds = clock.reduce(0) { $0 * 60 + $1 }
+            let label = normalized(String(parts[1]))
+            let matches = expected.indices.filter {
+                normalized(expected[$0].artist + " " + expected[$0].title) == label
+                    && (expected[$0].duration.map({ abs($0 - Double(seconds)) <= 12 }) ?? true)
+            }
+            return matches.count == 1 ? matches[0] : nil
+        })
+        return !matches.isEmpty && matches.count >= min(expected.count, 3)
     }
+
+    static func exactAlbumKeyboard(_ message: JSON, chat: Int64, bot: Int64, request: Int64, card: Int64,
+                                   title: String, artist: String, total: Int, expected: [AlbumTrack]) -> TelegramMusicChoice? {
+        guard accepts(message, chatID:chat, senderID:bot, after:request),
+              let id = int(message["id"]), id >= card,
+              !albumReplyHasConflictingParent(message, chat:chat, allowedParents:[request, card]),
+              exactAlbumCard(message, title:title, artist:artist, total:total)
+                  || albumLineage(message, chat:chat, allowedParents:[card])
+                  || recognizableAlbumList(message, expected:expected) else { return nil }
+        return albumButton(message, getAll:true)
+    }
+
 }

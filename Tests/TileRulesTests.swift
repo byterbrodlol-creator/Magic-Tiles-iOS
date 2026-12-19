@@ -253,6 +253,13 @@ import Foundation
         check(matchedLyrics([lyricRecord(),lyricRecord("To the Moon","Björk","Live Album",180,realWordLRC)]) == providerLRC,"Unrelated album outranked exact album")
         check(matchedLyrics([lyricRecord(),lyricRecord("To the Moon","Björk","Live Album",180,realWordLRC)],album:"") == nil,"Ambiguous album version silently selected")
         check(matchedLyrics([lyricRecord(),lyricRecord("To the Moon","Björk","The Album",180,realWordLRC)]) == nil,"Conflicting cue schedules silently selected")
+        let providerPlain: OfflineSyncedLyrics.Recording = try! JSONDecoder().decode(OfflineSyncedLyrics.Recording.self, from: Data(
+            #"{"trackName":"To the Moon","artistName":"Björk","albumName":"The Album","duration":180,"plainLyrics":"A plain verse","syncedLyrics":null}"#.utf8))
+        check(matchedLyrics([providerPlain]) == nil,"verified plaintext presented as timed")
+        check(OfflineSyncedLyrics.matchPlain([providerPlain], title:"To the Moon", artist:"Bjork", album:"The Album", duration:180)
+              == "A plain verse","verified plain fallback not decoded")
+        check(OfflineSyncedLyrics.matchPlain([providerPlain], title:"To the Moon (Live)", artist:"Bjork", album:"The Album", duration:180)
+              == nil,"plain fallback selected wrong recording")
         let quick=[TimedLyricLine(time:1,text:"One"),TimedLyricLine(time:1.2,text:"Two"),TimedLyricLine(time:3,text:"Three")]
         check(LyricMotion.frame(at:0.9,rate:1,lines:quick)==nil,"Early lyric")
         let transition=LyricMotion.frame(at:1.1,rate:1,lines:quick)!
