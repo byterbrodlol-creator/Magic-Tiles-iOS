@@ -64,7 +64,7 @@ for mode in classic library-classic liquid library-liquid artist-liquid wave-sea
   if [[ "$mode" == wave-rail ]]; then state="$wave_rail_marker"; fi
   if [[ "$mode" == library-playlist ]]; then state="$library_playlist_marker"; fi
   if [[ "$mode" == artist-album-empty ]]; then state="$artist_album_marker"; fi
-  if [[ "$mode" == motion || "$mode" == wave-opening || "$mode" == wave-empty ]]; then
+  if [[ "$mode" == library-liquid || "$mode" == motion || "$mode" == wave-opening || "$mode" == wave-empty ]]; then
     xcrun simctl io "$device" recordVideo --codec=h264 "$root/captures/$mode.mp4" &
     recorder=$!
     sleep 1
@@ -84,7 +84,7 @@ for mode in classic library-classic liquid library-liquid artist-liquid wave-sea
   sleep 1
   xcrun simctl io "$device" screenshot "$root/captures/$mode.png"
   if [[ "$mode" == wave-empty ]]; then sleep 2; fi
-  if [[ "$mode" == motion || "$mode" == wave-opening || "$mode" == wave-empty ]]; then
+  if [[ "$mode" == library-liquid || "$mode" == motion || "$mode" == wave-opening || "$mode" == wave-empty ]]; then
     kill -INT "$recorder"
     wait "$recorder" || true
     test -s "$root/captures/$mode.mp4"

@@ -97,8 +97,17 @@ import ImageIO
 
     private func waveButton(_ symbol: String, _ key: String, _ size: CGFloat, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: symbol).font(.system(size: size, weight: .medium))
-                .frame(minWidth: 44, minHeight: 52).contentShape(Rectangle())
+            Group {
+                if symbol == "play.fill" || symbol == "pause.fill" {
+                    MusicPlaySymbol(playing: model.playing, size: size)
+                } else if symbol == "forward.fill" || symbol == "backward.fill" {
+                    MusicSkipSymbol(forward: symbol == "forward.fill", size: size,
+                                    count: symbol == "forward.fill" ? nextPulse : previousPulse)
+                } else {
+                    Image(systemName: symbol).font(.system(size: size, weight: .medium))
+                        .musicSymbolResponse(symbol, reduced: reduced)
+                }
+            }.frame(minWidth: 44, minHeight: 52).contentShape(Rectangle())
         }.disabled(model.current == nil).accessibilityLabel(L10n.text(key))
     }
 

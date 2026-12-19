@@ -90,6 +90,8 @@ private enum MusicPane { case artwork, lyrics, queue }
     @Environment(\.accessibilityReduceMotion) private var reduced
     @AppStorage("MT.volume") private var volume = 1.0
     @State private var pane = MusicPane.artwork
+    @State private var forwardCount = 0
+    @State private var backCount = 0
     @State private var holdingPlayer = false
     @State private var previousTab = 0
     @GestureState(resetTransaction: Transaction(animation: .spring(response: 0.36, dampingFraction: 0.9))) private var drag: CGFloat = 0
@@ -146,6 +148,24 @@ private enum MusicPane { case artwork, lyrics, queue }
         }
         .onChange(of: tab) { if $0 != 1 { previousTab = $0 } }
         .onAppear { if tab != 1 { previousTab = tab } }
+#if SPECTRUM_VISUAL_CAPTURE
+        .onReceive(NotificationCenter.default.publisher(for: Notification.Name("QA.MusicTransition"))) { _ in
+            Task { @MainActor in
+                open()
+                try? await Task.sleep(nanoseconds: 850_000_000)
+                player.toggle()
+                try? await Task.sleep(nanoseconds: 750_000_000)
+                skip(1)
+                try? await Task.sleep(nanoseconds: 700_000_000)
+                withAnimation(motion) { pane = .queue }
+                try? await Task.sleep(nanoseconds: 750_000_000)
+                withAnimation(motion) { pane = .artwork }
+                try? await Task.sleep(nanoseconds: 750_000_000)
+                player.pause()
+                collapse()
+            }
+        }
+#endif
         .sheet(isPresented: $add) {
             OfflinePlayerLibrary(game: game, player: player, imports: imports, accent: tint, addOnly: true,
                 close: { add = false }, openTelegramSetup: { add = false; telegram() })
@@ -264,7 +284,7 @@ private enum MusicPane { case artwork, lyrics, queue }
                 if v.translation.height > 100 || (v.translation.height > 32 && v.predictedEndTranslation.height > 220) {
                     collapse()
                 } else if abs(v.translation.width) > max(65, abs(v.translation.height)) {
-                    player.skip(v.translation.width < 0 ? 1 : -1)
+                    skip(v.translation.width < 0 ? 1 : -1)
                 }
             }
     }
@@ -340,6 +360,7 @@ private enum MusicPane { case artwork, lyrics, queue }
             if player.archiveRecording == nil {
                 Button { game.toggleFavorite(track) } label: {
                     Image(systemName: track.favorite == true ? "star.fill" : "star")
+                        .musicSymbolResponse(track.favorite == true, reduced: reduced).id(track.id)
                         .font(.title2.weight(.medium)).frame(width: 44, height: 44).contentShape(Rectangle())
                 }.accessibilityLabel(L10n.text("Favorites"))
                     .accessibilityAddTraits(track.favorite == true ? .isSelected : [])
@@ -376,18 +397,23 @@ private enum MusicPane { case artwork, lyrics, queue }
             Image(systemName: icon).font(.title2).frame(width: 44, height: 44)
                 .foregroundStyle(.white.opacity(pane == target ? 1 : 0.7)).contentShape(Rectangle())
                 .symbolVariant(pane == target ? .fill : .none)
+                .musicSymbolResponse(pane == target, reduced: reduced)
         }.accessibilityLabel(L10n.text(key)).accessibilityAddTraits(pane == target ? .isSelected : [])
     }
     private func playButton(_ size: CGFloat) -> some View {
         Button { player.toggle() } label: {
-            Image(systemName: player.artworkPlaying ? "pause.fill" : "play.fill")
-                .font(.system(size: size)).frame(width: max(46, size + 22), height: max(44, size + 16))
+            MusicPlaySymbol(playing: player.artworkPlaying, size: size)
+                .frame(width: max(46, size + 22), height: max(44, size + 16))
         }.accessibilityLabel(L10n.text(player.artworkPlaying ? "Pause" : "Play"))
     }
+    private func skip(_ direction: Int) {
+        if direction > 0 { forwardCount &+= 1 } else { backCount &+= 1 }
+        player.skip(direction)
+    }
     private func skipButton(_ direction: Int, size: CGFloat) -> some View {
-        Button { player.skip(direction) } label: {
-            Image(systemName: direction > 0 ? "forward.fill" : "backward.fill")
-                .font(.system(size: size)).frame(width: max(46, size + 25), height: max(44, size + 16))
+        Button { skip(direction) } label: {
+            MusicSkipSymbol(forward: direction > 0, size: size, count: direction > 0 ? forwardCount : backCount)
+                .frame(width: max(46, size + 25), height: max(44, size + 16))
         }.accessibilityLabel(L10n.text(direction > 0 ? "Next" : "Previous"))
     }
 
@@ -397,11 +423,12 @@ private enum MusicPane { case artwork, lyrics, queue }
                 Text(L10n.text("Next")).font(.headline)
                 Spacer()
                 Button { player.toggleShuffle() } label: {
-                    Image(systemName: "shuffle").frame(width: 40, height: 40)
+                    Image(systemName: "shuffle").musicSymbolResponse(player.queue.shuffle, reduced: reduced).frame(width: 40, height: 40)
                         .background(.white.opacity(player.queue.shuffle ? 0.28 : 0), in: Circle())
                 }.accessibilityLabel(L10n.text("Offline shuffle")).disabled(player.archiveRecording != nil)
                 Button { player.cycleRepeat() } label: {
                     Image(systemName: player.queue.repeatMode == .one ? "repeat.1" : "repeat")
+                        .musicSymbolResponse(player.queue.repeatMode, reduced: reduced)
                         .frame(width: 40, height: 40)
                         .background(.white.opacity(player.queue.repeatMode != .off ? 0.28 : 0), in: Circle())
                 }.accessibilityLabel(L10n.text("Offline repeat")).disabled(player.archiveRecording != nil)
@@ -536,7 +563,6 @@ struct MusicScrollObserver: ViewModifier {
 // Only the leading title region owns the drag and context-menu recognizers.
 // Native buttons keep their entire hit regions, even when the title truncates.
 struct MiniTransportButton: UIViewRepresentable {
-    let icon: String
     let label: String
     let identifier: String
     let action: () -> Void
@@ -558,22 +584,29 @@ struct MiniTransportButton: UIViewRepresentable {
         control.invoke = action
         control.accessibilityIdentifier = identifier
         control.accessibilityLabel = label
-        let config = UIImage.SymbolConfiguration(pointSize: 21, weight: .semibold)
-        control.setImage(UIImage(systemName: icon, withConfiguration: config), for: .normal)
+        control.isAccessibilityElement = true
     }
 }
 
 @MainActor struct MiniTransport: View {
     @ObservedObject var player: OfflinePlayback
+    @State private var count = 0
     var body: some View {
         HStack(spacing: 0) {
-            MiniTransportButton(icon: player.artworkPlaying ? "pause.fill" : "play.fill",
-                label: L10n.text(player.artworkPlaying ? "Pause" : "Play"), identifier: "music.mini.toggle") {
-                    player.toggle()
-                }.frame(width: 50, height: 50)
-            MiniTransportButton(icon: "forward.fill", label: L10n.text("Next"), identifier: "music.mini.next") {
+            MiniTransportButton(label: L10n.text(player.artworkPlaying ? "Pause" : "Play"), identifier: "music.mini.toggle") {
+                player.toggle()
+            }.frame(width: 50, height: 50)
+                .overlay {
+                    MusicPlaySymbol(playing: player.artworkPlaying, size: 23)
+                        .allowsHitTesting(false).accessibilityHidden(true)
+                }
+            MiniTransportButton(label: L10n.text("Next"), identifier: "music.mini.next") {
+                count &+= 1
                 player.skip(1)
             }.frame(width: 50, height: 50)
+                .overlay {
+                    MusicSkipSymbol(forward: true, size: 21, count: count).allowsHitTesting(false)
+                }
         }.fixedSize()
     }
 }
@@ -593,5 +626,69 @@ private struct TransportPress: ButtonStyle {
             .opacity(configuration.isPressed ? 0.6 : 1)
             .scaleEffect(configuration.isPressed && !reduced ? 0.88 : 1)
             .animation(reduced ? nil : .spring(response: 0.26, dampingFraction: 0.78), value: configuration.isPressed)
+    }
+}
+
+/// Both mini and full controls read the same playback state. On iOS 16
+/// interpolate the existing transport shape in place of symbol replacement.
+struct MusicPlaySymbol: View {
+    let playing: Bool
+    let size: CGFloat
+    @Environment(\.accessibilityReduceMotion) private var reduced
+
+    @ViewBuilder var body: some View {
+        if reduced {
+            Image(systemName: playing ? "pause.fill" : "play.fill").font(.system(size: size))
+        } else if #available(iOS 17, *) {
+            Image(systemName: playing ? "pause.fill" : "play.fill")
+                .font(.system(size: size))
+                .contentTransition(.symbolEffect(.replace))
+                .animation(.easeInOut(duration: 0.22), value: playing)
+        } else {
+            OfflinePlayMorph(playing: playing, size: size * 1.24)
+        }
+    }
+}
+
+/// Each skip advances exactly one triangle. A new tap continues from the
+/// current presentation value instead of resetting a timer mid-animation.
+struct MusicSkipSymbol: View {
+    let forward: Bool
+    let size: CGFloat
+    let count: Int
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    var body: some View {
+        Triangles(phase: reduced ? 0 : Double(count), size: size)
+            .scaleEffect(x: forward ? 1 : -1, y: 1)
+            .animation(reduced ? nil : .timingCurve(0.25, 0.8, 0.35, 1, duration: 0.29), value: count)
+            .accessibilityHidden(true)
+    }
+    private struct Triangles: View, Animatable {
+        var phase: Double
+        let size: CGFloat
+        var animatableData: Double {
+            get { phase }
+            set { phase = newValue }
+        }
+        var body: some View {
+            let t = CGFloat(phase - floor(phase))
+            let stride = size * 0.76
+            ZStack {
+                ForEach(0..<3, id: \.self) { i in
+                    let scale: CGFloat = i == 0 ? t : i == 1 ? 1 : 1 - t
+                    Image(systemName: "play.fill").font(.system(size: size * 0.91, weight: .semibold))
+                        .scaleEffect(scale)
+                        .offset(x: (CGFloat(i) - 1.5 + t) * stride)
+                }
+            }.frame(width: size * 1.6, height: size)
+        }
+    }
+}
+
+extension View {
+    @ViewBuilder func musicSymbolResponse<Value: Equatable>(_ value: Value, reduced: Bool) -> some View {
+        if #available(iOS 17, *), !reduced {
+            symbolEffect(.bounce, value: value)
+        } else { self }
     }
 }

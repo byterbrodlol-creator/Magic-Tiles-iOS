@@ -182,8 +182,8 @@ import ImageIO
                         }.frame(maxWidth: .infinity, alignment: .leading)
                         if !local.isEmpty {
                             Button(action: toggleArtist) {
-                                Image(systemName: artistPlaying ? "pause.fill" : "play.fill")
-                                    .font(.title2.bold()).foregroundStyle(.black).frame(width: 50, height: 50)
+                                MusicPlaySymbol(playing: artistPlaying, size: 22)
+                                    .foregroundStyle(.black).frame(width: 50, height: 50)
                                     .background(.white, in: Circle())
                             }.accessibilityLabel(L10n.text(artistPlaying ? "Pause" : "Play"))
                         }

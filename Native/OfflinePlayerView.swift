@@ -242,10 +242,13 @@ import AVFoundation
             }
             return false
         }
+        try? await Task.sleep(nanoseconds: 600_000_000)
         guard tap("music.mini.toggle"), player.artworkPlaying else { return false }
-        try? await Task.sleep(nanoseconds: 300_000_000)
+        try? await Task.sleep(nanoseconds: 750_000_000)
         guard tap("music.mini.toggle"), !player.artworkPlaying else { return false }
+        try? await Task.sleep(nanoseconds: 600_000_000)
         guard tap("music.mini.next"), let next = player.track?.id, next != original else { return false }
+        try? await Task.sleep(nanoseconds: 600_000_000)
         player.select(original, autoplay: false)
         for _ in 0..<100 {
             if !player.loading && !player.seekPeaks.isEmpty { break }
@@ -298,6 +301,10 @@ import AVFoundation
         if scenario == "library-classic" || scenario == "library-liquid" {
             let passed = await exerciseMiniTransport()
             lyricsState = passed ? " miniTransport=passed" : " miniTransport=failed"
+            if passed && scenario == "library-liquid" {
+                NotificationCenter.default.post(name: Notification.Name("QA.MusicTransition"), object: nil)
+                try? await Task.sleep(nanoseconds: 5_000_000_000)
+            }
         }
         if scenario == "artist-liquid" { artistName = player.track?.artist }
         if scenario == "lyrics-words" || scenario == "lyrics-lines" {

@@ -185,7 +185,12 @@ private enum OfflineLibrarySource: String, CaseIterable, Hashable {
                 do { try await Task.sleep(nanoseconds: 600_000_000) } catch { return }
             }
             guard !Task.isCancelled else { return }
-            if skin.apple { pages = [.wave] } else { selectSource(.wave) }
+            if skin.apple {
+                // The fixture starts on the player, then changes to the library.
+                // Push only after that tab change and the initial queue restore.
+                do { try await Task.sleep(nanoseconds: 1_200_000_000) } catch { return }
+                pages = [.wave]
+            } else { selectSource(.wave) }
         }
 #endif
         .onDisappear {
@@ -987,7 +992,7 @@ private struct OfflineTrackRow: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(track.displayTitle).font(.system(size: 13, weight: .bold))
                             .foregroundStyle(current ? accent : OfflinePlayerPalette.text).lineLimit(1)
-                        Text(track.sourceLabel + L10n.artist(track) + " В· " + (track.filename as NSString).pathExtension.uppercased() + " В· " + track.timeLabel)
+                        Text(track.sourceLabel + L10n.artist(track) + " Р’В· " + (track.filename as NSString).pathExtension.uppercased() + " Р’В· " + track.timeLabel)
                             .font(.system(size: 11)).foregroundStyle(OfflinePlayerPalette.muted).lineLimit(1)
                     }.frame(maxWidth: .infinity, alignment: .leading)
                 }.frame(minHeight: 44).contentShape(Rectangle())
