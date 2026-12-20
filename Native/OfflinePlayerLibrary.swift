@@ -26,6 +26,9 @@ private enum OfflineLibrarySource: String, CaseIterable, Hashable {
     var waveAccentChanged: ((Color?) -> Void)? = nil
     var openTelegramSetup: (() -> Void)? = nil
     var inactive = false
+    // Reserve the expanded controls even while the glass dock is compact.
+    // Changing the content height on scroll makes the last rows jump.
+    var dockInset: CGFloat = 0
     var minimizeDock: ((Bool) -> Void)? = nil
     @Environment(\.musicAppearance) private var skin
     @State private var pages: [MusicPage] = []
@@ -300,6 +303,8 @@ private enum OfflineLibrarySource: String, CaseIterable, Hashable {
                     if addOnly { player.enqueue(track.id); close() }
                     else { player.select(track.id, source: visible.map(\.id)) }
                 } label: { MusicRowLabel(track: track, current: current) }
+                .accessibilityIdentifier("apple-song-\(number)")
+                .accessibilityAddTraits(current ? .isSelected : [])
                 if addOnly {
                     Button { player.enqueue(track.id); close() } label: { Image(systemName: "plus.circle").foregroundStyle(accent) }
                 } else {
@@ -1071,7 +1076,7 @@ private extension OfflinePlayerLibrary {
                             .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 24).padding(.bottom, 14)
                         albumGrid(recentAlbums)
                     }
-                }.padding(.horizontal, 20).padding(.bottom, 20)
+                }.padding(.horizontal, 20).padding(.bottom, 20 + dockInset)
             }
             .modifier(MusicScrollObserver(minimize: skin.glass ? minimizeDock : nil))
             .navigationTitle(L10n.text(addOnly ? "Offline add to queue" : "Music library"))
@@ -1151,6 +1156,7 @@ private extension OfflinePlayerLibrary {
         switch page {
         case .wave:
             waveContent.background(Color.black).foregroundStyle(.white).tint(.white)
+                .safeAreaInset(edge: .bottom, spacing: 0) { dockSpacer }
                 .navigationTitle(L10n.text("Wave")).navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItemGroup(placement: .primaryAction) {
@@ -1160,15 +1166,17 @@ private extension OfflinePlayerLibrary {
                 }
         case .online:
             onlineSourceContent.navigationTitle(L10n.text("Online")).navigationBarTitleDisplayMode(.inline)
+                .safeAreaInset(edge: .bottom, spacing: 0) { dockSpacer }
         case .playlists:
             ScrollView {
                 PlaylistDirectory(game: game, accent: accent) { pages.append(.playlist($0)) }
                     .id(game.accountOwner).padding(.horizontal, 20)
+                    .padding(.bottom, dockInset)
             }.navigationTitle(L10n.text("Playlists"))
         case .albums:
             ScrollView {
                 albumGrid(recentAlbums.sorted { albumTitle($0).localizedStandardCompare(albumTitle($1)) == .orderedAscending })
-                    .padding(20)
+                    .padding(20).padding(.bottom, dockInset)
             }.navigationTitle(L10n.text("Albums"))
         case .artists:
             let artists = Dictionary(grouping: game.library, by: \.artist)
@@ -1183,6 +1191,7 @@ private extension OfflinePlayerLibrary {
                     }.frame(minHeight: 54)
                 }
             }.listStyle(.plain).navigationTitle(L10n.text("Artists"))
+                .safeAreaInset(edge: .bottom, spacing: 0) { dockSpacer }
         case .search:
             songList(tracks, title: L10n.text("Search"))
                 .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always),
@@ -1197,6 +1206,10 @@ private extension OfflinePlayerLibrary {
         default:
             songList(tracks, title: L10n.text(page == .favorites ? "Favorites" : page == .flac ? "FLAC" : "Songs"))
         }
+    }
+
+    var dockSpacer: some View {
+        Color.clear.frame(height: dockInset).allowsHitTesting(false).accessibilityHidden(true)
     }
 
     func songList(_ visible: [SavedTrack], title: String, collection: Bool = false) -> some View {
@@ -1214,7 +1227,9 @@ private extension OfflinePlayerLibrary {
                     }
                 }.padding(20)
             }
-            trackRows(visible)
+            // This must travel with the scroll content. An inset outside the
+            // NavigationStack is lost when a destination is pushed.
+            trackRows(visible).padding(.bottom, dockInset > 0 ? dockInset + 10 : 0)
         }.scrollDismissesKeyboard(.interactively)
             .modifier(MusicScrollObserver(minimize: skin.glass ? minimizeDock : nil))
             .navigationTitle(collection && !addOnly && !visible.isEmpty ? "" : title)

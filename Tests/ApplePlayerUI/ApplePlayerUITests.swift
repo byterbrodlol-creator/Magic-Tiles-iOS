@@ -24,6 +24,47 @@ final class ApplePlayerUITests: XCTestCase {
         exercise("Apple Music Liquid Glass")
     }
 
+    @MainActor func testClassicLibraryEnd() { playLastSong("Apple Music Classic") }
+    @MainActor func testLiquidLibraryEnd() throws {
+        if #unavailable(iOS 26) { throw XCTSkip("Liquid Glass requires iOS 26.") }
+        playLastSong("Apple Music Liquid Glass")
+    }
+
+    @MainActor private func playLastSong(_ appearance: String) {
+        app.launchEnvironment["SPECTRUM_QA_CASE"] = "apple-library-end"
+        app.launchArguments = ["-MT.offlinePlayer.appearance", appearance,
+                               "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launch()
+        defer { app.terminate() }
+        let mini = control("apple-player-open")
+        waitForHittable(mini, timeout: 20)
+        let songs = app.buttons["Songs"].firstMatch
+        waitForHittable(songs)
+        songs.tap()
+        let first = control("apple-song-1")
+        XCTAssertTrue(first.waitForExistence(timeout: 5))
+        let last = control("apple-song-24")
+        for _ in 0..<4 {
+            if last.exists && last.frame.maxY < mini.frame.minY { break }
+            app.swipeUp()
+        }
+        XCTAssertTrue(last.waitForExistence(timeout: 5), app.debugDescription)
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "\(appearance) – bottom of Songs"
+        shot.lifetime = .keepAlways
+        add(shot)
+        XCTAssertLessThan(last.frame.maxY, mini.frame.minY)
+        XCTAssertTrue(last.isHittable)
+        last.tap()
+        let playing = control("music.mini.toggle")
+        let resumed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", "Pause"), object: playing)
+        XCTAssertEqual(XCTWaiter.wait(for: [resumed], timeout: 5), .completed)
+        mini.tap()
+        let cover = control("apple-player-large-cover")
+        XCTAssertTrue(cover.waitForExistence(timeout: 5))
+        XCTAssertEqual(cover.label, "Library track 24")
+    }
+
     @MainActor private func exercise(_ appearance: String) {
         app.launchEnvironment["SPECTRUM_QA_CASE"] = "apple-gestures"
         app.launchArguments = ["-MT.offlinePlayer.appearance", appearance,

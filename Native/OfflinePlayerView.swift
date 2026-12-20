@@ -22,6 +22,7 @@ import AVFoundation
     @State private var appleWave = false
     @State private var compactDock = false
     @State private var standaloneTab = 1
+    @State private var playerOrigin = 0
     private var musicTab: Binding<Int> { embeddedTab ?? $standaloneTab }
     private var compactBar: Bool { compactDock && skin.glass && activeTab == 0 && !appleWave }
     private var chromeHeight: CGFloat {
@@ -29,7 +30,8 @@ import AVFoundation
     }
     private var activeTab: Int { skin.apple ? musicTab.wrappedValue : (embeddedTab?.wrappedValue ?? 1) }
     private var libraryVisible: Bool { library || activeTab == 0 }
-    private var settingsVisible: Bool { settings || activeTab == 2 }
+    private var appleExpanded: Bool { skin.apple && activeTab == 1 && player.track != nil }
+    private var settingsVisible: Bool { settings || activeTab == 2 || (appleExpanded && playerOrigin == 2) }
     @AppStorage("MT.volume") private var playbackVolume = 1.0
     @AppStorage("MT.theme") private var theme = "Classic"
     @AppStorage("MT.customThemeRevision") private var themeRevision = 0
@@ -136,6 +138,8 @@ import AVFoundation
                         accent: accent, sleepMinutes: player.sleepMinutes, setSleep: player.setSleep, close: hideSettings,
                         embedded: embeddedTab != nil || skin.apple, dockInset: skin.apple ? chromeHeight : 0, openTelegram: { telegram = true }, openCloud: { cloudSettings = true })
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .allowsHitTesting(!appleExpanded && artistName == nil)
+                        .accessibilityHidden(appleExpanded || artistName != nil)
                         .transition(reduced ? .identity : .opacity.combined(with: .offset(x: 12))).zIndex(skin.apple ? 4 : 41)
                 }
             }
@@ -199,19 +203,18 @@ import AVFoundation
     }
 
     @ViewBuilder private var appleScene: some View {
-        let expanded = activeTab == 1 && player.track != nil
+        let expanded = appleExpanded
         OfflinePlayerLibrary(game: game, player: player, imports: artistImports, accent: accent,
             close: hideLibrary, waveAccentChanged: { appleWave = $0 != nil }, openTelegramSetup: { telegram = true },
-            inactive: expanded || settingsVisible, minimizeDock: { compact in
+            inactive: expanded || settingsVisible, dockInset: chromeHeight, minimizeDock: { compact in
                 guard compactDock != compact else { return }
                 withAnimation(reduced ? nil : .spring(response: 0.32, dampingFraction: 0.9)) { compactDock = compact }
             })
-            .safeAreaInset(edge: .bottom, spacing: 0) { Color.clear.frame(height: chromeHeight).allowsHitTesting(false) }
             .opacity(settingsVisible ? 0 : 1)
             .allowsHitTesting(!expanded && !settingsVisible && artistName == nil)
             .accessibilityHidden(expanded || settingsVisible || artistName != nil)
         MusicPlayerChrome(game: game, player: player, imports: artistImports,
-            tab: musicTab, waveActive: appleWave, compact: compactBar,
+            tab: musicTab, previousTab: $playerOrigin, waveActive: appleWave, compact: compactBar,
             restoreBar: { compactDock = false }, artist: { name in
                 withAnimation(reduced ? nil : .spring(response: 0.41, dampingFraction: 0.93)) { artistName = name }
             }, exit: close, telegram: { telegram = true })

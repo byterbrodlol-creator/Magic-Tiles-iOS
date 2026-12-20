@@ -204,12 +204,13 @@ private struct AppleTimedLyrics: View {
                     if let focus { proxy.scrollTo(focus, anchor: anchor) }
                 }
                 .onChange(of: focus) { next in
-                    // Skip the ripple on seeks, interruptions and resume after browsing.
-                    let adjacent = centered.map { $0 + 1 } == next && next != nil
-                    withAnimation(adjacent && !reduced ? .easeInOut(duration: 0.52) : nil) { centered = next }
+                    // Keep the last reading position through instrumental gaps.
+                    // Give the scroll view sole ownership of vertical motion.
                     guard let next else { return }
-                    withAnimation(reduced ? nil : .spring(response: adjacent ? 0.57 : 0.43,
-                                                           dampingFraction: 0.92)) {
+                    let adjacent = centered.map { $0 + 1 } == next
+                    centered = next
+                    withAnimation(reduced ? nil : .spring(response: adjacent ? 0.53 : 0.40,
+                                                           dampingFraction: 1, blendDuration: 0.12)) {
                         proxy.scrollTo(next, anchor: anchor)
                     }
                 }
@@ -229,7 +230,6 @@ private struct AppleTimedLyrics: View {
         LazyVStack(alignment: .leading, spacing: 12) {
             ForEach(document.lines.indices, id: \.self) { i in
                 let line = document.lines[i]
-                let rank = min(5, max(0, i - (centered ?? i) + 1))
                 Button {
                     seek(line.time)
                     browsing = false
@@ -243,7 +243,6 @@ private struct AppleTimedLyrics: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel(Text(line.text))
                 .accessibilityAddTraits(i == active ? .isSelected : [])
-                .modifier(LyricLag(rank: CGFloat(rank)))
                 .id(i)
             }
         }
@@ -253,12 +252,13 @@ private struct AppleTimedLyrics: View {
         let selected = active == i
         let words = document.words[i]
         let showWords = wordMode && selected && !words.isEmpty
-        let distance = focus.map { abs($0 - i) } ?? 0
+        let distance = (focus ?? centered).map { abs($0 - i) } ?? 0
         let dimmed = contrast == .increased || voiceOver || browsing ? 0.78 : distance > 1 ? 0.42 : 0.54
         // Paint the highlight over a constant text layout so neither line wraps
         // nor row heights jump at a boundary, even with Dynamic Type.
         return Text(line.text)
             .opacity(showWords ? 0 : selected ? 1 : dimmed)
+            .animation(reduced || wordMode ? nil : .easeInOut(duration: 0.24), value: selected)
             .overlay(alignment: .leading) {
                 if showWords {
                     if #available(iOS 18, *), !reduced, !voiceOver {
@@ -272,25 +272,6 @@ private struct AppleTimedLyrics: View {
             }
             .foregroundStyle(accent)
             .font(.system(size: lineSize, weight: .bold))
-            .scaleEffect(distance == 0 || reduced ? 1 : 0.955, anchor: .leading)
-            .animation(reduced ? nil : .spring(response: 0.44, dampingFraction: 0.9), value: distance)
-    }
-}
-
-/// Delay the following rows progressively during one forward step. The effect
-/// is zero at both endpoints, so it never changes the scroll target or layout.
-private struct LyricLag: GeometryEffect {
-    var rank: CGFloat
-    var animatableData: CGFloat {
-        get { rank }
-        set { rank = newValue }
-    }
-    func effectValue(size: CGSize) -> ProjectionTransform {
-        // As each rank decreases by one, later rows peak a little later.
-        let step = floor(rank)
-        let phase = pow(1 - (rank - step), 1 + step * 0.42)
-        let delay = 4 * phase * (1 - phase) * min(14, (step + 1) * 3)
-        return ProjectionTransform(CGAffineTransform(translationX: 0, y: delay))
     }
 }
 
@@ -381,7 +362,6 @@ private struct LyricSweepRenderer: TextRenderer {
                     let fill = min(1, max(0, (progress * 1.6 - fraction) / 0.6))
                     var ink = context
                     ink.opacity *= idleOpacity + (1 - idleOpacity) * fill
-                    ink.translateBy(x: 0, y: -1.6 * CGFloat(4 * fill * (1 - fill)))
                     ink.draw(glyph, options: .disablesSubpixelQuantization)
                 }
             }

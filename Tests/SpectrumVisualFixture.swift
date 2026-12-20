@@ -108,6 +108,20 @@ import UIKit
                 return
             }
         }
+        if scenario == "apple-library-end", let audio = game.library.first {
+            // A long in-memory queue using the imported audio. The last row
+            // must be playable without pulling the scroll view past its end.
+            UserDefaults.standard.set("Queue", forKey: "player.library.sort")
+            let originals = Array(game.library.prefix(3))
+            game.songLibrary.tracks = originals + ((originals.count + 1)...24).map { index in
+                var item = SavedTrack(id: UUID(), title: "Library track \(index)",
+                                      filename: audio.filename, fingerprint: "test-\(index)",
+                                      duration: audio.duration)
+                item.userArtist = "Spectrum QA"
+                return item
+            }
+            tab = 0
+        }
         if scenario.hasPrefix("wave-") {
             let rect = CGRect(x: 0, y: 0, width: 400, height: 400)
             let cover = UIGraphicsImageRenderer(size: rect.size).image { context in

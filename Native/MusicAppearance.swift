@@ -82,6 +82,36 @@ struct MusicAppearanceChoices: View {
 
 private enum MusicPane { case artwork, lyrics, queue }
 
+// Animate one opaque sheet. The mini-player occupies 56 pt above the tab
+// bar, its gap and the lower margin. At rest the mask clears both safe areas.
+private struct PlayerSheetMask: Shape {
+    var progress: CGFloat
+    var animatableData: CGFloat {
+        get { progress }
+        set { progress = newValue }
+    }
+
+    func path(in rect: CGRect) -> Path {
+        let p = min(1, max(0, progress))
+        let margin = 14 * (1 - p)
+        let bleed = 110 * pow(p, 8)
+        let bounds = CGRect(x: rect.minX + margin, y: rect.minY - bleed,
+                            width: max(0, rect.width - 2 * margin),
+                            height: 56 + p * (rect.height - 56) + 2 * bleed)
+        return RoundedRectangle(cornerRadius: 28 + 20 * p, style: .continuous).path(in: bounds)
+    }
+}
+
+private struct PlayerSheetReveal: ViewModifier {
+    let progress: CGFloat
+    let travel: CGFloat
+
+    func body(content: Content) -> some View {
+        content.clipShape(PlayerSheetMask(progress: progress))
+            .offset(y: travel * (1 - progress))
+    }
+}
+
 /// Shared by the artwork and the header so reversing a tap retargets the
 /// running spring instead of starting a second, independent transition.
 private enum MusicMotion {
@@ -101,6 +131,7 @@ private enum MusicMotion {
     @ObservedObject var player: OfflinePlayback
     @ObservedObject var imports: PlayerArtistImports
     @Binding var tab: Int
+    @Binding var previousTab: Int
     var waveActive: Bool
     var compact: Bool
     var restoreBar: () -> Void
@@ -115,7 +146,6 @@ private enum MusicMotion {
     @State private var forwardCount = 0
     @State private var backCount = 0
     @State private var holdingPlayer = false
-    @State private var previousTab = 0
     @GestureState(resetTransaction: Transaction(animation: .spring(response: 0.36, dampingFraction: 0.9))) private var drag: CGFloat = 0
     @State private var add = false
     @State private var playlist: SavedTrack?
@@ -131,28 +161,27 @@ private enum MusicMotion {
     private var tint: Color { MusicAppearance.tint }
     private var expanded: Bool { tab == 1 && player.track != nil }
 
+    private func presentation(height: CGFloat) -> AnyTransition {
+        if reduced { return .identity }
+        if !style.glass { return .offset(y: height + 110) }
+        let distance = max(0, height - (compact ? 62 : 128))
+        return .modifier(active: PlayerSheetReveal(progress: 0, travel: distance),
+                         identity: PlayerSheetReveal(progress: 1, travel: distance))
+    }
+
     var body: some View {
         GeometryReader { geo in
             ZStack(alignment: .bottom) {
                 if expanded, let track = player.track {
                     full(track, size: geo.size)
+                        .background { playerBackdrop.ignoresSafeArea(.container).allowsHitTesting(false) }
                         .offset(y: drag)
-                        .transition(reduced ? .identity : .opacity.combined(with: .offset(y: 54)))
+                        .transition(presentation(height: geo.size.height))
                         .zIndex(1)
                 } else {
                     dock.transition(reduced ? .identity : .opacity.combined(with: .offset(y: 18)))
                 }
             }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-        }
-        .background {
-            if expanded {
-                playerBackdrop
-                    .ignoresSafeArea(.container)
-                    .opacity(1 - min(0.50, Double(drag) / 400))
-                    .transition(.opacity)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-            }
         }
         .overlayPreferenceValue(MusicCoverAnchors.self) { anchors in
             GeometryReader { geo in
@@ -269,7 +298,6 @@ private enum MusicMotion {
                         HStack(spacing: 12) {
                             coverSpace(.mini, side: style.glass ? 34 : 42)
                             title(track, size: 16)
-                            Spacer(minLength: 0)
                         }.frame(maxWidth: .infinity, minHeight: 50, alignment: .leading).contentShape(Rectangle())
                     }
                     .clipped().contentShape(Rectangle())
@@ -363,6 +391,9 @@ private enum MusicMotion {
     private func title(_ track: SavedTrack, size: CGFloat) -> some View {
         Text(track.displayTitle).font(.system(size: size, weight: size > 17 ? .bold : .medium))
             .lineLimit(1).truncationMode(.tail)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentTransition(.opacity)
+            .animation(reduced ? nil : .easeInOut(duration: 0.20), value: track.id)
     }
 
     // The existing player extracts the cover color asynchronously. A static
@@ -490,7 +521,7 @@ private enum MusicMotion {
     private func playerControls(_ track: SavedTrack, compact: Bool) -> some View {
         VStack(spacing: 2) {
             MusicTimeline(clock: player.clock, duration: player.duration, peaks: player.seekPeaks, seek: player.seek)
-                .id(track.id).padding(.horizontal, 30)
+                .id(track.id).padding(.horizontal, 32)
             HStack(spacing: compact ? 22 : 34) {
                 skipButton(-1, size: compact ? 28 : 34)
                 playButton(compact ? 42 : 52)
@@ -519,6 +550,8 @@ private enum MusicMotion {
                 Button { artist(track.artist) } label: {
                     HStack(spacing: 5) {
                         Text(player.cloudStatus ?? L10n.artist(track)).lineLimit(1)
+                            .contentTransition(.opacity)
+                            .animation(reduced ? nil : .easeInOut(duration: 0.20), value: track.id)
                     }.font(.system(size: pane == .artwork ? 20 : 15)).foregroundStyle(.white.opacity(0.72))
                 }.disabled(track.artist.isEmpty || player.archiveRecording != nil)
             }.frame(maxWidth: .infinity, alignment: .leading)
@@ -745,6 +778,7 @@ private struct MusicTimeline: View {
     @GestureState private var draft: Double? = nil
     @State private var waveform = false
     @State private var waveformPreview: Double?
+    @State private var lastTick: Double?
     @Environment(\.accessibilityReduceMotion) private var reduced
     private var expanded: Bool { waveform && !peaks.isEmpty }
 
@@ -758,7 +792,7 @@ private struct MusicTimeline: View {
     var body: some View {
         let position = bounded((expanded ? waveformPreview : draft.map { $0 * length }) ?? clock.time)
         let progress = length > 0 ? position / length : 0
-        VStack(spacing: -3) {
+        VStack(spacing: -8) {
             Group {
                 if expanded {
                     OfflineSeekRail(elapsed: clock.time, duration: length, peaks: peaks,
@@ -767,7 +801,8 @@ private struct MusicTimeline: View {
                         expanded: $waveform, seek: seek, previewChanged: { waveformPreview = $0 })
                 } else {
                     GeometryReader { geo in
-                        ApplePlayerSliderRail(progress: progress, active: draft != nil)
+                        ApplePlayerSliderRail(progress: progress, active: draft != nil,
+                                              interpolate: isPlaybackTick)
                             .gesture(DragGesture(minimumDistance: 0)
                                 .updating($draft) { value, draft, transaction in
                                     transaction.animation = nil
@@ -806,8 +841,17 @@ private struct MusicTimeline: View {
                 Text(verbatim: stamp(position))
                 Spacer()
                 Text(verbatim: "−" + stamp(length - position))
-            }.font(.system(size: 12, weight: .semibold).monospacedDigit()).foregroundStyle(.white.opacity(0.62))
+            }.font(.system(size: 12, weight: .semibold).monospacedDigit())
+                .foregroundStyle(.white.opacity(draft == nil ? 0.60 : 1))
+                .allowsHitTesting(false)
         }
+        .onChange(of: clock.time) { lastTick = $0 }
+    }
+
+    private var isPlaybackTick: Bool {
+        guard let lastTick, draft == nil, !reduced else { return false }
+        let delta = clock.time - lastTick
+        return delta > 0 && delta < 0.22
     }
     private static func vertical(_ delta: CGSize) -> Bool {
         abs(delta.height) > max(8, abs(delta.width))
@@ -817,6 +861,7 @@ private struct MusicTimeline: View {
 private struct ApplePlayerSliderRail: View {
     let progress: Double
     let active: Bool
+    var interpolate = false
     @Environment(\.accessibilityReduceMotion) private var reduced
 
     static func fraction(_ location: CGFloat, width: CGFloat) -> Double {
@@ -826,14 +871,17 @@ private struct ApplePlayerSliderRail: View {
 
     var body: some View {
         GeometryReader { geometry in
-            // Animate thickness only; the fill stays under the finger.
-            Capsule().fill(.white.opacity(active ? 0.33 : 0.25))
-                .overlay(alignment: .leading) {
-                    Capsule().fill(.white.opacity(active ? 1 : 0.80))
-                        .frame(width: geometry.size.width * CGFloat(progress))
+            // Clip once so the playhead stays straight at any position. Only
+            // interpolate normal clock ticks; taps and seeks apply immediately.
+            Rectangle().fill(.white.opacity(active ? 0.34 : 0.24))
+                .overlay {
+                    Rectangle().fill(.white.opacity(active ? 1 : 0.76))
+                        .scaleEffect(x: CGFloat(progress), y: 1, anchor: .leading)
+                        .animation(interpolate ? .linear(duration: 0.10) : nil, value: progress)
                 }
-                .frame(height: active ? 13 : 6)
-                .animation(reduced ? nil : .spring(response: 0.27, dampingFraction: 0.85), value: active)
+                .frame(height: active ? 14 : 7)
+                .clipShape(Capsule())
+                .animation(reduced ? nil : .spring(response: 0.28, dampingFraction: 0.92), value: active)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .contentShape(Rectangle())
         }.contentShape(Rectangle())
@@ -877,7 +925,11 @@ struct MusicScrollObserver: ViewModifier {
     @ViewBuilder func body(content: Content) -> some View {
         if #available(iOS 26, *), let minimize {
             content.onScrollGeometryChange(for: Int.self) { geometry in
-                let y = geometry.contentOffset.y + geometry.contentInsets.top
+                // Rubber-banding at the bottom isn't a change of scroll
+                // direction. Keep it out of the dock's collapse threshold.
+                let end = max(0, geometry.contentSize.height + geometry.contentInsets.top
+                              + geometry.contentInsets.bottom - geometry.containerSize.height)
+                let y = min(end, geometry.contentOffset.y + geometry.contentInsets.top)
                 return y.isFinite ? Int(max(0, min(y, 10_000_000)) / 8) * 8 : 0
             } action: { _, next in
                 let y = Double(next)
@@ -996,30 +1048,67 @@ private struct TransportPress: ButtonStyle {
     }
 }
 
-/// Both mini and full controls read the same playback state. On iOS 16
-/// interpolate the existing transport shape in place of symbol replacement.
+/// Keep a fixed footprint. The two rounded halves of Play separate into
+/// Pause bars without the disappearing frame of a symbol replacement.
 struct MusicPlaySymbol: View {
     let playing: Bool
     let size: CGFloat
     @Environment(\.accessibilityReduceMotion) private var reduced
 
-    @ViewBuilder var body: some View {
-        if reduced {
-            Image(systemName: playing ? "pause.fill" : "play.fill").font(.system(size: size))
-        } else if #available(iOS 17, *) {
-            Image(systemName: playing ? "pause.fill" : "play.fill")
-                .font(.system(size: size))
-                .contentTransition(.symbolEffect(.replace))
-                .animation(MusicMotion.control, value: playing)
-        } else {
-            OfflinePlayMorph(playing: playing, size: size * 1.24)
-        }
+    var body: some View {
+        MusicPlayShape(pause: playing ? 1 : 0)
+            .fill()
+            .frame(width: size, height: size)
+            .animation(reduced ? nil : .spring(response: 0.32, dampingFraction: 0.86), value: playing)
+            .accessibilityHidden(true)
     }
 }
 
-/// Keep the native SF Symbols silhouette at rest. During a skip the leading
-/// triangle advances to the trailing slot, the old tip recedes, and a new
-/// triangle enters at the opposite edge. The tap target does not move.
+private struct MusicPlayShape: Shape {
+    var pause: CGFloat
+    var animatableData: CGFloat {
+        get { pause }
+        set { pause = newValue }
+    }
+
+    func path(in rect: CGRect) -> Path {
+        let t = min(1, max(0, pause))
+        func pt(_ x: CGFloat, _ y: CGFloat, _ u: CGFloat, _ v: CGFloat) -> CGPoint {
+            CGPoint(x: rect.minX + (x + (u - x) * t) * rect.width,
+                    y: rect.minY + (y + (v - y) * t) * rect.height)
+        }
+        var p = Path()
+        // The small overlap at rest seals the seam on non-integral scales.
+        for right in [false, true] {
+            let l: CGFloat = right ? 0.568 : 0.194
+            let r = l + 0.238
+            let a: CGFloat = right ? 0.436 : 0.16
+            let b: CGFloat = right ? 0.96 : 0.466
+            let top = (a - 0.16) * 0.55 + 0.06
+            let tip = (b - 0.16) * 0.55 + 0.06
+            let cutL: CGFloat = right ? 0 : 0.105
+            let cutR: CGFloat = right ? 0.108 : 0
+            let rad: CGFloat = 0.060
+            p.move(to: pt(a, top + cutL, l, 0.10 + rad))
+            p.addQuadCurve(to: pt(a + cutL, top + cutL * 0.55, l + rad, 0.10),
+                           control: pt(a, top, l, 0.10))
+            p.addLine(to: pt(b - cutR, tip - cutR * 0.55, r - rad, 0.10))
+            p.addQuadCurve(to: pt(b - cutR, right ? 1 - tip + cutR * 0.55 : tip, r, 0.10 + rad),
+                           control: pt(b, tip, r, 0.10))
+            p.addLine(to: pt(b - cutR, 1 - tip + cutR * 0.55, r, 0.90 - rad))
+            p.addQuadCurve(to: pt(b - cutR, 1 - tip + cutR * 0.55, r - rad, 0.90),
+                           control: pt(b - cutR, 1 - tip + cutR * 0.55, r, 0.90))
+            p.addLine(to: pt(a + cutL, 1 - top - cutL * 0.55, l + rad, 0.90))
+            p.addQuadCurve(to: pt(a, 1 - top - cutL, l, 0.90 - rad),
+                           control: pt(a, 1 - top, l, 0.90))
+            p.closeSubpath()
+        }
+        return p
+    }
+}
+
+/// Move intact rounded triangles through two slots. No slicing or swapping
+/// of glyph halves at the midpoint, even when the user taps repeatedly.
 struct MusicSkipSymbol: View {
     let forward: Bool
     let size: CGFloat
@@ -1029,7 +1118,7 @@ struct MusicSkipSymbol: View {
     var body: some View {
         SkipHandoff(phase: reduced ? 0 : Double(count), size: size)
             .scaleEffect(x: forward ? 1 : -1, y: 1)
-            .animation(reduced ? nil : .timingCurve(0.32, 0, 0.18, 1, duration: 0.30), value: count)
+            .animation(reduced ? nil : .timingCurve(0.27, 0.06, 0.20, 1, duration: 0.31), value: count)
             .accessibilityHidden(true)
     }
 
@@ -1043,47 +1132,19 @@ struct MusicSkipSymbol: View {
 
         var body: some View {
             Canvas { context, canvas in
-                guard let glyph = context.resolveSymbol(id: 0) else { return }
-                let w = glyph.size.width, h = glyph.size.height
-                guard w > 0, h > 0 else { return }
-                let fit = min(1, canvas.width / w, canvas.height / h)
-                var base = context
-                base.translateBy(x: (canvas.width - w * fit) * 0.5, y: (canvas.height - h * fit) * 0.5)
-                base.scaleBy(x: fit, y: fit)
-                // No work between taps: at rest, paint the single native glyph.
                 let t = CGFloat(phase - floor(phase))
-                if t < 0.001 || t > 0.999 {
-                    base.draw(glyph, at: .zero, anchor: .topLeading)
-                    return
-                }
-                base.clip(to: Path(CGRect(x: 0, y: 0, width: w, height: h)))
-                func half(_ trailing: Bool, center: CGFloat, scale: CGFloat) {
+                let step = canvas.width / 2
+                func triangle(_ x: CGFloat, _ scale: CGFloat) {
                     guard scale > 0.001 else { return }
-                    let sourceX: CGFloat = trailing ? w / 2 : 0
-                    var part = base
-                    part.translateBy(x: w * center, y: h * 0.5)
-                    part.scaleBy(x: scale, y: scale)
-                    part.translateBy(x: -(sourceX + w * 0.25), y: -h * 0.5)
-                    part.clip(to: Path(CGRect(x: sourceX, y: 0, width: w / 2, height: h)))
-                    part.draw(glyph, at: .zero, anchor: .topLeading)
+                    let side = size * scale
+                    let box = CGRect(x: x * step - side * 0.53, y: (canvas.height - side) / 2,
+                                     width: side, height: side)
+                    context.fill(MusicPlayShape(pause: 0).path(in: box), with: .color(.white))
                 }
-                func ramp(_ x: CGFloat) -> CGFloat {
-                    let u = min(1, max(0, x))
-                    return u * u * (3 - 2 * u)
-                }
-                let entering = ramp((t - 0.06) / 0.79)
-                let leaving = 1 - ramp(t / 0.79)
-                // Keep all three shapes anchored to the footprint of two;
-                // there is no travelling third arrow outside the button.
-                half(true, center: 1 - 0.25 * leaving, scale: leaving)
-                half(false, center: 0.25 * entering, scale: entering)
-                half(t >= 0.5, center: 0.25 + 0.5 * t, scale: 1)
-            } symbols: {
-                Image(systemName: "forward.fill")
-                    .font(.system(size: size, weight: .medium))
-                    .foregroundStyle(.white).fixedSize().tag(0)
-            }
-            .frame(width: size * 1.65, height: size * 1.25)
+                triangle(t * 0.5, t)
+                triangle(0.5 + t, 1)
+                triangle(1.5 + t * 0.5, 1 - t)
+            }.frame(width: size * 1.44, height: size)
         }
     }
 }
