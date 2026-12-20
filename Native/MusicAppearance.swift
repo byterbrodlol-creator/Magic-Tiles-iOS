@@ -255,7 +255,10 @@ private enum MusicMotion {
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .modifier(PlayerFade(progress: progress, start: 0.14, end: 0.66))
+                // An inserted SwiftUI child can lay out at its final position
+                // before the enclosing spring settles. Wait until the sleeve
+                // has cleared the title even in that first layout pass.
+                .modifier(PlayerFade(progress: progress, start: 0.76, end: 0.99))
                 .offset(y: glass ? source.minY * (1 - progress) : 0)
                 .background {
                     if presenting || retainSheet {
@@ -353,6 +356,7 @@ private enum MusicMotion {
     }
 
     private var dockContents: some View {
+        let space = playerSpace
         let layout = compact ? AnyLayout(HStackLayout(spacing: 8)) : AnyLayout(VStackLayout(spacing: style.glass ? 8 : 0))
         return layout {
             if compact {
@@ -389,7 +393,7 @@ private enum MusicMotion {
                 }.padding(.leading, style.glass ? 15 : 18).padding(.trailing, 10)
                     .frame(height: style.glass ? 56 : 64)
                     .modifier(MiniSurface(glass: style.glass))
-                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(playerSpace)) } action: { frame in
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(space)) } action: { frame in
                         if !frame.isEmpty { miniFrame = frame }
                     }
             }
@@ -491,23 +495,23 @@ private enum MusicMotion {
             let destinationY = frame.midY - (1 - progress) * translation
             let centerY = from.midY + (destinationY - from.midY) * progress
             let radius = slot == .large ? 7 + 5 * progress : 7
-            ZStack {
+            ZStack(alignment: .topLeading) {
                 coverImage(track, side: 420)
                     .modifier(ArtworkMotion(active: expanded && slot == .large && player.artworkPlaying))
                     .id(track.id).transition(reduced ? .identity : .opacity)
                     .clipShape(ArtworkMask(side: side, radius: radius))
                     .shadow(color: .black.opacity(0.26), radius: 22, y: 15)
-                    .scaleEffect(side / 420)
+                    .modifier(ArtworkPlacement(x: centerX, y: centerY, side: side))
                     .allowsHitTesting(false).accessibilityHidden(true)
                 if expanded && slot == .small {
                     MusicHitButton(label: L10n.text("Offline back to player"),
                                    identifier: "apple-player-artwork", action: showArtwork)
                         .frame(width: 52, height: 52)
+                        .offset(x: centerX - 26, y: centerY - 26)
                         .transition(.identity)
                 }
             }
-            .frame(width: 420, height: 420)
-            .offset(x: centerX - 210, y: centerY - 210)
+            .frame(width: 420, height: 420, alignment: .topLeading)
             .animation(motion, value: slot)
             .animation(motion, value: paused)
             .animation(reduced ? nil : .easeInOut(duration: 0.24), value: track.id)
@@ -607,7 +611,7 @@ private enum MusicMotion {
                         .padding(.top, header + 8)
                         .transition(reduced ? .identity : .asymmetric(
                             insertion: .opacity.combined(with: .offset(y: 10))
-                                .animation(.easeOut(duration: 0.20).delay(0.11)),
+                                .animation(.easeOut(duration: 0.18).delay(0.24)),
                             removal: .opacity.animation(.easeOut(duration: 0.075))))
                 }
 
@@ -683,6 +687,7 @@ private enum MusicMotion {
                     }.font(.system(size: pane == .artwork ? 20 : 15)).foregroundStyle(.white.opacity(0.72))
                 }.disabled(track.artist.isEmpty || player.archiveRecording != nil)
             }.frame(maxWidth: .infinity, alignment: .leading)
+                .modifier(HeadingFlight(progress: pane == .artwork ? 0 : 1))
             if player.archiveRecording == nil {
                 Button { game.toggleFavorite(track) } label: {
                     Image(systemName: track.favorite == true ? "star.fill" : "star")
@@ -1257,6 +1262,42 @@ private struct MusicHitButton: UIViewRepresentable {
                     MusicSkipSymbol(forward: true, size: 21, count: count).allowsHitTesting(false)
                 }
         }.fixedSize()
+    }
+}
+
+// The heading shares the sleeve's path in the middle of a pane change.
+// Only the text fades while the surfaces cross. Leave the buttons in flight.
+private struct HeadingFlight: AnimatableModifier {
+    var progress: CGFloat
+    var animatableData: CGFloat {
+        get { progress }
+        set { progress = newValue }
+    }
+    func body(content: Content) -> some View {
+        let leavingLarge = 1 - progress / 0.30
+        let enteringSmall = (progress - 0.89) / 0.11
+        content.opacity(Double(max(0, min(1, max(leavingLarge, enteringSmall)))))
+    }
+}
+
+// Keep position and scale in one interpolated transform, including when a
+// playback-state change and collapse arrive in the same display frame.
+private struct ArtworkPlacement: GeometryEffect {
+    var x: CGFloat
+    var y: CGFloat
+    var side: CGFloat
+    var animatableData: AnimatablePair<AnimatablePair<CGFloat, CGFloat>, CGFloat> {
+        get { .init(.init(x, y), side) }
+        set {
+            x = newValue.first.first
+            y = newValue.first.second
+            side = newValue.second
+        }
+    }
+    func effectValue(size: CGSize) -> ProjectionTransform {
+        let scale = side / max(1, size.width)
+        return ProjectionTransform(CGAffineTransform(a: scale, b: 0, c: 0, d: scale,
+            tx: x - side / 2, ty: y - side / 2))
     }
 }
 
