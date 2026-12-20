@@ -138,7 +138,7 @@ import AVFoundation
                     }.transition(reduced ? .identity : .move(edge: .bottom)).zIndex(31)
                 }
                 if settingsVisible {
-                    OfflinePlayerSettings(theme: $theme, vinylStyle: $vinylStyle, vinylMotion: $vinylMotion,
+                    OfflinePlayerSettings(player: player, theme: $theme, vinylStyle: $vinylStyle, vinylMotion: $vinylMotion,
                         accent: accent, sleepMinutes: player.sleepMinutes, setSleep: player.setSleep, close: hideSettings,
                         embedded: embeddedTab != nil || skin.apple, dockInset: skin.apple ? chromeHeight : 0, openTelegram: { telegram = true }, openCloud: { cloudSettings = true })
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -191,6 +191,7 @@ import AVFoundation
             .onDisappear { cancelCoverSettlement(); player.stop() }
             .onReceive(NotificationCenter.default.publisher(for:CloudPlaybackHistory.restored)) { _ in player.restoreQueue() }
             .onChange(of: game.library.map(\.id)) { _ in player.reconcile() }
+            .onChange(of: game.accountOwner) { _ in player.profileChanged() }
             .onChange(of: [lockScreenFavorite, lockScreenImmersive, lockScreenMotion, player.track?.favorite == true]) { _ in player.refreshLockScreen() }
             .onChange(of: scenePhase) { phase in player.setForeground(phase == .active) }
             .onChange(of: wave) { _ in react(.wave) }
@@ -480,9 +481,10 @@ import AVFoundation
                 } label: { OfflineGlyph("ellipsis", size: 23).frame(width: 44, height: 44) }
                     .accessibilityLabel(L10n.text("Archive source options"))
             } else if let track = player.track {
+                if player.isWavePick(track.id) { WavePickBadge() }
                 OfflineHeart(liked: track.favorite == true, accent: accent) {
                     react(track.favorite == true ? .unlike : .like)
-                    game.toggleFavorite(track)
+                    player.toggleFavorite(track)
                 }.id(track.id)
             } else { Color.clear.frame(width: 44, height: 44) }
         }.frame(height: 87)
@@ -634,9 +636,13 @@ import AVFoundation
         let skipWidth: CGFloat = compact ? 44 : 54
         return HStack(spacing: compact ? 0 : 4) {
             Button { player.toggleShuffle(); shuffleTrigger += 1; react(.shuffle) } label: {
-                OfflineArrowIcon(shuffle: true, trigger: shuffleTrigger, accent: accent, active: player.queue.shuffle)
-                    .frame(width: outer, height: 52).contentShape(Rectangle())
-            }.accessibilityLabel(L10n.text("Offline shuffle")).disabled(player.archiveRecording != nil)
+                Group {
+                    if player.smartShuffle { SmartShuffleIcon(active: true, accent: accent) }
+                    else { OfflineArrowIcon(shuffle: true, trigger: shuffleTrigger, accent: accent, active: player.queue.shuffle) }
+                }.frame(width: outer, height: 52).contentShape(Rectangle())
+            }.accessibilityLabel(L10n.text("Offline shuffle"))
+                .accessibilityValue(L10n.text(player.smartShuffle ? "Smart Shuffle" : player.queue.shuffle ? "On" : "Off"))
+                .disabled(player.archiveRecording != nil)
             Button { skip(-1) } label: {
                 OfflineSkipIcon(forward: false, trigger: prevTrigger).frame(width: skipWidth, height: 52).contentShape(Rectangle())
             }.accessibilityLabel(L10n.text("Previous"))

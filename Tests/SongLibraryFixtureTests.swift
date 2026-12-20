@@ -7,6 +7,8 @@ struct SavedTrack:Codable,Identifiable {
     let filename:String
     let fingerprint:String
     var customCover:Bool?
+    var smartWaveCover:URL?
+    var addedAt:Date?
     var favorite:Bool?
     var userLyrics:String?
     var downloadedTimedLyrics:String?
@@ -101,6 +103,26 @@ enum LocalProgressStore {
         check(Set([spotifyAlbum.id, inlineAlbum.id, complete.id, album.id, manual]).count == 5, "distinct sources never merge by title or bare ID")
         let restored = try! JSONDecoder().decode([SongPlaylist].self, from: JSONEncoder().encode(playlists))
         check(restored.first { $0.id == complete.id }?.telegramCollectionKey == spotify, "collection identity survives relaunch")
+        var first = a, last = b
+        first.addedAt = Date(timeIntervalSince1970: 1)
+        last.addedAt = Date(timeIntervalSince1970: 3)
+        last.artist = "Guest"
+        last.metadata = .init(album: "Alternate tag")
+        var single = SavedTrack(id: UUID(), filename: "solo.flac", fingerprint: "solo")
+        single.addedAt = Date(timeIntervalSince1970: 2)
+        for record in [album, spotifyAlbum, inlineAlbum] {
+            let lists = [complete, record]
+            let rows = SongLibrary.recentAlbums([first, single, last], playlists: lists)
+            check(rows.map(\.id) == [record.id, single.id], "sort albums at their newest member without per-track duplicates")
+            check(rows.first?.title == record.name && rows.first?.track.id == first.id, "stable title and first sleeve with mixed artists and tags")
+            check(rows.first?.album?.memberTracks(in: [last, single, first]).map(\.id) == [first.id, last.id], "open album in download order")
+            check(SongLibrary.groupedRows([last, single], playlists: lists).map(\.id) == [record.id, single.id], "partial download retains album identity")
+        }
+        check(SongLibrary.groupedRows([first, last], playlists: [complete]).map(\.id) == [first.id, last.id], "normal playlist membership does not hide songs")
+        check(SongLibrary.recentAlbums([single], playlists: [album]).first?.album == nil, "no phantom item for an empty album")
+        last.artist = first.artist
+        first.metadata = last.metadata
+        check(SongLibrary.recentAlbums([first, last], playlists: []).count == 1, "other albums still group by metadata")
         check(library.upsertTelegramCollection("spotify:playlist:", name: "Invalid", orderedFingerprints: []) == nil, "empty source rejected")
         check(library.tracks.count==2,"playlist edits do not mutate tracks")
         check(SongLibrary.coverURL(a)?.lastPathComponent==a.id.uuidString+".jpg","original cover path")

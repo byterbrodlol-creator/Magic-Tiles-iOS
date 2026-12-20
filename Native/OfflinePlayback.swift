@@ -10,7 +10,63 @@ final class OfflinePlaybackClock: ObservableObject {
 }
 
 @MainActor final class OfflinePlayback: ObservableObject {
-    @Published private(set) var queue = OfflineQueue()
+    @Published private(set) var queue = OfflineQueue() {
+        didSet {
+            if oldValue.transitionTarget != queue.transitionTarget || oldValue.current != queue.current {
+                // Queue edits can land during asynchronous preparation or an overlap.
+                refreshDeck()
+            }
+        }
+    }
+    @Published private(set) var crossfade = CrossfadeSettings.read(CrossfadeSettings.key, default: CrossfadeSettings())
+    @Published private var trackFades = CrossfadeSettings.read(CrossfadeSettings.overridesKey, default: [String: TrackCrossfade]())
+    private var deck: CrossfadeDeck?
+    private var loadedID: UUID?
+    private var outputLevel: Float { Float(min(1, max(0, GamePreferences.volume))) }
+
+    func setCrossfade(_ settings: CrossfadeSettings) {
+        guard settings != crossfade, let data = try? JSONEncoder().encode(settings) else { return }
+        crossfade = settings
+        UserDefaults.standard.set(data, forKey: CrossfadeSettings.key)
+        refreshDeck()
+    }
+
+    func crossfadeOverride(for track: SavedTrack) -> TrackCrossfade? { trackFades[track.fingerprint] }
+    func setCrossfadeOverride(_ value: TrackCrossfade?, for track: SavedTrack) {
+        guard !track.fingerprint.isEmpty else { return }
+        trackFades[track.fingerprint] = value
+        UserDefaults.standard.set(try? JSONEncoder().encode(trackFades), forKey: CrossfadeSettings.overridesKey)
+        if track.id == queue.current { refreshDeck() }
+    }
+
+    private func refreshDeck() {
+        deck?.cancel()
+        deck = nil
+        guard crossfade.enabled, playing, archiveRecording == nil, cloud == nil, waveSession == nil,
+              let song = track, loadedID == song.id, let outgoing = playback.player,
+              let next = queue.transitionTarget, let target = track(next), target.cloud == nil,
+              let source = localAudio(song.id), let destination = localAudio(next) else { return }
+        let edit = crossfadeOverride(for: song)
+        guard edit?.mode != .off, crossfade.duration > 0 || edit?.mode == .manual else { return }
+        let pending = CrossfadeDeck(target: next, player: outgoing, volume: outputLevel) { [weak self] deck in
+            _ = self?.commitTransition(deck)
+        }
+        deck = pending
+        pending.prepare(from: source, to: destination, settings: crossfade, override: edit,
+                        bpm: song.bpm, nextBPM: target.bpm)
+    }
+
+    private func commitTransition(_ pending: CrossfadeDeck) -> Bool {
+        guard pending === deck, playing, queue.transitionTarget == pending.target,
+              let audio = pending.takePlaying() else { return false }
+        deck = nil
+        let wrapped = queue.upcoming.isEmpty
+        guard let id = queue.advance(automatic: true), id == pending.target else { audio.stop(); return false }
+        if wrapped && smartShuffle { rebuildMix() }
+        trimDiscoveries()
+        load(id, autoplay: true, continuing: audio)
+        return true
+    }
     @Published private(set) var playing = false
     /// Intent survives asynchronous track changes; artwork must not close between songs.
     @Published private(set) var artworkPlaying = false
@@ -33,10 +89,123 @@ final class OfflinePlaybackClock: ObservableObject {
     private let playback = GamePlayback()
     private let nowPlaying = OfflineNowPlaying()
     private weak var waveSession: WaveSession?
+    private var smartSession: WaveSession?
+    private var smartItems: [UUID: SmartWaveItem] = [:]
+    private var smartSeen = Set<String>()
+    private var smartRanking: Task<Void, Never>?
+    private var heartSaves = Set<UUID>()
+    private var savedPicks: [UUID: UUID] = [:]
+    var smartShuffle: Bool { queue.smartShuffle }
+    func isTemporary(_ id: UUID) -> Bool { smartItems[id] != nil }
+    func isWavePick(_ id: UUID) -> Bool { queue.isWavePick(id) || isTemporary(id) }
+
+    func setSmartShuffle(_ enabled: Bool) {
+        queue.setSmartShuffle(enabled)
+        rebuildMix()
+        remember()
+    }
+
+    func profileChanged() {
+        endDiscovery()
+        let temporary = Set(smartItems.keys)
+        let replaceCurrent = queue.current.map { temporary.contains($0) } == true
+        let wasPlaying = artworkPlaying
+        queue = queue.bookmark(excluding: temporary)
+        smartItems.removeAll()
+        savedPicks.removeAll()
+        smartSeen.removeAll()
+        if replaceCurrent {
+            if let local = queue.current ?? queue.order.first { select(local, source: queue.order, autoplay: wasPlaying) }
+            else { stop() }
+        } else { rebuildMix() }
+    }
+
+    private func endDiscovery() {
+        smartSession?.onExit()
+        smartSession = nil
+        smartRanking?.cancel()
+        smartRanking = nil
+    }
+
+    func rebuildMix() {
+        endDiscovery()
+        trimDiscoveries()
+        guard smartShuffle, let game, queue.current != nil, waveSession == nil else { return }
+        let owner = game.accountOwner
+        let profile = WaveHistory.storageKey(owner: owner)
+        let snapshot = queue, library = game.library
+        smartRanking = Task { [weak self] in
+            let worker = Task.detached(priority: .utility) {
+                SmartShuffleRanking.rank(library: library, queue: snapshot, profile: profile)
+            }
+            let ranked = await withTaskCancellationHandler(operation: { await worker.value }, onCancel: { worker.cancel() })
+            guard let self, !Task.isCancelled, self.smartShuffle, self.game?.accountOwner == owner else { return }
+            let valid = Set(self.queue.order)
+            let staged = self.queue.waveSlots.filter { self.isTemporary($0) }
+            self.queue.arrangeWave(staged + ranked.filter { valid.contains($0) })
+            self.trimDiscoveries()
+            self.remember()
+            self.requestDiscovery()
+        }
+    }
+
+    private func requestDiscovery() {
+        guard smartShuffle, foreground, playing, waveSession == nil, archiveRecording == nil,
+              WaveTelegram.isAutomaticEnabled, let game, !queue.upcoming.isEmpty,
+              !queue.upcoming.contains(where: isTemporary) else { return }
+        if let smartSession { smartSession.requestSmartItem(); return }
+        let session = WaveSession()
+        smartSession = session
+        session.startSmartBuffer(game: game) { [weak self] item in
+            guard let self, self.smartShuffle, self.waveSession == nil, self.foreground,
+                  WaveTelegram.isAutomaticEnabled, !self.queue.upcoming.isEmpty else { return false }
+            let key = WaveRanking.identity(title: item.track.displayTitle, artist: item.track.artist)
+            guard !self.smartSeen.contains(key), !self.smartSeen.contains(item.track.fingerprint) else { return false }
+            var next = self.queue
+            next.arrangeWave([item.id] + next.waveSlots)
+            guard next.upcoming.contains(item.id) else { return false }
+            self.smartSeen.formUnion([key, item.track.fingerprint])
+            self.smartItems[item.id] = item
+            self.queue = next
+            self.remember()
+            return true
+        }
+    }
+
+    private func trimDiscoveries() {
+        guard !smartItems.isEmpty else { return }
+        let keep = Set(queue.upcoming).union(queue.history.suffix(4)).union([queue.current].compactMap { $0 })
+        let expired = Set(smartItems.keys).subtracting(keep)
+        guard !expired.isEmpty else { return }
+        for id in expired { smartItems[id] = nil; savedPicks[id] = nil }
+        queue.reconcile(queue.order, temporary: Set(smartItems.keys))
+    }
+
+    func toggleFavorite(_ song: SavedTrack) {
+        guard let game else { return }
+        guard let pick = smartItems[song.id] else { game.toggleFavorite(song); return }
+        if let saved = savedPicks[song.id], let row = track(saved) { game.toggleFavorite(row); return }
+        guard heartSaves.insert(song.id).inserted else { return }
+        let owner = game.accountOwner
+        Task { [weak self] in
+            defer { self?.heartSaves.remove(song.id) }
+            do {
+                let data = await Task.detached { pick.cover.flatMap { try? Data(contentsOf: $0) } }.value
+                guard game.accountOwner == owner else { return }
+                let id = try await game.importExternalAudio(pick.audio, title: song.displayTitle,
+                    artist: song.artist, fallbackCover: data, sourceName: "Telegram")
+                guard game.accountOwner == owner else { return }
+                self?.savedPicks[song.id] = id
+                game.setFavorite(id, value: true)
+                self?.objectWillChange.send()
+            } catch { self?.error = "Like saved. Tap again to retry download" }
+        }
+    }
 
     func setWaveSession(_ session: WaveSession?) {
         guard waveSession !== session else { return }
         if session != nil {
+            endDiscovery()
             pause()
             if ownsAudioSession {
                 ownsAudioSession = false
@@ -45,6 +214,7 @@ final class OfflinePlaybackClock: ObservableObject {
         }
         waveSession?.onPlaybackChanged = nil
         waveSession = session
+        if session == nil && smartShuffle { rebuildMix() }
         if let session {
             nowPlaying.activate(player: self)
             session.setForeground(foreground)
@@ -90,8 +260,14 @@ final class OfflinePlaybackClock: ObservableObject {
     var track: SavedTrack? { archiveSong ?? track(queue.current) }
     func track(_ id: UUID?) -> SavedTrack? {
         guard let id = id else { return nil }
+        if var item = smartItems[id]?.track {
+            if let saved = savedPicks[id] { item.favorite = game?.library.first { $0.id == saved }?.favorite }
+            return item
+        }
         return game?.library.first { $0.id == id }
     }
+
+    private func localAudio(_ id: UUID) -> URL? { smartItems[id]?.audio ?? game?.audioURL(for: id) }
 
     func attach(_ game: Game) {
         self.game = game
@@ -100,6 +276,7 @@ final class OfflinePlaybackClock: ObservableObject {
             if let current = bookmark.queue.current, game.library.contains(where:{ $0.id == current }) {
                 queue = bookmark.queue
                 reconcile()
+                if smartShuffle { rebuildMix() }
                 load(current,autoplay:false)
                 clock.time = bookmark.position
                 return
@@ -117,6 +294,7 @@ final class OfflinePlaybackClock: ObservableObject {
         if playing { return }
         queue = CloudPlaybackHistory.shared.value.queue
         reconcile()
+        rebuildMix()
         if let id = queue.current {
             load(id,autoplay:false)
             clock.time = CloudPlaybackHistory.shared.value.position
@@ -125,7 +303,7 @@ final class OfflinePlaybackClock: ObservableObject {
 
     func reconcile() {
         let old = queue.current
-        queue.reconcile(game?.library.map(\.id) ?? [])
+        queue.reconcile(game?.library.map(\.id) ?? [], temporary: Set(smartItems.keys))
         if old != nil && queue.current == nil { stop() }
     }
 
@@ -137,8 +315,13 @@ final class OfflinePlaybackClock: ObservableObject {
     func moveUpcoming(_ id: UUID, before target: UUID) { queue.moveUpcoming(id, before: target); remember() }
     func enqueue(_ id: UUID) { queue.append(id); remember() }
     func playNext(_ id: UUID) { queue.playNext(id); remember() }
-    func removeUpcoming(_ id: UUID) { queue.remove(id); remember() }
-    func toggleShuffle() { queue.setShuffle(!queue.shuffle); remember() }
+    func removeUpcoming(_ id: UUID) { queue.remove(id); trimDiscoveries(); remember() }
+    func toggleShuffle() {
+        queue.setShuffle(smartShuffle || !queue.shuffle)
+        endDiscovery()
+        trimDiscoveries()
+        remember()
+    }
     func shuffleUpcoming() { queue.shuffleUpcoming(); remember() }
     func cycleRepeat() { queue.repeatMode = OfflineQueue.RepeatMode(rawValue: (queue.repeatMode.rawValue + 1) % 3) ?? .off; remember() }
 
@@ -150,6 +333,10 @@ final class OfflinePlaybackClock: ObservableObject {
             return
         }
         queue.select(id, from: source)
+        if source != nil {
+            smartSeen.removeAll()
+            rebuildMix()
+        }
         load(id, autoplay: autoplay)
     }
 
@@ -160,10 +347,13 @@ final class OfflinePlaybackClock: ObservableObject {
         }
         let wasPlaying = playing || pendingAutoplay || automatic
         let old = queue.current
+        let newCycle = direction > 0 && queue.upcoming.isEmpty
         guard let id = direction > 0 ? queue.advance(automatic: automatic) : queue.previous() else {
             if automatic { pause() }
             return
         }
+        if newCycle && smartShuffle && old != id { rebuildMix() }
+        trimDiscoveries()
         if old == id, playback.player != nil {
             seek(0)
             if wasPlaying { resume() }
@@ -172,7 +362,10 @@ final class OfflinePlaybackClock: ObservableObject {
 
     private func remember(played: Bool = false, force: Bool = true) {
         guard archiveRecording == nil else { return }
-        CloudPlaybackHistory.shared.save(queue,time:clock.time,played:played,force:force)
+        let temporary = Set(smartItems.keys)
+        let transient = queue.current.map { temporary.contains($0) } ?? false
+        CloudPlaybackHistory.shared.save(queue.bookmark(excluding: temporary),
+            time: transient ? 0 : clock.time, played: played && !transient, force: force)
     }
 
     private func prefetchNext() {
@@ -180,14 +373,14 @@ final class OfflinePlaybackClock: ObservableObject {
         prefetch.schedule(next,account:next.flatMap { CloudAccountManager.shared.account($0.account) })
     }
 
-    private func load(_ id: UUID, autoplay: Bool) {
+    private func load(_ id: UUID, autoplay: Bool, continuing: AVAudioPlayer? = nil) {
         cancelLoad()
         playback.player?.stop()
         playback.player = nil
         stopClock()
         artworkPlaying = autoplay
         playing = false; error = nil; seekPeaks = []
-        clock.time = 0
+        clock.time = continuing?.currentTime ?? 0
         if let item = track(id), let remote = item.cloud {
             duration = max(0,item.duration)
             loading = false
@@ -208,7 +401,7 @@ final class OfflinePlaybackClock: ObservableObject {
             session.start()
             return
         }
-        guard let track = track(id), let url = game?.audioURL(for: id) else {
+        guard let track = track(id), let url = localAudio(id) else {
             duration = 0; loading = false; artworkPlaying = false; error = "Offline audio unavailable"; nowPlaying.deactivate(); return
         }
         duration = max(0, track.duration)
@@ -218,29 +411,19 @@ final class OfflinePlaybackClock: ObservableObject {
         let token = request
         // Decode/prepare outside the main thread. A superseded result never
         // installs a player or overwrites the new track's state.
-        loadTask = Task { [weak self] in
-            let worker = Task.detached(priority: .userInitiated) { () -> AVAudioPlayer? in
-                guard !Task.isCancelled, let audio = try? AVAudioPlayer(contentsOf: url),
-                      !Task.isCancelled, audio.prepareToPlay() else { return nil }
-                return Task.isCancelled ? nil : audio
-            }
-            let prepared = await withTaskCancellationHandler(operation: { await worker.value }, onCancel: { worker.cancel() })
-            guard let self = self, !Task.isCancelled, self.request == token else { return }
-            self.loading = false
-            let shouldPlay = self.pendingAutoplay
-            self.pendingAutoplay = false
-            guard let audio = prepared else { self.artworkPlaying = false; self.error = "Offline playback failed"; self.nowPlaying.deactivate(); return }
-            self.playback.player = audio
-            self.duration = max(0, audio.duration)
-            self.applySeek(self.clock.time, persist: false)
-            self.playback.didFinish = { [weak self] success in
-                Task { @MainActor in
-                    guard let self = self, self.request == token, self.playing else { return }
-                    if success { self.skip(1, automatic: true) }
-                    else { self.pause(); self.error = "Offline playback failed" }
+        if let continuing {
+            install(continuing, id: id, token: token, continuing: true)
+        } else {
+            loadTask = Task { [weak self] in
+                let worker = Task.detached(priority: .userInitiated) { () -> AVAudioPlayer? in
+                    guard !Task.isCancelled, let audio = try? AVAudioPlayer(contentsOf: url),
+                          !Task.isCancelled, audio.prepareToPlay() else { return nil }
+                    return Task.isCancelled ? nil : audio
                 }
+                let prepared = await withTaskCancellationHandler(operation: { await worker.value }, onCancel: { worker.cancel() })
+                guard let self = self, !Task.isCancelled, self.request == token else { return }
+                self.install(prepared, id: id, token: token, continuing: false)
             }
-            if shouldPlay { self.resume() }
         }
         let cover = SongLibrary.displayCoverURL(track)
         loadAccent {
@@ -257,6 +440,40 @@ final class OfflinePlaybackClock: ObservableObject {
             let result = await withTaskCancellationHandler(operation: { await worker.value }, onCancel: { worker.cancel() })
             guard let self = self, !Task.isCancelled, self.request == token, let result = result else { return }
             self.seekPeaks = result
+        }
+    }
+
+    private func install(_ audio: AVAudioPlayer?, id: UUID, token: UUID, continuing: Bool) {
+        loading = false
+        let shouldPlay = pendingAutoplay
+        pendingAutoplay = false
+        guard let audio else { artworkPlaying = false; error = "Offline playback failed"; nowPlaying.deactivate(); return }
+        loadedID = id
+        playback.player = audio
+        duration = max(0, audio.duration)
+        playback.didFinish = { [weak self] success in
+            Task { @MainActor in
+                guard let self, self.request == token, self.playing else { return }
+                if success {
+                    if let deck = self.deck, self.commitTransition(deck) { return }
+                    self.skip(1, automatic: true)
+                } else { self.pause(); self.error = "Offline playback failed" }
+            }
+        }
+        if continuing {
+            // The incoming deck is already audible. Never seek, reopen or
+            // reactivate the audio session when promoting it.
+            clock.time = audio.currentTime
+            playing = true
+            remember(played: true)
+            prefetchNext()
+            publishNowPlaying()
+            startClock()
+            refreshDeck()
+            requestDiscovery()
+        } else {
+            applySeek(clock.time, persist: false)
+            if shouldPlay { resume() }
         }
     }
 
@@ -309,6 +526,7 @@ final class OfflinePlaybackClock: ObservableObject {
 
     func openArchive(_ recording: ArchiveRecording) {
         guard recording.canStream, let source = recording.media else { return }
+        endDiscovery()
         cancelLoad()
         stopClock()
         playback.player?.stop()
@@ -410,6 +628,9 @@ final class OfflinePlaybackClock: ObservableObject {
     }
 
     private func cancelLoad() {
+        deck?.cancel()
+        deck = nil
+        loadedID = nil
         request = UUID()
         if cloud != nil {
             cloud?.close(); cloud = nil; cloudStatus = nil
@@ -449,10 +670,12 @@ final class OfflinePlaybackClock: ObservableObject {
             try AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
             try AVAudioSession.sharedInstance().setActive(true)
             ownsAudioSession = true
-            audio.volume = Float(min(1, max(0, GamePreferences.volume)))
+            if deck == nil { audio.volume = outputLevel }
             if audio.currentTime >= audio.duration { audio.currentTime = 0 }
             guard audio.play() else { artworkPlaying = false; error = "Offline playback failed"; return }
             error = nil; playing = true; artworkPlaying = true
+            if let deck { deck.resume() } else { refreshDeck() }
+            requestDiscovery()
             remember(played:true); prefetchNext()
             nowPlaying.activate(player: self)
             publishNowPlaying()
@@ -462,11 +685,12 @@ final class OfflinePlaybackClock: ObservableObject {
     func setVolume(_ value: Double) {
         waveSession?.setVolume(value)
         let volume = Float(max(0, min(1, value)))
-        playback.player?.volume = volume
+        if let deck { deck.setVolume(volume) } else { playback.player?.volume = volume }
         archivePlayback.setVolume(volume)
     }
 
     func pause() {
+        deck?.pause()
         artworkPlaying = false
         pendingAutoplay = false
         playback.player?.pause()
@@ -478,6 +702,7 @@ final class OfflinePlaybackClock: ObservableObject {
     }
     func seek(_ value: Double) {
         applySeek(value, persist: true)
+        refreshDeck()
     }
 
     // Applying a saved position after asynchronous preparation must not create
@@ -492,6 +717,7 @@ final class OfflinePlaybackClock: ObservableObject {
     }
     func stop() {
         waveSession?.onExit(); setWaveSession(nil)
+        endDiscovery()
         pause(); cancelLoad(); leaveArchive()
         playback.player?.stop(); playback.player = nil
         loading = false; duration = 0; clock.time = 0; seekPeaks = []
@@ -505,6 +731,8 @@ final class OfflinePlaybackClock: ObservableObject {
     /// Keep audio alive during locking/backgrounding. Only the UI clock sleeps.
     func setForeground(_ value: Bool) {
         foreground = value
+        smartSession?.setForeground(value)
+        if value { requestDiscovery() }
         waveSession?.setForeground(value)
         if (archiveRecording != nil || cloud != nil) && !loading { clock.time = archivePlayback.time }
         else if let audio = playback.player { clock.time = audio.currentTime }
@@ -518,7 +746,9 @@ final class OfflinePlaybackClock: ObservableObject {
               archiveRecording == nil, track?.id == trackID,
               let game = game, track(trackID) != nil else { return }
         // Feedback events carry the desired state, not a blind toggle.
-        game.setFavorite(trackID, value: value)
+        if let row = track(trackID), isTemporary(trackID) {
+            if (row.favorite == true) != value { toggleFavorite(row) }
+        } else { game.setFavorite(trackID, value: value) }
         publishNowPlaying()
     }
 

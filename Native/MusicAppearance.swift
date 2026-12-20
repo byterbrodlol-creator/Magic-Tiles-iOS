@@ -223,6 +223,7 @@ private enum MusicMotion {
     @State private var add = false
     @State private var playlist: SavedTrack?
     @State private var edit: SavedTrack?
+    @State private var fadeTrack: SavedTrack?
     @State private var speech = "Device"
     @State private var cover = "Auto"
     @State private var lyrics = "Auto"
@@ -334,6 +335,7 @@ private enum MusicMotion {
                 close: { add = false }, openTelegramSetup: { add = false; telegram() })
         }
         .sheet(item: $playlist) { AddSongPlaylist(game: game, track: $0, playerContext: true) }
+        .sheet(item: $fadeTrack) { TrackCrossfadeEditor(player: player, track: $0, accent: tint) }
         .sheet(item: $edit, onDismiss: { player.reconcile() }) { track in
             SongMetadataEditor(game: game, track: track, spectrum: false, speechLanguage: $speech,
                 coverSource: $cover, lyricSource: $lyrics, close: { edit = nil }, playerAccent: tint)
@@ -377,7 +379,7 @@ private enum MusicMotion {
                 HStack(spacing: 0) {
                     MiniTrackButton(clock: player.clock, duration: player.duration, expanded: expanded,
                         artwork: coverSpace(.mini, side: style.glass ? 34 : 42),
-                        name: title(track, size: 16), open: open)
+                        name: title(track, size: 16, stackBadge: compact), open: open)
                     .clipped().contentShape(Rectangle())
                     .simultaneousGesture(miniDrag)
                     .contextMenu { actions(track) }
@@ -465,10 +467,17 @@ private enum MusicMotion {
         Color.clear.frame(width: side, height: side)
             .anchorPreference(key: MusicCoverAnchors.self, value: .bounds) { [slot: $0] }
     }
-    private func title(_ track: SavedTrack, size: CGFloat) -> some View {
-        Text(track.displayTitle).font(.system(size: size, weight: size > 17 ? .bold : .medium))
-            .lineLimit(1).truncationMode(.tail)
-            .frame(maxWidth: .infinity, alignment: .leading)
+    private func title(_ track: SavedTrack, size: CGFloat, stackBadge: Bool = false) -> some View {
+        // Stack the badge under the title in the narrow, collapsed glass dock.
+        let wavePick = player.isWavePick(track.id)
+        let layout = stackBadge && wavePick
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
+            : AnyLayout(HStackLayout(spacing: 6))
+        return layout {
+            Text(track.displayTitle).font(.system(size: size, weight: size > 17 ? .bold : .medium))
+                .lineLimit(1).truncationMode(.tail)
+            if wavePick { WavePickBadge() }
+        }.frame(maxWidth: .infinity, alignment: .leading)
             .contentTransition(.opacity)
             .animation(reduced ? nil : .easeInOut(duration: 0.20), value: track.id)
     }
@@ -682,7 +691,7 @@ private enum MusicMotion {
             }.frame(maxWidth: .infinity, alignment: .leading)
                 .modifier(HeadingFlight(progress: pane == .artwork ? 0 : 1))
             if player.archiveRecording == nil {
-                Button { game.toggleFavorite(track) } label: {
+                Button { player.toggleFavorite(track) } label: {
                     Image(systemName: track.favorite == true ? "star.fill" : "star")
                         .musicSymbolResponse(track.favorite == true, reduced: reduced).id(track.id)
                         .font(.system(size: 21, weight: .medium)).frame(width: 44, height: 44).contentShape(Rectangle())
@@ -706,11 +715,16 @@ private enum MusicMotion {
             Button { withAnimation(motion) { player.shuffleUpcoming() } } label: {
                 Label(L10n.text("Offline shuffle queue"), systemImage: "shuffle")
             }.disabled(player.queue.upcoming.count < 2)
-            Button { playlist = track } label: { Label(L10n.text("Add to playlist"), systemImage: "text.badge.plus") }
-            Button { game.toggleFavorite(track) } label: {
+            TrackCrossfadeAction(player: player, track: track, selection: $fadeTrack)
+            if !player.isTemporary(track.id) {
+                Button { playlist = track } label: { Label(L10n.text("Add to playlist"), systemImage: "text.badge.plus") }
+            }
+            Button { player.toggleFavorite(track) } label: {
                 Label(L10n.text("Favorites"), systemImage: track.favorite == true ? "star.slash" : "star")
             }
-            Button { edit = track } label: { Label(L10n.text("Edit song"), systemImage: "pencil") }
+            if !player.isTemporary(track.id) {
+                Button { edit = track } label: { Label(L10n.text("Edit song"), systemImage: "pencil") }
+            }
         }
         Divider()
         Button { withAnimation(motion) { tab = 0 } } label: { Label(L10n.text("Music library"), systemImage: "music.note.list") }
@@ -745,15 +759,48 @@ private enum MusicMotion {
         }.accessibilityLabel(L10n.text(direction > 0 ? "Next" : "Previous"))
     }
 
+    @ViewBuilder private func queueActions(_ song: SavedTrack) -> some View {
+        TrackCrossfadeAction(player: player, track: song, selection: $fadeTrack)
+        if !player.isTemporary(song.id) {
+            Button(L10n.text("Offline play next")) { player.playNext(song.id) }
+        }
+        Button(L10n.text("Remove"), role: .destructive) { player.removeUpcoming(song.id) }
+    }
+
+    private func queueRow(_ song: SavedTrack) -> some View {
+        HStack(spacing: 6) {
+            Button { player.select(song.id) } label: {
+                MusicRowLabel(track: song, current: false, wavePick: player.isWavePick(song.id))
+            }.buttonStyle(.plain)
+            Menu { queueActions(song) } label: {
+                Image(systemName: "ellipsis").frame(width: 44, height: 44).contentShape(Rectangle())
+            }.buttonStyle(.borderless).accessibilityLabel(song.displayTitle)
+        }
+        .swipeActions {
+            Button(L10n.text("Remove"), role: .destructive) { player.removeUpcoming(song.id) }
+        }
+        .contextMenu { queueActions(song) }
+        .listRowBackground(Color.clear)
+    }
+
     private var upcoming: some View {
         VStack(spacing: 0) {
-            HStack {
-                Text(L10n.text("Next")).font(.headline)
-                Spacer()
+            HStack(spacing: 4) {
+                Text(L10n.text("Next")).font(.headline).lineLimit(1)
+                Spacer(minLength: 0)
+                let regular = player.queue.shuffle && !player.smartShuffle
                 Button { player.toggleShuffle() } label: {
-                    Image(systemName: "shuffle").musicSymbolResponse(player.queue.shuffle, reduced: reduced).frame(width: 44, height: 44).contentShape(Rectangle())
-                        .background(.white.opacity(player.queue.shuffle ? 0.28 : 0), in: Circle())
-                }.accessibilityLabel(L10n.text("Offline shuffle")).disabled(player.archiveRecording != nil)
+                    Image(systemName: "shuffle").musicSymbolResponse(regular, reduced: reduced).frame(width: 44, height: 44).contentShape(Rectangle())
+                        .background(.white.opacity(regular ? 0.28 : 0), in: Circle())
+                }.accessibilityLabel(L10n.text("Offline shuffle"))
+                    .accessibilityAddTraits(regular ? .isSelected : []).disabled(player.archiveRecording != nil)
+                Button { player.setSmartShuffle(!player.smartShuffle) } label: {
+                    SmartShuffleIcon(active: player.smartShuffle, accent: .white)
+                        .musicSymbolResponse(player.smartShuffle, reduced: reduced)
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
+                        .background(.white.opacity(player.smartShuffle ? 0.28 : 0), in: Circle())
+                }.accessibilityLabel(L10n.text("Smart Shuffle"))
+                    .accessibilityAddTraits(player.smartShuffle ? .isSelected : []).disabled(player.archiveRecording != nil)
                 Button { player.cycleRepeat() } label: {
                     Image(systemName: player.queue.repeatMode == .one ? "repeat.1" : "repeat")
                         .musicSymbolResponse(player.queue.repeatMode, reduced: reduced)
@@ -764,19 +811,11 @@ private enum MusicMotion {
                     .accessibilityLabel(L10n.text("Offline add to queue"))
             }.padding(.horizontal, 24)
             let indexedLibrary = Dictionary(game.library.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-            let songs = player.queue.upcoming.compactMap { indexedLibrary[$0] }
+            let songs = player.queue.upcoming.compactMap { indexedLibrary[$0] ?? player.track($0) }
             let ids = songs.map(\.id)
             List {
                 ForEach(songs, id: \.id) { song in
-                    let id = song.id
-                        Button { player.select(id) } label: {
-                            MusicRowLabel(track: song, current: false)
-                        }.swipeActions {
-                            Button(L10n.text("Remove"), role: .destructive) { player.removeUpcoming(id) }
-                        }.contextMenu {
-                            Button(L10n.text("Offline play next")) { player.playNext(id) }
-                            Button(L10n.text("Remove"), role: .destructive) { player.removeUpcoming(id) }
-                        }.listRowBackground(Color.clear)
+                    queueRow(song)
                 }.onMove { from, to in
                     guard let i = from.first, ids.indices.contains(i) else { return }
                     let j = to > i ? to - 1 : to
@@ -869,6 +908,7 @@ private struct MusicGlassTabSelection<Content: View>: View {
 struct MusicRowLabel: View {
     let track: SavedTrack
     let current: Bool
+    let wavePick: Bool
     var body: some View {
         HStack(spacing: 12) {
             SongArtwork(track: track, size: 46, cornerRadius: 6)
@@ -880,7 +920,10 @@ struct MusicRowLabel: View {
                 }
             VStack(alignment: .leading, spacing: 2) {
                 Text(track.displayTitle).font(.body)
-                Text(L10n.artist(track)).font(.subheadline).foregroundStyle(.secondary)
+                HStack(spacing: 5) {
+                    Text(L10n.artist(track)).font(.subheadline).foregroundStyle(.secondary)
+                    if wavePick { WavePickBadge() }
+                }
             }.lineLimit(1).multilineTextAlignment(.leading)
             Spacer(minLength: 0)
             if track.favorite == true { Image(systemName: "star.fill").font(.caption).foregroundStyle(MusicAppearance.tint) }

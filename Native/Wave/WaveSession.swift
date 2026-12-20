@@ -3,6 +3,17 @@ import Combine
 import Foundation
 import Network
 
+/// A Wave suggestion is playable while the queue holds it. Dropping the last
+/// copy releases both staging files without importing them into the library.
+struct SmartWaveItem: Identifiable {
+    let track: SavedTrack
+    var id: UUID { track.id }
+    var audio: URL { file.url }
+    var cover: URL? { artwork?.url }
+    fileprivate let file: WaveTemporaryFile
+    fileprivate let artwork: WaveTemporaryFile?
+}
+
 /// A radio queue separate from the user's saved OfflineQueue. Only this
 /// session starts its transport while the host gives it playback focus.
 @MainActor final class WaveSession: ObservableObject {
@@ -134,6 +145,7 @@ import Network
         let asset: AVURLAsset
         let file: WaveTemporaryFile?
         let digest: String?
+        let measuredDuration: Double
         var source: WavePersonalization.Source = .telegram
         var reason = "Wave discovery reason"
         var quality = 0.0
@@ -238,6 +250,12 @@ import Network
     private var attempted = Set<String>()
     private var fillTask: Task<Void, Never>?
     private var fillRevision = UUID()
+    private var smartReceiver: ((SmartWaveItem) -> Bool)?
+    private var smartDemand: UUID?
+    // Files can outlive a session, e.g. switching modes during a song. Count
+    // them against the same budget as the radio without keeping them alive.
+    private static let smartFiles = NSHashTable<WaveTemporaryFile>(
+        options: [.weakMemory, .objectPointerPersonality])
     private var playbackRevision = UUID()
     private var clock: AnyCancellable?
     private var monitor: NWPathMonitor?
@@ -292,8 +310,8 @@ import Network
     func configure(game: Game) {
         let next = WaveHistory.storageKey(owner: game.accountOwner)
         guard next != profileKey else { self.game = game; return }
-        let wasEntered = entered
-        if wasEntered { onExit() } // Finish the old exposure using the old namespace.
+        let resumeRadio = entered && smartReceiver == nil
+        if entered { onExit() } // Finish the old exposure using the old namespace.
         profileEpoch = UUID()
         for job in saveJobs.values { job.cancel() }
         saveJobs.removeAll(); savePins.removeAll(); importing.removeAll(); saving.removeAll()
@@ -312,7 +330,7 @@ import Network
         retainedEmptyStatus = nil
         setStatus(nil)
         self.game = game
-        if wasEntered { onEnter() } else { refreshPalette() }
+        if resumeRadio { onEnter() } else { refreshPalette() }
     }
 
 #if SPECTRUM_VISUAL_CAPTURE
@@ -348,6 +366,47 @@ import Network
     }
 #endif
 
+    /// Dedicated, demand-driven discovery for OfflinePlayback. It is the only
+    /// transport in this mode. Our profile snapshot is read-only so an older
+    /// discovery session cannot overwrite a like or dislike from Wave.
+    func startSmartBuffer(game: Game, receive: @escaping (SmartWaveItem) -> Bool) {
+        guard !entered else { return }
+        configure(game: game)
+        prefs = WaveHistory.load(storageKey: profileKey)
+        smartReceiver = receive
+        smartDemand = UUID()
+        onEnter()
+    }
+
+    func requestSmartItem() {
+        guard entered, smartReceiver != nil else { return }
+        if smartDemand == nil { smartDemand = UUID() }
+        requestFill()
+    }
+
+    private var discoveryAllowed: Bool {
+        guard smartReceiver != nil else { return true }
+        guard let game else { return false }
+        return smartDemand != nil && profileKey == WaveHistory.storageKey(owner: game.accountOwner)
+    }
+
+    private func offerSmartItem(_ item: Prepared, to receive: (SmartWaveItem) -> Bool) {
+        guard let file = item.file, let digest = item.digest else { return }
+        let song = item.song
+        var track = SavedTrack(id: UUID(), title: song.title, filename: file.url.lastPathComponent,
+                               fingerprint: digest, duration: item.measuredDuration)
+        track.metadata = TrackMetadata(title: song.title, artist: song.artist, album: song.album,
+                                       artwork: item.cover != nil)
+        track.sourceName = "Telegram"
+        track.smartWaveCover = item.cover?.url
+        smartDemand = nil
+        guard receive(SmartWaveItem(track: track, file: file, artwork: item.cover)) else { return }
+        Self.smartFiles.add(file)
+        if let cover = item.cover { Self.smartFiles.add(cover) }
+        handled.formUnion(identities(song))
+        handled.insert("digest:" + digest)
+    }
+
     func onEnter() {
         guard !entered else { return }
         entered = true
@@ -358,9 +417,9 @@ import Network
         recentTracks.removeAll()
         refreshPalette()
         foreground = true
-        needsItem = true
-        loading = true
-        setStatus(retainedEmptyStatus ?? L10n.text("Looking for new tracks"))
+        needsItem = smartReceiver == nil
+        loading = needsItem
+        if needsItem { setStatus(retainedEmptyStatus ?? L10n.text("Looking for new tracks")) }
         let network = NWPathMonitor()
         monitor = network
         network.pathUpdateHandler = { [weak self, weak network] path in
@@ -379,6 +438,7 @@ import Network
             }
         }
         network.start(queue: DispatchQueue(label: "MagicTiles.wave.network"))
+        guard smartReceiver == nil else { return }
         interruptions = NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)
             .sink { [weak self] notice in
                 guard notice.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
@@ -403,7 +463,7 @@ import Network
             return
         }
         entered = false
-        radio.save(profileKey)
+        if smartReceiver == nil { radio.save(profileKey) }
         cancelTasteAnalysis()
         invalidateFill(clearBuffer: true)
         monitor?.cancel()
@@ -414,7 +474,9 @@ import Network
         allowBulk = false
         wantPlayback = false
         needsItem = false
-        releaseActive(keepAsPrevious: false, reason: .contextChange)
+        if smartReceiver == nil { releaseActive(keepAsPrevious: false, reason: .contextChange) }
+        smartReceiver = nil
+        smartDemand = nil
         sessionTaste.reset()
         shortTaste = nil
         recentTracks.removeAll()
@@ -555,7 +617,7 @@ import Network
     }
 
     private func startClock() {
-        guard entered, foreground, clock == nil else { return }
+        guard entered, foreground, smartReceiver == nil, clock == nil else { return }
         clock = Timer.publish(every: 0.3, on: .main, in: .common).autoconnect()
             .sink { [weak self] _ in
                 Task { @MainActor in
@@ -860,8 +922,8 @@ import Network
     }
 
     private func requestFill() {
-        guard entered else { return }
-        takeNext()
+        guard entered, discoveryAllowed else { return }
+        if smartReceiver == nil { takeNext() }
         // Existing staged audio may keep playing on the lock screen, but do
         // not begin or continue unattended bot messages while backgrounded.
         guard foreground, fillTask == nil, buffer.count < Self.readyTarget else { return }
@@ -873,12 +935,16 @@ import Network
         guard allowBulk else { showEmptyStatus("Wave Telegram network limited"); return }
         let revision = fillRevision
         let searchMood = mood
+        let demand = smartDemand
         fillTask = Task { [weak self] in
             guard let self else { return }
             await self.fill(revision: revision, mood: searchMood)
             self.fillTask = nil
             self.searchProgress = nil
-            if self.fillRevision != revision { self.requestFill() }
+            // receive may have synchronously requested the next slot.
+            if self.fillRevision != revision || (self.smartDemand != nil && self.smartDemand != demand) {
+                self.requestFill()
+            }
         }
     }
 
@@ -903,7 +969,7 @@ import Network
 
     private func fill(revision: UUID, mood searchMood: WaveMood) async {
         func valid() -> Bool {
-            entered && foreground && allowBulk && WaveTelegram.isAutomaticEnabled
+            entered && foreground && discoveryAllowed && allowBulk && WaveTelegram.isAutomaticEnabled
                 && fillRevision == revision && !Task.isCancelled
         }
         let library = game?.library ?? []
@@ -976,6 +1042,10 @@ import Network
                     radio.count(origin, at: \.ready)
                     prepared.exploration = .init(mood: searchMood, arm: selection.arm)
                     explorationBudget.commit(selection)
+                    if let receive = smartReceiver {
+                        offerSmartItem(prepared, to: receive)
+                        return
+                    }
                     buffer.append(prepared)
                     reorderReady()
                     publishBuffer()
@@ -1134,7 +1204,7 @@ import Network
             }
             if readSource {
                 prefs.advanceDiscovery(for: searchMood, by: anyMood ? seeds.count : 5)
-                prefs.write(storageKey: profileKey)
+                if smartReceiver == nil { prefs.write(storageKey: profileKey) }
             } else {
                 lookupFailed = true
             }
@@ -1219,7 +1289,7 @@ import Network
               WaveMusicBrainzMetadata.compatibleDuration(expectedDuration, measuredDuration),
               foreground, WaveTelegram.isAutomaticEnabled else { throw Failure.unavailable }
         try Task.checkCancellation()
-        warmAudioFeatures(for: song, digest: hash, file: staged, revision: revision)
+        if smartReceiver == nil { warmAudioFeatures(for: song, digest: hash, file: staged, revision: revision) }
         let artwork = await Self.coverJPEG(audio: staged, thumbnail: transfer.cover)
         try Task.checkCancellation()
         var cover: WaveTemporaryFile?
@@ -1235,7 +1305,8 @@ import Network
         let confidence = expectedDuration > 0 && abs(expectedDuration - measuredDuration) < 2 ? 0.012 : 0
         let quality = confidence + min(0.018, max(-0.035, (kbps - 112) / 3000))
         return Prepared(song: cover.map { song.withArtwork($0.url) } ?? song,
-                        asset: asset, file: file, digest: hash, quality: quality, cover: cover)
+                        asset: asset, file: file, digest: hash, measuredDuration: measuredDuration,
+                        quality: quality, cover: cover)
     }
 
     private nonisolated static func coverJPEG(audio: URL, thumbnail: Data?) async -> Data? {
@@ -1253,6 +1324,7 @@ import Network
     }
 
     private func isKnownAudio(_ digest: String, bytes: Int64) -> Bool {
+        if handled.contains("digest:" + digest) { return true }
         let matchesLibrary = game?.library.contains { track in
             if let cloud = track.cloud {
                 return cloud.file.bytes == bytes && (cloud.digest ?? cloud.file.sha256) == digest
@@ -1268,7 +1340,7 @@ import Network
     private func retainedBytes() -> Int64 {
         let files = (buffer + [active, prior].compactMap { $0 } + Array(savePins.values)).flatMap { [$0.file, $0.cover].compactMap { $0 } }
         var used = Set<URL>()
-        return files.filter { used.insert($0.url).inserted }.reduce(0) { $0 + $1.bytes }
+        return (files + Self.smartFiles.allObjects).filter { used.insert($0.url).inserted }.reduce(0) { $0 + $1.bytes }
     }
 
     func like() {
@@ -1367,7 +1439,7 @@ import Network
 
 /// Only created for owned staging files returned by download adapters. It is
 /// retained by playback, future buffer or an active save, never by the library.
-private final class WaveTemporaryFile {
+fileprivate final class WaveTemporaryFile {
     let url: URL
     var bytes: Int64 = 0
     init(_ url: URL) { self.url = url }

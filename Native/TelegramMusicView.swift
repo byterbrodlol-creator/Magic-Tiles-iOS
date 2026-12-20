@@ -483,14 +483,16 @@ import UIKit
                     }
                 }
             }
-            if session.collectionSource != nil && !imports.running {
+            // Keep one stable action row as the final transfer finishes.
+            if session.collectionSource != nil {
                 Button(L10n.text("Back to search")) {
                     if case .inline = session.collectionSource { session.returnToInlineResults() }
                     else { searchQuery.wrappedValue = ""; session.dismissCollection() }
-                }.frame(minHeight: 44)
+                }.frame(minHeight: 44).disabled(imports.running)
+            } else {
+                Button(L10n.text("Disconnect Telegram")) { session.disconnect() }.font(.caption)
+                    .frame(minHeight:44).disabled(importing || session.busy || imports.running)
             }
-            Button(L10n.text("Disconnect Telegram")) { session.disconnect() }.font(.caption)
-                .frame(minHeight:44).disabled(importing || session.busy || imports.running)
         }
     }
 

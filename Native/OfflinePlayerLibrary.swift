@@ -32,7 +32,7 @@ private enum OfflineLibrarySource: String, CaseIterable, Hashable {
     var minimizeDock: ((Bool) -> Void)? = nil
     @Environment(\.musicAppearance) private var skin
     @State private var pages: [MusicPage] = []
-    @State private var recentAlbums: [SavedTrack] = []
+    @State private var recentAlbums: [LibraryAlbumRow] = []
     @State private var source: OfflineLibrarySource = .music
     @StateObject private var waveSession = WaveSession()
     @AppStorage("wave.darkness") private var waveDarkness: Double = 0
@@ -61,6 +61,7 @@ private enum OfflineLibrarySource: String, CaseIterable, Hashable {
     @State private var deleteTrack: SavedTrack?
     @State private var playlistTrack: SavedTrack?
     @State private var editTrack: SavedTrack?
+    @State private var fadeTrack: SavedTrack?
     @State private var deleteError = ""
     @Environment(\.accessibilityReduceMotion) private var reduced
 
@@ -148,6 +149,7 @@ private enum OfflineLibrarySource: String, CaseIterable, Hashable {
                 SongMetadataEditor(game: game, track: track, spectrum: !skin.apple, speechLanguage: $speechLanguage,
                     coverSource: $coverSource, lyricSource: $lyricSource, close: { editTrack = nil }, playerAccent: accent)
             }
+            .sheet(item: $fadeTrack) { TrackCrossfadeEditor(player: player, track: $0, accent: accent) }
             .alert(L10n.text("Delete song?"), isPresented: Binding(
                 get: { deleteTrack != nil }, set: { if !$0 { deleteTrack = nil } }
             ), presenting: deleteTrack) { track in
@@ -276,7 +278,7 @@ private enum OfflineLibrarySource: String, CaseIterable, Hashable {
                                         .background(SpectrumStyle.surface).contentShape(Rectangle())
                                 }.buttonStyle(.plain).padding(.horizontal, 16)
                             }
-                            trackRows(tracks)
+                            trackRows(tracks, groupAlbums: tab == .all && query.isEmpty && !addOnly)
                         }
                     }.padding(.vertical, 6)
                 }.scrollDismissesKeyboard(.interactively)
@@ -302,7 +304,7 @@ private enum OfflineLibrarySource: String, CaseIterable, Hashable {
                 Button {
                     if addOnly { player.enqueue(track.id); close() }
                     else { player.select(track.id, source: visible.map(\.id)) }
-                } label: { MusicRowLabel(track: track, current: current) }
+                } label: { MusicRowLabel(track: track, current: current, wavePick: player.isWavePick(track.id)) }
                 .accessibilityIdentifier("apple-song-\(number)")
                 .accessibilityAddTraits(current ? .isSelected : [])
                 if addOnly {
@@ -315,6 +317,7 @@ private enum OfflineLibrarySource: String, CaseIterable, Hashable {
                         Button { game.toggleFavorite(track) } label: { Label(L10n.text("Favorites"), systemImage: track.favorite == true ? "star.slash" : "star") }
                         Button(L10n.text("Offline play next")) { player.playNext(track.id) }
                         Button(L10n.text("Offline add to queue")) { player.enqueue(track.id) }
+                        TrackCrossfadeAction(player: player, track: track, selection: $fadeTrack)
                         Button(L10n.text("Add to playlist")) { playlistTrack = track }
                         Button(L10n.text("Edit song")) { editTrack = track }
                         if let playlist {
@@ -328,6 +331,7 @@ private enum OfflineLibrarySource: String, CaseIterable, Hashable {
                 .onLongPressGesture { if !addOnly { editTrack = track } }
         } else if addOnly {
             OfflineTrackRow(track: track, number: number, current: current, accent: accent,
+                            wavePick: player.isWavePick(track.id),
                             vinylOpen: vinyl && player.artworkPlaying && current,
                             select: { player.enqueue(track.id); close() },
                             trailing: { player.enqueue(track.id); close() },
@@ -342,7 +346,8 @@ private enum OfflineLibrarySource: String, CaseIterable, Hashable {
                 playerActions: .init(enqueue: { player.enqueue(track.id) },
                                      playNext: { player.playNext(track.id) },
                                      reorder: canReorder ? reorder : nil,
-                                     vinyl: vinylStyle, opened: vinyl && current && player.artworkPlaying, paper: shellPaper))
+                                     vinyl: vinylStyle, opened: vinyl && current && player.artworkPlaying,
+                                     paper: shellPaper, wavePick: player.isWavePick(track.id)))
         }
     }
 
@@ -374,24 +379,49 @@ private enum OfflineLibrarySource: String, CaseIterable, Hashable {
                 }.accessibilityLabel(L10n.text("Sort"))
     }
 
-    private func trackRows(_ visible: [SavedTrack]) -> some View {
-                            LazyVStack(spacing: 0) {
-                                if visible.isEmpty {
-                                    Text(L10n.text("No results")).font(.subheadline)
-                                        .foregroundStyle(OfflinePlayerPalette.muted).padding(.vertical, 16)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                }
-                                ForEach(Array(visible.enumerated()), id: \.element.id) { index, track in
-                                    librarySongRow(track, number: index + 1, visible: visible)
-                                    .onDrop(of: [.plainText], delegate: OfflineReorderDrop(target: track.id, dragged: $dragged, move: { id, target in
-                                        guard canReorder else { return }
-                                        let moved = OfflineQueue.moving(visible.map(\.id), id: id, before: target)
-                                        withAnimation(reduced ? nil : .easeOut(duration: 0.18)) {
-                                            player.reorder(OfflineQueue.replacingVisible(player.queue.order, with: moved))
-                                        }
-                                    }))
-                                }
-                            }.padding(.horizontal, 16)
+    private func trackRows(_ visible: [SavedTrack], groupAlbums: Bool = false) -> some View {
+        let rows = SongLibrary.groupedRows(visible, playlists: groupAlbums ? game.playlists : [])
+        return LazyVStack(spacing: 0) {
+            if visible.isEmpty {
+                Text(L10n.text("No results")).font(.subheadline)
+                    .foregroundStyle(OfflinePlayerPalette.muted).padding(.vertical, 16)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
+                if let list = row.album {
+                    downloadedAlbumRow(list, first: row.track)
+                } else {
+                    librarySongRow(row.track, number: index + 1, visible: visible)
+                        .onDrop(of: [.plainText], delegate: OfflineReorderDrop(target: row.track.id, dragged: $dragged, move: { id, target in
+                            guard canReorder else { return }
+                            let moved = OfflineQueue.moving(visible.map(\.id), id: id, before: target)
+                            withAnimation(reduced ? nil : .easeOut(duration: 0.18)) {
+                                player.reorder(OfflineQueue.replacingVisible(player.queue.order, with: moved))
+                            }
+                        }))
+                }
+            }
+        }.padding(.horizontal, 16)
+    }
+
+    private func downloadedAlbumRow(_ list: SongPlaylist, first: SavedTrack) -> some View {
+        Button {
+            sourceFilter = .all
+            if skin.apple { pages.append(.playlist(list.id)) }
+            else { tab = .playlists; playlist = list.id }
+        } label: {
+            HStack(spacing: 12) {
+                PlaylistSleeve(list: list, tracks: [first], size: 46)
+                    .clipShape(RoundedRectangle(cornerRadius: skin.apple ? 7 : 0))
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(list.name).font(skin.apple ? .body : .subheadline.bold()).lineLimit(1)
+                    Text(L10n.text("Album") + " · " + L10n.count("%lld tracks", list.fingerprints.count))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.secondary)
+            }.frame(minHeight: 64).contentShape(Rectangle())
+        }.buttonStyle(.plain).overlay(alignment: .bottom) { Divider() }
     }
 
     private var sourceTabs: some View {
@@ -811,6 +841,7 @@ private enum OfflineLibrarySource: String, CaseIterable, Hashable {
     var close: () -> Void
     var add: () -> Void
     @State private var dragged: UUID?
+    @State private var fadeTrack: SavedTrack?
     @Environment(\.accessibilityReduceMotion) private var reduced
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -818,12 +849,21 @@ private enum OfflineLibrarySource: String, CaseIterable, Hashable {
             HStack {
                 Text(L10n.text("Offline queue")).font(vinylStyle ? .system(size: 26, weight: .bold) : .system(size: 24, weight: .heavy).italic())
                 Spacer()
+                if let track = player.track, TrackCrossfadeAction.available(track, player: player) {
+                    Menu {
+                        TrackCrossfadeAction(player: player, track: track, selection: $fadeTrack)
+                    } label: {
+                        Image(systemName: "ellipsis").font(.title3.bold())
+                            .frame(width: 44, height: 44).contentShape(Rectangle())
+                    }.buttonStyle(.plain).accessibilityLabel(track.displayTitle)
+                }
                 Button(action: close) { OfflineGlyph("xmark", size: 20).frame(width: 44, height: 44) }.buttonStyle(.plain).accessibilityLabel(L10n.text("Close"))
             }
             if let track = player.track {
                 Text(L10n.text("Playing now")).font(.caption2.bold()).foregroundStyle(.secondary)
                 OfflinePanelMini(track: track, player: player, accent: accent, vinyl: vinyl,
                     vinylStyle: vinylStyle, artworkAction: close)
+                    .contextMenu { TrackCrossfadeAction(player: player, track: track, selection: $fadeTrack) }
             }
             HStack {
                 Text(L10n.text("Next") + " / " + String(player.queue.upcoming.count)).font(.caption.monospaced().bold()).foregroundStyle(.secondary)
@@ -844,11 +884,12 @@ private enum OfflineLibrarySource: String, CaseIterable, Hashable {
                     ForEach(Array(player.queue.upcoming.enumerated()), id: \.element) { index, id in
                         if let track = player.track(id) {
                             OfflineTrackRow(track: track, number: index + 1, current: false, accent: accent,
+                                wavePick: player.isWavePick(id),
                                 select: { player.select(id) }, trailing: { player.removeUpcoming(id) },
                                 trailingIcon: "xmark", trailingLabel: "Remove", grip: {
                                     dragged = id
                                     return NSItemProvider(object: id.uuidString as NSString)
-                                })
+                                }, fadeAction: TrackCrossfadeAction(player: player, track: track, selection: $fadeTrack))
                                 .onDrop(of: [.plainText], delegate: OfflineReorderDrop(target: id, dragged: $dragged, move: { source, target in
                                     withAnimation(reduced ? nil : .easeOut(duration: 0.18)) { player.moveUpcoming(source, before: target) }
                                 }))
@@ -863,6 +904,7 @@ private enum OfflineLibrarySource: String, CaseIterable, Hashable {
         }.padding(.horizontal, 16).padding(.bottom, 12)
             .background(vinylStyle ? OfflinePlayerPalette.surface : SpectrumStyle.surface)
             .overlay(alignment: .top) { Rectangle().fill(accent).frame(height: 2) }
+            .sheet(item: $fadeTrack) { TrackCrossfadeEditor(player: player, track: $0, accent: accent) }
     }
 }
 
@@ -953,7 +995,10 @@ private struct LibraryWaveAperture: Shape {
                     else { OfflineVinylThumbnail(track: track, size: 37, accent: accent, opened: vinyl && player.artworkPlaying) }
                     VStack(alignment: .leading, spacing: 3) {
                         Text(track.displayTitle).font(.system(size: 13, weight: .bold)).lineLimit(1)
-                        Text(L10n.artist(track)).font(.system(size: 11)).lineLimit(1).foregroundStyle(OfflinePlayerPalette.muted)
+                        HStack(spacing: 5) {
+                            Text(L10n.artist(track)).font(.system(size: 11)).lineLimit(1).foregroundStyle(OfflinePlayerPalette.muted)
+                            if player.isWavePick(track.id) { WavePickBadge() }
+                        }
                     }.frame(maxWidth: .infinity, alignment: .leading)
                 }.frame(minHeight: 44).contentShape(Rectangle())
             }.buttonStyle(.plain)
@@ -993,6 +1038,7 @@ private struct OfflineTrackRow: View {
     let number: Int
     let current: Bool
     let accent: Color
+    let wavePick: Bool
     var vinylOpen = false
     var select: () -> Void
     var trailing: () -> Void
@@ -1003,6 +1049,7 @@ private struct OfflineTrackRow: View {
     var toggleFavorite: (() -> Void)? = nil
     var delete: (() -> Void)? = nil
     var addToPlaylist: (() -> Void)? = nil
+    var fadeAction: TrackCrossfadeAction? = nil
     var body: some View {
         HStack(spacing: 4) {
             Text(number, format: .number).font(.system(size: 10, weight: .medium, design: .monospaced))
@@ -1011,9 +1058,12 @@ private struct OfflineTrackRow: View {
                 HStack(spacing: 6) {
                     OfflineVinylThumbnail(track: track, size: 43, accent: accent, opened: vinylOpen).padding(3)
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(track.displayTitle).font(.system(size: 13, weight: .bold))
-                            .foregroundStyle(current ? accent : OfflinePlayerPalette.text).lineLimit(1)
-                        Text(track.sourceLabel + L10n.artist(track) + " Р’В· " + (track.filename as NSString).pathExtension.uppercased() + " Р’В· " + track.timeLabel)
+                        HStack(spacing: 5) {
+                            Text(track.displayTitle).font(.system(size: 13, weight: .bold))
+                                .foregroundStyle(current ? accent : OfflinePlayerPalette.text).lineLimit(1)
+                            if wavePick { WavePickBadge() }
+                        }
+                        Text(track.sourceLabel + L10n.artist(track) + " · " + (track.filename as NSString).pathExtension.uppercased() + " · " + track.timeLabel)
                             .font(.system(size: 11)).foregroundStyle(OfflinePlayerPalette.muted).lineLimit(1)
                     }.frame(maxWidth: .infinity, alignment: .leading)
                 }.frame(minHeight: 44).contentShape(Rectangle())
@@ -1024,6 +1074,7 @@ private struct OfflineTrackRow: View {
                 if travel.width < 0 { delete?() } else { addToPlaylist?() }
              })
              .contextMenu {
+                if let fadeAction { fadeAction }
                 if track.cloud != nil { CloudPinButton(track:track) }
                 if let playNext { Button(L10n.text("Offline play next"), action: playNext) }
                 if let addToPlaylist { Button(L10n.text("Add to playlist"), action: addToPlaylist) }
@@ -1109,17 +1160,16 @@ private extension OfflinePlayerLibrary {
             .navigationDestination(for: MusicPage.self) { page in destination(page) }
         }.tint(.white)
             .task(id: game.songLibrary.revision) {
-                let snapshot = game.library
+                let snapshot = game.library, lists = game.playlists
                 let result = await Task.detached(priority: .userInitiated) {
-                    let sorted = snapshot.sorted { ($0.addedAt ?? .distantPast) > ($1.addedAt ?? .distantPast) }
-                    var seen = Set<String>()
-                    return sorted.filter { seen.insert(Self.albumKey($0)).inserted }
+                    SongLibrary.recentAlbums(snapshot, playlists: lists)
                 }.value
                 if !Task.isCancelled { recentAlbums = result }
             }
             .onChange(of: pages) { path in
                 minimizeDock?(false)
                 let page = path.last
+                if case .playlist = page { sourceFilter = .all }
                 if page != .search { query = "" }
                 if case .playlist(let id) = page { tab = .playlists; playlist = id }
                 else { playlist = nil; tab = page == .favorites ? .favorites : page == .flac ? .flac : .all }
@@ -1130,12 +1180,6 @@ private extension OfflinePlayerLibrary {
             }
     }
 
-    nonisolated static func albumKey(_ track: SavedTrack) -> String {
-        if let name = track.metadata?.album?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty {
-            return track.artist.lowercased() + "\u{1f}" + name.lowercased()
-        }
-        return track.id.uuidString
-    }
     func albumTitle(_ track: SavedTrack) -> String {
         if let title = track.metadata?.album, !title.isEmpty { return title }
         return track.displayTitle
@@ -1151,16 +1195,23 @@ private extension OfflinePlayerLibrary {
         }.buttonStyle(.plain).overlay(alignment: .bottom) { Divider().padding(.leading, 42) }
     }
 
-    func albumGrid(_ albums: [SavedTrack]) -> some View {
+    func albumGrid(_ albums: [LibraryAlbumRow]) -> some View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 135, maximum: 260), spacing: 16)], alignment: .leading, spacing: 20) {
-            ForEach(albums) { track in
-                NavigationLink(value: MusicPage.album(Self.albumKey(track))) {
+            ForEach(albums) { row in
+                let track = row.track
+                let page = row.album.map { MusicPage.playlist($0.id) } ?? .album(LibraryAlbumRow.metadataKey(track))
+                NavigationLink(value: page) {
                     VStack(alignment: .leading, spacing: 3) {
                         Color.clear.aspectRatio(1, contentMode: .fit)
                             .overlay { GeometryReader { geo in
-                                SongArtwork(track: track, size: geo.size.width, cornerRadius: skin.glass ? 13 : 7, compactScrolling: true)
+                                if let list = row.album {
+                                    PlaylistSleeve(list: list, tracks: [track], size: geo.size.width)
+                                        .clipShape(RoundedRectangle(cornerRadius: skin.glass ? 13 : 7))
+                                } else {
+                                    SongArtwork(track: track, size: geo.size.width, cornerRadius: skin.glass ? 13 : 7, compactScrolling: true)
+                                }
                             } }.padding(.bottom, 4)
-                        Text(albumTitle(track)).font(.subheadline)
+                        Text(row.title).font(.subheadline)
                         Text(L10n.artist(track)).font(.subheadline).foregroundStyle(.secondary)
                     }.lineLimit(1).contentShape(Rectangle())
                 }.buttonStyle(.plain)
@@ -1181,8 +1232,9 @@ private extension OfflinePlayerLibrary {
                     }
                 }
         case .online:
-            onlineSourceContent.navigationTitle(L10n.text("Online")).navigationBarTitleDisplayMode(.inline)
-                .safeAreaInset(edge: .bottom, spacing: 0) { dockSpacer }
+            // An inset still lets the scroll view paint through the floating mini player.
+            onlineSourceContent.clipped().padding(.bottom, dockInset)
+                .navigationTitle(L10n.text("Online")).navigationBarTitleDisplayMode(.inline)
         case .playlists:
             ScrollView {
                 PlaylistDirectory(game: game, accent: .white) { pages.append(.playlist($0)) }
@@ -1191,7 +1243,7 @@ private extension OfflinePlayerLibrary {
             }.navigationTitle(L10n.text("Playlists"))
         case .albums:
             ScrollView {
-                albumGrid(recentAlbums.sorted { albumTitle($0).localizedStandardCompare(albumTitle($1)) == .orderedAscending })
+                albumGrid(recentAlbums.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending })
                     .padding(20).padding(.bottom, dockInset)
             }.navigationTitle(L10n.text("Albums"))
         case .artists:
@@ -1213,7 +1265,7 @@ private extension OfflinePlayerLibrary {
                 .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always),
                             prompt: L10n.text("Search track, artist or album"))
         case .album(let key):
-            let rows = tracks.filter { Self.albumKey($0) == key }
+            let rows = tracks.filter { LibraryAlbumRow.metadataKey($0) == key }
             songList(rows, title: rows.first.map(albumTitle) ?? L10n.text("Albums"), collection: true)
         case .artist(let name):
             songList(tracks.filter { $0.artist == name }, title: name)
@@ -1253,7 +1305,8 @@ private extension OfflinePlayerLibrary {
             }
             // This must travel with the scroll content. An inset outside the
             // NavigationStack is lost when a destination is pushed.
-            trackRows(visible).padding(.bottom, dockInset > 0 ? dockInset + 10 : 0)
+            trackRows(visible, groupAlbums: !addOnly && pages.last == .songs && (sort == "Date added" || sourceFilter == .recent))
+                .padding(.bottom, dockInset > 0 ? dockInset + 10 : 0)
         }.scrollDismissesKeyboard(.interactively)
             .modifier(MusicScrollObserver(minimize: skin.glass ? minimizeDock : nil))
             .navigationTitle(collection && !addOnly && !visible.isEmpty ? "" : title)

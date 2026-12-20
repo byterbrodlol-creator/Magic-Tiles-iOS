@@ -18,9 +18,11 @@ import Foundation
         precondition(queue.upcoming == [d,b,c])
         precondition(queue.progressIndex == 0 && queue.progressCount == 4)
         queue.repeatMode = .one
+        precondition(queue.transitionTarget == nil)
         precondition(queue.advance(automatic: true) == a)
         precondition(queue.progressIndex == 0)
         queue.repeatMode = .off
+        precondition(queue.transitionTarget == d)
         queue.setShuffle(true)
         let first = queue.nextPreview
         precondition(queue.advance(automatic: false) == first)
@@ -70,6 +72,7 @@ import Foundation
         precondition(preview.advance(automatic: false) == d)
         precondition(preview.progressIndex == 2 && preview.progressCount == 3)
         precondition(preview.advance(automatic: true) == nil)
+        precondition(preview.transitionTarget == nil)
         precondition(preview.progressDestination(1) == 0)
         let nextCycle = preview.nextPreview
         precondition(nextCycle == a && preview.advance(automatic: false) == nextCycle)
@@ -80,6 +83,48 @@ import Foundation
         preview.select(c, from: [d,c,b])
         preview.setShuffle(false)
         precondition(preview.upcoming == [b,d] && preview.progressCount == 3)
-        print("Offline queue tests passed")
+        for gap in 2...3 {
+            let songs = (0..<18).map { _ in UUID() }
+            let extras = (0..<10).map { _ in UUID() }
+            var smart = OfflineQueue()
+            smart.reconcile(songs + extras)
+            smart.select(songs[0], from: songs)
+            smart.setSmartShuffle(true)
+            smart.arrangeWave([songs[0]] + extras + extras + songs, gap: { gap })
+            precondition(Set(smart.upcoming).count == smart.upcoming.count)
+            precondition(Set(songs.dropFirst()).isSubset(of: Set(smart.upcoming)))
+            precondition(!smart.isWavePick(songs[0]) && smart.waveSlots.count == songs.count / gap)
+            var run = 1
+            for id in smart.upcoming {
+                if smart.isWavePick(id) { precondition(run == gap); run = 0 }
+                else { run += 1 }
+            }
+            let data = try! JSONEncoder().encode(smart)
+            var copy = try! JSONDecoder().decode(OfflineQueue.self, from: data)
+            precondition(copy.smartShuffle && copy.waveSlots == smart.waveSlots)
+            copy.setSmartShuffle(false)
+            precondition(!copy.shuffle && copy.upcoming == Array(songs.dropFirst()))
+            let temp = UUID()
+            smart.arrangeWave([temp] + songs, gap: { gap })
+            precondition(smart.waveSlots.first == temp && smart.upcoming.count == songs.count)
+            for _ in 0..<gap { _ = smart.advance(automatic: true) }
+            precondition(smart.current == temp)
+            let saved = smart.bookmark(excluding: [temp])
+            precondition(saved.safeForRestore && saved.current != temp && !saved.upcoming.contains(temp))
+            let played = Set(smart.history + [temp])
+            smart.arrangeWave(songs + [temp] + extras, gap: { gap })
+            precondition(played.isDisjoint(with: smart.upcoming))
+            smart.shuffleUpcoming()
+            var previousWasWave = true
+            for id in smart.upcoming {
+                let wave = smart.isWavePick(id)
+                precondition(!(previousWasWave && wave))
+                previousWasWave = wave
+            }
+            smart.setShuffle(true)
+            precondition(smart.shuffle && !smart.smartShuffle && smart.waveSlots.isEmpty)
+            precondition(Set(smart.upcoming).isSubset(of: Set(songs)))
+        }
+        print("Offline queue and Smart Shuffle tests passed")
     }
 }

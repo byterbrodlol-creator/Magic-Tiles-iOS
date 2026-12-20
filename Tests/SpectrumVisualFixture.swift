@@ -123,6 +123,80 @@ import UIKit
         button?.isHighlighted = false
     }
 
+    /// Exercise the shipping queue, ranker and AVAudioPlayer handoff in an
+    /// isolated launch. The other captures retain the three 15-second clips.
+    private func exerciseSmartPlayback() async -> String {
+        let originals = game.library
+        let source = Array(originals.prefix(2))
+        guard source.count == 2, let folder = try? SongLibrary.trackFolder(),
+              let sample = Bundle.main.url(forResource: "fixture-3", withExtension: "wav") else {
+            return "failed setup"
+        }
+        let wave = SavedTrack(id: UUID(), title: "Wave candidate", filename: UUID().uuidString + ".wav",
+                              fingerprint: "smart-fixture", duration: 32, userArtist: "Spectrum QA")
+        let file = folder.appendingPathComponent(wave.filename)
+        do { try FileManager.default.copyItem(at: sample, to: file) }
+        catch { return "failed staging \(error)" }
+        game.songLibrary.tracks = source + [wave]
+        let defaults = UserDefaults.standard
+        let permission = defaults.object(forKey: WaveTelegram.automaticEnabledKey)
+        defaults.set(false, forKey: WaveTelegram.automaticEnabledKey)
+        let player = OfflinePlayback()
+        let settings = player.crossfade
+        let first = source[0], next = source[1]
+        let previousCue = player.crossfadeOverride(for: first)
+        defer {
+            player.stop()
+            player.setSmartShuffle(false)
+            player.setCrossfadeOverride(previousCue, for: first)
+            player.setCrossfade(settings)
+            defaults.set(permission, forKey: WaveTelegram.automaticEnabledKey)
+            CloudPlaybackHistory.shared.restore(CloudPlaybackState())
+            game.songLibrary.tracks = originals
+            try? FileManager.default.removeItem(at: file)
+        }
+        // Wait on state, not an exact simulator scheduling interval. Eight
+        // seconds is well before normal completion or an automatic end fade.
+        @MainActor func waitFor(_ predicate: () -> Bool) async -> Bool {
+            let deadline = ProcessInfo.processInfo.systemUptime + 8
+            while !predicate() {
+                guard !Task.isCancelled, player.error == nil,
+                      ProcessInfo.processInfo.systemUptime < deadline else { return false }
+                try? await Task.sleep(nanoseconds: 50_000_000)
+            }
+            return true
+        }
+        @MainActor func failure(_ stage: String) -> String {
+            "failed \(stage) playing=\(player.playing) time=\(player.clock.time) history=\(player.queue.history.count) error=\(player.error ?? "none")"
+        }
+        player.attach(game)
+        player.select(first.id, source: source.map(\.id), autoplay: false)
+        player.setSmartShuffle(true)
+        guard await waitFor({ !player.loading && player.isWavePick(wave.id) }),
+              player.smartShuffle, player.queue.upcoming == [next.id, wave.id] else { return failure("ranking") }
+        player.resume()
+        player.setCrossfadeOverride(TrackCrossfade(mode: .manual, start: 1, end: 2.5, curve: .sCurve), for: first)
+        player.setCrossfade(CrossfadeSettings(enabled: true, duration: 2, curve: .equalPower,
+                                              point: .end, beatSync: false, silenceDB: -80))
+        guard await waitFor({ player.track?.id == next.id && player.playing }),
+              player.queue.history == [first.id], player.queue.upcoming == [wave.id] else {
+            return failure("handoff")
+        }
+        let overlap = player.clock.time
+        guard overlap > 0.25 else { return failure("incoming restarted") }
+        player.pause()
+        player.seek(4)
+        guard !player.playing, abs(player.clock.time - 4) < 0.1 else { return failure("paused seek") }
+        player.resume()
+        guard await waitFor({ player.playing && player.clock.time > 4.3 }),
+              player.queue.history == [first.id], player.track?.id == next.id else { return failure("resume") }
+        player.skip(1)
+        guard await waitFor({ player.playing && player.clock.time > 0.1 }),
+              player.track?.id == wave.id, player.isWavePick(wave.id),
+              player.queue.history == source.map(\.id), player.queue.upcoming.isEmpty else { return failure("Wave") }
+        return "passed overlap=\(overlap) seek=passed wave=passed"
+    }
+
     private func prepare() async {
         // Each screenshot starts with repeat off and shuffle off. App launches now
         // persist these values, so explicitly reset only the simulator fixture.
@@ -172,6 +246,13 @@ import UIKit
                 failed = true
                 return
             }
+        }
+        if scenario == "smart-playback" {
+            let result = await exerciseSmartPlayback()
+            let marker = URL(fileURLWithPath: NSHomeDirectory())
+                .appendingPathComponent("Documents/spectrum-visual-state.txt")
+            try? "mode=\(scenario) \(result)\n".write(to: marker, atomically: true, encoding: .utf8)
+            return
         }
         if scenario == "apple-library-end", let audio = game.library.first {
             // A long in-memory queue using the imported audio. The last row

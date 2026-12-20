@@ -25,12 +25,13 @@ data = dict(CFBundleExecutable='SpectrumVisual', CFBundleIdentifier='com.byterbr
             CFBundleVersion='1', CFBundleSupportedPlatforms=['iPhoneSimulator'], MinimumOSVersion='16.0',
             UIDeviceFamily=[1,2], UILaunchScreen={})
 (app/'Info.plist').write_bytes(plistlib.dumps(data))
-for track in range(3):
+# One longer recording for the Wave ranker, which excludes clips under 30s.
+for track, seconds in enumerate([15, 15, 15, 32]):
     with wave.open(str(app/f'fixture-{track}.wav'),'wb') as output:
         rate = 22050
         output.setparams((1,2,rate,0,'NONE','not compressed'))
         samples = []
-        for index in range(rate*15):
+        for index in range(rate*seconds):
             t = index / rate
             beat = (t * (1.7 + track*.13)) % 1
             level = (0.15 + 0.7 * math.sin(t*.5)**2) * math.exp(-beat*4)
@@ -56,7 +57,7 @@ wave_marker="$container/Documents/wave-visual-state.txt"
 wave_rail_marker="$container/Documents/wave-rail-verified"
 library_playlist_marker="$container/Documents/library-playlist-verified"
 artist_album_marker="$container/Documents/artist-album-verified"
-for mode in telegram-spectrum telegram-classic telegram-liquid classic library-classic settings-classic liquid library-liquid throttled-liquid settings-liquid settings-hold-liquid artist-liquid wave-search-liquid artist-album-empty vinyl spectrum rail queue library library-playlist settings prism-all prism-one crosslight optical-border motion lyrics-words lyrics-lines wave-energy wave-dark wave-rail wave-loading wave-opening wave-empty wave-search wave-rail-empty; do
+for mode in smart-playback telegram-spectrum telegram-classic telegram-liquid classic library-classic settings-classic liquid library-liquid throttled-liquid settings-liquid settings-hold-liquid artist-liquid wave-search-liquid artist-album-empty vinyl spectrum rail queue library library-playlist settings prism-all prism-one crosslight optical-border motion lyrics-words lyrics-lines wave-energy wave-dark wave-rail wave-loading wave-opening wave-empty wave-search wave-rail-empty; do
   xcrun simctl terminate "$device" "$id" 2>/dev/null || true
   rm -f "$marker" "$wave_marker" "$wave_rail_marker" "$library_playlist_marker" "$artist_album_marker"
   state="$marker"
@@ -112,6 +113,10 @@ PY
     sleep 1
   done
   if [[ -s "$state" ]]; then tee "$root/captures/$mode.txt" < "$state"; fi
+  if [[ "$mode" == smart-playback ]]; then
+    grep -Fq 'mode=smart-playback passed' "$state"
+    continue
+  fi
   # State marker precedes the final SwiftUI transaction. Wait for its animation.
   sleep 1
   xcrun simctl io "$device" screenshot "$root/captures/$mode.png"

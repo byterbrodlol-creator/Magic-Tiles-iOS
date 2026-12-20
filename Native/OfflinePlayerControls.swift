@@ -7,6 +7,36 @@ enum OfflinePlayerPalette {
     static let surface = Color(red: 27.0 / 255, green: 29.0 / 255, blue: 33.0 / 255)
 }
 
+struct SmartShuffleIcon: View {
+    let active: Bool
+    let accent: Color
+
+    var body: some View {
+        ZStack(alignment: .topTrailing) {
+            Image(systemName: "shuffle").font(.system(size: 16, weight: .semibold))
+                .padding(.top, 6).padding(.trailing, 7)
+            Image(systemName: "sparkles").font(.system(size: 10, weight: .semibold))
+        }
+        .foregroundStyle(active ? accent : Color.secondary)
+        .accessibilityHidden(true)
+    }
+}
+
+/// The mark is part of the track's label so it travels with the row on reorder.
+struct WavePickBadge: View {
+    var body: some View {
+        HStack(spacing: 3) {
+            Image(systemName: "waveform").accessibilityHidden(true)
+            Text(L10n.text("Wave"))
+        }
+        .font(.system(size: 10, weight: .semibold))
+        .foregroundStyle(.white)
+        .padding(.horizontal, 5).padding(.vertical, 2)
+        .background(.white.opacity(0.16), in: Capsule())
+        .fixedSize()
+    }
+}
+
 /// Player-specific vector glyphs, drawn in a 24-point design grid.
 struct OfflineGlyph: View {
     let name: String
@@ -91,7 +121,8 @@ struct OfflineArrowShape: Shape {
     }
 }
 
-struct OfflinePlayerSettings: View {
+@MainActor struct OfflinePlayerSettings: View {
+    @ObservedObject var player: OfflinePlayback
     @Environment(\.musicAppearance) private var skin
     @AppStorage("offline.wordMode") private var wordMode = false
     @AppStorage("wave.darkness") private var waveDarkness: Double = 0
@@ -121,6 +152,7 @@ struct OfflinePlayerSettings: View {
         case "lyrics": return "Lyrics"
         case "timer": return "Offline sleep timer"
         case "audio": return "Audio & haptics"
+        case "crossfade": return "Smart Crossfade"
         case "launch": return "Startup"
         case "lockScreen": return "Lock Screen"
         case "performance": return "Performance"
@@ -181,6 +213,8 @@ struct OfflinePlayerSettings: View {
             category("appearance", "Appearance", "Player style and themes")
             category("lyrics", "Lyrics", "Sync to word timestamps")
             heading("Playback")
+            smartShuffleSetting
+            crossfadeCategory
             category("timer", "Offline sleep timer", sleepMinutes == 0 ? L10n.text("Off") : L10n.format("Offline minutes %lld", Int64(sleepMinutes)), localized: true)
             category("audio", "Audio & haptics", "Volume")
         }
@@ -203,6 +237,10 @@ struct OfflinePlayerSettings: View {
                 category("lyrics", "Lyrics", "Sync to word timestamps")
             }
             appleSection("Playback") {
+                smartShuffleSetting
+                settingsDivider
+                crossfadeCategory
+                settingsDivider
                 category("timer", "Offline sleep timer", sleepMinutes == 0 ? L10n.text("Off") : L10n.format("Offline minutes %lld", Int64(sleepMinutes)), localized: true)
                 settingsDivider
                 category("audio", "Audio & haptics", "Volume")
@@ -223,6 +261,35 @@ struct OfflinePlayerSettings: View {
 
     private var settingsDivider: some View { Divider().padding(.leading, 54).accessibilityHidden(true) }
 
+    private var crossfadeCategory: some View {
+        let settings = player.crossfade
+        let status = settings.enabled ? L10n.format("%.1f s", settings.duration) : L10n.text("Off")
+        return category("crossfade", "Smart Crossfade", status, localized: true)
+    }
+
+    private var smartShuffleSetting: some View {
+        let value = Binding(get: { player.smartShuffle }, set: { player.setSmartShuffle($0) })
+        let label = HStack(spacing: 12) {
+            if !skin.apple { Rectangle().fill(accent).frame(width: 2, height: 34) }
+            SmartShuffleIcon(active: value.wrappedValue, accent: accent).frame(width: 30)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(L10n.text("Smart Shuffle")).font(skin.apple ? .body : .system(size: 15, weight: .semibold))
+                Text(L10n.text("A Wave pick after every 2–3 songs"))
+                    .font(skin.apple ? .caption : .system(size: 11)).foregroundStyle(.secondary)
+            }.multilineTextAlignment(.leading)
+        }
+        return Group {
+            if skin.apple {
+                Toggle(isOn: value) { label }.toggleStyle(.switch).tint(accent)
+            } else {
+                spectrumSwitch(value, label: label)
+            }
+        }
+        .padding(.horizontal, 12).frame(minHeight: 58)
+        .background { if !skin.apple { SpectrumStyle.surface } }
+        .accessibilityIdentifier("smart-shuffle-toggle")
+    }
+
     private func appleSection<Content: View>(_ key: String, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(L10n.text(key)).font(.footnote.weight(.semibold))
@@ -240,7 +307,11 @@ struct OfflinePlayerSettings: View {
             else { navigate(key) }
         } label: {
             HStack(spacing: 12) {
-                if skin.apple {
+                if key == "crossfade" {
+                    if !skin.apple { Rectangle().fill(accent).frame(width: 2, height: 34) }
+                    Image(systemName: "slider.horizontal.3")
+                        .foregroundStyle(player.crossfade.enabled ? accent : Color.secondary).frame(width: 30)
+                } else if skin.apple {
                     let icons = ["appearance":"paintbrush.fill","lyrics":"quote.bubble.fill","timer":"moon.fill","audio":"speaker.wave.2.fill","launch":"power","lockScreen":"lock.fill","performance":"speedometer","cloud":"icloud.fill","telegram":"paperplane.fill","help":"questionmark.circle.fill"]
                     Image(systemName: icons[key] ?? "gearshape").foregroundStyle(accent).frame(width: 30)
                 } else {
@@ -270,6 +341,8 @@ struct OfflinePlayerSettings: View {
 
     @ViewBuilder private var detail: some View {
         switch page {
+        case "crossfade":
+            crossfadeSettings
         case "appearance":
             MusicAppearanceChoices(accent: accent)
             if skin.apple {
@@ -366,7 +439,7 @@ struct OfflinePlayerSettings: View {
             }.padding(3).background(SpectrumStyle.surface).overlay { Rectangle().strokeBorder(theme == key ? accent : Color.clear, lineWidth: 2) }
         }
     }
-    @ViewBuilder private func switchRow(_ title: String, value: Binding<Bool>) -> some View {
+    @ViewBuilder func switchRow(_ title: String, value: Binding<Bool>) -> some View {
         if skin.apple {
             Toggle(L10n.text(title), isOn: value)
                 .toggleStyle(.switch).tint(accent).padding(.horizontal, 14).frame(minHeight: 50)
@@ -374,9 +447,14 @@ struct OfflinePlayerSettings: View {
                             in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
         else {
+            spectrumSwitch(value, label: Text(L10n.text(title)).font(.subheadline.bold()))
+        }
+    }
+
+    private func spectrumSwitch<Label: View>(_ value: Binding<Bool>, label: Label) -> some View {
         Button { value.wrappedValue.toggle() } label: {
             HStack {
-                Text(L10n.text(title)).font(.subheadline.bold())
+                label
                 Spacer()
                 ZStack(alignment: .leading) {
                     Rectangle().fill(value.wrappedValue ? accent : .white.opacity(0.18))
@@ -385,7 +463,6 @@ struct OfflinePlayerSettings: View {
                 }.frame(width: 42, height: 23).animation(reduced ? nil : .timingCurve(0.16, 0.76, 0.25, 1, duration: 0.26), value: value.wrappedValue)
             }.frame(minHeight: 52).contentShape(Rectangle())
         }.buttonStyle(.plain).accessibilityValue(Text(L10n.text(value.wrappedValue ? "On" : "Off")))
-        }
     }
 }
 

@@ -8,6 +8,16 @@ struct OfflineQueue: Codable {
     private(set) var history: [UUID] = []
     private(set) var current: UUID?
     private(set) var shuffle = false
+    // Optional so bookmarks from before Smart Shuffle still decode.
+    private struct SmartMix: Codable {
+        var picks = Set<UUID>()
+        var extras = Set<UUID>()
+        var removed = Set<UUID>()
+    }
+    private var mix: SmartMix?
+    var smartShuffle: Bool { mix != nil }
+    func isWavePick(_ id: UUID) -> Bool { mix?.picks.contains(id) == true }
+    var waveSlots: [UUID] { upcoming.filter(isWavePick) }
     // Store the remaining non-shuffled sequence, not a second playback queue.
     // Consumed tracks and explicit queue edits are mirrored into it.
     private var orderedUpcoming: [UUID] = []
@@ -28,19 +38,24 @@ struct OfflineQueue: Codable {
         return ids.filter { seen.insert($0).inserted }
     }
 
-    mutating func reconcile(_ ids: [UUID]) {
-        let valid = Set(ids)
-        order = Self.unique(order.filter { valid.contains($0) } + ids)
+    mutating func reconcile(_ ids: [UUID], temporary: Set<UUID> = []) {
+        let library = Set(ids)
+        let valid = library.union(temporary)
+        order = Self.unique(order.filter { library.contains($0) } + ids)
         upcoming = upcoming.filter { valid.contains($0) }
         orderedUpcoming = orderedUpcoming.filter { valid.contains($0) }
+        mix?.picks.formIntersection(valid)
+        mix?.extras.formIntersection(valid)
         playedInCycle = history.suffix(playedInCycle).filter { valid.contains($0) }.count
         history = history.filter { valid.contains($0) }
         if let current = current, !valid.contains(current) { self.current = nil; playedInCycle = 0 }
+        repairSpacing()
     }
 
     mutating func select(_ id: UUID, from source: [UUID]? = nil) {
-        guard order.contains(id) else { return }
+        guard order.contains(id) || upcoming.contains(id) else { return }
         if let source = source {
+            if smartShuffle { mix = SmartMix() }
             let known = Set(order)
             let ids = Self.unique(source).filter { known.contains($0) }
             history = []
@@ -55,6 +70,7 @@ struct OfflineQueue: Codable {
             orderedUpcoming.removeAll { $0 == id }
         }
         current = id
+        repairSpacing()
     }
 
     private func cycle(after id: UUID) -> [UUID] {
@@ -64,12 +80,23 @@ struct OfflineQueue: Codable {
         return Array(order.dropFirst(index + 1)) + Array(order.prefix(index + 1))
     }
     var nextPreview: UUID? { upcoming.first ?? current.flatMap { cycle(after: $0).first } }
+    var transitionTarget: UUID? {
+        guard repeatMode != .one, !upcoming.isEmpty || repeatMode == .all,
+              let next = nextPreview, next != current else { return nil }
+        return next
+    }
     var previousPreview: UUID? { history.last ?? current.flatMap { id in
         guard let i = order.firstIndex(of: id), order.count > 1 else { return nil }
         return order[(i + order.count - 1) % order.count]
     } }
 
     mutating func setShuffle(_ enabled: Bool) {
+        if smartShuffle {
+            let extras = mix?.extras ?? []
+            upcoming.removeAll { extras.contains($0) }
+            orderedUpcoming.removeAll { extras.contains($0) }
+            mix = nil
+        }
         guard shuffle != enabled else { return }
         shuffle = enabled
         if enabled {
@@ -84,12 +111,87 @@ struct OfflineQueue: Codable {
         }
     }
 
+    mutating func setSmartShuffle(_ enabled: Bool) {
+        guard enabled != smartShuffle else { return }
+        setShuffle(enabled)
+        if enabled { mix = SmartMix() }
+    }
+
+    /// Partition the unplayed source before mixing. A local Wave selection
+    /// moves to its slot exactly once. Outside picks never enter the source.
+    mutating func arrangeWave(_ ranked: [UUID], gap: () -> Int = { Int.random(in: 2...3) }) {
+        guard var plan = mix, let current else { return }
+        let played = Set(history).union([current])
+        let original = upcoming.filter { !plan.extras.contains($0) }
+        let members = Set(original)
+        let available = Self.unique(ranked).filter { !played.contains($0) && !plan.removed.contains($0) }
+        var run = 0
+        for id in ([current] + Array(history.suffix(2).reversed())) {
+            if plan.picks.contains(id) { break }
+            run += 1
+        }
+        plan.picks.formIntersection(played)
+        plan.extras.formIntersection(played)
+        var slots: [(Int, UUID)] = []
+        var remaining = original.count
+        for id in available {
+            let local = members.contains(id)
+            let goal = min(3, max(2, gap()))
+            let fits = remaining - (local ? 1 : 0) + run
+            let count = max(0, min(goal, max(2, fits)) - run)
+            guard remaining >= count + (local ? 1 : 0) else { break }
+            slots.append((count, id))
+            plan.picks.insert(id)
+            if !local { plan.extras.insert(id) }
+            remaining -= count + (local ? 1 : 0)
+            run = 0
+        }
+        var ordinary = original.filter { !plan.picks.contains($0) }.makeIterator()
+        var result: [UUID] = []
+        for (count, id) in slots {
+            for _ in 0..<count { if let next = ordinary.next() { result.append(next) } }
+            result.append(id)
+        }
+        result.append(contentsOf: ordinary)
+        upcoming = result
+        mix = plan
+    }
+
+    /// Keep ephemeral discoveries out of saved and cloud-synced bookmarks.
+    func bookmark(excluding temporary: Set<UUID>) -> Self {
+        guard !temporary.isEmpty else { return self }
+        var copy = self
+        if let current, temporary.contains(current) {
+            copy.current = copy.history.last { !temporary.contains($0) }
+            if let last = copy.current, let i = copy.history.lastIndex(of: last) {
+                copy.history.removeSubrange(i...)
+                copy.playedInCycle = min(copy.history.count, max(0, playedInCycle - (history.count - i)))
+            }
+        }
+        copy.reconcile(order)
+        return copy
+    }
+
+    // When the listener edits a queue manually, don't leave two picks
+    // adjacent. Respect explicit placement of ordinary songs.
+    private mutating func repairSpacing() {
+        guard smartShuffle else { return }
+        let picks = waveSlots
+        var lastWave = current.map(isWavePick) ?? false
+        for id in upcoming {
+            let wave = isWavePick(id)
+            if lastWave && wave { arrangeWave(picks); return }
+            lastWave = wave
+        }
+    }
+
     mutating func advance(automatic: Bool) -> UUID? {
         guard let old = current else { return nil }
         if automatic && repeatMode == .one { return old }
         let newCycle = upcoming.isEmpty
         if newCycle {
             guard !automatic || repeatMode == .all else { return nil }
+            if smartShuffle { mix = SmartMix() }
             upcoming = cycle(after: old)
             if shuffle {
                 orderedUpcoming = upcoming
@@ -131,6 +233,8 @@ struct OfflineQueue: Codable {
     }
     mutating func playNext(_ id: UUID) {
         guard order.contains(id), id != current else { return }
+        mix?.picks.remove(id)
+        mix?.extras.remove(id)
         upcoming.removeAll { $0 == id }
         upcoming.insert(id, at: 0)
         if shuffle {
@@ -139,8 +243,12 @@ struct OfflineQueue: Codable {
         }
     }
     mutating func remove(_ id: UUID) {
+        mix?.removed.insert(id)
+        mix?.picks.remove(id)
+        mix?.extras.remove(id)
         upcoming.removeAll { $0 == id }
         orderedUpcoming.removeAll { $0 == id }
+        repairSpacing()
     }
     private mutating func randomizeUpcoming() {
         guard upcoming.count > 1 else { return }
@@ -151,11 +259,13 @@ struct OfflineQueue: Codable {
     // Explicit "shuffle queue" remains an intentional manual edit.
     mutating func shuffleUpcoming() {
         randomizeUpcoming()
-        if shuffle { orderedUpcoming = upcoming }
+        if smartShuffle { arrangeWave(waveSlots) }
+        else if shuffle { orderedUpcoming = upcoming }
     }
     mutating func moveUpcoming(_ id: UUID, before target: UUID) {
         guard id != target, let from = upcoming.firstIndex(of: id), let to = upcoming.firstIndex(of: target) else { return }
         upcoming = Self.moving(upcoming, id: id, before: target)
+        repairSpacing()
         if shuffle && orderedUpcoming.contains(id) && orderedUpcoming.contains(target) {
             orderedUpcoming.removeAll { $0 == id }
             if let index = orderedUpcoming.firstIndex(of: target) {
@@ -193,6 +303,12 @@ extension OfflineQueue {
         history = history.map { mapping[$0] ?? $0 }
         upcoming = ids(upcoming)
         orderedUpcoming = ids(orderedUpcoming)
+        if var plan = mix {
+            plan.picks = Set(ids(Array(plan.picks)))
+            plan.extras = Set(ids(Array(plan.extras)))
+            plan.removed = Set(ids(Array(plan.removed)))
+            mix = plan
+        }
         current = current.map { mapping[$0] ?? $0 }
         reconcile(available)
     }

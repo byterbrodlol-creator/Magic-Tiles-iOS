@@ -130,8 +130,10 @@ struct CloudPlaybackState: Codable {
     private let writer = DispatchQueue(label:"cloud.playback.history",qos:.utility)
     private(set) var value = LocalProgressStore.read("MT.playback.v1",fallback:CloudPlaybackState())
     private var lastSave = Date.distantPast
-    func save(_ queue: OfflineQueue, time: Double, played: Bool = false, force: Bool = true) {
-        guard queue.current != nil, time.isFinite, force || Date().timeIntervalSince(lastSave) >= 30 else { return }
+    func save(_ snapshot: @autoclosure () -> OfflineQueue, time: Double, played: Bool = false, force: Bool = true) {
+        guard time.isFinite, force || Date().timeIntervalSince(lastSave) >= 30 else { return }
+        let queue = snapshot()
+        guard queue.current != nil else { return }
         lastSave = Date()
         value.queue = queue
         value.position = max(0,time)

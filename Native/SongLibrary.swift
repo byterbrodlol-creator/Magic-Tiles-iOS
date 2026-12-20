@@ -1,5 +1,25 @@
 import Foundation
 
+/// One entry in a library overview. Albums keep the ID of the playlist that
+/// the importer updates, even when the most recently downloaded track changes.
+struct LibraryAlbumRow: Identifiable {
+    let track: SavedTrack
+    let album: SongPlaylist?
+    var id: UUID { album?.id ?? track.id }
+    var title: String {
+        if let album { return album.name }
+        if let title = track.metadata?.album, !title.isEmpty { return title }
+        return track.displayTitle
+    }
+
+    static func metadataKey(_ track: SavedTrack) -> String {
+        if let name = track.metadata?.album?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty {
+            return track.artist.lowercased() + "\u{1f}" + name.lowercased()
+        }
+        return track.id.uuidString
+    }
+}
+
 extension SongPlaylist {
     func memberTracks(in library: [SavedTrack]) -> [SavedTrack] {
         let byKey = Dictionary(library.map { ($0.fingerprint, $0) }, uniquingKeysWith: { first, _ in first })
@@ -68,6 +88,38 @@ struct PlayerLyricsLookupLedger {
 /// Main-thread owner of the saved catalogue and playlists. Game remains the
 /// selection/presentation coordinator and publishes changes to existing views.
 final class SongLibrary {
+    /// Project the caller's existing sort. Only explicit album downloads
+    /// claim tracks. Favorites, user playlists and Spotify mixes never do.
+    static func groupedRows(_ tracks: [SavedTrack], playlists: [SongPlaylist]) -> [LibraryAlbumRow] {
+        let albums = playlists.filter(\.usesAlbumCover)
+        guard !albums.isEmpty else { return tracks.map { LibraryAlbumRow(track: $0, album: nil) } }
+        let byKey = Dictionary(tracks.map { ($0.fingerprint, $0) }, uniquingKeysWith: { first, _ in first })
+        var index: [String: [LibraryAlbumRow]] = [:]
+        for album in albums {
+            guard let first = album.fingerprints.lazy.compactMap({ byKey[$0] }).first else { continue }
+            let row = LibraryAlbumRow(track: first, album: album)
+            for key in album.fingerprints where !key.isEmpty { index[key, default: []].append(row) }
+        }
+        var result: [LibraryAlbumRow] = []
+        var seen = Set<UUID>()
+        for track in tracks {
+            if let rows = index[track.fingerprint] {
+                for row in rows where seen.insert(row.id).inserted { result.append(row) }
+            } else {
+                result.append(LibraryAlbumRow(track: track, album: nil))
+            }
+        }
+        return result
+    }
+
+    static func recentAlbums(_ tracks: [SavedTrack], playlists: [SongPlaylist]) -> [LibraryAlbumRow] {
+        let sorted = tracks.sorted { ($0.addedAt ?? .distantPast) > ($1.addedAt ?? .distantPast) }
+        var seen = Set<String>()
+        return groupedRows(sorted, playlists: playlists).filter {
+            $0.album != nil || seen.insert(LibraryAlbumRow.metadataKey($0.track)).inserted
+        }
+    }
+
     private static let libraryKey="MagicTiles.SavedTracks.v1"
     private static let playlistKey="MT.playlists"
     private(set) var revision: UInt64 = 0
@@ -127,6 +179,7 @@ final class SongLibrary {
     static func coverURL(_ track:SavedTrack)->URL?{(try? trackFolder())?.appendingPathComponent(track.id.uuidString+".jpg")}
     static func customCoverURL(_ track:SavedTrack)->URL?{(try? trackFolder())?.appendingPathComponent(track.id.uuidString+"-custom.jpg")}
     static func displayCoverURL(_ track:SavedTrack)->URL? {
+        if let url = track.smartWaveCover { return url }
         if track.customCover==true,let url=customCoverURL(track),FileManager.default.fileExists(atPath:url.path){return url}
         if let url=coverURL(track),FileManager.default.fileExists(atPath:url.path){return url}
         return nil

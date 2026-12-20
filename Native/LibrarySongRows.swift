@@ -278,6 +278,7 @@ struct SpectrumSongPlayerActions {
     let vinyl: Bool
     let opened: Bool
     let paper: Color
+    let wavePick: Bool
 }
 
 // Dedicated Spectrum track list. The legacy row remains unchanged for Legacy.
@@ -340,6 +341,7 @@ struct SpectrumSongRow:View {
                             .foregroundStyle(selected ? accent:.white)
                         Text(track.sourceLabel+L10n.artist(track)+" · "+track.timeLabel).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                         HStack(spacing:5){
+                            if playerActions?.wavePick == true { WavePickBadge() }
                             if let bpm=track.bpm{Text(L10n.format("%lld BPM", Int64(Int(bpm.rounded()))))}
                             if playerActions == nil {
                                 Text(L10n.format("Best %lld", Int64(track.best)))

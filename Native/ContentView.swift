@@ -515,6 +515,46 @@ struct ContentView: View {
         .init(revision:game.songLibrary.revision,scope:sourceFilter,search:query,filter:filter,sort:sort,playlist:playlistFilter)
     }
     var filteredTracks: [SavedTrack] { songs.rows }
+    // Keep individual song actions available in search, favorites and playlists.
+    private var gameLibraryRows: [LibraryAlbumRow] {
+        let groupAlbums = sort == "Recent" && filter == "All" && playlistFilter == nil
+            && query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && (sourceFilter == .all || sourceFilter == .telegram)
+        return SongLibrary.groupedRows(filteredTracks, playlists: groupAlbums ? game.playlists : [])
+    }
+
+    private func gameAlbumRow(_ album: SongPlaylist, cover: SavedTrack, index: Int? = nil) -> some View {
+        let spectrum = index != nil
+        return Button {
+            sourceFilter = .all
+            playlistFilter = album.id
+        } label: {
+            HStack(spacing: spectrum ? 10 : 12) {
+                if let index {
+                    Text(String(format: "%02d", index)).font(.caption2.weight(.heavy)).italic()
+                        .monospacedDigit().foregroundStyle(.secondary).frame(width: 22, alignment: .leading)
+                }
+                PlaylistSleeve(list: album, tracks: [cover], size: spectrum ? 43 : 56)
+                    .clipShape(RoundedRectangle(cornerRadius: spectrum ? 0 : 12))
+                    .padding(spectrum ? 3 : 0)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(album.name).font(.system(size: 14, weight: .semibold)).lineLimit(1)
+                    Text(L10n.text("Album") + " · " + L10n.count("%lld tracks", album.fingerprints.count))
+                        .font(.caption).foregroundStyle(.secondary)
+                }.frame(maxWidth: .infinity, alignment: .leading)
+                Image(systemName: "chevron.right").foregroundStyle(.secondary)
+                    .frame(width: 44, height: 44).accessibilityHidden(true)
+            }
+            .padding(.horizontal, spectrum ? 4 : 12).frame(height: spectrum ? 68 : 104)
+            .background(spectrum ? SpectrumStyle.base : ThemeStyle.card(theme),
+                        in: RoundedRectangle(cornerRadius: spectrum ? 0 : 17))
+            .overlay(alignment: .bottom) {
+                if spectrum { Rectangle().fill(.white.opacity(0.08)).frame(height: 1) }
+            }
+            .contentShape(Rectangle())
+        }.buttonStyle(MenuMotionButtonStyle())
+    }
+
     var menu: some View {
         Group { if spectrumEnabled { spectrumMenu } else { libraryMenu } }
             .task(id:songQuery) { await songs.update(songQuery,game:game) }
@@ -718,11 +758,15 @@ struct ContentView: View {
             if tracks.isEmpty{Text("No matching tracks. Import music to get started.").font(.subheadline).foregroundStyle(.secondary)}
         }.padding(.bottom,8)
         // Direct children of the outer LazyVStack; keep original row geometry.
-        ForEach(Array(tracks.enumerated()),id:\.element.id){entry in
-            let track=entry.element
-            let count=medals[track.fingerprint] ?? (0,0)
-            SpectrumSongRow(track:track,index:entry.offset+1,stars:count.0,crowns:count.1,selected:(game.pendingTitle != nil ? game.pendingTrack?.id:game.selectedTrackID)==track.id,busy:game.loading,accent:spectrumAccent,select:{game.select(track)},favorite:{game.toggleFavorite(track)},stats:{openTrackStatistics(track)},remove:{navigation.deleteTrack=track},addPlaylist:{navigation.playlistTrack=track})
-                .modifier(SpectrumLibraryScrollMotion())
+        ForEach(Array(gameLibraryRows.enumerated()),id:\.element.id){entry in
+            let track=entry.element.track
+            if let album=entry.element.album {
+                gameAlbumRow(album,cover:track,index:entry.offset+1).modifier(SpectrumLibraryScrollMotion())
+            } else {
+                let count=medals[track.fingerprint] ?? (0,0)
+                SpectrumSongRow(track:track,index:entry.offset+1,stars:count.0,crowns:count.1,selected:(game.pendingTitle != nil ? game.pendingTrack?.id:game.selectedTrackID)==track.id,busy:game.loading,accent:spectrumAccent,select:{game.select(track)},favorite:{game.toggleFavorite(track)},stats:{openTrackStatistics(track)},remove:{navigation.deleteTrack=track},addPlaylist:{navigation.playlistTrack=track})
+                    .modifier(SpectrumLibraryScrollMotion())
+            }
         }
     }
     private var spectrumLibraryMedals:[String:(Int,Int)]{
@@ -1074,7 +1118,7 @@ struct ContentView: View {
                     }
                     Text(L10n.count("%lld tracks", tracks.count)).font(.caption).foregroundStyle(.secondary)
                     if tracks.isEmpty { Text("No matching tracks. Import music to get started.").font(.subheadline).foregroundStyle(.secondary) }
-                    LazyVStack(spacing:10) { ForEach(tracks) { track in trackRow(track) } }
+                    legacyGameRows
                         .animation(reduced ? nil:SongMenuMotion.filter,value:filter)
                         .animation(reduced ? nil:SongMenuMotion.filter,value:playlistFilter)
                         .animation(reduced ? nil:SongMenuMotion.selection,value:sort)
@@ -1090,6 +1134,14 @@ struct ContentView: View {
             }
         }
         }
+        }
+    }
+    private var legacyGameRows: some View {
+        LazyVStack(spacing: 10) {
+            ForEach(gameLibraryRows) { row in
+                if let album = row.album { gameAlbumRow(album, cover: row.track) }
+                else { trackRow(row.track) }
+            }
         }
     }
     @ViewBuilder private func selectedArtwork(size:CGFloat,cornerRadius:CGFloat=12)->some View {

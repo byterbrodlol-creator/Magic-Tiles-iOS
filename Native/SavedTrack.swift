@@ -14,6 +14,19 @@ struct SavedTrack: Codable, Identifiable {
     var duration: Double
     var cloud: CloudTrack? = nil
     var sourceName: String? = nil
+    // Only the in-memory Wave preview owns this reference. A restored
+    // catalogue must never select artwork from a serialized file path.
+    var preview: Preview?
+    struct Preview: Codable {
+        var url: URL?
+        init(_ url: URL?) { self.url = url }
+        init(from decoder: Decoder) throws { url = nil }
+        func encode(to encoder: Encoder) throws { var c = encoder.singleValueContainer(); try c.encodeNil() }
+    }
+    var smartWaveCover: URL? {
+        get { preview?.url }
+        set { preview = Preview(newValue) }
+    }
     var unavailable: Bool? = nil
     var best: Int = 0
     var completions: Int = 0
