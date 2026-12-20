@@ -15,7 +15,7 @@ struct AddSongPlaylist:View {
         if playerContext {
             NavigationStack {
                 ScrollView {
-                    PlaylistDirectory(game: game, accent: skin.apple ? MusicAppearance.tint : accent, adding: track) { id in
+                    PlaylistDirectory(game: game, accent: skin.apple ? .white : accent, adding: track) { id in
                         if !game.playlists.contains(where: { $0.id == id && $0.fingerprints.contains(track.fingerprint) }) {
                             game.togglePlaylistTrack(id, track.fingerprint)
                         }
@@ -23,7 +23,7 @@ struct AddSongPlaylist:View {
                     }.id(game.accountOwner).padding(.horizontal, 16)
                 }.navigationTitle(L10n.text("Add to playlist")).navigationBarTitleDisplayMode(.inline)
                     .toolbar { ToolbarItem(placement: .cancellationAction) { Button(L10n.text("Done")) { dismiss() } } }
-            }.tint(skin.apple ? MusicAppearance.tint : accent).preferredColorScheme(.dark)
+            }.tint(skin.apple ? .white : accent).preferredColorScheme(.dark)
         } else if SpectrumStyle.enabled && !skin.apple{
             ScrollView{
                 LazyVStack(alignment:.leading,spacing:8){
@@ -69,7 +69,7 @@ struct AddSongPlaylist:View {
                     }
                 }
             }.navigationTitle("Add to playlist").toolbar{ToolbarItem(placement:.confirmationAction){Button("Done"){dismiss()}}}
-        }.tint(skin.apple ? MusicAppearance.tint : ThemeStyle.accent(GamePreferences.theme))
+        }.tint(skin.apple ? .white : ThemeStyle.accent(GamePreferences.theme))
     }
 }
 struct FailurePanel:View {

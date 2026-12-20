@@ -74,7 +74,9 @@ import AVFoundation
         GeometryReader { geo in
             ZStack {
                 if skin.apple {
-                    appleScene
+                    // System menus inherit the host game's tint unless the
+                    // music scene sets its own. Tab selection is independent.
+                    appleScene.tint(.white)
                 } else {
                 ScrollView(showsIndicators: false) {
                     let width = min(geo.size.width, 540)
@@ -95,7 +97,7 @@ import AVFoundation
                         artistScreen(name)
                             .navigationDestination(for: String.self) { related in artistScreen(related) }
                     }
-                    .tint(accent)
+                    .tint(skin.apple ? .white : accent)
                     .transition(reduced ? .opacity : .move(edge: .trailing))
                     .zIndex(9)
                 }
@@ -161,8 +163,8 @@ import AVFoundation
             }
             .fullScreenCover(isPresented: $cloudSettings) {
                 NavigationStack {
-                    CloudPageView(title:"CLOUD",accent:accent) {
-                        CloudSettings(game:game,accent:accent)
+                    CloudPageView(title:"CLOUD",accent:skin.apple ? .white : accent) {
+                        CloudSettings(game:game,accent:skin.apple ? .white : accent)
                     }.toolbar {
                         if skin.apple || !SpectrumStyle.enabled {
                             ToolbarItem(placement:.cancellationAction) {

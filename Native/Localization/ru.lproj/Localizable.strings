@@ -1562,6 +1562,7 @@
 "Hold Play to switch modes" = "Удерживайте Play для смены режима";
 "Swipe up or down on the timeline to change its style" = "Смахните по шкале вверх или вниз, чтобы изменить её вид";
 "Player style and themes" = "Стиль плеера и темы";
+"Show progress in mini player" = "Показывать прогресс в мини-плеере";
 "Animation and motion" = "Анимации и движение";
 "Controls and mode switching" = "Управление и смена режима";
 "Next track" = "Следующий трек";

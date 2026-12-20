@@ -7,6 +7,7 @@ enum MusicAppearance: String, CaseIterable {
     case classic = "Apple Music Classic"
     case liquid = "Apple Music Liquid Glass"
     static let key = "MT.offlinePlayer.appearance"
+    static let miniProgressKey = "MT.offlinePlayer.miniProgress"
     static let tint = Color(red: 1, green: 0.19, blue: 0.33)
     var supported: Bool {
         if #available(iOS 26, *) { return true }
@@ -132,16 +133,17 @@ private struct MusicBackdrop: View {
 
     var body: some View {
         let animate = moving && scene == .active && !reduced && !ProcessInfo.processInfo.isLowPowerModeEnabled
-        ZStack {
-            LinearGradient(colors: [
-                SpectrumStyle.mix(Color(white: 0.13), tint, 0.47),
-                SpectrumStyle.mix(Color(white: 0.09), tint, 0.18)
-            ], startPoint: .topLeading, endPoint: .bottomTrailing)
-            // Core Animation interpolates one transform. No per-frame blur,
-            // image decoding, geometry reads or SwiftUI display-link callbacks.
+        // Keep the entire radial falloff inside the moving layer. A gradient
+        // drawn into the screen width ends abruptly when its edge drifts in.
+        let radius: CGFloat = 420
+        LinearGradient(colors: [
+            SpectrumStyle.mix(Color(white: 0.13), tint, 0.47),
+            SpectrumStyle.mix(Color(white: 0.09), tint, 0.18)
+        ], startPoint: .topLeading, endPoint: .bottomTrailing)
+        .overlay {
             RadialGradient(colors: [tint.opacity(0.35), tint.opacity(0)],
-                           center: .center, startRadius: 0, endRadius: 310)
-                .scaleEffect(1.35)
+                           center: .center, startRadius: 0, endRadius: radius)
+                .frame(width: 2 * radius + 2, height: 2 * radius + 2)
                 .offset(x: flow ? 78 : -72, y: flow ? -34 : -230)
         }
         .clipped()
@@ -371,20 +373,9 @@ private enum MusicMotion {
             }
             if !waveActive, let track = player.track {
                 HStack(spacing: 0) {
-                    Button(action: open) {
-                        HStack(spacing: 12) {
-                            coverSpace(.mini, side: style.glass ? 34 : 42)
-                            VStack(alignment: .leading, spacing: 5) {
-                                title(track, size: 16)
-                                if !expanded {
-                                    MiniTimeProgress(clock: player.clock, duration: player.duration)
-                                        .transition(.identity)
-                                } else {
-                                    Color.clear.frame(height: 2)
-                                }
-                            }
-                        }.frame(maxWidth: .infinity, minHeight: 50, alignment: .leading).contentShape(Rectangle())
-                    }
+                    MiniTrackButton(clock: player.clock, duration: player.duration, expanded: expanded,
+                        artwork: coverSpace(.mini, side: style.glass ? 34 : 42),
+                        name: title(track, size: 16), open: open)
                     .clipped().contentShape(Rectangle())
                     .simultaneousGesture(miniDrag)
                     .contextMenu { actions(track) }
@@ -433,7 +424,7 @@ private enum MusicMotion {
                      highlighted: highlighted == 0) { chooseDockTab(0) }
             ZStack {
                 ModeHoldButton(accent: tint, selected: false, enabled: true, reduced: reduced,
-                    tracking: $holdingPlayer, select: open, commit: exit)
+                    tracking: $holdingPlayer, select: open, commit: exit, glass: style.glass)
                     .clipShape(Capsule())
                 dockItem("play.fill", "Player", selected: false, highlighted: highlighted == 1, action: open)
                     .allowsHitTesting(false)
@@ -692,14 +683,14 @@ private enum MusicMotion {
                 Button { game.toggleFavorite(track) } label: {
                     Image(systemName: track.favorite == true ? "star.fill" : "star")
                         .musicSymbolResponse(track.favorite == true, reduced: reduced).id(track.id)
-                        .font(.title2.weight(.medium)).frame(width: 44, height: 44).contentShape(Rectangle())
-                }.modifier(PlayerMaterial(glass: style.glass, interactive: true))
-                    .accessibilityLabel(L10n.text("Favorites"))
+                        .font(.system(size: 21, weight: .medium)).frame(width: 44, height: 44).contentShape(Rectangle())
+                }.accessibilityLabel(L10n.text("Favorites"))
                     .accessibilityAddTraits(track.favorite == true ? .isSelected : [])
             }
             Menu { actions(track) } label: {
-                Image(systemName: "ellipsis").font(.title2.bold()).frame(width: 44, height: 44).contentShape(Rectangle())
-            }.modifier(PlayerMaterial(glass: style.glass, interactive: true))
+                Image(systemName: "ellipsis").font(.system(size: 20, weight: .bold))
+                    .frame(width: 44, height: 44).contentShape(Rectangle())
+            }.buttonStyle(.plain)
                 .accessibilityLabel(track.displayTitle)
                 .accessibilityIdentifier("apple-player-more")
         }.padding(.leading, pane == .artwork ? 32 : 88).padding(.trailing, 22).frame(minHeight: 55)
@@ -895,28 +886,56 @@ struct MusicRowLabel: View {
     }
 }
 
-private struct MiniTimeProgress: View {
-    @ObservedObject var clock: OfflinePlaybackClock
+private struct MiniTrackButton<Artwork: View, Name: View>: View {
+    let clock: OfflinePlaybackClock
     let duration: Double
+    let expanded: Bool
+    let artwork: Artwork
+    let name: Name
+    let open: () -> Void
+    @AppStorage(MusicAppearance.miniProgressKey) private var showProgress = false
+    @State private var elapsed: Double?
+
+    private var fraction: Double {
+        let time = elapsed ?? clock.time
+        return duration > 0 && duration.isFinite && time.isFinite ? min(1, max(0, time / duration)) : 0
+    }
+
     var body: some View {
-        let f = duration > 0 && clock.time.isFinite ? min(1, max(0, clock.time / duration)) : 0
-        Rectangle().fill(.white.opacity(0.17))
-            .overlay { Rectangle().fill(.white.opacity(0.76)).scaleEffect(x: CGFloat(f), y: 1, anchor: .leading) }
-            .frame(height: 2).clipShape(Capsule())
-            .allowsHitTesting(false).accessibilityHidden(true)
+        Button(action: open) {
+            HStack(spacing: 12) {
+                artwork
+                VStack(alignment: .leading, spacing: 5) {
+                    name
+                    if showProgress {
+                        if expanded {
+                            Color.clear.frame(height: 2)
+                        } else {
+                            Rectangle().fill(.white.opacity(0.17))
+                                .overlay {
+                                    Rectangle().fill(.white.opacity(0.76))
+                                        .scaleEffect(x: CGFloat(fraction), y: 1, anchor: .leading)
+                                }
+                                .frame(height: 2).clipShape(Capsule())
+                                .allowsHitTesting(false).accessibilityHidden(true)
+                                .onReceive(clock.$time) { elapsed = $0 }
+                                .transition(.identity)
+                        }
+                    }
+                }
+            }.frame(maxWidth: .infinity, minHeight: 50, alignment: .leading).contentShape(Rectangle())
+        }
+        .accessibilityValue(showProgress ? Text(fraction, format: .percent.precision(.fractionLength(0))) : Text(verbatim: ""))
     }
 }
 
 private struct PlayerMaterial: ViewModifier {
     let glass: Bool
-    var interactive = false
     @Environment(\.accessibilityReduceTransparency) private var solid
     @ViewBuilder func body(content: Content) -> some View {
         if #available(iOS 26, *), glass {
             if solid {
                 content.background(Color(uiColor: .secondarySystemBackground), in: Capsule())
-            } else if interactive {
-                content.glassEffect(.regular.interactive(), in: Capsule())
             } else {
                 content.glassEffect(.regular, in: Capsule())
             }
@@ -1091,6 +1110,7 @@ private struct MusicTimeline: View {
                 Text(verbatim: "−" + stamp(length - position))
             }.font(.system(size: 12, weight: .semibold).monospacedDigit())
                 .foregroundStyle(.white.opacity(draft == nil ? 0.62 : 1))
+                .animation(reduced ? nil : .easeInOut(duration: 0.16), value: draft != nil)
                 .allowsHitTesting(false)
         }
         .onReceive(clock.$time) { next in
@@ -1102,6 +1122,20 @@ private struct MusicTimeline: View {
     }
 }
 
+// Animate the painted capsule within a fixed hit box. Flattening a larger
+// capsule vertically makes its ends oval and the playhead look offset.
+private struct MusicRailMask: Shape {
+    var thickness: CGFloat
+    var animatableData: CGFloat {
+        get { thickness }
+        set { thickness = newValue }
+    }
+
+    func path(in rect: CGRect) -> Path {
+        Capsule().path(in: rect.insetBy(dx: 0, dy: max(0, (rect.height - thickness) / 2)))
+    }
+}
+
 private struct ApplePlayerSliderRail: View {
     let progress: Double
     let active: Bool
@@ -1109,18 +1143,15 @@ private struct ApplePlayerSliderRail: View {
     @Environment(\.accessibilityReduceMotion) private var reduced
 
     var body: some View {
-        // Scale the paint only. The playhead keeps a straight trailing edge
-        // and the enclosing hit target always has the same coordinate system.
-        Rectangle().fill(.white.opacity(active ? 0.36 : 0.25))
+        Rectangle().fill(.white.opacity(active ? 0.32 : 0.22))
             .overlay {
-                Rectangle().fill(.white.opacity(active ? 1 : 0.78))
+                Rectangle().fill(.white.opacity(active ? 1 : 0.68))
                     .scaleEffect(x: CGFloat(progress), y: 1, anchor: .leading)
                     .animation(interpolate ? .linear(duration: 0.10) : nil, value: progress)
             }
-            .frame(height: 14)
-            .clipShape(Capsule())
-            .scaleEffect(x: 1, y: active ? 1 : 0.50)
-            .animation(reduced ? nil : MusicMotion.control, value: active)
+            .frame(height: 12)
+            .clipShape(MusicRailMask(thickness: active ? 12 : 7))
+            .animation(reduced ? nil : .spring(response: 0.28, dampingFraction: 0.96), value: active)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
@@ -1333,29 +1364,80 @@ private struct TransportPress: ButtonStyle {
                 Circle().fill(.white.opacity(configuration.isPressed ? 0.12 : 0))
                     .allowsHitTesting(false)
             }
-            .scaleEffect(configuration.isPressed && !reduced ? 0.92 : 1)
+            .scaleEffect(configuration.isPressed && !reduced ? 0.84 : 1)
             .animation(reduced ? nil : configuration.isPressed ? .easeOut(duration: 0.09) : MusicMotion.control,
                        value: configuration.isPressed)
     }
 }
 
-// Use Apple's optical weights and symbol replacement rather than drawing
-// triangles or rebuilding an animated Canvas on every transport press.
+// The state changes immediately. Only the two glyphs shrink and exchange
+// places, so a second tap can reverse the transition from its current frame.
+private struct PlayReplacement: View, Animatable {
+    var phase: CGFloat
+    let size: CGFloat
+    var animatableData: CGFloat {
+        get { phase }
+        set { phase = newValue }
+    }
+
+    var body: some View {
+        let pause = Double(min(1, max(0, (phase - 0.38) / 0.24)))
+        let strength = abs(phase * 2 - 1)
+        ZStack {
+            Image(systemName: "play.fill").opacity(1 - pause)
+            Image(systemName: "pause.fill").opacity(pause)
+        }
+        .font(.system(size: size * 0.88, weight: .semibold))
+        .frame(width: size, height: size)
+        .scaleEffect(0.30 + 0.70 * strength)
+        .opacity(0.68 + 0.32 * Double(strength))
+    }
+}
+
 struct MusicPlaySymbol: View {
     let playing: Bool
     let size: CGFloat
     @Environment(\.accessibilityReduceMotion) private var reduced
 
     var body: some View {
-        let icon = Image(systemName: playing ? "pause.fill" : "play.fill")
-            .font(.system(size: size * 0.88, weight: .semibold))
-            .frame(width: size, height: size)
+        PlayReplacement(phase: playing ? 1 : 0, size: size)
+            .animation(reduced ? nil : .timingCurve(0.17, 0.12, 0.22, 1, duration: 0.34), value: playing)
             .accessibilityHidden(true)
-        if #available(iOS 17, *), !reduced {
-            icon.contentTransition(.symbolEffect(.replace))
-        } else {
-            icon
+    }
+}
+
+// Each integer is the same two-wedge resting pose. The outgoing wedge
+// recedes as its neighbour slides across and a new one grows behind it.
+private struct SkipFlight: View, Animatable {
+    var phase: CGFloat
+    let size: CGFloat
+    var animatableData: CGFloat {
+        get { phase }
+        set { phase = newValue }
+    }
+    private var step: CGFloat { size * 0.62 }
+
+    private func ease(_ start: CGFloat, _ end: CGFloat) -> CGFloat {
+        let t = min(1, max(0, (phase - floor(phase) - start) / (end - start)))
+        return t * t * (3 - 2 * t)
+    }
+
+    private func wedge(_ x: CGFloat, _ amount: CGFloat) -> some View {
+        Image(systemName: "play.fill").resizable().fontWeight(.semibold)
+            .frame(width: step * 1.04, height: size * 0.72)
+            .scaleEffect(amount).opacity(Double(amount))
+            .offset(x: x * step)
+    }
+
+    var body: some View {
+        let outgoing = ease(0, 0.65)
+        let incoming = ease(0.31, 1)
+        ZStack {
+            wedge(0.5 + 0.32 * outgoing, 1 - outgoing)
+            wedge(-0.82 + 0.32 * incoming, incoming)
+            wedge(ease(0.17, 0.81) - 0.5, 1)
         }
+        .frame(width: size * 1.48, height: size)
     }
 }
 
@@ -1366,10 +1448,9 @@ struct MusicSkipSymbol: View {
     @Environment(\.accessibilityReduceMotion) private var reduced
 
     var body: some View {
-        Image(systemName: forward ? "forward.fill" : "backward.fill")
-            .font(.system(size: size, weight: .semibold))
-            .frame(width: size * 1.48, height: size)
-            .musicSymbolResponse(count, reduced: reduced)
+        SkipFlight(phase: reduced ? 0 : CGFloat(count), size: size)
+            .scaleEffect(x: forward ? 1 : -1, y: 1)
+            .animation(reduced ? nil : .linear(duration: 0.29), value: count)
             .accessibilityHidden(true)
     }
 }

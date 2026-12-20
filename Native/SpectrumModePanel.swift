@@ -151,11 +151,18 @@ struct ModeHoldButton: UIViewRepresentable {
     @Binding var tracking: Bool
     let select: () -> Void
     let commit: () -> Void
+    var glass = false
+    @Environment(\.accessibilityReduceTransparency) private var solid
 
     func makeUIView(context: Context) -> ModeHoldControl { ModeHoldControl(frame: .zero) }
     func updateUIView(_ ui: ModeHoldControl, context: Context) {
-        let color = selected ? SpectrumStyle.mix(accent, .white, 0.4) : SpectrumStyle.mix(accent, SpectrumStyle.base, 0.6)
-        ui.tint = UIColor(color)
+        ui.glass = glass
+        if glass {
+            ui.tint = UIColor.white.withAlphaComponent(solid ? 0.30 : 0.18)
+        } else {
+            let color = selected ? SpectrumStyle.mix(accent, .white, 0.4) : SpectrumStyle.mix(accent, SpectrumStyle.base, 0.6)
+            ui.tint = UIColor(color)
+        }
         ui.reduced = reduced
         ui.select = select
         ui.commit = commit
@@ -165,16 +172,28 @@ struct ModeHoldButton: UIViewRepresentable {
     static func dismantleUIView(_ ui: ModeHoldControl, coordinator: ()) { ui.stop() }
 }
 
-/// Only the rectangular mask moves. The slant path is built at layout, never per frame.
+/// The glass dock already supplies the material. Grow a translucent selection
+/// over it, keeping the slanted mask for the original Spectrum control.
 final class ModeHoldControl: UIControl {
     private let fill = CAShapeLayer()
-    private let reveal = CALayer()
+    private let slantMask = CALayer()
+    private let lens = CAGradientLayer()
+    private var reveal: CALayer { glass ? lens : slantMask }
+    private var indicatorFrame: CGRect {
+        glass ? bounds.insetBy(dx: 2.5, dy: 1) : bounds.insetBy(dx: 4, dy: 6)
+    }
     private var origin: CGPoint?
     private var started: CFTimeInterval = 0
     private var initial: CGFloat = 0
     private var full = false
     private var display: CADisplayLink?
-    var tint: UIColor = .clear { didSet { fill.fillColor = tint.cgColor } }
+    var glass = false { didSet { if oldValue != glass { setNeedsLayout() } } }
+    var tint: UIColor = .clear {
+        didSet {
+            if glass { lens.backgroundColor = tint.cgColor }
+            else { fill.fillColor = tint.cgColor }
+        }
+    }
     var select: () -> Void = {}
     var commit: () -> Void = {}
     var stateChanged: (Bool) -> Void = { _ in }
@@ -189,10 +208,15 @@ final class ModeHoldControl: UIControl {
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        reveal.backgroundColor = UIColor.white.cgColor
-        reveal.anchorPoint = CGPoint(x: 0, y: 0)
-        fill.mask = reveal
+        slantMask.backgroundColor = UIColor.white.cgColor
+        slantMask.anchorPoint = .zero
+        fill.mask = slantMask
         layer.addSublayer(fill)
+        lens.anchorPoint = .zero
+        lens.colors = [UIColor.white.withAlphaComponent(0.10).cgColor, UIColor.white.withAlphaComponent(0).cgColor]
+        lens.borderColor = UIColor.white.withAlphaComponent(0.24).cgColor
+        lens.borderWidth = 0.5
+        layer.addSublayer(lens)
         NotificationCenter.default.addObserver(self, selector: #selector(cancelPress),
             name: UIApplication.willResignActiveNotification, object: nil)
     }
@@ -202,10 +226,22 @@ final class ModeHoldControl: UIControl {
         super.layoutSubviews()
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        fill.frame = bounds.insetBy(dx: 4, dy: 6)
-        fill.path = SpectrumSlant(left: 0.18, right: 0.18).path(in: fill.bounds).cgPath
-        reveal.position = .zero
-        reveal.bounds.size.height = fill.bounds.height
+        lens.isHidden = !glass
+        fill.isHidden = glass
+        let frame = indicatorFrame
+        if glass {
+            lens.position = frame.origin
+            lens.cornerRadius = frame.height / 2
+        } else {
+            fill.frame = frame
+            fill.path = SpectrumSlant(left: 0.18, right: 0.18).path(in: fill.bounds).cgPath
+        }
+        reveal.bounds.size.height = frame.height
+#if SPECTRUM_VISUAL_CAPTURE
+        if glass && ProcessInfo.processInfo.environment["SPECTRUM_QA_CASE"] == "settings-hold-liquid" {
+            width(frame.width * 0.68)
+        }
+#endif
         CATransaction.commit()
     }
 
@@ -246,7 +282,7 @@ final class ModeHoldControl: UIControl {
         guard canHold, origin != nil else { cancelPress(); return }
         if full { finish(confirmed: true); return }
         let fraction = min(1, CGFloat((CACurrentMediaTime() - started)/0.65))
-        width(initial + (fill.bounds.width-initial)*fraction)
+        width(initial + (indicatorFrame.width - initial) * fraction)
         full = fraction >= 1
     }
 

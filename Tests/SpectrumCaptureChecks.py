@@ -4,6 +4,12 @@ import struct
 import subprocess
 import sys
 import tempfile
+from statistics import median
+
+
+# The reported seam spans 11 levels in one channel. Simulator captures of
+# the smooth gradient vary by 1 level over the same three-pixel distance.
+SEAM_THRESHOLD = 7
 
 
 def bitmap(png):
@@ -46,6 +52,24 @@ def safe_area_edge_lights(bmp):
     # The synthetic fixture has saturated colored artwork. Pure black bars
     # covering either safe area must fail, regardless of central artwork.
     return (row_light(0.010), row_light(0.990))
+
+
+def backdrop_edge(bmp):
+    """Return the largest sustained color step and its x coordinate."""
+    data, width, signed_height, bits, stride, offset = bmp
+    height, step = abs(signed_height), bits // 8
+    # Portrait strip between status icons and artwork, excluding the grabber.
+    ys = [height * n // 1000 for n in range(66, 109, 4)]
+    rows = [offset + (height - 1 - y if signed_height > 0 else y) * stride for y in ys]
+    # A three-pixel span catches antialiased edges. Take the median of signed
+    # deltas so dithering and isolated highlights do not look like a seam.
+    gap = 3
+    return max(
+        (abs(median(data[r + i + gap * step] - data[r + i] for r in rows)), x)
+        for left, right in ((4, 42), (58, 96))
+        for x in range(width * left // 100, width * right // 100 - gap)
+        for i in range(x * step, x * step + 3)
+    )
 
 
 def count_bars(row):
@@ -93,6 +117,26 @@ def self_test():
             top, bottom = safe_area_edge_lights(bmp)
             assert (top <= 8, bottom <= 8) == (black_top, black_bottom)
 
+        # A dithered gradient, a bright grabber, status icons and cover edges
+        # should pass. A subtle vertical step in either shoulder should fail.
+        w, h = 200, 400
+        for seam in (None, 44, 157):
+            rows = []
+            for y in range(h):
+                row = bytearray()
+                for x in range(w):
+                    light = 50 + x // 3 + (x + y) % 2
+                    if seam and x >= seam and 24 <= y < 44:
+                        light -= 10
+                    if 92 <= x < 108 or ((y < 22 or y >= 54 or y == 32) and 20 <= x < 180):
+                        light = 255
+                    row.extend((light, light, light, 255))
+                rows.append(row)
+            bmp = (b"".join(rows if sign == -1 else reversed(rows)), w, sign*h, 32, 4*w, 0)
+            delta, x = backdrop_edge(bmp)
+            assert (delta >= SEAM_THRESHOLD) == (seam is not None)
+            assert seam is None or x < seam <= x + 3
+
 
 if __name__ == "__main__":
     self_test()
@@ -104,7 +148,12 @@ if __name__ == "__main__":
             if (rows >= 3) != (mode != "rail"):
                 raise SystemExit(f"Unexpected rendered waveform state: {mode}")
         for mode in ("classic", "liquid"):
-            top, bottom = safe_area_edge_lights(bitmap(root / f"{mode}.png"))
+            bmp = bitmap(root / f"{mode}.png")
+            top, bottom = safe_area_edge_lights(bmp)
             print(f"{mode}: safe-area edge light levels: {top}, {bottom}")
             if min(top, bottom) <= 8:
                 raise SystemExit(f"{mode}: black band across player safe area")
+            delta, x = backdrop_edge(bmp)
+            print(f"{mode}: strongest backdrop edge at x={x}, color step {delta}")
+            if delta >= SEAM_THRESHOLD:
+                raise SystemExit(f"{mode}: vertical seam in player background at x={x}")

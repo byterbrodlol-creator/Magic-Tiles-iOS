@@ -106,6 +106,31 @@ final class ApplePlayerUITests: XCTestCase {
         expectPosition(0...2)
     }
 
+    @MainActor private func exerciseMiniProgress(_ appearance: String, row: XCUIElement, mini: XCUIElement) {
+        waitForHittable(row)
+        waitForHittable(mini)
+        XCTAssertTrue((mini.value as? String ?? "").isEmpty)
+        row.tap()
+        let option = app.switches["apple-mini-progress-toggle"].firstMatch
+        waitForHittable(option)
+        // SwiftUI can expose the whole row as the switch. Tap the trailing thumb.
+        let thumb = option.coordinate(withNormalizedOffset: .init(dx: 1, dy: 0.5))
+            .withOffset(.init(dx: -25, dy: 0))
+        thumb.tap()
+        // The lyric tap left this 15-second fixture paused at 0:03.
+        let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "20%"), object: mini)
+        XCTAssertEqual(XCTWaiter.wait(for: [enabled], timeout: 5), .completed, app.debugDescription)
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "\(appearance) – mini progress enabled"
+        shot.lifetime = .keepAlways
+        add(shot)
+        thumb.tap()
+        let hidden = NSPredicate(format: "exists == true AND (value == nil OR value == '')")
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: hidden, object: mini)], timeout: 5), .completed)
+        app.buttons["Back"].firstMatch.tap()
+        waitForHittable(row)
+    }
+
     @MainActor private func exercise(_ appearance: String) {
         app.launchEnvironment["SPECTRUM_QA_CASE"] = "apple-gestures"
         app.launchArguments = ["-MT.offlinePlayer.appearance", appearance,
@@ -133,9 +158,10 @@ final class ApplePlayerUITests: XCTestCase {
         let appearanceRow = app.buttons.containing(.staticText, identifier: "Appearance").firstMatch
         waitForHittable(appearanceRow)
         XCTAssertFalse(grabber.exists)
-        // Tap the physical center tab, including its tap/hold recognizer.
+        // A partial hold on the physical center tab must still open the player.
         app.coordinate(withNormalizedOffset: .zero)
-            .withOffset(.init(dx: app.frame.midX, dy: settingsTab.frame.midY)).tap()
+            .withOffset(.init(dx: app.frame.midX, dy: settingsTab.frame.midY))
+            .press(forDuration: appearance == "Apple Music Liquid Glass" ? 0.34 : 0.05)
         XCTAssertTrue(grabber.waitForExistence(timeout: 5))
 
         let start = grabber.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.5))
@@ -204,6 +230,10 @@ final class ApplePlayerUITests: XCTestCase {
         // The ellipsis must still present track actions independently.
         control("apple-player-more").tap()
         XCTAssertTrue(addToPlaylist.waitForExistence(timeout: 4), app.debugDescription)
+        let actions = XCTAttachment(screenshot: app.screenshot())
+        actions.name = "\(appearance) – player actions"
+        actions.lifetime = .keepAlways
+        add(actions)
         addToPlaylist.tap()
         let sheet = app.navigationBars["Add to playlist"].firstMatch
         XCTAssertTrue(sheet.waitForExistence(timeout: 4))
@@ -213,6 +243,7 @@ final class ApplePlayerUITests: XCTestCase {
         let settings = app.buttons["Settings"].firstMatch
         XCTAssertTrue(settings.waitForExistence(timeout: 5))
         settings.tap()
+        exerciseMiniProgress(appearance, row: appearanceRow, mini: mini)
         // The last settings row must scroll above the dock, not underneath it.
         let help = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Help")).firstMatch
         for _ in 0..<4 where !help.isHittable { app.swipeUp() }

@@ -11,7 +11,7 @@ struct SongMetadataEditor: View {
     @Environment(\.accessibilityReduceMotion) private var reduced
     private var trackID: UUID { track.id }
     let playerAccent: Color?
-    private var statsAccent: Color { playerAccent ?? SpectrumStyle.accent(ThemeStyle.current.accent) }
+    private var statsAccent: Color { skin.apple ? .white : (playerAccent ?? SpectrumStyle.accent(ThemeStyle.current.accent)) }
 
     init(game: Game, track: SavedTrack, spectrum: Bool, speechLanguage: Binding<String>,
          coverSource: Binding<String>, lyricSource: Binding<String>, close: @escaping () -> Void, playerAccent: Color? = nil) {
@@ -310,7 +310,7 @@ struct SongMetadataEditor: View {
             catch{lookupStatus="Original lyrics kept. "+error.localizedDescription}
         }
     }
-    private var editorTint: Color { skin.apple ? MusicAppearance.tint : ThemeStyle.current.accent }
+    private var editorTint: Color { skin.apple ? .white : ThemeStyle.current.accent }
     private var legacyEditor: some View {
             NavigationStack{
                 ScrollView {
@@ -383,10 +383,10 @@ struct SongMetadataEditor: View {
                             Divider()
                             PhotosPicker(selection:$artwork,matching:.images){
                                 Label("Choose cover from Photos",systemImage:"photo").frame(maxWidth:.infinity,alignment:.leading).padding(.vertical,16)
-                            }.buttonStyle(RippleButtonStyle()).foregroundStyle(skin.apple ? MusicAppearance.tint : ThemeStyle.accent(GamePreferences.theme)).disabled(editorBusy)
+                            }.buttonStyle(RippleButtonStyle()).foregroundStyle(skin.apple ? .white : ThemeStyle.accent(GamePreferences.theme)).disabled(editorBusy)
                             Divider()
                             Button("Restore embedded cover"){pendingCover=nil;removeCover=true;artwork=nil}
-                                .buttonStyle(RippleButtonStyle()).foregroundStyle(skin.apple ? MusicAppearance.tint : ThemeStyle.accent(GamePreferences.theme)).padding(.vertical,16).disabled(editorBusy)
+                                .buttonStyle(RippleButtonStyle()).foregroundStyle(skin.apple ? .white : ThemeStyle.accent(GamePreferences.theme)).padding(.vertical,16).disabled(editorBusy)
                             Divider()
                             if lookupBusy{HStack{ProgressView();Text(L10n.notice(lookupStatus)).font(.caption);Spacer();Button("Cancel"){metadataTask?.cancel()}}.padding(.vertical,10)}
                             else if !lookupStatus.isEmpty{Text(L10n.notice(lookupStatus)).font(.caption).foregroundStyle(.secondary).padding(.top,10)}

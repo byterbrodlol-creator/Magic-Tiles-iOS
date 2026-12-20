@@ -306,7 +306,7 @@ private enum OfflineLibrarySource: String, CaseIterable, Hashable {
                 .accessibilityIdentifier("apple-song-\(number)")
                 .accessibilityAddTraits(current ? .isSelected : [])
                 if addOnly {
-                    Button { player.enqueue(track.id); close() } label: { Image(systemName: "plus.circle").foregroundStyle(accent) }
+                    Button { player.enqueue(track.id); close() } label: { Image(systemName: "plus.circle").foregroundStyle(.white) }
                 } else {
                     if canReorder && pages.last == .songs {
                         Image(systemName: "line.3.horizontal").foregroundStyle(.secondary).frame(width: 28, height: 44).onDrag(reorder)
@@ -370,7 +370,7 @@ private enum OfflineLibrarySource: String, CaseIterable, Hashable {
                         if skin.apple { Image(systemName: "arrow.up.arrow.down") }
                         else { SpectrumIcon(symbol: "arrow.up.arrow.down", size: 20) }
                     }
-                        .foregroundStyle(accent).frame(width: 44, height: 44)
+                        .foregroundStyle(skin.apple ? .white : accent).frame(width: 44, height: 44)
                 }.accessibilityLabel(L10n.text("Sort"))
     }
 
@@ -1091,7 +1091,7 @@ private extension OfflinePlayerLibrary {
                 }
             }
             .navigationDestination(for: MusicPage.self) { page in destination(page) }
-        }.tint(accent)
+        }.tint(.white)
             .task(id: game.songLibrary.revision) {
                 let snapshot = game.library
                 let result = await Task.detached(priority: .userInitiated) {
@@ -1169,7 +1169,7 @@ private extension OfflinePlayerLibrary {
                 .safeAreaInset(edge: .bottom, spacing: 0) { dockSpacer }
         case .playlists:
             ScrollView {
-                PlaylistDirectory(game: game, accent: accent) { pages.append(.playlist($0)) }
+                PlaylistDirectory(game: game, accent: .white) { pages.append(.playlist($0)) }
                     .id(game.accountOwner).padding(.horizontal, 20)
                     .padding(.bottom, dockInset)
             }.navigationTitle(L10n.text("Playlists"))
@@ -1236,7 +1236,7 @@ private extension OfflinePlayerLibrary {
             .navigationBarTitleDisplayMode(collection ? .inline : .large)
             .toolbar {
                 ToolbarItemGroup(placement: .primaryAction) {
-                    CloudFilterMenu(scope: $sourceFilter, accent: accent)
+                    CloudFilterMenu(scope: $sourceFilter, accent: .white)
                     sortOptions
                 }
             }

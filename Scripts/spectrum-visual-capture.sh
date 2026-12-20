@@ -56,7 +56,7 @@ wave_marker="$container/Documents/wave-visual-state.txt"
 wave_rail_marker="$container/Documents/wave-rail-verified"
 library_playlist_marker="$container/Documents/library-playlist-verified"
 artist_album_marker="$container/Documents/artist-album-verified"
-for mode in classic library-classic settings-classic liquid library-liquid throttled-liquid settings-liquid artist-liquid wave-search-liquid artist-album-empty vinyl spectrum rail queue library library-playlist settings prism-all prism-one crosslight optical-border motion lyrics-words lyrics-lines wave-energy wave-dark wave-rail wave-loading wave-opening wave-empty wave-search wave-rail-empty; do
+for mode in classic library-classic settings-classic liquid library-liquid throttled-liquid settings-liquid settings-hold-liquid artist-liquid wave-search-liquid artist-album-empty vinyl spectrum rail queue library library-playlist settings prism-all prism-one crosslight optical-border motion lyrics-words lyrics-lines wave-energy wave-dark wave-rail wave-loading wave-opening wave-empty wave-search wave-rail-empty; do
   xcrun simctl terminate "$device" "$id" 2>/dev/null || true
   rm -f "$marker" "$wave_marker" "$wave_rail_marker" "$library_playlist_marker" "$artist_album_marker"
   state="$marker"

@@ -113,6 +113,7 @@ struct OfflinePlayerSettings: View {
     @AppStorage("MT.offlinePlayer.lockScreenFavorite") private var lockScreenFavorite = true
     @AppStorage("MT.offlinePlayer.lockScreenImmersive") private var lockScreenImmersive = true
     @AppStorage("MT.offlinePlayer.lockScreenMotion") private var lockScreenMotion = true
+    @AppStorage(MusicAppearance.miniProgressKey) private var miniProgress = false
     @State private var page = "root"
     private var title: String {
         switch page {
@@ -136,7 +137,7 @@ struct OfflinePlayerSettings: View {
                         Button {
                             if page == "root" { close() } else { navigate("root") }
                         } label: {
-                            if skin.apple { Image(systemName: "chevron.left").foregroundStyle(accent).frame(width: 44, height: 44) }
+                            if skin.apple { Image(systemName: "chevron.left").foregroundStyle(.white).frame(width: 44, height: 44) }
                             else { V19SettingsMark(name: "back").stroke(accent, lineWidth: 1.8)
                                 .frame(width: 20, height: 20).frame(width: 44, height: 44)
                                 .background(SpectrumStyle.surface).contentShape(Rectangle()) }
@@ -271,9 +272,12 @@ struct OfflinePlayerSettings: View {
         switch page {
         case "appearance":
             MusicAppearanceChoices(accent: accent)
-            if !skin.apple {
-            switchRow("Offline vinyl style", value: $vinylStyle)
-            switchRow("Offline vinyl animations", value: $vinylMotion)
+            if skin.apple {
+                switchRow("Show progress in mini player", value: $miniProgress)
+                    .accessibilityIdentifier("apple-mini-progress-toggle")
+            } else {
+                switchRow("Offline vinyl style", value: $vinylStyle)
+                switchRow("Offline vinyl animations", value: $vinylMotion)
             }
             heading("Wave")
             HStack {
