@@ -162,23 +162,24 @@ private enum MusicMotion {
                     let paused = slot == .large && !player.artworkPlaying && !reduced
                     let side = rect.width * (paused ? 0.78 : 1)
                     let radius: CGFloat = slot == .large ? 12 : 7
-                    // The visible artwork itself owns the tap in the two panes.
-                    // Let the mini title and the large cover handle their own gestures.
-                    Button(action: showArtwork) {
+                    // Keep the visual layer alive during the spring, but mount
+                    // a foreground button only while there is a pane to close.
+                    ZStack {
                         coverImage(track, side: 420)
                             .id(track.id).transition(.opacity)
                             .scaleEffect(side / 420)
                             .frame(width: side, height: side)
                             .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
                             .shadow(color: .black.opacity(0.28), radius: side * 0.055, y: side * 0.04)
-                            .accessibilityHidden(true)
-                            .contentShape(Rectangle())
+                            .allowsHitTesting(false).accessibilityHidden(true)
+
+                        if slot == .small {
+                            MusicHitButton(label: L10n.text("Offline back to player"),
+                                           identifier: "apple-player-artwork", action: showArtwork)
+                                .frame(width: side, height: side)
+                                .transition(.identity)
+                        }
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(L10n.text("Offline back to player"))
-                    .accessibilityIdentifier("apple-player-artwork")
-                    .accessibilityHidden(slot != .small)
-                    .allowsHitTesting(slot == .small)
                     .position(x: rect.midX, y: rect.midY)
                     .animation(motion, value: slot)
                     .animation(motion, value: paused)
@@ -893,7 +894,7 @@ struct MusicScrollObserver: ViewModifier {
     }
 }
 
-// Native transport hit targets stay stationary underneath animated symbols.
+// Native hit targets stay independent of the animated SwiftUI content.
 private struct MusicHitButton: UIViewRepresentable {
     let label: String
     let identifier: String
