@@ -449,12 +449,11 @@ private enum MusicMotion {
                         .padding(.top, header + 8)
                         .transition(reduced ? .identity : .asymmetric(
                             insertion: .opacity.combined(with: .offset(y: 14))
-                                .animation(.easeOut(duration: 0.24).delay(0.13)),
-                            removal: .opacity.animation(.easeOut(duration: 0.09))))
+                                .animation(.easeOut(duration: 0.22).delay(0.22)),
+                            removal: .opacity.animation(.easeOut(duration: 0.075))))
                 }
 
-                metadata(track)
-                    .frame(height: header)
+                movingHeader(track, height: header)
                     .offset(y: pane == .artwork ? bottom : 0)
 
                 if pane != .artwork {
@@ -463,6 +462,18 @@ private enum MusicMotion {
                         .allowsHitTesting(false).accessibilityHidden(true)
                 }
             }.frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
+        }
+    }
+
+    // Apply the long vertical translation to one geometry group. Otherwise
+    // the artist button can pick up a different curve from the title text
+    // when their font sizes change, briefly crossing the title mid-flight.
+    @ViewBuilder private func movingHeader(_ track: SavedTrack, height: CGFloat) -> some View {
+        let row = metadata(track).frame(height: height)
+        if #available(iOS 17, *) {
+            row.geometryGroup()
+        } else {
+            row.compositingGroup()
         }
     }
 
