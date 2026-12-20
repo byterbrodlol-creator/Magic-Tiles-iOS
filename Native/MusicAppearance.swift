@@ -162,18 +162,29 @@ private enum MusicMotion {
                     let paused = slot == .large && !player.artworkPlaying && !reduced
                     let side = rect.width * (paused ? 0.78 : 1)
                     let radius: CGFloat = slot == .large ? 12 : 7
-                    coverImage(track, side: 420)
-                        .id(track.id).transition(.opacity)
-                        .scaleEffect(side / 420)
-                        .frame(width: side, height: side)
-                        .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
-                        .shadow(color: .black.opacity(0.28), radius: side * 0.055, y: side * 0.04)
-                        .position(x: rect.midX, y: rect.midY)
-                        .animation(motion, value: slot)
-                        .animation(motion, value: paused)
-                        .animation(reduced ? nil : .easeInOut(duration: 0.24), value: track.id)
+                    // The visible artwork itself owns the tap in the two panes.
+                    // Let the mini title and the large cover handle their own gestures.
+                    Button(action: showArtwork) {
+                        coverImage(track, side: 420)
+                            .id(track.id).transition(.opacity)
+                            .scaleEffect(side / 420)
+                            .frame(width: side, height: side)
+                            .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+                            .shadow(color: .black.opacity(0.28), radius: side * 0.055, y: side * 0.04)
+                            .accessibilityHidden(true)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(L10n.text("Offline back to player"))
+                    .accessibilityIdentifier("apple-player-artwork")
+                    .accessibilityHidden(slot != .small)
+                    .allowsHitTesting(slot == .small)
+                    .position(x: rect.midX, y: rect.midY)
+                    .animation(motion, value: slot)
+                    .animation(motion, value: paused)
+                    .animation(reduced ? nil : .easeInOut(duration: 0.24), value: track.id)
                 }
-            }.allowsHitTesting(false).accessibilityHidden(true)
+            }
         }
         .foregroundStyle(.white).buttonStyle(.plain)
         .onChange(of: player.track?.id) { id in
@@ -446,14 +457,9 @@ private enum MusicMotion {
                     .offset(y: pane == .artwork ? bottom : 0)
 
                 if pane != .artwork {
-                    // Above both the scrolling pane and header. The moving
-                    // image is paint only and never owns the touch target.
-                    MusicHitButton(label: L10n.text("Offline back to player"),
-                                   identifier: "apple-player-artwork", action: showArtwork)
-                        .frame(width: 52, height: 52)
-                        .anchorPreference(key: MusicCoverAnchors.self, value: .bounds) { [.small: $0] }
+                    coverSpace(.small, side: 52)
                         .padding(.leading, 24).padding(.top, 2)
-                        .zIndex(2)
+                        .allowsHitTesting(false).accessibilityHidden(true)
                 }
             }.frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
         }
@@ -887,7 +893,7 @@ struct MusicScrollObserver: ViewModifier {
     }
 }
 
-// Native hit targets stay stationary underneath animated artwork and symbols.
+// Native transport hit targets stay stationary underneath animated symbols.
 private struct MusicHitButton: UIViewRepresentable {
     let label: String
     let identifier: String

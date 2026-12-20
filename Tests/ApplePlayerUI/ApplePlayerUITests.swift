@@ -77,7 +77,7 @@ final class ApplePlayerUITests: XCTestCase {
             let switcher = control("apple-pane-" + pane)
             XCTAssertTrue(switcher.isHittable)
             switcher.tap()
-            waitForHittable(smallCover)
+            XCTAssertTrue(smallCover.waitForExistence(timeout: 5), app.debugDescription)
             XCTAssertTrue(switcher.isSelected)
             XCTAssertFalse(largeCover.exists)
             if pane == "lyrics" {
@@ -96,7 +96,14 @@ final class ApplePlayerUITests: XCTestCase {
             // Both panes already have a scrubber. Verify a single tap restores
             // the large artwork, with the same paused track and position.
             let pausedAt = rail.value as? String
-            smallCover.tap()
+            // Tap the center of the painted 52 pt image. XCUIElement.tap()
+            // can choose an alternate hit point outside the intended target.
+            let rect = smallCover.frame
+            XCTAssertEqual(rect.width, 52, accuracy: 1)
+            XCTAssertEqual(rect.height, 52, accuracy: 1)
+            XCTAssertTrue(app.frame.contains(rect))
+            app.coordinate(withNormalizedOffset: .zero)
+                .withOffset(CGVector(dx: rect.midX, dy: rect.midY)).tap()
             XCTAssertTrue(largeCover.waitForExistence(timeout: 5), app.debugDescription)
             XCTAssertEqual(largeCover.label, originalTitle)
             XCTAssertFalse(smallCover.exists)
