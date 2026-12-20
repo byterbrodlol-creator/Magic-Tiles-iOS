@@ -37,7 +37,10 @@ enum LocalProgressStore {
 }
 @main struct SongLibraryFixtureTests {
     static var checks=0
-    static func check(_ value:@autoclosure ()->Bool,_ message:String){precondition(value(),message);checks+=1}
+    static func check(_ value:@autoclosure ()->Bool,_ message:String){
+        guard value() else { fatalError(message) }
+        checks+=1
+    }
     static func main(){
         let a=SavedTrack(id:UUID(),filename:"a.wav",fingerprint:"a"), b=SavedTrack(id:UUID(),filename:"b.wav",fingerprint:"b")
         var withDownloadedLyrics=a
@@ -110,7 +113,12 @@ enum LocalProgressStore {
         last.metadata = .init(album: "Alternate tag")
         var single = SavedTrack(id: UUID(), filename: "solo.flac", fingerprint: "solo")
         single.addedAt = Date(timeIntervalSince1970: 2)
-        for record in [album, spotifyAlbum, inlineAlbum] {
+        // The value captured before retry contains only b. Look up the
+        // completed album from persisted state, just as a relaunch does.
+        let completedAlbum = restored.first { $0.id == album.id }!
+        check(album.fingerprints == ["b"] && completedAlbum.fingerprints == ["a", "b", "extra"],
+              "the original partial snapshot and completed album share one identity")
+        for record in [completedAlbum, spotifyAlbum, inlineAlbum] {
             let lists = [complete, record]
             let rows = SongLibrary.recentAlbums([first, single, last], playlists: lists)
             check(rows.map(\.id) == [record.id, single.id], "sort albums at their newest member without per-track duplicates")
