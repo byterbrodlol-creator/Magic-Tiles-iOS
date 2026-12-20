@@ -82,6 +82,20 @@ struct MusicAppearanceChoices: View {
 
 private enum MusicPane { case artwork, lyrics, queue }
 
+/// Shared by the artwork and the header so reversing a tap retargets the
+/// running spring instead of starting a second, independent transition.
+private enum MusicMotion {
+    static var presentation: Animation {
+        if #available(iOS 17, *) { return .spring(duration: 0.48, bounce: 0.08) }
+        return .spring(response: 0.46, dampingFraction: 0.92)
+    }
+
+    static var control: Animation {
+        if #available(iOS 17, *) { return .snappy(duration: 0.30) }
+        return .spring(response: 0.30, dampingFraction: 0.88)
+    }
+}
+
 @MainActor struct MusicPlayerChrome: View {
     @ObservedObject var game: Game
     @ObservedObject var player: OfflinePlayback
@@ -96,6 +110,7 @@ private enum MusicPane { case artwork, lyrics, queue }
     @Environment(\.musicAppearance) private var style
     @Environment(\.accessibilityReduceMotion) private var reduced
     @AppStorage("MT.volume") private var volume = 1.0
+    @Namespace private var dockSpace
     @State private var pane = MusicPane.artwork
     @State private var forwardCount = 0
     @State private var backCount = 0
@@ -111,7 +126,7 @@ private enum MusicPane { case artwork, lyrics, queue }
     @State private var backdropTint = Color(white: 0.30)
 
     private var motion: Animation? {
-        reduced ? nil : .spring(response: 0.46, dampingFraction: 0.92)
+        reduced ? nil : MusicMotion.presentation
     }
     private var tint: Color { MusicAppearance.tint }
     private var expanded: Bool { tab == 1 && player.track != nil }
@@ -122,10 +137,10 @@ private enum MusicPane { case artwork, lyrics, queue }
                 if expanded, let track = player.track {
                     full(track, size: geo.size)
                         .offset(y: drag)
-                        .transition(reduced ? .opacity : .opacity.combined(with: .offset(y: 36)))
+                        .transition(reduced ? .identity : .opacity.combined(with: .offset(y: 54)))
                         .zIndex(1)
                 } else {
-                    dock.transition(.opacity)
+                    dock.transition(reduced ? .identity : .opacity.combined(with: .offset(y: 18)))
                 }
             }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
         }
@@ -142,15 +157,16 @@ private enum MusicPane { case artwork, lyrics, queue }
         .overlayPreferenceValue(MusicCoverAnchors.self) { anchors in
             GeometryReader { geo in
                 let slot: CoverSlot = expanded ? (pane == .artwork ? .large : .small) : .mini
-                if slot != .small, let anchor = anchors[slot], let track = player.track {
+                if let anchor = anchors[slot], let track = player.track {
                     let rect = geo[anchor]
                     let paused = slot == .large && !player.artworkPlaying && !reduced
                     let side = rect.width * (paused ? 0.78 : 1)
                     let radius: CGFloat = slot == .large ? 12 : 7
                     coverImage(track, side: 420)
                         .id(track.id).transition(.opacity)
-                        .clipShape(RoundedRectangle(cornerRadius: radius * 420 / max(1, side), style: .continuous))
                         .scaleEffect(side / 420)
+                        .frame(width: side, height: side)
+                        .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
                         .shadow(color: .black.opacity(0.28), radius: side * 0.055, y: side * 0.04)
                         .position(x: rect.midX, y: rect.midY)
                         .animation(motion, value: slot)
@@ -180,9 +196,13 @@ private enum MusicPane { case artwork, lyrics, queue }
                 try? await Task.sleep(nanoseconds: 750_000_000)
                 skip(1)
                 try? await Task.sleep(nanoseconds: 700_000_000)
-                withAnimation(motion) { pane = .queue }
+                show(.queue)
+                try? await Task.sleep(nanoseconds: 950_000_000)
+                showArtwork()
                 try? await Task.sleep(nanoseconds: 750_000_000)
-                withAnimation(motion) { pane = .artwork }
+                show(.lyrics)
+                try? await Task.sleep(nanoseconds: 4_100_000_000)
+                showArtwork()
                 try? await Task.sleep(nanoseconds: 750_000_000)
                 player.pause()
                 collapse()
@@ -206,6 +226,8 @@ private enum MusicPane { case artwork, lyrics, queue }
         withAnimation(motion) { tab = 1 }
     }
     private func collapse() { withAnimation(motion) { tab = previousTab } }
+    private func show(_ target: MusicPane) { withAnimation(motion) { pane = target } }
+    private func showArtwork() { show(.artwork) }
 
     @ViewBuilder private var dock: some View {
         if #available(iOS 26, *), style.glass {
@@ -220,10 +242,14 @@ private enum MusicPane { case artwork, lyrics, queue }
         let layout = compact ? AnyLayout(HStackLayout(spacing: 8)) : AnyLayout(VStackLayout(spacing: style.glass ? 8 : 0))
         return layout {
             if compact {
-                Button(action: restoreBar) {
-                    Image(systemName: "music.note.list").font(.title2).foregroundStyle(tint)
-                        .frame(width: 56, height: 56).musicBubble(style)
-                }.accessibilityLabel(L10n.text("Music library"))
+                if #available(iOS 26, *) {
+                    Button { withAnimation(motion) { restoreBar() } } label: {
+                        Image(systemName: "music.note.list").font(.title2).foregroundStyle(tint)
+                            .frame(width: 56, height: 56).contentShape(Circle())
+                    }.accessibilityLabel(L10n.text("Music library"))
+                        .glassEffect(.regular.interactive(), in: Circle())
+                        .glassEffectID("tabs", in: dockSpace)
+                }
             }
             if !waveActive, let track = player.track {
                 HStack(spacing: 0) {
@@ -258,6 +284,8 @@ private enum MusicPane { case artwork, lyrics, queue }
             MusicGlassTabSelection(selected: selectedDockTab, reduced: reduced, select: chooseDockTab) {
                 dockButtons(highlighted: $0)
             }
+            .glassEffect(.regular, in: Capsule())
+            .glassEffectID("tabs", in: dockSpace)
         } else {
             dockButtons(highlighted: selectedDockTab).padding(4)
                 .background {
@@ -269,7 +297,7 @@ private enum MusicPane { case artwork, lyrics, queue }
 
     private func chooseDockTab(_ index: Int) {
         switch index {
-        case 0, 2: tab = index
+        case 0, 2: withAnimation(reduced ? nil : MusicMotion.control) { tab = index }
         case 1: open()
         default: break
         }
@@ -299,6 +327,8 @@ private enum MusicPane { case artwork, lyrics, queue }
         Button(action: action) {
             VStack(spacing: 3) {
                 Image(systemName: icon).font(.system(size: 20, weight: .medium))
+                    .scaleEffect(!reduced && highlighted ? 1.07 : 1)
+                    .animation(reduced ? nil : MusicMotion.control, value: highlighted)
                 Text(L10n.text(key)).font(.system(size: 11, weight: .medium)).lineLimit(1).minimumScaleFactor(0.7)
             }.frame(maxWidth: .infinity).frame(height: style.glass ? 50 : 44)
                 .foregroundStyle(highlighted ? tint : Color.white.opacity(0.75))
@@ -366,40 +396,73 @@ private enum MusicPane { case artwork, lyrics, queue }
     private func full(_ track: SavedTrack, size: CGSize) -> some View {
         let compact = size.height < 670
         let width = min(size.width, 540)
-        let side: CGFloat = max(80, min(width - 64, size.height - (compact ? 320 : 385)))
-        return VStack(spacing: 0) {
+        let content = VStack(spacing: 0) {
             grabber
-            if pane == .artwork {
-                ScrollView(showsIndicators: false) {
-                    VStack(spacing: 0) {
-                        Spacer(minLength: 0).frame(maxHeight: 22)
-                        coverSpace(.large, side: side)
-                            .frame(maxWidth: .infinity).contentShape(Rectangle())
-                            .gesture(dismissDrag(allowsTrackSkip: true))
-                        Spacer(minLength: compact ? 12 : 26)
-                        metadata(track)
-                        Spacer(minLength: 10)
-                        playerControls(track, compact: compact)
-                    }.frame(minHeight: max(0, size.height - 44))
-                }
-            } else {
-                // In Lyrics/Queue only the selected pane scrolls. A second
-                // vertical scroll container competes with the user's gesture.
-                metadata(track)
-                Group {
-                    if pane == .queue { upcoming }
-                    else {
-                        OfflinePlayerLyrics(raw: track.displayLyrics, accent: .white, clock: player.clock,
-                            full: true, vinyl: true, appleMotion: true, seek: player.seek, expand: {})
-                            .id(track.id).padding(.horizontal, 24)
-                    }
-                }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                    .padding(.top, 8).clipped().transition(.opacity)
-                playerControls(track, compact: compact)
-            }
+            playerStage(track, compact: compact)
+            // Keep the seek, volume and transport controls mounted across all
+            // panes, including a change while the waveform is expanded.
+            playerControls(track, compact: compact)
         }.frame(width: width)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .accessibilityAction(.escape, collapse)
+        return Group {
+            if size.height < 460 {
+                ScrollView(showsIndicators: false) { content.frame(height: 510) }
+            } else {
+                content
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .accessibilityAction(.escape, collapse)
+    }
+
+    private func playerStage(_ track: SavedTrack, compact: Bool) -> some View {
+        GeometryReader { geo in
+            let header: CGFloat = 56
+            let bottom = max(0, geo.size.height - header - (compact ? 6 : 16))
+            let artworkHeight = max(0, bottom - (compact ? 14 : 26))
+            let side = max(1, min(geo.size.width - 64, artworkHeight))
+            ZStack(alignment: .topLeading) {
+                if pane == .artwork {
+                    coverSpace(.large, side: side)
+                        .frame(width: geo.size.width, height: artworkHeight)
+                        .contentShape(Rectangle())
+                        .gesture(dismissDrag(allowsTrackSkip: true))
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityAddTraits(.isImage)
+                        .accessibilityLabel(track.displayTitle)
+                        .accessibilityIdentifier("apple-player-large-cover")
+                } else {
+                    // The button owns the hit area. The single artwork overlay
+                    // moves between these fixed slots and ignores touches.
+                    Button(action: showArtwork) {
+                        coverSpace(.small, side: 52).contentShape(Rectangle())
+                    }
+                    .accessibilityLabel(L10n.text("Offline back to player"))
+                    .accessibilityValue(track.displayTitle)
+                    .accessibilityIdentifier("apple-player-artwork")
+                    .padding(.leading, 24).padding(.top, 2)
+
+                    paneContent(track)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                        .clipped()
+                        .padding(.top, header + 8)
+                        .transition(reduced ? .identity : .opacity.combined(with: .offset(y: 18)))
+                }
+
+                metadata(track)
+                    .frame(height: header)
+                    .offset(y: pane == .artwork ? bottom : 0)
+            }.frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
+        }
+    }
+
+    @ViewBuilder private func paneContent(_ track: SavedTrack) -> some View {
+        if pane == .queue {
+            upcoming
+        } else {
+            OfflinePlayerLyrics(raw: track.displayLyrics, accent: .white, clock: player.clock,
+                full: true, vinyl: true, appleMotion: true, seek: player.seek, expand: {})
+                .id(track.id).padding(.horizontal, 24)
+        }
     }
 
     private func playerControls(_ track: SavedTrack, compact: Bool) -> some View {
@@ -429,23 +492,6 @@ private enum MusicPane { case artwork, lyrics, queue }
 
     private func metadata(_ track: SavedTrack) -> some View {
         HStack(spacing: 8) {
-            if pane != .artwork {
-                Menu {
-                    Button { withAnimation(motion) { pane = .artwork } } label: {
-                        Label(L10n.text("Player"), systemImage: "music.note")
-                    }
-                    Divider()
-                    actions(track)
-                } label: {
-                    coverImage(track, side: 52)
-                        .frame(width: 52, height: 52)
-                        .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-                        .accessibilityHidden(true)
-                        .contentShape(Rectangle())
-                }
-                .accessibilityLabel(track.displayTitle)
-                .accessibilityIdentifier("apple-player-artwork-menu")
-            }
             VStack(alignment: .leading, spacing: 3) {
                 title(track, size: pane == .artwork ? 21 : 17)
                 Button { artist(track.artist) } label: {
@@ -465,7 +511,8 @@ private enum MusicPane { case artwork, lyrics, queue }
             Menu { actions(track) } label: {
                 Image(systemName: "ellipsis").font(.title2.bold()).frame(width: 44, height: 44).contentShape(Rectangle())
             }.accessibilityLabel(track.displayTitle)
-        }.padding(.leading, 32).padding(.trailing, 22).frame(minHeight: 55)
+                .accessibilityIdentifier("apple-player-more")
+        }.padding(.leading, pane == .artwork ? 32 : 88).padding(.trailing, 22).frame(minHeight: 55)
     }
     @ViewBuilder private func actions(_ track: SavedTrack) -> some View {
         if let source = player.archiveRecording {
@@ -489,7 +536,7 @@ private enum MusicPane { case artwork, lyrics, queue }
 
     private func paneButton(_ target: MusicPane, _ icon: String, _ key: String) -> some View {
         Button {
-            withAnimation(motion) { pane = pane == target ? .artwork : target }
+            show(pane == target ? .artwork : target)
         } label: {
             Image(systemName: icon).font(.title2).frame(width: 44, height: 44)
                 .foregroundStyle(.white.opacity(pane == target ? 1 : 0.7)).contentShape(Rectangle())
@@ -590,17 +637,14 @@ private struct MusicGlassTabSelection<Content: View>: View {
             let followingFinger = !reduced && travel != nil
             let preview = followingFinger ? index(at: x, width: cell) : selected
             ZStack {
-                Capsule()
-                    .fill(Color(uiColor: .secondarySystemGroupedBackground).opacity(reduceTransparency ? 1 : 0.68))
-                    .overlay { Capsule().strokeBorder(.white.opacity(0.12), lineWidth: 1) }
-                    .padding(-4)
-                    .allowsHitTesting(false)
-                Color.clear
-                    .frame(width: max(1, cell - (followingFinger ? 1 : 7)), height: followingFinger ? 49 : 45)
-                    .glassEffect(.regular.tint(.white.opacity(0.12)).interactive(), in: Capsule())
-                    .animation(reduced ? nil : .spring(response: 0.25, dampingFraction: 0.87), value: followingFinger)
+                // One native glass surface behind all tabs. A second glass
+                // lens inside the same container samples and blurs its own
+                // labels. Only the selection tint travels above the surface.
+                Capsule().fill(.white.opacity(reduceTransparency ? 0.23 : followingFinger ? 0.20 : 0.13))
+                    .frame(width: max(1, cell - (followingFinger ? 1 : 5)), height: followingFinger ? 50 : 48)
+                    .animation(reduced ? nil : MusicMotion.control, value: followingFinger)
                     .position(x: x, y: geo.size.height * 0.5)
-                    .animation(reduced ? nil : .spring(response: 0.32, dampingFraction: 0.87), value: selected)
+                    .animation(reduced ? nil : MusicMotion.control, value: selected)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
                 content(preview)
@@ -925,7 +969,9 @@ private struct TransportPress: ButtonStyle {
                 Circle().fill(.white.opacity(configuration.isPressed ? 0.12 : 0))
                     .allowsHitTesting(false)
             }
-            .animation(reduced || configuration.isPressed ? nil : .easeOut(duration: 0.14), value: configuration.isPressed)
+            .scaleEffect(configuration.isPressed && !reduced ? 0.92 : 1)
+            .animation(reduced ? nil : configuration.isPressed ? .easeOut(duration: 0.09) : MusicMotion.control,
+                       value: configuration.isPressed)
     }
 }
 
@@ -943,7 +989,7 @@ struct MusicPlaySymbol: View {
             Image(systemName: playing ? "pause.fill" : "play.fill")
                 .font(.system(size: size))
                 .contentTransition(.symbolEffect(.replace))
-                .animation(.easeInOut(duration: 0.22), value: playing)
+                .animation(MusicMotion.control, value: playing)
         } else {
             OfflinePlayMorph(playing: playing, size: size * 1.24)
         }

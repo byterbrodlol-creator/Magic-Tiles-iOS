@@ -250,7 +250,9 @@ import AVFoundation
         try? await Task.sleep(nanoseconds: 600_000_000)
         guard tap("music.mini.next"), let next = player.track?.id, next != original else { return false }
         try? await Task.sleep(nanoseconds: 600_000_000)
-        player.select(original, autoplay: false)
+        // Reset the fixture queue as well as the current item so the recording
+        // still has a visible upcoming song after the next transport action.
+        player.select(original, source: player.queue.order, autoplay: false)
         for _ in 0..<100 {
             if !player.loading && !player.seekPeaks.isEmpty { break }
             try? await Task.sleep(nanoseconds: 100_000_000)
@@ -304,7 +306,7 @@ import AVFoundation
             lyricsState = passed ? " miniTransport=passed" : " miniTransport=failed"
             if passed && scenario == "library-liquid" {
                 NotificationCenter.default.post(name: Notification.Name("QA.MusicTransition"), object: nil)
-                try? await Task.sleep(nanoseconds: 5_000_000_000)
+                try? await Task.sleep(nanoseconds: 10_000_000_000)
             }
         }
         if scenario == "artist-liquid" { artistName = player.track?.artist }

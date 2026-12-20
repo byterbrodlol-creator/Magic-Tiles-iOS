@@ -63,35 +63,57 @@ final class ApplePlayerUITests: XCTestCase {
         // is not enough: after release the displayed position must match both taps.
         let rail = control("apple-player-seek")
         XCTAssertTrue(rail.isHittable)
-        for (fraction, range) in [(0.8, 10...14), (0.25, 2...5)] {
+        for (fraction, range) in [(0.8, 10...14), (0.08, 0...2)] {
             rail.coordinate(withNormalizedOffset: .init(dx: fraction, dy: 0.5)).tap()
             let committed = NSPredicate(format: "value IN %@", range.map { String(format: "0:%02d", $0) })
             XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: committed, object: rail)], timeout: 4), .completed)
         }
 
+        let largeCover = control("apple-player-large-cover")
+        let smallCover = control("apple-player-artwork")
+        let addToPlaylist = app.buttons["Add to playlist"].firstMatch
+        let originalTitle = largeCover.label
         for pane in ["lyrics", "queue"] {
             let switcher = control("apple-pane-" + pane)
             XCTAssertTrue(switcher.isHittable)
             switcher.tap()
+            waitForHittable(smallCover)
+            XCTAssertTrue(switcher.isSelected)
+            XCTAssertFalse(largeCover.exists)
             if pane == "lyrics" {
                 let line = app.buttons["Second sample line"].firstMatch
-                XCTAssertTrue(line.waitForExistence(timeout: 5))
+                waitForHittable(line)
+                XCTAssertFalse(line.isSelected)
                 line.tap()
                 XCTAssertTrue(line.isSelected)
+                XCTAssertEqual(rail.value as? String, "0:03")
             }
-            let avatar = control("apple-player-artwork-menu")
-            waitForHittable(avatar)
-            avatar.tap()
-            // Distinguish opening the track-action menu from just toggling the pane.
-            let add = app.buttons["Add to playlist"].firstMatch
-            XCTAssertTrue(add.waitForExistence(timeout: 4), app.debugDescription)
-            add.tap()
-            let sheet = app.navigationBars["Add to playlist"].firstMatch
-            XCTAssertTrue(sheet.waitForExistence(timeout: 4))
-            sheet.buttons["Done"].firstMatch.tap()
-            XCTAssertTrue(grabber.waitForExistence(timeout: 5))
+            let shot = XCTAttachment(screenshot: app.screenshot())
+            shot.name = "\(appearance) – \(pane)"
+            shot.lifetime = .keepAlways
+            add(shot)
+
+            // Both panes already have a scrubber. Verify a single tap restores
+            // the large artwork, with the same paused track and position.
+            let pausedAt = rail.value as? String
+            smallCover.tap()
+            XCTAssertTrue(largeCover.waitForExistence(timeout: 5), app.debugDescription)
+            XCTAssertEqual(largeCover.label, originalTitle)
+            XCTAssertFalse(smallCover.exists)
+            XCTAssertFalse(switcher.isSelected)
+            XCTAssertFalse(addToPlaylist.exists)
+            XCTAssertTrue(rail.isHittable)
+            XCTAssertEqual(rail.value as? String, pausedAt)
         }
 
+        // The ellipsis must still present track actions independently.
+        control("apple-player-more").tap()
+        XCTAssertTrue(addToPlaylist.waitForExistence(timeout: 4), app.debugDescription)
+        addToPlaylist.tap()
+        let sheet = app.navigationBars["Add to playlist"].firstMatch
+        XCTAssertTrue(sheet.waitForExistence(timeout: 4))
+        sheet.buttons["Done"].firstMatch.tap()
+        XCTAssertTrue(grabber.waitForExistence(timeout: 5))
         grabber.tap()
         let settings = app.buttons["Settings"].firstMatch
         XCTAssertTrue(settings.waitForExistence(timeout: 5))

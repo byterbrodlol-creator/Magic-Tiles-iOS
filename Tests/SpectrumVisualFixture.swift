@@ -30,7 +30,9 @@ import UIKit
                         }
                     )
                     .task {
-                        guard scenario.hasPrefix("library") || (scenario == "settings" || scenario.hasPrefix("settings-")) || scenario.hasPrefix("wave-") else { return }
+                        guard scenario == "library" || scenario == "library-playlist" ||
+                              scenario == "settings" || scenario.hasPrefix("settings-") ||
+                              scenario.hasPrefix("wave-") else { return }
                         try? await Task.sleep(nanoseconds: 300_000_000)
                         if !Task.isCancelled { tab = scenario.hasPrefix("settings") ? 2 : 0 }
                     }
@@ -42,6 +44,23 @@ import UIKit
         }
     }
 
+    // The recorded Apple transition needs several explicit cue changes in a
+    // four-second window, including a wrapped line and non-Latin text.
+    private static let motionLyrics = """
+    [00:00.00]<00:00.00>Late <00:00.38>train
+    [00:01.00]<00:01.00>City <00:01.42>lights
+    [00:02.00]<00:02.00>Снова <00:02.46>ночь
+    [00:03.00]<00:03.00>И <00:03.22>фонари <00:03.66>мелькают
+    [00:04.20]<00:04.20>В <00:04.42>окне <00:04.81>вагона
+    [00:05.30]<00:05.30>Тихий <00:05.76>свет
+    [00:06.40]<00:06.40>Step <00:06.72>by <00:07.04>step
+    [00:07.50]<00:07.50>We <00:07.75>head <00:08.15>home
+    [00:08.60]<00:08.60>Through <00:09.10>the <00:09.37>rain
+    [00:10.00]<00:10.00>Just <00:10.40>one <00:10.78>stop
+    [00:11.40]<00:11.40>And <00:11.78>we <00:12.10>arrive
+    [00:13.00]<00:13.00>At <00:13.68>dawn
+    """
+
     private func prepare() async {
         // Each screenshot starts with repeat off and shuffle off. App launches now
         // persist these values, so explicitly reset only the simulator fixture.
@@ -49,7 +68,13 @@ import UIKit
         UserDefaults.standard.set(scenario != "spectrum" && scenario != "optical-border", forKey: "MT.offlinePlayer.vinylStyle")
         UserDefaults.standard.set(true, forKey: "MT.offlinePlayer.vinylMotion")
         UserDefaults.standard.set("Adaptive", forKey: "MT.theme")
-        UserDefaults.standard.set(scenario.hasPrefix("lyrics-"), forKey: "offline.wordMode")
+        let recordingLyrics = scenario == "library-liquid"
+        UserDefaults.standard.set(recordingLyrics || scenario.hasPrefix("lyrics-"), forKey: "offline.wordMode")
+        let lyrics = recordingLyrics ? Self.motionLyrics : """
+        [00:00.00]<00:00.00>Test <00:01.00>lyrics
+        [00:03:00]Second sample line
+        [00:06.00]Третья строка
+        """
         guard let creditURL = URL(string: "https://example.invalid/synthetic-fixture") else { failed = true; return }
         let credit = ArchiveSourceCredit(details: creditURL, license: creditURL, album: "Synthetic Audio QA")
         let titles = [
@@ -71,9 +96,13 @@ import UIKit
                                withAttributes: [.font: UIFont.monospacedSystemFont(ofSize: 92, weight: .heavy),
                                                 .foregroundColor: UIColor.white])
                 }
-                _ = try await game.importExternalAudio(file, title: titles[i], artist: "Spectrum QA",
+                let id = try await game.importExternalAudio(file, title: titles[i], artist: "Spectrum QA",
                     archive: credit, fallbackCover: cover.jpegData(compressionQuality: 0.85),
-                    synchronizedLyrics: "[00:00.00]<00:00.00>Test <00:01.00>lyrics\n[00:03:00]Second sample line\n[00:06.00]Третья строка")
+                    synchronizedLyrics: lyrics)
+                // Import can reuse a saved track by fingerprint across launches.
+                if game.songLibrary.track(id: id)?.displayLyrics != lyrics {
+                    game.songLibrary.setStudioLyrics(id, lyrics: lyrics)
+                }
             } catch {
                 failed = true
                 return
@@ -103,6 +132,9 @@ import UIKit
         if scenario == "library-playlist", !game.playlists.contains(where: { $0.name == "Fixture album" }) {
             _ = game.createPlaylist("Fixture album")
         }
+        // Start on Library before mounting the player so the recording has no
+        // artificial full-screen-to-mini transition at launch.
+        if scenario == "library-liquid" || scenario == "library-classic" { tab = 0 }
         ready = true
     }
 }

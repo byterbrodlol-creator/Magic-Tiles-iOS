@@ -12,12 +12,14 @@ Run the same sequence on the previous and candidate build with the same song, qu
 | Drag the cover or scroll a lyric / queue row | Cover tracks the drag; scrolling within Queue/Lyrics never dismisses the player. Neither the status region nor the home region masks a control. |
 | Open Library search, then switch to Settings and scroll to the final row | Search is fully tappable. Navigation does not clip the button. The final row can scroll clear of the mini-player/dock, including with larger text. |
 | On iOS 26, drag the selected Liquid Glass tab lens across the dock | The lens follows the finger without switching content in transit. One selection commits on release. Dragging across Player does not act like holding it; a stationary hold still returns to the game. A cancelled drag does not change tabs. Classic and Spectrum do not gain this gesture. |
-| In both Lyrics and Queue, tap the small cover | The current track's action menu appears exactly once. Dismissing it preserves pane and playback position. |
+| In both Lyrics and Queue, tap the small cover | One tap expands the cover into Now Playing. Playback and position continue unchanged. Only the ellipsis opens the track actions on tap. |
 | Drag seek and volume, then adjust with VoiceOver | The track visibly expands without moving the control row; fill follows the finger. Seek commits once on release and the clock does not snap back. Volume is audible during adjustment. VoiceOver announces the control and resulting value. |
 | Press Next/Previous, including repeated taps | One track action per tap; the symbol moves in the selected direction and settles without changing the tap target. With Reduce Motion, retain acknowledgement without repetitive movement. |
-| Play wrapped, time-coded lyrics, then scroll them manually | Highlight and auto-scroll change without rewrapping the active line or fighting a manual scroll. Word cues use the existing timestamps. A track with untimed lyrics shows plain text. |
+| Play wrapped, time-coded lyrics, then scroll them manually | The active line settles without rewrapping. Neighboring lines follow smoothly. Manual scroll temporarily suspends following. Tapping a line seeks and resumes following. A track with untimed lyrics shows plain text. |
 
 ## What counts as evidence
+
+The simulator artifact includes `library-liquid.mp4` with synthetic word cues for the player transitions and `apple-player-interactions.xcresult` with the Classic and Liquid Glass tap tests. The tests seek through a lyric line, tap the small artwork in both panes, check the current title and playback position, and open the playlist sheet independently through the ellipsis.
 
 Simulator captures establish the pictured layout and the scripted actions actually asserted by the fixture. They do **not** establish physical-touch behavior, audible volume/seek, fidelity to Apple's proprietary timing, or frame pacing on a phone. Record the model, OS, build, Low Power Mode and accessibility settings for device checks. To compare stutter rather than just appearance, profile equivalent Release-build interactions on the same physical phone using Instruments' Hitches/SwiftUI tracks; compare hitch time and long view-body updates, not the frame rate of a screen recording.
 
