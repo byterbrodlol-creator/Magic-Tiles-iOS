@@ -62,6 +62,25 @@ import UIKit
     [00:13.00]<00:13.00>At <00:13.68>dawn
     """
 
+    // Hold the real button's highlighted state long enough for the recorder
+    // to capture it. Separate UI tests tap the image to verify its action.
+    static func previewCoverPress() async {
+        func cover(in view: UIView) -> UIButton? {
+            if let button = view as? UIButton, button.accessibilityIdentifier == "apple-player-artwork" {
+                return button
+            }
+            for child in view.subviews {
+                if let button = cover(in: child) { return button }
+            }
+            return nil
+        }
+        let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap { $0.windows }
+        let button = windows.compactMap { cover(in: $0) }.first
+        button?.isHighlighted = true
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        button?.isHighlighted = false
+    }
+
     private func prepare() async {
         // Each screenshot starts with repeat off and shuffle off. App launches now
         // persist these values, so explicitly reset only the simulator fixture.
@@ -73,7 +92,7 @@ import UIKit
         UserDefaults.standard.set(true, forKey: "MT.offlinePlayer.vinylMotion")
         UserDefaults.standard.set("Adaptive", forKey: "MT.theme")
         let recordingLyrics = scenario == "library-liquid"
-        UserDefaults.standard.set(recordingLyrics || scenario.hasPrefix("lyrics-"), forKey: "offline.wordMode")
+        UserDefaults.standard.set(recordingLyrics || scenario == "apple-gestures" || scenario.hasPrefix("lyrics-"), forKey: "offline.wordMode")
         let lyrics = recordingLyrics ? Self.motionLyrics : """
         [00:00.00]<00:00.00>Test <00:01.00>lyrics
         [00:03:00]Second sample line

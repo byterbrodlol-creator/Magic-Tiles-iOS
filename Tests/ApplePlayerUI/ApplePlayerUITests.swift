@@ -197,6 +197,7 @@ final class ApplePlayerUITests: XCTestCase {
             if pane == "lyrics" {
                 let line = app.buttons["Second sample line"].firstMatch
                 waitForHittable(line)
+                XCTAssertFalse(app.staticTexts["Words without timestamps animate approximately"].firstMatch.exists)
                 XCTAssertFalse(line.isSelected)
                 line.tap()
                 XCTAssertTrue(line.isSelected)

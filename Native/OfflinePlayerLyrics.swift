@@ -68,7 +68,7 @@ struct OfflinePlayerLyrics: View {
                         .buttonStyle(.plain).accessibilityLabel(L10n.text("Offline expand lyrics"))
                 }
             }
-            if wordMode, let document, !document.blank {
+            if !appleMotion, wordMode, let document, !document.blank {
                 // Keep the disclosure stable while transitioning across lines.
                 if parsed.isEmpty || document.hasVisualWords {
                     Text(L10n.text(parsed.isEmpty ? "Offline no word times" : "Offline visual word animation"))

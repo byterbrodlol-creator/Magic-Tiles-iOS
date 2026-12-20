@@ -315,11 +315,13 @@ private enum MusicMotion {
                 skip(1)
                 try? await Task.sleep(nanoseconds: 700_000_000)
                 show(.queue)
-                try? await Task.sleep(nanoseconds: 950_000_000)
+                try? await Task.sleep(nanoseconds: 650_000_000)
+                await SpectrumVisualFixture.previewCoverPress()
                 showArtwork()
                 try? await Task.sleep(nanoseconds: 750_000_000)
                 show(.lyrics)
-                try? await Task.sleep(nanoseconds: 4_100_000_000)
+                try? await Task.sleep(nanoseconds: 3_800_000_000)
+                await SpectrumVisualFixture.previewCoverPress()
                 showArtwork()
                 try? await Task.sleep(nanoseconds: 750_000_000)
                 player.pause()
@@ -496,7 +498,7 @@ private enum MusicMotion {
                     .allowsHitTesting(false).accessibilityHidden(true)
                 if expanded && slot == .small {
                     MusicHitButton(label: L10n.text("Offline back to player"),
-                                   identifier: "apple-player-artwork", action: showArtwork)
+                                   identifier: "apple-player-artwork", artworkRadius: radius, action: showArtwork)
                         .frame(width: 52, height: 52)
                         .offset(x: centerX - 26, y: centerY - 26)
                         .transition(.identity)
@@ -1232,16 +1234,20 @@ struct MusicScrollObserver: ViewModifier {
 private struct MusicHitButton: UIViewRepresentable {
     let label: String
     let identifier: String
+    var artworkRadius: CGFloat? = nil
     let action: () -> Void
 
     final class Control: UIButton {
         var invoke: () -> Void = {}
+        var artworkRadius: CGFloat? {
+            didSet { if oldValue != artworkRadius { setNeedsLayout() } }
+        }
         @objc func activate() { invoke() }
 
         override var isHighlighted: Bool {
             didSet {
                 guard oldValue != isHighlighted else { return }
-                let color = isHighlighted ? UIColor.white.withAlphaComponent(0.12) : .clear
+                let color = isHighlighted ? UIColor.white.withAlphaComponent(artworkRadius == nil ? 0.12 : 0.24) : .clear
                 if isHighlighted || UIAccessibility.isReduceMotionEnabled {
                     backgroundColor = color
                 } else {
@@ -1253,7 +1259,8 @@ private struct MusicHitButton: UIViewRepresentable {
 
         override func layoutSubviews() {
             super.layoutSubviews()
-            layer.cornerRadius = min(bounds.height, bounds.width) * 0.5
+            layer.cornerCurve = artworkRadius == nil ? .circular : .continuous
+            layer.cornerRadius = artworkRadius ?? (min(bounds.height, bounds.width) * 0.5)
         }
     }
 
@@ -1267,6 +1274,7 @@ private struct MusicHitButton: UIViewRepresentable {
 
     func updateUIView(_ control: Control, context: Context) {
         control.invoke = action
+        control.artworkRadius = artworkRadius
         control.accessibilityIdentifier = identifier
         control.accessibilityLabel = label
         control.isAccessibilityElement = true
