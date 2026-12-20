@@ -60,6 +60,8 @@ struct SongPlaylist: Codable, Identifiable {
     var name:String
     var fingerprints:[String]=[]
     var importedAlbumID: Int64? = nil
+    // Canonical source identity only. Shared URLs can contain tracking parameters.
+    var telegramCollectionKey: String? = nil
 }
 struct ProgressEntry: Codable {
     var best:Int

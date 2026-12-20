@@ -1,0 +1,256 @@
+import SwiftUI
+import UIKit
+
+/// Shared by Telegram search results and pasted Spotify collections.
+@MainActor struct TelegramCollectionView: View {
+    let title: String
+    let subtitle: String
+    let kind: SpotifyCollectionLink.Kind
+    let count: Int?
+    let cover: Data?
+    let sleeve: AnyView?
+    let accent: Color
+    let started: Bool
+    let running: Bool
+    let rows: [TelegramCollectionRow]
+    let status: String
+    let onGetAll: () -> Void
+    let retry: (Int?) -> Void
+    let openLibrary: () -> Void
+    let cancel: () -> Void
+
+    @Environment(\.musicAppearance) private var skin
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    static func artSize(for skin: MusicAppearance) -> CGFloat {
+        skin.glass ? 88 : skin.apple ? 78 : 82
+    }
+
+    private var tone: Color { skin.apple ? MusicAppearance.tint : accent }
+    private var layout: AnyLayout {
+        typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 8))
+            : AnyLayout(HStackLayout(spacing: 10))
+    }
+
+    var body: some View {
+        let saved = rows.lazy.filter { $0.state == .saved }.count
+        let failed = rows.lazy.filter { $0.state == .failed }.count
+        // The bot may still be sending tracks. Don't report 100% just because
+        // everything received so far is saved.
+        let total = count ?? (running || rows.isEmpty ? nil : rows.count)
+        VStack(alignment: .leading, spacing: 14) {
+            header(saved: saved, failed: failed, total: total)
+            if started {
+                progress(saved: saved, total: total)
+                layout {
+                    if running {
+                        secondaryButton("Cancel", action: cancel)
+                    } else if failed > 0 || (total ?? 0) > rows.count {
+                        secondaryButton("Retry failed") { retry(nil) }
+                    }
+                    secondaryButton("Open library", action: openLibrary)
+                }
+                LazyVStack(spacing: 0) {
+                    ForEach(rows) { row in
+                        track(row)
+                        Divider()
+                    }
+                }
+            } else {
+                if !status.isEmpty {
+                    Text(L10n.notice(status)).font(.caption).foregroundStyle(.secondary)
+                }
+                getAll
+            }
+        }
+        .padding(skin.apple ? 16 : 14)
+        .musicPanel(skin, radius: skin.glass ? 26 : 14)
+        .overlay(alignment: .leading) {
+            if started && !skin.apple { Rectangle().fill(tone).frame(width: 3) }
+        }
+        .buttonStyle(.plain)
+        .animation(reduced ? nil : SpectrumStyle.motion(0.52), value: started)
+    }
+
+    private func header(saved: Int, failed: Int, total: Int?) -> some View {
+        let artSize = Self.artSize(for: skin)
+        let label = L10n.text(kind == .album ? "Album" : "Playlist")
+        let detail: String
+        if started {
+            let savedText = L10n.text("Saved") + " \(saved)" + (total.map { " / \($0)" } ?? "")
+            detail = failed > 0 ? savedText + " · " + L10n.text("Failed") + " \(failed)" : savedText
+        } else {
+            let tracks = total.map { L10n.count("%lld tracks", $0) } ?? ""
+            detail = [tracks, subtitle].filter { !$0.isEmpty }.joined(separator: " · ")
+        }
+        return layout {
+            Group {
+                if let sleeve { sleeve }
+                else { TelegramCover(data: cover, size: artSize, accent: tone) }
+            }
+            .frame(width: artSize, height: artSize)
+            .clipShape(RoundedRectangle(cornerRadius: skin.glass ? 14 : skin.apple ? 9 : 0))
+            .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(skin.apple ? label : label.uppercased())
+                    .font(.caption.weight(skin.apple ? .semibold : .heavy))
+                    .tracking(skin.apple ? 0.3 : 1.3).foregroundStyle(tone)
+                Text(title).font(skin.apple ? .title3.bold() : .headline)
+                    .lineLimit(typeSize.isAccessibilitySize ? nil : 3)
+                Text(detail).font(.caption).monospacedDigit().foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private var getAll: some View {
+        Button(action: onGetAll) {
+            HStack {
+                Text(L10n.text("Get all")).textCase(skin.apple ? nil : .uppercase)
+                    .font(.body.weight(skin.apple ? .semibold : .heavy))
+                if !skin.apple {
+                    Spacer()
+                    TelegramVectorIcon(glyph: .arrow).rotationEffect(.degrees(-45))
+                }
+            }
+            .padding(.horizontal, 17)
+            .frame(maxWidth: .infinity, minHeight: skin.apple ? 46 : 51)
+            .foregroundStyle(skin.apple ? Color.white : SpectrumStyle.ink(tone))
+            .background {
+                if skin.apple { RoundedRectangle(cornerRadius: skin.glass ? 28 : 11).fill(tone) }
+                else { SpectrumSlant(left: 0, right: 0.26).fill(tone) }
+            }
+        }
+        .disabled(running)
+        .accessibilityLabel(L10n.text("Get all"))
+    }
+
+    private func progress(saved: Int, total: Int?) -> some View {
+        let fraction: Double? = total.flatMap { $0 > 0 ? min(1, Double(saved) / Double($0)) : nil }
+        return VStack(alignment: .leading, spacing: 8) {
+            if running || fraction != nil {
+                SpectrumTransferRail(accent: tone, fraction: fraction)
+            }
+            HStack(alignment: .firstTextBaseline) {
+                Text(L10n.notice(status)).frame(maxWidth: .infinity, alignment: .leading)
+                if let fraction {
+                    Text(fraction.formatted(.percent.precision(.fractionLength(0))))
+                        .monospacedDigit().fixedSize()
+                }
+            }.font(.caption).foregroundStyle(.secondary)
+        }.accessibilityElement(children: .combine)
+    }
+
+    private func secondaryButton(_ key: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(L10n.text(key)).textCase(skin.apple ? nil : .uppercase)
+                .font(.caption.bold()).multilineTextAlignment(.center)
+                .padding(.horizontal, 6).frame(maxWidth: .infinity, minHeight: 44)
+                .foregroundStyle(skin.apple ? tone : Color.primary)
+                .background {
+                    if skin.apple {
+                        RoundedRectangle(cornerRadius: skin.glass ? 21 : 11).fill(.white.opacity(0.1))
+                    } else {
+                        Rectangle().strokeBorder(.white.opacity(0.3))
+                    }
+                }
+                .contentShape(Rectangle())
+        }
+    }
+
+    private func track(_ row: TelegramCollectionRow) -> some View {
+        let failed = row.state == .failed
+        let saved = row.state == .saved
+        let errorColor = Color(red: 0.98, green: 0.64, blue: 0.60)
+        let colors: [Color] = failed ? [errorColor] : skin.apple ? [tone] : [
+            Color(red: 0.90, green: 1, blue: 0.54), tone,
+            Color(red: 0.58, green: 0.90, blue: 0.69),
+            Color(red: 0.66, green: 0.85, blue: 0.82), tone
+        ]
+        return layout {
+            HStack(spacing: 10) {
+                TelegramCover(data: row.cover ?? (kind == .album ? cover : nil), size: 46, accent: tone)
+                    .overlay {
+                        let border = Rectangle().inset(by: 1.25)
+                        border.stroke(Color(white: 0.38), lineWidth: 2.5)
+                        border.trim(from: 0, to: row.fraction)
+                            .stroke(LinearGradient(colors: colors, startPoint: .topLeading,
+                                                   endPoint: .bottomTrailing), lineWidth: 2.5)
+                            .animation(reduced ? nil : .linear(duration: 0.28), value: row.fraction)
+                    }
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(row.title).font(skin.apple ? .subheadline.weight(.medium) : .footnote.bold())
+                    if !row.artist.isEmpty { Text(row.artist).font(.caption).foregroundStyle(.secondary) }
+                }
+                .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            HStack(spacing: 4) {
+                if saved { TelegramVectorIcon(glyph: .check, size: 14) }
+                Text(row.stateLabel).font(.caption2.bold()).textCase(skin.apple ? nil : .uppercase)
+                    .accessibilityValue(row.progressValue)
+                if failed && !running {
+                    Button { retry(row.id) } label: {
+                        Text(L10n.text("Retry")).font(.caption.bold())
+                            .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                    }
+                    .foregroundStyle(tone)
+                    .accessibilityLabel(L10n.text("Retry") + " " + row.title)
+                }
+            }.foregroundStyle(failed ? errorColor : saved ? tone : Color.secondary)
+        }
+        .padding(.vertical, 11)
+        .accessibilityElement(children: failed ? .contain : .combine)
+    }
+}
+
+private extension TelegramCollectionRow {
+    var fraction: CGFloat {
+        switch state {
+        case .waiting: return 0
+        case .downloading(let fraction): return fraction.isFinite ? CGFloat(min(1, max(0, fraction))) : 0
+        case .saved, .failed: return 1
+        }
+    }
+
+    var stateLabel: String {
+        switch state {
+        case .waiting: return L10n.text("Waiting")
+        case .downloading: return L10n.text("Downloading")
+        case .saved: return L10n.text("Saved")
+        case .failed: return L10n.text("Failed")
+        }
+    }
+
+    var progressValue: String {
+        if case .downloading(let value) = state, value.isFinite {
+            return Double(fraction).formatted(.percent.precision(.fractionLength(0)))
+        }
+        return ""
+    }
+}
+
+/// Decode once per artwork change, independently of transfer progress updates.
+private struct TelegramCover: View {
+    let data: Data?
+    let size: CGFloat
+    let accent: Color
+    @State private var image: UIImage?
+
+    var body: some View {
+        ZStack {
+            Color.white.opacity(0.09)
+            if let image { Image(uiImage: image).resizable().scaledToFill() }
+            else { TelegramVectorIcon(glyph: .record, size: size * 0.55).foregroundStyle(accent) }
+        }
+        .frame(width: size, height: size).clipped().accessibilityHidden(true)
+        .task(id: data) {
+            guard let data else { image = nil; return }
+            let thumbnail = await UIImage(data: data)?.byPreparingThumbnail(ofSize: CGSize(width: size, height: size))
+            if !Task.isCancelled { image = thumbnail }
+        }
+    }
+}

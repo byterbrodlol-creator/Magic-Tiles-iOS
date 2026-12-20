@@ -348,6 +348,21 @@ final class Game: NSObject, ObservableObject {
         songLibrary.upsertAlbumPlaylist(albumID, name:name, orderedFingerprints:orderedFingerprints)
         if songLibrary.revision != revision { objectWillChange.send() }
     }
+    @discardableResult
+    func upsertTelegramCollection(_ sourceKey: String, name: String, orderedFingerprints: [String],
+                                  albumCover: Data?) -> UUID? {
+        let revision = songLibrary.revision
+        guard let list = songLibrary.upsertTelegramCollection(sourceKey, name: name,
+                                                              orderedFingerprints: orderedFingerprints) else { return nil }
+        if songLibrary.revision != revision { objectWillChange.send() }
+        // A playlist always renders from its current membership. Only albums
+        // own a separate image, even if the bot sends a playlist thumbnail.
+        if list.usesAlbumCover, let albumCover, let url = SongLibrary.playlistCoverURL(list.id),
+           (try? albumCover.write(to: url, options: .atomic)) != nil {
+            CoverCache.shared.invalidate(url)
+        }
+        return list.id
+    }
     func renamePlaylist(_ id:UUID, name:String) {
         guard let i = songLibrary.playlists.firstIndex(where: { $0.id == id }) else { return }
         objectWillChange.send()
@@ -890,7 +905,19 @@ final class Game: NSObject, ObservableObject {
             try? FileManager.default.removeItem(at: audio); try? FileManager.default.removeItem(at: cover)
             throw CancellationError()
         }
-        if let existing = library.first(where:{ $0.fingerprint == track.fingerprint && $0.cloud == nil && $0.unavailable != true }) {
+        if let index = library.firstIndex(where:{ $0.fingerprint == track.fingerprint && $0.cloud == nil && $0.unavailable != true }) {
+            let existing = library[index]
+            // An earlier copy can lack the artwork that Telegram just supplied.
+            // Keep the original recording and never overwrite an existing cover.
+            if sourceName == "Telegram", track.metadata?.artwork == true, existing.customCover != true,
+               let destination = SongLibrary.coverURL(existing),
+               (try? FileManager.default.moveItem(at: cover, to: destination)) != nil {
+                var metadata = existing.metadata ?? TrackMetadata()
+                metadata.artwork = true
+                library[index].metadata = metadata
+                persistLibrary()
+                CoverCache.shared.invalidate(destination)
+            }
             try? FileManager.default.removeItem(at: audio); try? FileManager.default.removeItem(at: cover)
             return existing.id
         }

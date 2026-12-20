@@ -1,5 +1,17 @@
 import Foundation
 
+extension SongPlaylist {
+    func memberTracks(in library: [SavedTrack]) -> [SavedTrack] {
+        let byKey = Dictionary(library.map { ($0.fingerprint, $0) }, uniquingKeysWith: { first, _ in first })
+        return fingerprints.compactMap { byKey[$0] }
+    }
+
+    var usesAlbumCover: Bool {
+        importedAlbumID != nil || telegramCollectionKey?.hasPrefix("spotify:album:") == true
+            || telegramCollectionKey?.hasPrefix("telegram:album:") == true
+    }
+}
+
 enum PlayerLyricsDownload {
     case timed(String)
     case plain(String)
@@ -125,19 +137,37 @@ final class SongLibrary {
     /// Re-running an album fills its existing playlist without toggling any
     /// membership off or merging a manually named playlist with the same title.
     func upsertAlbumPlaylist(_ albumID: Int64, name: String, orderedFingerprints: [String]) {
-        guard albumID > 0 else { return }
+        guard albumID > 0, orderedFingerprints.contains(where: { !$0.isEmpty }) else { return }
+        _ = mergeCollection(SongPlaylist(name: name, importedAlbumID: albumID), orderedFingerprints)
+    }
+
+    /// Create the destination when Get all starts, even before the first track arrives.
+    func upsertTelegramCollection(_ sourceKey: String, name: String, orderedFingerprints: [String]) -> SongPlaylist? {
+        let source = SongPlaylist(name: name, telegramCollectionKey: sourceKey)
+        guard source.usesAlbumCover || sourceKey.hasPrefix("spotify:playlist:"),
+              sourceKey.split(separator: ":", maxSplits: 2).count == 3 else { return nil }
+        return mergeCollection(source, orderedFingerprints)
+    }
+
+    private func mergeCollection(_ source: SongPlaylist, _ orderedFingerprints: [String]) -> SongPlaylist {
         var seen = Set<String>()
-        let album = orderedFingerprints.filter { !$0.isEmpty && seen.insert($0).inserted }
-        guard !album.isEmpty else { return }
-        if let index = playlists.firstIndex(where: { $0.importedAlbumID == albumID }) {
+        let members = orderedFingerprints.filter { !$0.isEmpty && seen.insert($0).inserted }
+        if let index = playlists.firstIndex(where: {
+            $0.importedAlbumID == source.importedAlbumID && $0.telegramCollectionKey == source.telegramCollectionKey
+        }) {
             let existing = playlists[index].fingerprints
-            let combined = album + existing.filter { seen.insert($0).inserted }
-            guard combined != existing else { return }
-            playlists[index].fingerprints = combined
-        } else {
-            playlists.append(SongPlaylist(name:name, fingerprints:album, importedAlbumID:albumID))
+            let combined = members + existing.filter { seen.insert($0).inserted }
+            if combined != existing {
+                playlists[index].fingerprints = combined
+                persistPlaylists()
+            }
+            return playlists[index]
         }
+        var newList = source
+        newList.fingerprints = members
+        playlists.append(newList)
         persistPlaylists()
+        return newList
     }
     static func playlistCoverURL(_ id: UUID) -> URL? {
         (try? trackFolder())?.appendingPathComponent("playlist-" + id.uuidString + ".jpg")

@@ -117,7 +117,7 @@ struct SpectrumPlaylistRow:View {
     var added:Bool?=nil
     var body:some View{
         HStack(spacing:10){
-            SpectrumPlaylistArtwork(tracks:tracks,size:62,palette:ThemeStyle.current)
+            PlaylistSleeve(list:playlist,tracks:tracks,size:62)
             VStack(alignment:.leading,spacing:4){
                 Text(playlist.name).font(.headline.weight(.heavy)).italic().lineLimit(2).foregroundStyle(.white)
                 Text(L10n.count("%lld tracks", playlist.fingerprints.count)).font(.caption).foregroundStyle(.secondary)

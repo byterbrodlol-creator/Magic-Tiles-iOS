@@ -32,6 +32,42 @@ struct TelegramMusicChoice: Identifiable, Equatable {
     var id: String { "\(chatID):\(messageID):\(label):\(data)" }
 }
 
+/// Send only a validated collection identity to Telegram. Share links can
+/// include tracking parameters or an unrelated fragment.
+struct SpotifyCollectionLink: Equatable {
+    enum Kind: String { case album, playlist }
+    let kind: Kind
+    let id: String
+    let url: URL
+
+    static func parse(_ raw: String) -> Self? {
+        let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard value.utf8.count <= 4096, !value.contains(where: \.isWhitespace),
+              let path = value.split(maxSplits: 1, omittingEmptySubsequences: false,
+                                     whereSeparator: { $0 == "?" || $0 == "#" }).first else { return nil }
+        let parts: [Substring]
+        if path.lowercased().hasPrefix("spotify:") {
+            parts = path.dropFirst("spotify:".count).split(separator: ":", omittingEmptySubsequences: false)
+        } else {
+            let host = "open.spotify.com/"
+            let web = path.lowercased().hasPrefix("https://") ? path.dropFirst("https://".count) : path
+            guard web.lowercased().hasPrefix(host) else { return nil }
+            var route = web.dropFirst(host.count)
+            if route.last == "/" { route = route.dropLast() }
+            var components = route.split(separator: "/", omittingEmptySubsequences: false)
+            if components.count == 3, components[0].range(of: #"^intl-[A-Za-z]{2}$"#, options: .regularExpression) != nil {
+                components.removeFirst()
+            }
+            parts = components
+        }
+        guard parts.count == 2, let kind = Kind(rawValue: String(parts[0])),
+              parts[1].utf8.count == 22,
+              parts[1].allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) }),
+              let url = URL(string: "https://open.spotify.com/\(kind.rawValue)/\(parts[1])") else { return nil }
+        return Self(kind: kind, id: String(parts[1]), url: url)
+    }
+}
+
 enum TelegramMusicResults {
     typealias JSON = [String: Any]
     static func int(_ value: Any?) -> Int64? {
@@ -120,6 +156,15 @@ enum TelegramMusicResults {
     }
 
     static func choices(_ message: JSON) -> [TelegramMusicChoice] {
+        let all = callbackChoices(message)
+        // A long track list can put the free action below the display limit.
+        if all.count > 60, let action = albumButton(in: all, getAll: true), !all.prefix(60).contains(action) {
+            return Array(all.prefix(59)) + [action]
+        }
+        return Array(all.prefix(60))
+    }
+
+    private static func callbackChoices(_ message: JSON) -> [TelegramMusicChoice] {
         guard let chat = int(message["chat_id"]), let id = int(message["id"]),
               let markup = message["reply_markup"] as? JSON, type(markup) == "replyMarkupInlineKeyboard",
               let rows = markup["rows"] as? [[JSON]] else { return [] }
@@ -132,7 +177,7 @@ enum TelegramMusicResults {
                   !normalized(label).split(separator: " ").contains("zip") else { return nil }
             let value = TelegramMusicChoice(chatID: chat, messageID: id, label: String(label.prefix(200)), data: data)
             return seen.insert(value.id).inserted ? value : nil
-        }.prefix(60).map { $0 }
+        }
     }
     static func text(_ message: JSON) -> String? {
         guard let content = message["content"] as? JSON, type(content) == "messageText",
@@ -280,12 +325,21 @@ extension TelegramMusicResults {
         let date: String?
     }
 
+    private static func countField(_ text: String) -> String? {
+        ["Total tracks", "Tracks amount", "Tracks", "Track count"]
+            .compactMap { metadataValue(text, key: $0) }.first
+    }
+
     static func inlineAlbum(_ item: TelegramInlineMusicItem) -> AlbumSelection? {
         guard item.audioDuration == nil, item.audioPerformer == nil else { return nil }
-        let detail = item.detail
-        let count = ["Total tracks", "Tracks amount", "Tracks", "Track count"].compactMap {
-            metadataValue(detail, key: $0).flatMap { Int($0.prefix(while: { $0.isNumber })) }
-        }.first
+        let detail = item.detail.trimmingCharacters(in: .whitespacesAndNewlines)
+        let count = countField(detail).flatMap { Int($0.prefix(while: { $0.isNumber })) }
+        // DeezLoad's compact article is "Title (Album)" with only the artist
+        // in the description, unlike the metadata block on a song.
+        let name = item.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let suffix = name.range(of: #"(?i)\s+\((album|альбом)\)$"#, options: .regularExpression)
+        let compact = suffix != nil && metadataValue(detail, key: "Album") == nil
+        let plainArtist = compact && !detail.contains(":") && !detail.contains(where: \.isNewline) ? detail : nil
         // A song's "Album: ..." credit alone is not an album result.
         let labels = detail.components(separatedBy: .newlines).map(normalized)
         let marked = labels.contains("album") || labels.contains("type album")
@@ -294,11 +348,12 @@ extension TelegramMusicResults {
             || item.title.lowercased().hasPrefix("album:")
             || item.title.hasPrefix("💿") || item.title.hasPrefix("📀")
 
-        guard count != nil || marked, metadataValue(detail, key: "Track") == nil,
-              let artist = metadataValue(detail, key: "Artist") ?? metadataValue(detail, key: "Artists"),
+        guard count != nil || marked || compact, metadataValue(detail, key: "Track") == nil,
+              let artist = metadataValue(detail, key: "Artist") ?? metadataValue(detail, key: "Artists") ?? plainArtist,
               !normalized(artist).isEmpty else { return nil }
-        let title = metadataValue(detail, key: "Album") ?? metadataValue(item.title, key: "Album")
-            ?? item.title.replacingOccurrences(of: #"(?i)^\[album\]\s*"#, with: "", options: .regularExpression)
+        let rawTitle = suffix.map { String(name[..<$0.lowerBound]) } ?? name
+        let title = metadataValue(detail, key: "Album") ?? metadataValue(rawTitle, key: "Album")
+            ?? rawTitle.replacingOccurrences(of: #"(?i)^\[album\]\s*"#, with: "", options: .regularExpression)
                 .trimmingCharacters(in: CharacterSet(charactersIn: "💿📀 ").union(.whitespacesAndNewlines))
         guard !normalized(title).isEmpty else { return nil }
         return AlbumSelection(title: title, artist: artist, count: count, date: metadataValue(detail, key: "Date"))
@@ -523,31 +578,94 @@ extension TelegramMusicResults {
         let duration: Double?
     }
 
-    static func exactAlbumCard(_ message: JSON, title: String, artist: String, total: Int) -> Bool {
+    struct CollectionCard: Equatable {
+        let kind: SpotifyCollectionLink.Kind
+        let title: String
+        let artist: String?
+        let count: Int
+        let coverFileID: Int32?
+    }
+
+    private static func collectionCard(_ message: JSON, kind: SpotifyCollectionLink.Kind,
+                                       link: SpotifyCollectionLink? = nil) -> CollectionCard? {
         guard let content = message["content"] as? JSON,
+              ["messagePhoto", "messageText"].contains(type(content)),
               let formatted = (content["caption"] ?? content["text"]) as? JSON,
               let body = formatted["text"] as? String, body.utf8.count <= 12_000,
-              let albumName = metadataValue(body, key: "Album"),
-              let artistName = metadataValue(body, key: "Artist"),
-              let count = metadataValue(body, key: "Total tracks") ?? metadataValue(body, key: "Tracks amount") ?? metadataValue(body, key: "Tracks"),
-              Int(count) == total else { return false }
-        return normalized(albumName) == normalized(title) && normalized(artistName) == normalized(artist)
+              let field = countField(body), let count = Int(field), count > 0,
+              let value = metadataValue(body, key: kind.rawValue),
+              metadataValue(body, key: kind == .album ? "Playlist" : "Album") == nil,
+              metadataValue(body, key: "Track") == nil else { return nil }
+        let artist = metadataValue(body, key: "Artist") ?? metadataValue(body, key: "Artists")
+        guard let link else {
+            return .init(kind:kind, title:value, artist:artist, count:count, coverFileID:artistAlbumCover(message))
+        }
+        // A URL in the card or preview must agree with the requested collection.
+        let preview = content["link_preview"] as? JSON
+        if let url = preview?["url"] as? String, !url.isEmpty,
+           SpotifyCollectionLink.parse(url) != link { return nil }
+        for entity in formatted["entities"] as? [JSON] ?? [] {
+            if let url = (entity["type"] as? JSON)?["url"] as? String,
+               let target = SpotifyCollectionLink.parse(url), target != link { return nil }
+        }
+        let title: String
+        if value.contains("://") || value.lowercased().hasPrefix("spotify:") || value.lowercased().hasPrefix("open.spotify.com/") {
+            guard SpotifyCollectionLink.parse(value) == link else { return nil }
+            // A playlist response often echoes the URL and puts the actual
+            // playlist name in Telegram's Spotify preview.
+            let name = (preview?["title"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            title = name.isEmpty ? "Spotify · \(link.id.suffix(6))" : name
+        } else {
+            title = value
+        }
+        let media = preview?["type"] as? JSON
+        let image = (media?["photo"] ?? media?["thumbnail"]) as? JSON
+        let cover = artistAlbumCover(message) ?? collectionPhoto(image)
+        return .init(kind: link.kind, title: String(title.prefix(250)), artist: artist,
+                     count: count, coverFileID: cover)
+    }
+
+    static func collectionCard(_ message: JSON, link: SpotifyCollectionLink) -> CollectionCard? {
+        collectionCard(message, kind:link.kind, link:link)
+    }
+
+    static func collectionCard(_ message: JSON, album: AlbumSelection) -> CollectionCard? {
+        guard let card = collectionCard(message, kind:.album), let artist = card.artist,
+              !normalized(artist).isEmpty, !normalized(card.title).isEmpty,
+              normalized(card.title) == normalized(album.title), normalized(artist) == normalized(album.artist),
+              album.count == nil || album.count == card.count else { return nil }
+        return card
+    }
+
+    static func exactAlbumCard(_ message: JSON, title: String, artist: String, total: Int) -> Bool {
+        collectionCard(message, album:.init(title:title, artist:artist, count:total, date:nil)) != nil
     }
 
     static func artistAlbumCover(_ message: JSON) -> Int32? {
-        guard let content = message["content"] as? JSON, type(content) == "messagePhoto",
-              let photo = content["photo"] as? JSON, let sizes = photo["sizes"] as? [JSON] else { return nil }
+        guard let content = message["content"] as? JSON, type(content) == "messagePhoto" else { return nil }
+        return collectionPhoto(content["photo"] as? JSON)
+    }
+
+    private static func collectionPhoto(_ photo: JSON?) -> Int32? {
+        guard let sizes = photo?["sizes"] as? [JSON] else { return nil }
         return sizes.reversed().compactMap { size in
             thumbnailFile(["file": size["photo"] as Any], permitsUnknownSize:true)
         }.first
     }
 
     static func albumButton(_ message: JSON, getAll: Bool) -> TelegramMusicChoice? {
-        let allowed: Set<String> = getAll ? ["get all"] : ["tracks", "track list", "tracklist", "list tracks", "show tracks", "show track list", "list of tracks", "show tracklist"]
-        let matching = choices(message).filter {
-            let undecorated = $0.label.replacingOccurrences(of: "\u{FE0F}", with: "")
-                .replacingOccurrences(of: "\u{FE0E}", with: "")
-            return allowed.contains(normalized(undecorated))
+        albumButton(in: callbackChoices(message), getAll: getAll)
+    }
+
+    private static func albumButton(in buttons: [TelegramMusicChoice], getAll: Bool) -> TelegramMusicChoice? {
+        let navigation: Set<String> = ["tracks", "track list", "tracklist", "list tracks", "show tracks", "show track list", "list of tracks", "show tracklist"]
+        let matching = buttons.filter {
+            let undecorated = $0.label.replacingOccurrences(of: #"[\uFE0E\uFE0F]"#, with: "", options: .regularExpression)
+            if getAll {
+                // Generic normalization also discards paid markers such as 💎.
+                return undecorated.range(of: #"(?i)^\s*[⬇↓📥]?\s*get\s+all\s*[⬇↓📥]?\s*$"#, options: .regularExpression) != nil
+            }
+            return navigation.contains(normalized(undecorated))
         }
         return matching.count == 1 ? matching.first : nil
     }

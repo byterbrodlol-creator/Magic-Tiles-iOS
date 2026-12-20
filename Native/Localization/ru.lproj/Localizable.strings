@@ -1490,7 +1490,7 @@
 "Telegram sign in" = "Войти";
 "Telegram connecting" = "Подключение…";
 "Telegram online catalog" = "Онлайн-каталог";
-"Telegram search hint" = "Ищите по названию трека или исполнителю.";
+"Telegram search hint" = "Выберите альбом или вставьте ссылку на альбом или плейлист Spotify. Для предпросмотра приложение отправит ссылку боту в Telegram.";
 "Telegram access ready" = "Всё готово";
 "Telegram access ready detail" = "Музыкальный сервис ответил. Можно открыть каталог.";
 "Telegram open music" = "Открыть музыку";
@@ -1844,3 +1844,14 @@
 "Remove folder only" = "Удалить только папку";
 "Delete playlist" = "Удалить плейлист";
 "Remove from playlist" = "Убрать из плейлиста";
+"Get all" = "Скачать всё";
+"Playlist" = "Плейлист";
+"Retry failed" = "Повторить загрузку";
+"Open library" = "Открыть медиатеку";
+"Waiting" = "В очереди";
+"Failed" = "Ошибка";
+"Back to search" = "К поиску";
+"Telegram checking collection" = "Проверяем доступные загрузки…";
+"Telegram collection unavailable" = "Бот не предложил скачать всё для этого альбома или плейлиста.";
+"Telegram partial collection" = "Часть треков не сохранилась.";
+"Telegram search placeholder" = "Трек, исполнитель, альбом или ссылка Spotify";

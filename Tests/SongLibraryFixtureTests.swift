@@ -27,6 +27,7 @@ struct SongPlaylist:Codable,Identifiable {
     var name:String
     var fingerprints:[String]=[]
     var importedAlbumID: Int64? = nil
+    var telegramCollectionKey: String? = nil
 }
 enum LocalProgressStore {
     static func read<T:Decodable>(_ key:String,fallback:T)->T {fatalError("Fixture must inject persistence")}
@@ -77,6 +78,30 @@ enum LocalProgressStore {
         let beforeRepeat = playlistWrites
         library.upsertAlbumPlaylist(428168987,name:"Album",orderedFingerprints:["a","b"])
         check(playlistWrites==beforeRepeat,"repeated album with same tracks is an idempotent no-op")
+        let decoded = try! JSONDecoder().decode(SongPlaylist.self, from: legacy)
+        check(decoded.telegramCollectionKey == nil && !decoded.usesAlbumCover, "existing playlists keep their cover behavior")
+        let spotify = "spotify:playlist:0aBcDeXe1234567890abCD"
+        let emptyList = library.upsertTelegramCollection(spotify, name: "Album", orderedFingerprints: [])!
+        check(emptyList.fingerprints.isEmpty && playlists.last?.id == emptyList.id, "Get all creates a destination immediately")
+        check(!emptyList.usesAlbumCover && emptyList.id != manual && emptyList.id != album.id, "playlist uses member artwork and a distinct identity")
+        let partial = library.upsertTelegramCollection(spotify, name: "Album", orderedFingerprints: ["b", "b", ""])!
+        check(partial.id == emptyList.id && partial.fingerprints == ["b"], "partial import uses one copy of each recording")
+        library.togglePlaylistTrack(partial.id, "extra")
+        let complete = library.upsertTelegramCollection(spotify, name: "Album", orderedFingerprints: ["a", "b"])!
+        check(complete.fingerprints == ["a", "b", "extra"], "retry restores playlist order and preserves manual additions")
+        check(complete.memberTracks(in: [b, a]).map(\.fingerprint) == ["a", "b"], "cover uses all available members in playlist order")
+        let beforeRetry = playlistWrites
+        let repeated = library.upsertTelegramCollection(spotify, name: "New title", orderedFingerprints: ["a", "b"])!
+        check(playlistWrites == beforeRetry && repeated.id == complete.id, "repeat imports use source identity, not display name")
+        let spotifyAlbum = library.upsertTelegramCollection("spotify:album:0aBcDeXe1234567890abCD",
+                                                            name: "Album", orderedFingerprints: ["a", "b"])!
+        let inlineAlbum = library.upsertTelegramCollection("telegram:album:noize mc:album:2015:2",
+                                                           name: "Album", orderedFingerprints: ["a", "b"])!
+        check(spotifyAlbum.usesAlbumCover && inlineAlbum.usesAlbumCover && album.usesAlbumCover, "album sources retain a dedicated cover")
+        check(Set([spotifyAlbum.id, inlineAlbum.id, complete.id, album.id, manual]).count == 5, "distinct sources never merge by title or bare ID")
+        let restored = try! JSONDecoder().decode([SongPlaylist].self, from: JSONEncoder().encode(playlists))
+        check(restored.first { $0.id == complete.id }?.telegramCollectionKey == spotify, "collection identity survives relaunch")
+        check(library.upsertTelegramCollection("spotify:playlist:", name: "Invalid", orderedFingerprints: []) == nil, "empty source rejected")
         check(library.tracks.count==2,"playlist edits do not mutate tracks")
         check(SongLibrary.coverURL(a)?.lastPathComponent==a.id.uuidString+".jpg","original cover path")
         check(SongLibrary.customCoverURL(a)?.lastPathComponent==a.id.uuidString+"-custom.jpg","custom cover path")

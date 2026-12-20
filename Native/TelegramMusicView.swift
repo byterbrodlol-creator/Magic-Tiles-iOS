@@ -12,6 +12,7 @@ import UIKit
     // The catalog belongs to the Online tab; a settings modal only manages
     // authentication and access.
     var embeddedQuery: Binding<String>? = nil
+    var openCollection: ((UUID) -> Void)? = nil
     private var embedded: Bool { embeddedQuery != nil }
     private var searchQuery: Binding<String> { embeddedQuery ?? $query }
     @Environment(\.dismiss) private var dismiss
@@ -30,7 +31,8 @@ import UIKit
     @AppStorage("telegram.music.archiveChats") private var archiveMusicChats = true
     @State private var sweep = 0
     @State private var query = ""
-    @State private var pendingAlbum: TelegramMusicResults.AlbumSelection?
+    @State private var pendingCollection: TelegramCollectionOffer?
+    @FocusState private var searchFocused: Bool
     @State private var selected: TelegramMusicTrack?
     @State private var playAfterImport = false
     @State private var importing = false
@@ -78,7 +80,7 @@ import UIKit
                         if showAccess && authorized { accessContent }
                         else { authorization }
                     }
-                    if let value = session.downloadProgress {
+                    if let value = session.downloadProgress, !collectionStarted {
                         VStack(alignment: .leading, spacing: 6) {
                             Text(L10n.text("Downloading audio")).font(.caption.bold()).foregroundStyle(tone)
                             SpectrumTransferRail(accent: tone, fraction: value)
@@ -103,8 +105,15 @@ import UIKit
                 }.padding(embedded ? 0 : 16)
                     .frame(minHeight: embedded ? 0 : geo.size.height, alignment: .topLeading)
             }.scrollDismissesKeyboard(.interactively)
+                .onChange(of: session.collectionSource) { source in
+                    guard source != nil else { return }
+                    searchFocused = false
+                    withAnimation(reduced ? nil : .easeInOut(duration: 0.22)) {
+                        reader.scrollTo("telegram-collection", anchor: .top)
+                    }
+                }
                 .onChange(of: session.tracks.isEmpty) { empty in
-                    guard !empty else { return }
+                    guard !empty, session.collectionSource == nil else { return }
                     Task { @MainActor in
                         await Task.yield()
                         withAnimation(reduced ? nil : .easeInOut(duration: 0.22)) {
@@ -147,19 +156,17 @@ import UIKit
                     if embedded { showCatalog = true }
                 } else { showCatalog=false }
             }
-            .alert(L10n.text("Artist album get all"), isPresented: Binding(
-                get: { pendingAlbum != nil }, set: { if !$0 { pendingAlbum = nil } }
-            ), presenting: pendingAlbum) { album in
+            .alert(L10n.text("Get all"), isPresented: Binding(
+                get: { pendingCollection != nil }, set: { if !$0 { pendingCollection = nil } }
+            ), presenting: pendingCollection) { offer in
                 Button(L10n.text("Cancel"), role: .cancel) {}
                 Button(L10n.text("I have permission")) {
                     notice = nil
                     localError = nil
-                    imports.enqueueAlbum(.init(collectionId: 0, collectionName: album.title,
-                        artistName: album.artist, artistId: 0, artworkUrl100: nil,
-                        releaseDate: album.date, trackCount: album.count), game: game, player: player)
+                    imports.startCollection(offer, game: game, player: player)
                 }
-            } message: { album in
-                Text(album.artist + " · " + album.title + "\n" + L10n.text("Save only audio you have permission to use."))
+            } message: { offer in
+                Text(offer.card.title + "\n" + L10n.text("Save only audio you have permission to use."))
             }
             .alert(L10n.text("Save Telegram audio"),isPresented:Binding(get:{selected != nil},set:{if !$0 {selected=nil}})) {
                 Button(L10n.text("Cancel"),role:.cancel) { selected=nil }
@@ -409,98 +416,176 @@ import UIKit
         }
     }
 
-    private var catalogue:some View {
-        VStack(alignment:.leading,spacing:12) {
+    private var collectionStarted: Bool {
+        session.collectionOffer != nil && imports.collectionRevision == session.artistSearchRevision
+            && imports.collectionOwner == game.accountOwner
+    }
+
+    private func collectionSleeve() -> AnyView? {
+        guard collectionStarted, let list = game.playlists.first(where: { $0.id == imports.collectionListID }),
+              !list.fingerprints.isEmpty else { return nil }
+        return AnyView(PlaylistSleeve(list: list, tracks: list.memberTracks(in: game.library),
+                                      size: TelegramCollectionView.artSize(for: skin)))
+    }
+
+    private func collectionCard(_ offer: TelegramCollectionOffer) -> some View {
+        let subtitle: String
+        switch offer.source {
+        case .spotify: subtitle = "Spotify → Telegram"
+        case .inline: subtitle = offer.card.artist ?? ""
+        }
+        let started = collectionStarted
+        return TelegramCollectionView(title: offer.card.title, subtitle: subtitle, kind: offer.card.kind,
+            count: offer.card.count, cover: session.collectionCover, sleeve: collectionSleeve(),
+            accent: tone, started: started, running: imports.running,
+            rows: started ? imports.collectionDisplayRows : [], status: started ? imports.progressText : "",
+            onGetAll: { pendingCollection = offer },
+            retry: { index in imports.startCollection(offer, game: game, player: player, retry: true, index: index) },
+            openLibrary: { if let id = imports.collectionListID { openCollection?(id) } },
+            cancel: { imports.cancel() })
+            .disabled(!started && (session.busy || importing))
+    }
+
+    private var catalogue: some View {
+        VStack(alignment: .leading, spacing: 12) {
             searchField.disabled(imports.running)
-            ArtistImportStatus(imports: imports, accent: tone)
-            HStack {
-                Text("DEEZLOAD").font(.system(size:10,weight:.heavy)).tracking(1).foregroundStyle(tone)
-                Text(L10n.text("Telegram online catalog")).font(.caption2).foregroundStyle(.secondary)
-                Spacer()
-                if session.busy { SpectrumTransferRail(accent: tone).frame(width: 56) }
-            }.padding(.vertical,6)
-            LazyVStack(alignment:.leading,spacing:0) {
-                if !session.tracks.isEmpty {
-                    Color.clear.frame(height: 1).id("telegram-returned-audio").accessibilityHidden(true)
-                }
-                ForEach(session.tracks) { track in
-                    HStack(spacing:10) {
-                        Group {
-                            if let data = session.inlineCover, let image = UIImage(data:data) {
-                                Image(uiImage:image).resizable().scaledToFill()
-                            } else if let item = session.selectedInlineItem,
-                                      TelegramMusicResults.matches(track, selection:item) {
-                                TelegramInlineArtwork(item:item, session:session, tone:tone)
-                            } else { TelegramVectorIcon(glyph:.record,size:32).foregroundStyle(tone.opacity(0.7)) }
-                        }.frame(width:46,height:46).background(SpectrumStyle.surface).clipped()
-                        VStack(alignment:.leading,spacing:4) {
-                            Text(track.title).font(.subheadline.bold()).lineLimit(2)
-                            Text((track.artist.isEmpty ? L10n.text("Unknown artist"):track.artist) + " · " +
-                                String(format:"%d:%02d",track.duration/60,track.duration%60))
-                                .font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                        }
-                        Spacer(minLength:0)
-                        Button { confirm(track,play:false) } label: {
-                            TelegramVectorIcon(glyph:.download,size:18).frame(width:44,height:44)
-                        }.accessibilityLabel(L10n.text("Save Telegram audio"))
-                        Button { confirm(track,play:true) } label: {
-                            TelegramVectorIcon(glyph:.play,size:19).frame(width:44,height:44)
-                        }.accessibilityLabel(L10n.text("Play"))
-                    }.frame(minHeight:66).buttonStyle(.plain).disabled(importing || session.busy || imports.running)
-                    Divider().overlay(Color.white.opacity(0.08))
-                }
-                ForEach(session.inlineItems.filter { session.selectedInlineItem == nil || session.tracks.isEmpty || $0 != session.selectedInlineItem }) { item in
-                    let album = TelegramMusicResults.inlineAlbum(item)
-                    Button {
-                        if let album { pendingAlbum = album }
-                        else { session.selectInline(item) }
-                    } label: {
-                        HStack(spacing:10) {
-                            TelegramInlineArtwork(item:item, session:session, tone:tone)
-                                .overlay(alignment: .bottomTrailing) {
-                                    if album != nil {
-                                        Image(systemName: "square.stack.fill").font(.caption.bold())
-                                            .padding(5).foregroundStyle(SpectrumStyle.ink(tone)).background(tone)
-                                            .accessibilityHidden(true)
-                                    }
-                                }
-                            VStack(alignment:.leading,spacing:4) {
-                                if album != nil {
-                                    Text(L10n.text("Album").uppercased()).font(.caption2.weight(.heavy))
-                                        .tracking(1).foregroundStyle(tone)
-                                }
-                                Text(item.title).font(.subheadline.bold()).lineLimit(2)
-                                Text(item.detail).font(.caption).foregroundStyle(.secondary).lineLimit(3)
-                            }
-                            Spacer(minLength:0)
-                            TelegramVectorIcon(glyph: album == nil ? .arrow : .download, size:19)
-                        }.padding(.vertical, album == nil ? 0 : 6)
-                            .frame(minHeight:66).background(tone.opacity(album == nil ? 0 : 0.09)).contentShape(Rectangle())
-                    }.buttonStyle(.plain).disabled(importing || session.busy || imports.running)
-                    Divider().overlay(Color.white.opacity(0.08))
-                }
-                ForEach(visibleChoices) { choice in
-                    Button { session.choose(choice) } label: {
+            Color.clear.frame(height: 1).id("telegram-collection").accessibilityHidden(true)
+            if let offer = session.collectionOffer {
+                collectionCard(offer)
+            } else {
+                if session.collectionSource != nil {
+                    if session.busy {
                         HStack {
-                            TelegramVectorIcon(glyph:.note).foregroundStyle(tone)
-                            Text(choice.label).lineLimit(3)
+                            ProgressView()
+                            Text(L10n.text("Telegram checking collection")).font(.subheadline)
                             Spacer()
-                            TelegramVectorIcon(glyph:.arrow)
-                        }.padding(12).frame(minHeight:44).musicPanel(skin)
-                    }.buttonStyle(.plain).disabled(importing || session.busy || imports.running).padding(.bottom,4)
+                            Button(L10n.text("Cancel")) { session.dismissCollection() }
+                                .frame(minHeight: 44)
+                        }
+                    } else {
+                        Text(L10n.text(session.note)).font(.caption).foregroundStyle(.secondary)
+                        Button(L10n.text("Retry")) {
+                            if let source = session.collectionSource { session.previewCollection(source) }
+                        }.frame(minHeight: 44)
+                    }
+                } else {
+                    ArtistImportStatus(imports: imports, accent: tone)
+                    HStack {
+                        Text("DEEZLOAD").font(.system(size:10,weight:.heavy)).tracking(1).foregroundStyle(tone)
+                        Text(L10n.text("Telegram online catalog")).font(.caption2).foregroundStyle(.secondary)
+                        Spacer()
+                        if session.busy { SpectrumTransferRail(accent: tone).frame(width: 56) }
+                    }.padding(.vertical,6)
+                    searchResults
+                    if session.inlineItems.isEmpty && session.tracks.isEmpty && session.choices.isEmpty
+                        && session.note.isEmpty && !session.busy {
+                        Text(L10n.text("Telegram search hint")).font(.caption).foregroundStyle(.secondary)
+                    }
                 }
-                if !session.note.isEmpty { Text(L10n.text(session.note)).font(.caption).foregroundStyle(.secondary).textSelection(.enabled).padding(.top,12) }
             }
-            if session.inlineItems.isEmpty && session.tracks.isEmpty && session.choices.isEmpty && session.note.isEmpty && !session.busy {
-                Text(L10n.text("Telegram search hint")).font(.caption).foregroundStyle(.secondary)
+            if session.collectionSource != nil && !imports.running {
+                Button(L10n.text("Back to search")) {
+                    if case .inline = session.collectionSource { session.returnToInlineResults() }
+                    else { searchQuery.wrappedValue = ""; session.dismissCollection() }
+                }.frame(minHeight: 44)
             }
             Button(L10n.text("Disconnect Telegram")) { session.disconnect() }.font(.caption)
                 .frame(minHeight:44).disabled(importing || session.busy || imports.running)
         }
     }
+
+    private var searchResults: some View {
+        LazyVStack(alignment:.leading,spacing:0) {
+            if !session.tracks.isEmpty {
+                Color.clear.frame(height: 1).id("telegram-returned-audio").accessibilityHidden(true)
+            }
+            ForEach(session.tracks) { track in
+                HStack(spacing:10) {
+                    Group {
+                        if let data = session.inlineCover, let image = UIImage(data:data) {
+                            Image(uiImage:image).resizable().scaledToFill()
+                        } else if let item = session.selectedInlineItem,
+                                  TelegramMusicResults.matches(track, selection:item) {
+                            TelegramInlineArtwork(item:item, session:session, tone:tone)
+                        } else { TelegramVectorIcon(glyph:.record,size:32).foregroundStyle(tone.opacity(0.7)) }
+                    }.frame(width:46,height:46).background(SpectrumStyle.surface).clipped()
+                    VStack(alignment:.leading,spacing:4) {
+                        Text(track.title).font(.subheadline.bold()).lineLimit(2)
+                        Text((track.artist.isEmpty ? L10n.text("Unknown artist"):track.artist) + " · " +
+                            String(format:"%d:%02d",track.duration/60,track.duration%60))
+                            .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                    Spacer(minLength:0)
+                    Button { confirm(track,play:false) } label: {
+                        TelegramVectorIcon(glyph:.download,size:18).frame(width:44,height:44)
+                    }.accessibilityLabel(L10n.text("Save Telegram audio"))
+                    Button { confirm(track,play:true) } label: {
+                        TelegramVectorIcon(glyph:.play,size:19).frame(width:44,height:44)
+                    }.accessibilityLabel(L10n.text("Play"))
+                }.frame(minHeight:66).buttonStyle(.plain).disabled(importing || session.busy || imports.running)
+                Divider().overlay(Color.white.opacity(0.08))
+            }
+            ForEach(session.inlineItems.filter { session.selectedInlineItem == nil || session.tracks.isEmpty || $0 != session.selectedInlineItem }) { item in
+                let album = TelegramMusicResults.inlineAlbum(item)
+                Button {
+                    if let album { session.previewCollection(.inline(item, album)) }
+                    else { session.selectInline(item) }
+                } label: {
+                    HStack(spacing:10) {
+                        TelegramInlineArtwork(item:item, session:session, tone:tone)
+                            .overlay(alignment: .bottomTrailing) {
+                                if album != nil {
+                                    Image(systemName: "square.stack.fill").font(.caption.bold())
+                                        .padding(5).foregroundStyle(SpectrumStyle.ink(tone)).background(tone)
+                                        .accessibilityHidden(true)
+                                }
+                            }
+                        VStack(alignment:.leading,spacing:4) {
+                            if album != nil {
+                                Text(L10n.text("Album").uppercased()).font(.caption2.weight(.heavy))
+                                    .tracking(1).foregroundStyle(tone)
+                            }
+                            Text(item.title).font(.subheadline.bold()).lineLimit(2)
+                            Text(item.detail).font(.caption).foregroundStyle(.secondary).lineLimit(3)
+                        }
+                        Spacer(minLength:0)
+                        TelegramVectorIcon(glyph: .arrow, size:19)
+                    }.padding(.vertical, album == nil ? 0 : 6)
+                        .frame(minHeight:66).background(tone.opacity(album == nil ? 0 : 0.09)).contentShape(Rectangle())
+                }.buttonStyle(.plain).disabled(importing || session.busy || imports.running)
+                Divider().overlay(Color.white.opacity(0.08))
+            }
+            ForEach(visibleChoices) { choice in
+                Button { session.choose(choice) } label: {
+                    HStack {
+                        TelegramVectorIcon(glyph:.note).foregroundStyle(tone)
+                        Text(choice.label).lineLimit(3)
+                        Spacer()
+                        TelegramVectorIcon(glyph:.arrow)
+                    }.padding(12).frame(minHeight:44).musicPanel(skin)
+                }.buttonStyle(.plain).disabled(importing || session.busy || imports.running).padding(.bottom,4)
+            }
+            if !session.note.isEmpty { Text(L10n.text(session.note)).font(.caption).foregroundStyle(.secondary).textSelection(.enabled).padding(.top,12) }
+        }
+    }
     private var searchField: some View {
         HStack(spacing: 6) {
-            TextField(L10n.text("Search track, artist or album"), text: searchQuery)
+            TextField(L10n.text("Telegram search placeholder"), text: searchQuery)
+                .focused($searchFocused)
+                .textInputAutocapitalization(.never).autocorrectionDisabled()
+                .onChange(of: searchQuery.wrappedValue) { value in
+                    guard !imports.running, !importing else { return }
+                    let link = SpotifyCollectionLink.parse(value)
+                    if let link, session.collectionSource == .spotify(link) { return }
+                    session.dismissCollection()
+                    // React to an actual edit in the Telegram field. Don't send
+                    // a prefilled query when switching tabs or restoring a view.
+                    if searchFocused, let link {
+                        localError = nil
+                        notice = nil
+                        session.previewCollection(.spotify(link))
+                    }
+                }
                 .padding(12).musicPanel(skin)
                 .submitLabel(.search).onSubmit(performSearch)
             Button(action: performSearch) {
@@ -523,7 +608,16 @@ import UIKit
 
     private func performSearch() {
         guard !importing,!session.busy,!imports.running else { return }
-        localError=nil;notice=nil;session.searchInline(searchQuery.wrappedValue)
+        localError = nil
+        notice = nil
+        searchFocused = false
+        if let link = SpotifyCollectionLink.parse(searchQuery.wrappedValue) {
+            if session.collectionSource != .spotify(link) || session.collectionOffer == nil {
+                session.previewCollection(.spotify(link))
+            }
+        } else {
+            session.searchInline(searchQuery.wrappedValue)
+        }
     }
     private func confirm(_ track:TelegramMusicTrack,play:Bool) {
         localError=nil;notice=nil;playAfterImport=play;selected=track

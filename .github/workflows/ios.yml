@@ -1,5 +1,5 @@
 name: Build iOS IPA
-# Release 0.45.8 (build 160): publish only after the existing quality gate.
+# Release 0.45.9 (build 161): publish only after the existing quality gate.
 on:
   workflow_dispatch:
     inputs:
@@ -208,8 +208,10 @@ jobs:
           /tmp/online-transfer-state-tests
           swiftc -O Native/OfflineSeekGeometry.swift Tests/OfflineSeekGeometryTests.swift -o /tmp/offline-seek-geometry-tests
           /tmp/offline-seek-geometry-tests
-          swiftc Native/TelegramMusicResults.swift Tests/TelegramMusicResultsTests.swift -o /tmp/telegram-results
+          swiftc Native/TelegramMusicResults.swift Native/TelegramCollection.swift Tests/TelegramMusicResultsTests.swift -o /tmp/telegram-results
           /tmp/telegram-results
+          swiftc Native/TelegramMusicResults.swift Native/TelegramCollection.swift Tests/TelegramCollectionTests.swift -o /tmp/telegram-collection-tests
+          /tmp/telegram-collection-tests
           swiftc -O Native/OnlineMusicCatalog.swift Tests/OnlineMusicCatalogTests.swift -o /tmp/online-music-tests
           /tmp/online-music-tests
           swiftc -O Native/OnlineMusicCatalog.swift Native/PlayerArtistCatalog.swift Tests/PlayerArtistCatalogTests.swift -o /tmp/player-artist-catalog-tests
@@ -332,8 +334,8 @@ jobs:
             </dict>
           </dict></array>
           <key>LSSupportsOpeningDocumentsInPlace</key><true/>
-          <key>CFBundleVersion</key><string>160</string>
-          <key>CFBundleShortVersionString</key><string>0.45.8</string>
+          <key>CFBundleVersion</key><string>161</string>
+          <key>CFBundleShortVersionString</key><string>0.45.9</string>
           <key>NSSpeechRecognitionUsageDescription</key><string>Recognize lyrics from your imported audio locally when you request it.</string>
           <key>MinimumOSVersion</key><string>16.0</string>
           <key>LSRequiresIPhoneOS</key><true/>
@@ -352,16 +354,16 @@ jobs:
           python3 Scripts/configure-telegram-app.py Payload/MagicTiles.app/Info.plist
           python3 Scripts/configure-cloud-app.py Payload/MagicTiles.app/Info.plist
           plutil -lint Payload/MagicTiles.app/Info.plist
-          zip -qry Magic-Tiles-0.45.8.ipa Payload
-          unzip -t Magic-Tiles-0.45.8.ipa
-          python3 Scripts/check-ios-localization.py --ipa Magic-Tiles-0.45.8.ipa
-          du -h Magic-Tiles-0.45.8.ipa
+          zip -qry Magic-Tiles-0.45.9.ipa Payload
+          unzip -t Magic-Tiles-0.45.9.ipa
+          python3 Scripts/check-ios-localization.py --ipa Magic-Tiles-0.45.9.ipa
+          du -h Magic-Tiles-0.45.9.ipa
           du -sh Payload/MagicTiles.app
       - uses: actions/upload-artifact@v4
         with:
           name: Magic-Tiles-IPA
           path: |
-            Magic-Tiles-0.45.8.ipa
+            Magic-Tiles-0.45.9.ipa
           if-no-files-found: error
   quality_gate:
     name: Audit quality gate
@@ -389,7 +391,7 @@ jobs:
   deploy:
     needs: [quality_gate]
     # A validated model may be reused, so an upstream skipped job is not a failure.
-    if: ${{ always() && !cancelled() && needs.quality_gate.result == 'success' && ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish == true) || (github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[publish-0.45.8]'))) }}
+    if: ${{ always() && !cancelled() && needs.quality_gate.result == 'success' && ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish == true) || (github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[publish-0.45.9]'))) }}
     uses: ./.github/workflows/multiplayer.yml
     with:
       # Client-only releases still run the Worker test suite. Leave production and D1 untouched.
@@ -397,7 +399,7 @@ jobs:
     secrets: inherit
   release:
     needs: [ipa, quality_gate, deploy]
-    if: ${{ always() && !cancelled() && needs.ipa.result == 'success' && needs.quality_gate.result == 'success' && needs.deploy.result == 'success' && ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish == true) || (github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[publish-0.45.8]'))) }}
+    if: ${{ always() && !cancelled() && needs.ipa.result == 'success' && needs.quality_gate.result == 'success' && needs.deploy.result == 'success' && ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish == true) || (github.event_name == 'push' && github.ref == 'refs/heads/main' && contains(github.event.head_commit.message, '[publish-0.45.9]'))) }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -416,11 +418,11 @@ jobs:
             echo "main advanced to $latest_sha before publication; refusing to publish $GITHUB_SHA." >&2
             exit 1
           fi
-          TAG=native-v0.45.8
-          IPA=Magic-Tiles-0.45.8.ipa
+          TAG=native-v0.45.9
+          IPA=Magic-Tiles-0.45.9.ipa
           test -s "$IPA"
           unzip -t "$IPA"
-          python3 -c 'import plistlib,zipfile,sys; p=plistlib.loads(zipfile.ZipFile(sys.argv[1]).read("Payload/MagicTiles.app/Info.plist")); assert p["CFBundleShortVersionString"]=="0.45.8" and p["CFBundleVersion"] == "160"' "$IPA"
+          python3 -c 'import plistlib,zipfile,sys; p=plistlib.loads(zipfile.ZipFile(sys.argv[1]).read("Payload/MagicTiles.app/Info.plist")); assert p["CFBundleShortVersionString"]=="0.45.9" and p["CFBundleVersion"] == "161"' "$IPA"
           if gh release view "$TAG" >/dev/null 2>&1; then echo "Release already exists; refusing overwrite"; exit 1; fi
           if gh api "repos/$GH_REPO/git/ref/tags/$TAG" >/dev/null 2>&1; then echo "Tag already exists; refusing reuse"; exit 1; fi
-          gh release create "$TAG" "$IPA" --target "$GITHUB_SHA" --title "Magic Tiles iOS 0.45.8" --notes "Hide the timing hint in Apple Music lyrics and match the press highlight to the entire rounded artwork in Lyrics and Queue. Unsigned IPA."
+          gh release create "$TAG" "$IPA" --target "$GITHUB_SHA" --title "Magic Tiles iOS 0.45.9" --notes "Telegram search now shows Get all when the bot offers it. Paste a Spotify album or playlist link to download the tracks. Albums keep their original covers, and playlists use a mosaic of track artwork. Unsigned IPA."

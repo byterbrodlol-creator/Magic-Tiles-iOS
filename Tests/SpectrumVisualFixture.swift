@@ -18,6 +18,8 @@ import UIKit
             Group {
                 if scenario == "artist-album-empty" {
                     ArtistAlbumVisualFixture(game: game)
+                } else if ready && scenario.hasPrefix("telegram-") {
+                    telegramCards
                 } else if ready {
                     SpectrumModeHost(
                         musicMode: $music, gameTab: $gameTab, musicTab: $tab,
@@ -42,6 +44,46 @@ import UIKit
                 }
             }
             .task { if scenario != "artist-album-empty", !ready && !failed { await prepare() } }
+        }
+    }
+
+    // Both phases use production components and the three numbered covers
+    // prepared below. No Telegram login, network request or live timer.
+    private var telegramCards: some View {
+        let appearance = UserDefaults.standard.string(forKey: MusicAppearance.key) ?? ""
+        let skin = MusicAppearance(rawValue: appearance) ?? .spectrum
+        let accent = Color(red: 0.835, green: 0.98, blue: 0.275)
+        let tracks = Array(game.library.sorted { $0.title < $1.title }.prefix(3))
+        let covers = tracks.compactMap { track in
+            Game.displayCoverURL(track).flatMap { try? Data(contentsOf: $0) }
+        }
+        let titles = ["Late train", "City lights", "Through the rain", "At dawn"]
+        let states: [TelegramCollectionRow.State] = [.saved, .failed, .downloading(0.625), .waiting]
+        let rows = titles.indices.map { i in
+            TelegramCollectionRow(id: i, title: titles[i], artist: "Spectrum QA",
+                                  cover: i < covers.count ? covers[i] : nil, state: states[i])
+        }
+        let sleeve = SpectrumPlaylistArtwork(tracks: tracks, size: TelegramCollectionView.artSize(for: skin),
+                                            palette: ThemeStyle.palette("Classic"))
+        return ScrollView {
+            VStack(spacing: 12) {
+                TelegramCollectionView(title: "Night Drive", subtitle: "Spotify → Telegram", kind: .album,
+                    count: 6, cover: covers.first, sleeve: nil, accent: accent, started: false, running: false,
+                    rows: [], status: "", onGetAll: {}, retry: { _ in }, openLibrary: {}, cancel: {})
+                TelegramCollectionView(title: "After Hours", subtitle: "Spotify → Telegram", kind: .playlist,
+                    count: rows.count, cover: nil, sleeve: AnyView(sleeve), accent: accent,
+                    started: true, running: true, rows: rows, status: "Downloading audio",
+                    onGetAll: {}, retry: { _ in }, openLibrary: {}, cancel: {})
+            }.padding(.horizontal, 16).padding(.vertical, 8)
+        }
+        .environment(\.musicAppearance, skin)
+        .preferredColorScheme(.dark)
+        .background((skin.apple ? Color.black : SpectrumStyle.base).ignoresSafeArea())
+        .onAppear {
+            let marker = URL(fileURLWithPath: NSHomeDirectory())
+                .appendingPathComponent("Documents/spectrum-visual-state.txt")
+            let state = "mode=\(scenario) skin=\(skin.rawValue) rows=\(rows.count) covers=\(covers.count)\n"
+            try? state.write(to: marker, atomically: true, encoding: .utf8)
         }
     }
 

@@ -697,7 +697,17 @@ private enum OfflineLibrarySource: String, CaseIterable, Hashable {
             }
             if telegramSource {
                 TelegramMusicView(game: game, player: player, imports: imports, accent: accent, onPlay: close,
-                    embeddedQuery: $onlineQuery)
+                    embeddedQuery: $onlineQuery, openCollection: { id in
+                        query = ""
+                        sourceFilter = .all
+                        if skin.apple {
+                            pages.append(.playlist(id))
+                        } else {
+                            tab = .playlists
+                            playlist = id
+                            selectSource(.music)
+                        }
+                    })
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 HStack(spacing: 6) {
@@ -857,32 +867,38 @@ private enum OfflineLibrarySource: String, CaseIterable, Hashable {
 }
 
 struct PlaylistSleeve: View {
-    @Environment(\.musicAppearance) private var skin
     let list: SongPlaylist
-    let fallback: SavedTrack?
-    let accent: Color
-    @State private var image: UIImage?
+    let tracks: [SavedTrack]
+    let size: CGFloat
+    @State private var image: (id: UUID, artwork: UIImage)?
     @State private var revision = 0
 
     var body: some View {
+        if list.usesAlbumCover {
+            albumArtwork
+        } else {
+            SpectrumPlaylistArtwork(tracks: tracks, size: size, palette: ThemeStyle.current)
+        }
+    }
+
+    private var albumArtwork: some View {
         Group {
-            if let image {
-                Image(uiImage: image).resizable().scaledToFill().frame(width: 62, height: 62).clipped()
-            } else if let fallback {
-                if skin.apple { SongArtwork(track: fallback, size: 62, cornerRadius: 7) }
-                else { OfflineVinylThumbnail(track: fallback, size: 62, accent: accent, opened: false) }
+            if let image, image.id == list.id {
+                Image(uiImage: image.artwork).resizable().scaledToFill()
+            } else if let fallback = tracks.first {
+                SongArtwork(track: fallback, size: size, cornerRadius: 0)
             } else {
-                Rectangle().fill(SpectrumStyle.surface).frame(width: 62, height: 62)
+                Rectangle().fill(SpectrumStyle.surface)
             }
         }
-        .frame(width: 78, height: 62)
+        .frame(width: size, height: size).clipped()
         .onReceive(NotificationCenter.default.publisher(for: CoverCache.changed)) { notice in
             if notice.object as? String == SongLibrary.playlistCoverURL(list.id)?.path { revision += 1 }
         }
-        .task(id: revision) {
-            guard list.importedAlbumID != nil, let url = SongLibrary.playlistCoverURL(list.id) else { return }
+        .task(id: "\(list.id):\(revision)") {
+            guard let url = SongLibrary.playlistCoverURL(list.id) else { return }
             let cover = await Task.detached(priority: .utility) { CoverCache.shared.image(url) }.value
-            if !Task.isCancelled { image = cover }
+            if !Task.isCancelled { image = cover.map { (list.id, $0) } }
         }
     }
 }
@@ -1202,7 +1218,8 @@ private extension OfflinePlayerLibrary {
         case .artist(let name):
             songList(tracks.filter { $0.artist == name }, title: name)
         case .playlist(let id):
-            songList(tracks, title: game.playlists.first { $0.id == id }?.name ?? L10n.text("Playlists"), collection: true)
+            let list = game.playlists.first { $0.id == id }
+            songList(tracks, title: list?.name ?? L10n.text("Playlists"), collection: true, list: list)
         default:
             songList(tracks, title: L10n.text(page == .favorites ? "Favorites" : page == .flac ? "FLAC" : "Songs"))
         }
@@ -1212,12 +1229,19 @@ private extension OfflinePlayerLibrary {
         Color.clear.frame(height: dockInset).allowsHitTesting(false).accessibilityHidden(true)
     }
 
-    func songList(_ visible: [SavedTrack], title: String, collection: Bool = false) -> some View {
+    func songList(_ visible: [SavedTrack], title: String, collection: Bool = false,
+                  list: SongPlaylist? = nil) -> some View {
         ScrollView {
             if collection && !addOnly, let first = visible.first {
                 VStack(spacing: 12) {
-                    SongArtwork(track: first, size: 188, cornerRadius: 12, compactScrolling: true)
-                        .shadow(color: .black.opacity(0.25), radius: 16, y: 8)
+                    Group {
+                        if let list, list.telegramCollectionKey != nil || list.usesAlbumCover {
+                            PlaylistSleeve(list: list, tracks: list.memberTracks(in: game.library), size: 188)
+                                .clipShape(RoundedRectangle(cornerRadius: 12))
+                        } else {
+                            SongArtwork(track: first, size: 188, cornerRadius: 12, compactScrolling: true)
+                        }
+                    }.shadow(color: .black.opacity(0.25), radius: 16, y: 8)
                     Text(title).font(.title2.bold()).multilineTextAlignment(.center)
                     Button {
                         player.select(first.id, source: visible.map(\.id))

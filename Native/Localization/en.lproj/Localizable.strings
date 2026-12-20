@@ -1490,7 +1490,7 @@
 "Telegram sign in" = "Sign in";
 "Telegram connecting" = "Connecting…";
 "Telegram online catalog" = "Online catalog";
-"Telegram search hint" = "Search by track or artist.";
+"Telegram search hint" = "Select an album or paste a Spotify album or playlist link. Pasted links go to the Telegram bot for a preview.";
 "Telegram access ready" = "Access confirmed";
 "Telegram access ready detail" = "The music provider responded. Open the catalog.";
 "Telegram open music" = "Open music";
@@ -1844,3 +1844,14 @@
 "Remove folder only" = "Remove folder only";
 "Delete playlist" = "Delete playlist";
 "Remove from playlist" = "Remove from playlist";
+"Get all" = "Get all";
+"Playlist" = "Playlist";
+"Retry failed" = "Retry failed";
+"Open library" = "Open library";
+"Waiting" = "Waiting";
+"Failed" = "Failed";
+"Back to search" = "Back to search";
+"Telegram checking collection" = "Checking available downloads…";
+"Telegram collection unavailable" = "The bot didn’t offer Get all for this selection.";
+"Telegram partial collection" = "Some tracks weren’t saved.";
+"Telegram search placeholder" = "Song, artist, album or Spotify link";

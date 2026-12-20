@@ -94,9 +94,8 @@ import SwiftUI
                 HStack(spacing: 8) {
                     Button { choose(list.id) } label: {
                         HStack(spacing: 14) {
-                            PlaylistSleeve(list: list, fallback: list.fingerprints.lazy.compactMap { covers[$0] }.first,
-                                           accent: accent)
-                                .frame(width: 58, height: 58).clipShape(RoundedRectangle(cornerRadius: skin.apple ? 8 : 0))
+                            artwork(list, covers: covers).frame(width: 58, height: 58)
+                                .clipShape(RoundedRectangle(cornerRadius: skin.apple ? 8 : 0))
                             Text(list.name).lineLimit(2)
                             Spacer(minLength: 0)
                             if added { Image(systemName: "checkmark").foregroundStyle(accent) }
@@ -120,6 +119,16 @@ import SwiftUI
             } message: { list in
                 Text(L10n.format("%@ will be removed. Songs stay in your library.", list.name))
             }
+    }
+    @ViewBuilder private func artwork(_ list: SongPlaylist, covers: [String: SavedTrack]) -> some View {
+        if list.telegramCollectionKey != nil || list.usesAlbumCover {
+            PlaylistSleeve(list: list, tracks: list.fingerprints.compactMap { covers[$0] }, size: 58)
+        } else if let first = list.fingerprints.lazy.compactMap({ covers[$0] }).first {
+            if skin.apple { SongArtwork(track: first, size: 62, cornerRadius: 7) }
+            else { OfflineVinylThumbnail(track: first, size: 62, accent: accent, opened: false) }
+        } else {
+            Rectangle().fill(SpectrumStyle.surface)
+        }
     }
     private func action(_ key: String, _ symbol: String) -> some View {
         HStack(spacing: 14) {

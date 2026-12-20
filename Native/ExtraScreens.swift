@@ -653,7 +653,7 @@ struct PlaylistScreen:View {
                         Text("PLAYLIST").font(.caption2.bold()).foregroundStyle(accent)
                         Text(list.name.uppercased()).font(L10n.font("AvenirNext-Heavy", size: 26)).italic().lineLimit(3)
                     }.frame(maxWidth:.infinity,alignment:.leading)
-                    SpectrumPlaylistArtwork(tracks:tracks(list),size:96,palette:ThemeStyle.current)
+                    PlaylistSleeve(list:list,tracks:tracks(list),size:96)
                 }.padding(16).background{SpectrumBannerPaint(palette:ThemeStyle.current,number:"")}
                 SpectrumStatsStrip(values:[("TRACKS IN PLAYLIST",String(list.fingerprints.count))])
                 Text("MUSIC LIBRARY").font(.headline.weight(.heavy)).italic().padding(.top,8)

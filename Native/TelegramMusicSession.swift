@@ -112,6 +112,14 @@ private enum TelegramCredentialStore {
     private var inlineHistory: Task<Void, Never>?
     private var inlineCoverTask: Task<Void, Never>?
     private var coverFileID: Int32?
+    @Published private(set) var collectionSource: TelegramCollectionSource?
+    @Published private(set) var collectionOffer: TelegramCollectionOffer?
+    @Published private(set) var collectionCover: Data?
+    private var collectionPreview: Task<Void, Never>?
+    private var collectionSends: [Int64: Int64] = [:]
+    private var albumMessageLimit: Int {
+        150 + min(collectionOffer?.card.count ?? 0, 10_000)
+    }
     private var artistAlbumChatID: Int64?
     private(set) var artistAlbumCover: Data?
     private var artistAlbumMessages: [Int64: JSON] = [:]
@@ -248,6 +256,9 @@ private enum TelegramCredentialStore {
                TelegramMusicResults.int(message["chat_id"]) == artistAlbumChatID {
                 if let temporary = TelegramMusicResults.int(json["old_message_id"]) {
                     artistAlbumMessages.removeValue(forKey: temporary)
+                    if collectionPreview != nil, let sent = TelegramMusicResults.int(message["id"]) {
+                        collectionSends[temporary] = sent
+                    }
                 }
                 accept(message)
             }
@@ -265,6 +276,11 @@ private enum TelegramCredentialStore {
             }
         case "updateMessageSendFailed":
             captureWaveInlineSend(json, failed: true)
+            if collectionPreview != nil, let old = TelegramMusicResults.int(json["old_message_id"]),
+               let message = json["message"] as? JSON,
+               TelegramMusicResults.int(message["chat_id"]) == artistAlbumChatID {
+                collectionSends[old] = 0
+            }
             if let pendingID = pendingInlineMessageID,
                TelegramMusicResults.int(json["old_message_id"]) == pendingID,
                let message = json["message"] as? JSON,
@@ -407,6 +423,12 @@ private enum TelegramCredentialStore {
         selectedInlineItem = nil; inlineCover = nil; coverFileID = nil
         artistAlbumChatID = nil; artistAlbumMessages.removeAll()
         artistAlbumCover = nil
+        collectionPreview?.cancel()
+        collectionPreview = nil
+        collectionSends.removeAll()
+        collectionSource = nil
+        collectionOffer = nil
+        collectionCover = nil
         inlineArtworkCache.removeAllObjects(); inlineInternetCache.removeAll(); inlineInternetTried.removeAll()
     }
     private func armWait(_ current: UUID) {
@@ -458,9 +480,10 @@ private enum TelegramCredentialStore {
         if let artistAlbumChatID, TelegramMusicResults.int(message["chat_id"]) == artistAlbumChatID,
            !(message["sending_state"] is JSON),
            let id = TelegramMusicResults.int(message["id"]), id > baseline,
-           artistAlbumMessages[id] != nil || artistAlbumMessages.count < 150 {
+           artistAlbumMessages[id] != nil || artistAlbumMessages.count < albumMessageLimit {
             artistAlbumMessages[id] = message
         }
+        if collectionSource != nil { return }
         if inlineMode {
             acceptInlineReply(message)
             return
@@ -521,21 +544,16 @@ private enum TelegramCredentialStore {
         Task {
             defer { if generation == current { busy = false } }
             do {
-                let chat = try await request(["@type":"searchPublicChat","username":Self.provider])
-                guard generation == current,
-                      let cid = TelegramMusicResults.int(chat["id"]),
-                      let type = chat["type"] as? JSON, TelegramMusicResults.type(type) == "chatTypePrivate",
-                      let uid = TelegramMusicResults.int(type["user_id"]) else { throw TelegramMusicError.invalidBot }
-                let user = try await request(["@type":"getUser","user_id":uid])
-                guard generation == current, TelegramMusicResults.type(user["type"] as? JSON) == "userTypeBot" else {
-                    throw TelegramMusicError.invalidBot
-                }
+                let (cid, uid) = try await collectionBot(current)
                 chatID = cid; senderID = uid; activeBot = Self.provider
-                baseline = TelegramMusicResults.int((chat["last_message"] as? JSON)?["id"]) ?? 0
                 let result = try await request(["@type":"getInlineQueryResults","bot_user_id":uid,"chat_id":cid,
                     "query":term,"offset":""])
                 guard generation == current else { return }
-                inlineItems = TelegramMusicResults.inlineItems(result)
+                let items = TelegramMusicResults.inlineItems(result)
+                // The bot often puts the album below every individual track.
+                let albums = items.filter { TelegramMusicResults.inlineAlbum($0) != nil }
+                let albumIDs = Set(albums.map(\.id))
+                inlineItems = albums + items.filter { !albumIDs.contains($0.id) }
                 if inlineItems.isEmpty { note = "No matching inline results." }
             } catch { if generation == current { report(error) } }
         }
@@ -548,6 +566,9 @@ private enum TelegramCredentialStore {
               inlineItems.contains(item), let cid = chatID else { return }
         inlineHistory?.cancel(); inlineCoverTask?.cancel(); waiting?.cancel()
         generation = UUID()
+        collectionSource = nil
+        collectionOffer = nil
+        collectionCover = nil
         selectedInlineItem = item; inlineCover = nil; coverFileID = nil
         pendingInlineMessageID = nil; selectedSentMessageID = nil; earlyInlineSendUpdates.removeAll()
         busy = true; error = nil; note = "Telegram waiting for audio"; tracks = []; choices = []
@@ -769,14 +790,7 @@ private enum TelegramCredentialStore {
             try Task.checkCancellation()
             guard current == generation, phase == .ready, access == .open else { throw TelegramMusicError.notReady }
         }
-        let chat = try await request(["@type":"searchPublicChat","username":Self.provider], timeout:12)
-        try ensureCurrent()
-        guard let cid = TelegramMusicResults.int(chat["id"]),
-              let type = chat["type"] as? JSON, TelegramMusicResults.type(type) == "chatTypePrivate",
-              let uid = TelegramMusicResults.int(type["user_id"]) else { throw TelegramMusicError.invalidBot }
-        let user = try await request(["@type":"getUser","user_id":uid], timeout:12)
-        try ensureCurrent()
-        guard TelegramMusicResults.type(user["type"] as? JSON) == "userTypeBot" else { throw TelegramMusicError.invalidBot }
+        let (cid, uid) = try await collectionBot(current)
         let currentChat = try await request(["@type":"getChat","chat_id":cid], timeout:12)
         try ensureCurrent()
         baseline = TelegramMusicResults.int((currentChat["last_message"] as? JSON)?["id"]) ?? 0
@@ -799,15 +813,7 @@ private enum TelegramCredentialStore {
             // reconciles startup races and occasionally missed update events.
             if ContinuousClock.now >= nextHistory {
                 nextHistory = ContinuousClock.now.advanced(by:.seconds(9))
-                let history = try? await request(["@type":"getChatHistory","chat_id":cid,
-                    "from_message_id":0,"offset":0,"limit":100,"only_local":false], timeout:6)
-                try ensureCurrent()
-                for row in history?["messages"] as? [JSON] ?? [] {
-                    guard !(row["sending_state"] is JSON), let id = TelegramMusicResults.int(row["id"]), id > baseline,
-                          artistAlbumMessages[id] != nil || artistAlbumMessages.count < 150 else { continue }
-                    // Do not overwrite an edit received while history was in flight.
-                    if artistAlbumMessages[id] == nil { artistAlbumMessages[id] = row }
-                }
+                try await reconcileAlbumHistory(cid, revision: current)
             }
             try ensureCurrent()
             return artistAlbumMessages.keys.sorted().compactMap { artistAlbumMessages[$0] }
@@ -1614,5 +1620,245 @@ extension TelegramMusicSession {
                   !data.isEmpty, data.count <= limit else { return nil }
             return data
         }.value
+    }
+}
+
+// Album search and Spotify use the same verified keyboard. Keep the bot
+// conversation separate from regular single-track results and from Wave.
+extension TelegramMusicSession {
+    private func checkCollection(_ revision: UUID) throws {
+        try Task.checkCancellation()
+        guard generation == revision, phase == .ready, access == .open else { throw CancellationError() }
+    }
+
+    private func collectionBot(_ revision: UUID) async throws -> (Int64, Int64) {
+        let chat = try await request(["@type":"searchPublicChat","username":Self.provider], timeout:12)
+        try checkCollection(revision)
+        guard let cid = TelegramMusicResults.int(chat["id"]),
+              let type = chat["type"] as? JSON, TelegramMusicResults.type(type) == "chatTypePrivate",
+              let uid = TelegramMusicResults.int(type["user_id"]) else { throw TelegramMusicError.invalidBot }
+        let user = try await request(["@type":"getUser","user_id":uid], timeout:12)
+        try checkCollection(revision)
+        guard TelegramMusicResults.type(user["type"] as? JSON) == "userTypeBot" else { throw TelegramMusicError.invalidBot }
+        return (cid, uid)
+    }
+
+    private func reconcileAlbumHistory(_ chat: Int64, revision: UUID) async throws {
+        let history = try? await request(["@type":"getChatHistory","chat_id":chat,
+            "from_message_id":0,"offset":0,"limit":100,"only_local":false], timeout:6)
+        try checkCollection(revision)
+        for row in history?["messages"] as? [JSON] ?? [] {
+            guard TelegramMusicResults.int(row["chat_id"]) == chat, !(row["sending_state"] is JSON),
+                  let id = TelegramMusicResults.int(row["id"]), id > baseline,
+                  artistAlbumMessages[id] == nil, artistAlbumMessages.count < albumMessageLimit else { continue }
+            // Don't overwrite a live edit received while history was in flight.
+            artistAlbumMessages[id] = row
+        }
+    }
+
+    private func collectionRows(chat: Int64, bot: Int64, sent: Int64) throws -> [JSON] {
+        let rows = artistAlbumMessages.keys.sorted().compactMap { artistAlbumMessages[$0] }
+        for row in rows where (TelegramMusicResults.int(row["id"]) ?? 0) > sent {
+            // Unthreaded audio becomes ambiguous as soon as another request appears.
+            if row["is_outgoing"] as? Bool == true { throw CancellationError() }
+            if TelegramMusicResults.accepts(row, chatID: chat, senderID: bot, after: sent),
+               TelegramMusicResults.requiresSubscription(row) {
+                if let gate = TelegramMusicResults.gate(row) { accessGate = gate; gateURL = gate.url }
+                access = .required
+                throw TelegramMusicError.channelVerification
+            }
+        }
+        return rows
+    }
+
+    func returnToInlineResults() {
+        guard case .inline = collectionSource, downloading == nil else { return }
+        let items = inlineItems, chat = chatID, bot = senderID
+        dismissCollection()
+        inlineItems = items
+        inlineMode = true
+        chatID = chat
+        senderID = bot
+        activeBot = Self.provider
+    }
+
+    func dismissCollection() {
+        guard collectionSource != nil, downloading == nil else { return }
+        clearSearch()
+        error = nil
+    }
+
+    func previewCollection(_ source: TelegramCollectionSource) {
+        guard phase == .ready, access == .open, downloading == nil, !busy else { return }
+        var previous: [TelegramInlineMusicItem] = []
+        if case .inline(let item, let album) = source {
+            guard inlineItems.contains(item), TelegramMusicResults.inlineAlbum(item) == album else { return }
+            previous = inlineItems
+        }
+        clearSearch()
+        collectionSource = source
+        inlineItems = previous
+        inlineMode = !previous.isEmpty
+        busy = true
+        error = nil
+        let revision = generation
+        collectionPreview = Task {
+            defer {
+                if revision == generation {
+                    artistAlbumChatID = nil
+                    artistAlbumMessages.removeAll()
+                    collectionSends.removeAll()
+                    busy = false
+                    collectionPreview = nil
+                }
+            }
+            do {
+                let (chat, bot) = try await collectionBot(revision)
+                let currentChat = try await request(["@type":"getChat","chat_id":chat], timeout:10)
+                try checkCollection(revision)
+                baseline = TelegramMusicResults.int((currentChat["last_message"] as? JSON)?["id"]) ?? 0
+                chatID = chat
+                senderID = bot
+                activeBot = Self.provider
+                artistAlbumChatID = chat
+                let message: JSON
+                switch source {
+                case .inline(let item, _):
+                    message = try await request(["@type":"sendInlineQueryResultMessage","chat_id":chat,
+                        "query_id":String(item.queryID),"result_id":item.resultID,"hide_via_bot":false], timeout:12)
+                case .spotify(let link):
+                    message = try await request(["@type":"sendMessage","chat_id":chat,
+                        "input_message_content":["@type":"inputMessageText",
+                            "text":["@type":"formattedText","text":link.url.absoluteString,"entities":[]]]], timeout:12)
+                }
+                try checkCollection(revision)
+                guard let temporary = TelegramMusicResults.int(message["id"]),
+                      TelegramMusicResults.int(message["chat_id"]) == chat,
+                      message["is_outgoing"] as? Bool == true else { throw TelegramMusicError.invalidReply }
+                if !(message["sending_state"] is JSON) {
+                    collectionSends[temporary] = temporary
+                    if artistAlbumMessages[temporary] == nil { artistAlbumMessages[temporary] = message }
+                }
+                var listRequested = false
+                var nextHistory = ContinuousClock.now.advanced(by: .seconds(2))
+                let deadline = ContinuousClock.now.advanced(by: .seconds(35))
+                while ContinuousClock.now < deadline {
+                    try checkCollection(revision)
+                    if ContinuousClock.now >= nextHistory {
+                        try await reconcileAlbumHistory(chat, revision: revision)
+                        nextHistory = ContinuousClock.now.advanced(by: .seconds(7))
+                    }
+                    if let sent = collectionSends[temporary] {
+                        guard sent > baseline else { throw TelegramMusicError.invalidReply }
+                        let rows = try collectionRows(chat: chat, bot: bot, sent: sent)
+                        if let offer = TelegramCollectionOffer.find(in: rows, source: source, chat: chat, bot: bot, sent: sent) {
+                            collectionOffer = offer
+                            if let file = offer.card.coverFileID,
+                               let props = try? await request(["@type":"getMessageProperties","chat_id":chat,
+                                    "message_id":offer.cardID], timeout:6),
+                               props["can_be_saved"] as? Bool == true,
+                               props["has_protected_content_by_other_user"] as? Bool != true,
+                               let data = await downloadCover(file) {
+                                let cover = await Task.detached(priority: .utility) { CoverCache.jpeg(data) }.value
+                                try checkCollection(revision)
+                                collectionCover = cover
+                            }
+                            return
+                        }
+                        if !listRequested, let next = TelegramCollectionOffer.find(in: rows, source: source,
+                                chat: chat, bot: bot, sent: sent, getAll: false) {
+                            listRequested = true
+                            try await pressCollectionButton(next, getAll: false, revision: revision)
+                        }
+                    }
+                    try await Task.sleep(nanoseconds: 350_000_000)
+                }
+                note = "Telegram collection unavailable"
+            } catch {
+                if revision == generation { report(error) }
+            }
+        }
+    }
+
+    /// Re-read both the card and the keyboard immediately before a click.
+    /// Callback data is never synthesized, and a timeout is never auto-retried.
+    private func pressCollectionButton(_ offer: TelegramCollectionOffer, getAll: Bool, revision: UUID) async throws {
+        var fresh: [JSON] = []
+        for id in Set([offer.cardID, offer.choice.messageID]) {
+            fresh.append(try await request(["@type":"getMessage","chat_id":offer.chat,"message_id":id], timeout:8))
+            try checkCollection(revision)
+        }
+        guard let current = TelegramCollectionOffer.find(in: fresh, source: offer.source, chat: offer.chat,
+            bot: offer.bot, sent: offer.requestID, getAll: getAll), offer.isSameAction(as: current)
+        else { throw TelegramMusicError.invalidReply }
+        do {
+            _ = try await request(["@type":"getCallbackQueryAnswer","chat_id":offer.chat,
+                "message_id":offer.choice.messageID,
+                "payload":["@type":"callbackQueryPayloadData","data":offer.choice.data]], timeout:12)
+        } catch TelegramMusicError.timeout {
+            // Look for the result even if the answer was lost.
+        }
+        try checkCollection(revision)
+    }
+
+    func collectAudio(_ offer: TelegramCollectionOffer,
+                      received: ([TelegramMusicTrack]) -> Void) async throws -> [TelegramMusicTrack] {
+        guard phase == .ready, access == .open, !busy, downloading == nil,
+              offer == collectionOffer, chatID == offer.chat, senderID == offer.bot else { throw TelegramMusicError.notReady }
+        let revision = generation
+        busy = true
+        artistAlbumChatID = offer.chat
+        artistAlbumMessages.removeAll()
+        defer {
+            if revision == generation {
+                artistAlbumChatID = nil
+                artistAlbumMessages.removeAll()
+                busy = false
+            }
+        }
+        let current = try await request(["@type":"getChat","chat_id":offer.chat], timeout:10)
+        try checkCollection(revision)
+        let last = current["last_message"] as? JSON
+        if let last, last["is_outgoing"] as? Bool == true,
+           (TelegramMusicResults.int(last["id"]) ?? 0) > offer.requestID { throw CancellationError() }
+        baseline = max(offer.choice.messageID, TelegramMusicResults.int(last?["id"]) ?? 0)
+        try await pressCollectionButton(offer, getAll: true, revision: revision)
+        var nextHistory = ContinuousClock.now.advanced(by: .seconds(3))
+        var deadline = ContinuousClock.now.advanced(by: .seconds(120))
+        var audio: [TelegramMusicTrack] = []
+        var lastSize = -1
+        while ContinuousClock.now < deadline {
+            try checkCollection(revision)
+            let refresh = ContinuousClock.now >= nextHistory
+            if refresh {
+                try await reconcileAlbumHistory(offer.chat, revision: revision)
+                nextHistory = ContinuousClock.now.advanced(by: .seconds(9))
+            }
+            if refresh || artistAlbumMessages.count != lastSize {
+                lastSize = artistAlbumMessages.count
+                let rows = try collectionRows(chat: offer.chat, bot: offer.bot, sent: offer.requestID)
+                let batch = offer.batch(rows, after: baseline)
+                if audio != batch.tracks {
+                    audio = batch.tracks
+                    received(audio)
+                    deadline = ContinuousClock.now.advanced(by: .seconds(90))
+                }
+                if batch.finished {
+                    if audio.count < offer.card.count {
+                        // A threaded Finished update can overtake some of the audio messages.
+                        try await reconcileAlbumHistory(offer.chat, revision: revision)
+                        let finalRows = try collectionRows(chat: offer.chat, bot: offer.bot, sent: offer.requestID)
+                        audio = offer.batch(finalRows, after: baseline).tracks
+                        received(audio)
+                    }
+                    break
+                }
+            }
+            try await Task.sleep(nanoseconds: 450_000_000)
+        }
+        try checkCollection(revision)
+        guard !audio.isEmpty else { throw TelegramMusicError.invalidReply }
+        tracks = audio
+        return audio
     }
 }

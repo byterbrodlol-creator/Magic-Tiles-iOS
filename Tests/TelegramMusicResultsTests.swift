@@ -1,7 +1,108 @@
 import Foundation
 
 @main struct TelegramMusicResultsTests {
+    static func testCollections() {
+        typealias Results = TelegramMusicResults
+        typealias JSON = Results.JSON
+
+        let response: JSON = ["@type":"inlineQueryResults","inline_query_id":"42","results":[
+            ["@type":"inlineQueryResultArticle","id":"a","title":"Последний альбом (Album)","description":"Noize MC"],
+            ["@type":"inlineQueryResultArticle","id":"b","title":"Song","description":"Artist: Noize MC\nAlbum: Последний альбом"],
+            ["@type":"inlineQueryResultArticle","id":"c","title":"Song (Album)","description":"Artist: Noize MC\nAlbum: Record"],
+            ["@type":"inlineQueryResultAudio","id":"d","audio":["title":"Song (Album)","performer":"Noize MC"]]
+        ]]
+        let items = Results.inlineItems(response)
+        precondition(items.count == 4)
+        precondition(items.compactMap(Results.inlineAlbum) == [
+            .init(title:"Последний альбом", artist:"Noize MC", count:nil, date:nil)
+        ])
+        precondition(Results.waveSuggestion(items[0]) == nil)
+
+        let id = "0aBcDeXe1234567890abCD"
+        let albumURL = "https://open.spotify.com/album/" + id
+        let playlistURL = "https://open.spotify.com/playlist/" + id
+        let album = SpotifyCollectionLink.parse(albumURL)!
+        let playlist = SpotifyCollectionLink.parse(" \(playlistURL)?si=abc&utm_source=copy-link&pi=sample\n")!
+        precondition(playlist.kind == .playlist && playlist.id == id && playlist.url.absoluteString == playlistURL)
+        precondition(album.kind == .album && album != playlist)
+        precondition(SpotifyCollectionLink.parse("spotify:album:" + id) == album)
+        precondition(SpotifyCollectionLink.parse("spotify:playlist:" + id) == playlist)
+        precondition(SpotifyCollectionLink.parse("https://open.spotify.com/intl-de/album/\(id)/#t=7") == album)
+        precondition(SpotifyCollectionLink.parse("open.spotify.com/playlist/" + id) == playlist)
+        for invalid in [
+            "https://open.spotify.com.bad.test/album/" + id, "https://open.spotify.com@bad.test/album/" + id,
+            "https://user@open.spotify.com/album/" + id, "https://open.spotify.com:443/album/" + id,
+            "http://open.spotify.com/album/" + id, "https://open.spotify.com/track/" + id, "spotify:artist:" + id,
+            "https://open.spotify.com/album%2F" + id, "spotify:album::" + id,
+            albumURL + "/track", albumURL + "0", String(albumURL.dropLast()), albumURL + " other",
+            "https://open.spotify.com/album/0aBcDeXe1234567890abC!"
+        ] {
+            precondition(SpotifyCollectionLink.parse(invalid) == nil)
+        }
+
+        let photo: JSON = ["sizes":[["photo":["id":77, "size":16000]],["photo":["id":78, "size":5000000]]]]
+        let albumMessage: JSON = ["content":["@type":"messagePhoto", "photo":photo,
+            "caption":["text":"💿 Album: Последний альбом\n👤 Artist: Noize MC\n🎧 Total tracks: 20"]]]
+        precondition(Results.collectionCard(albumMessage, link:album) ==
+            .init(kind:.album, title:"Последний альбом", artist:"Noize MC", count:20, coverFileID:77))
+        precondition(Results.collectionCard(albumMessage, link:playlist) == nil)
+        let selection = Results.inlineAlbum(items[0])!
+        for outgoing in [true, false] {
+            var message = albumMessage
+            message["is_outgoing"] = outgoing
+            let matched = Results.collectionCard(message, album:selection)
+            precondition(matched?.count == 20 && matched?.coverFileID == 77)
+        }
+        func matches(_ name: String, _ artist: String, _ count: Int) -> Bool {
+            Results.collectionCard(albumMessage, album:.init(title:name, artist:artist, count:count, date:nil)) != nil
+        }
+        precondition(matches("Последний Альбом", "NOIZE MC", 20))
+        precondition(!matches("Other", "Noize MC", 20))
+        precondition(!matches("Последний альбом", "Another artist", 20))
+        precondition(!matches("Последний альбом", "Noize MC", 21))
+        let empty: JSON = ["content":["@type":"messageText", "text":[
+            "text":"Album: Последний альбом\nArtist: Noize MC\nTotal tracks: 0"]]]
+        precondition(Results.collectionCard(empty, album:selection) == nil)
+        func playlistMessage(_ value: String, previewURL: String? = nil, count: String = "1") -> JSON {
+            var content: JSON = ["@type":"messageText","text":["text":"💿 Playlist: \(value)\n📅 Date: Unknown\n🎧 Total tracks: \(count)"]]
+            if let previewURL {
+                content["link_preview"] = ["url":previewURL, "title":"Вл",
+                    "type":["@type":"linkPreviewTypeEmbeddedAudioPlayer", "thumbnail":photo]] as JSON
+            }
+            return ["content":content]
+        }
+        let card = playlistMessage(playlistURL, previewURL:playlistURL + "?si=abc")
+        precondition(Results.collectionCard(card, link:playlist) ==
+            .init(kind:.playlist, title:"Вл", artist:nil, count:1, coverFileID:77))
+        precondition(Results.collectionCard(card, link:album) == nil)
+        let fallback = Results.collectionCard(playlistMessage(playlistURL), link:playlist)
+        precondition(fallback != nil && fallback?.title.contains("https://") == false)
+        precondition(Results.collectionCard(playlistMessage("Вл"), link:playlist)?.title == "Вл")
+        precondition(Results.collectionCard(playlistMessage("Вл", count:"0"), link:playlist) == nil)
+        precondition(Results.collectionCard(playlistMessage("Вл", count:"Unknown"), link:playlist) == nil)
+        precondition(Results.collectionCard(playlistMessage(albumURL), link:playlist) == nil)
+        precondition(Results.collectionCard(playlistMessage(playlistURL, previewURL:albumURL), link:playlist) == nil)
+        precondition(Results.collectionCard(playlistMessage(playlistURL.replacingOccurrences(of:"Xe", with:"xe")), link:playlist) == nil)
+
+        func keyboard(_ labels: [String]) -> JSON {
+            let rows: [[JSON]] = labels.enumerated().map { index, label in
+                [["text":label, "type":["@type":"inlineKeyboardButtonTypeCallback",
+                    "data":Data([UInt8(index)]).base64EncodedString()]]]
+            }
+            return ["chat_id":9, "id":55, "reply_markup":["@type":"replyMarkupInlineKeyboard", "rows":rows]]
+        }
+        let long = keyboard((0..<80).map { "Track \($0)" } + ["GET ALL ⬇️", "Download ZIP", "❌"])
+        precondition(Results.albumButton(long, getAll:true)?.data == Data([80]).base64EncodedString())
+        precondition(Results.choices(long).count == 60 && Results.choices(long).last?.label == "GET ALL ⬇️")
+        let ambiguous = keyboard(["GET ALL"] + (0..<80).map { "Track \($0)" } + ["GET ALL ⬇️"])
+        precondition(Results.albumButton(ambiguous, getAll:true) == nil)
+        precondition(Results.albumButton(keyboard(["📥 Get all"]), getAll:true) != nil)
+        precondition(Results.albumButton(keyboard(["Get All ↓"]), getAll:true) != nil)
+        precondition(Results.albumButton(keyboard(["Get All ZIP", "Get All 💎", "Download...", "Get All (Premium)"]), getAll:true) == nil)
+    }
+
     static func main() {
+        testCollections()
         let message: [String:Any] = [
             "chat_id": Int64(9), "id": Int64(21), "is_outgoing":false,
             "sender_id":["@type":"messageSenderUser","user_id":9],

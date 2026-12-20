@@ -11,6 +11,11 @@ import SwiftUI
     private var worker: Task<Void, Never>?
     private let session = TelegramMusicSession.shared
     private var ownsDownload = false
+    @Published private(set) var collectionRows: [TelegramCollectionRow] = []
+    private(set) var collectionRevision: UUID?
+    private(set) var collectionListID: UUID?
+    private(set) var collectionOwner: String?
+    private var collectionAudio: [TelegramMusicTrack] = []
 
     func cancel() {
         worker?.cancel()
@@ -249,5 +254,125 @@ import SwiftUI
                 && TelegramMusicResults.normalized(track.artist) == artist
                 && (duration.map { $0 <= 0 || track.duration == 0 || abs(Double(track.duration) - $0) <= 12 } ?? true)
         }
+    }
+}
+
+extension PlayerArtistImports {
+    /// Keep transfer state on the player so Open library and tab changes
+    /// don't interrupt the batch or require another bot request.
+    func startCollection(_ offer: TelegramCollectionOffer, game: Game, player: OfflinePlayback,
+                         retry: Bool = false, index: Int? = nil) {
+        guard !running, !session.busy, session.collectionOffer == offer, session.access == .open else { return }
+        let revision = session.artistSearchRevision
+        if retry {
+            guard collectionRevision == revision, collectionOwner == game.accountOwner else { return }
+        } else {
+            collectionRevision = revision
+            collectionOwner = game.accountOwner
+            collectionRows = []
+            collectionAudio = []
+        }
+        let owner = game.accountOwner
+        let image = offer.card.kind == .album ? session.collectionCover : nil
+        guard let listID = game.upsertTelegramCollection(offer.key, name: offer.card.title,
+            orderedFingerprints: collectionRows.compactMap(\.fingerprint), albumCover: image) else { return }
+        collectionListID = listID
+        running = true
+        progress = nil
+        progressText = L10n.text("Artist waiting for album")
+        worker = Task {
+            defer { running = false; worker = nil; progress = nil }
+            @MainActor func check() throws {
+                try Task.checkCancellation()
+                guard session.artistSearchRevision == revision, session.access == .open,
+                      game.accountOwner == owner, game.playlists.contains(where: { $0.id == listID })
+                else { throw CancellationError() }
+            }
+            do {
+                try check()
+                // If Telegram didn't send all files, only an explicit batch
+                // retry may press the free callback again. A row retry is local.
+                if !retry || (index == nil && collectionAudio.count < offer.card.count) {
+                    let old = collectionAudio
+                    let oldRows = collectionRows
+                    var saved: [Int32: TelegramCollectionRow] = [:]
+                    for (track, row) in zip(old, oldRows) where row.state == .saved { saved[track.fileID] = row }
+                    do {
+                        collectionAudio = try await session.collectAudio(offer) { audio in
+                            self.progressText = L10n.text("Artist waiting for album") + " \(audio.count)/\(offer.card.count)"
+                            self.collectionRows = audio.enumerated().map { position, track in
+                                var row = TelegramCollectionRow(id: position, title: track.title, artist: track.artist)
+                                if let existing = saved[track.fileID] {
+                                    row.state = .saved
+                                    row.cover = existing.cover
+                                    row.fingerprint = existing.fingerprint
+                                }
+                                return row
+                            }
+                        }
+                    } catch {
+                        // Rows received before a cancelled request may not be
+                        // downloaded. Restore only the last committed batch.
+                        collectionAudio = old
+                        collectionRows = oldRows
+                        throw error
+                    }
+                }
+                try check()
+                for (i, track) in collectionAudio.enumerated() {
+                    guard collectionRows.indices.contains(i), collectionRows[i].state != .saved,
+                          index == nil || index == i else { continue }
+                    try check()
+                    progressText = L10n.text("Downloading audio") + " · \(track.title)"
+                    collectionRows[i].state = .downloading(0)
+                    do {
+                        let url = try await download(track)
+                        try check()
+                        let fallback: Data?
+                        if let image { fallback = image }
+                        else { fallback = await session.importArtwork(for: track) }
+                        try check()
+                        let id = try await game.importExternalAudio(url, title: track.title, artist: track.artist,
+                                                                   fallbackCover: fallback, sourceName: "Telegram")
+                        try check()
+                        guard let item = game.library.first(where: { $0.id == id }) else {
+                            throw TelegramMusicError.invalidReply
+                        }
+                        collectionRows[i].fingerprint = item.fingerprint
+                        collectionRows[i].state = .saved
+                        game.upsertTelegramCollection(offer.key, name: offer.card.title,
+                            orderedFingerprints: collectionRows.compactMap(\.fingerprint), albumCover: nil)
+                        player.reconcile()
+                        if let path = SongLibrary.displayCoverURL(item) {
+                            collectionRows[i].cover = await Task.detached(priority: .utility) {
+                                CoverCache.shared.image(path)?.jpegData(compressionQuality: 0.75)
+                            }.value
+                        }
+                    } catch {
+                        try check()
+                        collectionRows[i].state = .failed
+                    }
+                    progress = Double(collectionRows.filter { $0.state == .saved }.count) / Double(offer.card.count)
+                }
+                let saved = collectionRows.filter { $0.state == .saved }.count
+                progressText = saved == offer.card.count ? L10n.text("Saved to music library")
+                    : L10n.text("Telegram partial collection")
+            } catch {
+                for i in collectionRows.indices where collectionRows[i].state != .saved {
+                    collectionRows[i].state = .failed
+                }
+                progressText = Task.isCancelled || error is CancellationError ? L10n.text("Artist cancelled")
+                    : L10n.notice((error as? TelegramMusicError)?.localizedDescription ?? "Audio import failed.")
+            }
+        }
+    }
+
+    var collectionDisplayRows: [TelegramCollectionRow] {
+        var result = collectionRows
+        if let progress = session.downloadProgress, let i = result.firstIndex(where: {
+            if case .downloading = $0.state { return true }
+            return false
+        }) { result[i].state = .downloading(progress) }
+        return result
     }
 }
