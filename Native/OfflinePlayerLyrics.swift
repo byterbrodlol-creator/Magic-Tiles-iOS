@@ -207,10 +207,13 @@ private struct AppleTimedLyrics: View {
                     // Keep the last reading position through instrumental gaps.
                     // Give the scroll view sole ownership of vertical motion.
                     guard let next else { return }
-                    let adjacent = centered.map { $0 + 1 } == next
+                    let previous = centered
+                    let adjacent = previous.map { $0 + 1 } == next
                     centered = next
-                    withAnimation(reduced ? nil : .spring(response: adjacent ? 0.53 : 0.40,
-                                                           dampingFraction: 1, blendDuration: 0.12)) {
+                    // A long seek can cross hundreds of unmeasured lazy rows.
+                    // Only animate local moves, never scroll through estimates.
+                    let nearby = previous.map { abs($0 - next) <= 3 } ?? false
+                    withAnimation(reduced || !nearby ? nil : .easeInOut(duration: adjacent ? 0.46 : 0.30)) {
                         proxy.scrollTo(next, anchor: anchor)
                     }
                 }
@@ -258,7 +261,6 @@ private struct AppleTimedLyrics: View {
         // nor row heights jump at a boundary, even with Dynamic Type.
         return Text(line.text)
             .opacity(showWords ? 0 : selected ? 1 : dimmed)
-            .animation(reduced || wordMode ? nil : .easeInOut(duration: 0.24), value: selected)
             .overlay(alignment: .leading) {
                 if showWords {
                     if #available(iOS 18, *), !reduced, !voiceOver {
@@ -270,6 +272,10 @@ private struct AppleTimedLyrics: View {
                     }
                 }
             }
+            // Fade both layers together. Replacing only the word layer used
+            // to make the previous line snap from white to dim in one frame.
+            .animation(reduced ? nil : .easeInOut(duration: 0.23), value: selected)
+            .animation(reduced ? nil : .easeInOut(duration: 0.23), value: dimmed)
             .foregroundStyle(accent)
             .font(.system(size: lineSize, weight: .bold))
     }

@@ -24,7 +24,9 @@ import AVFoundation
     @State private var standaloneTab = 1
     @State private var playerOrigin = 0
     private var musicTab: Binding<Int> { embeddedTab ?? $standaloneTab }
-    private var compactBar: Bool { compactDock && skin.glass && activeTab == 0 && !appleWave }
+    private var compactBar: Bool {
+        compactDock && skin.glass && (activeTab == 0 || (appleExpanded && playerOrigin == 0)) && !appleWave
+    }
     private var chromeHeight: CGFloat {
         (skin.glass ? 72 : 52) + (player.track == nil || appleWave ? 0 : 64)
     }
@@ -151,8 +153,8 @@ import AVFoundation
                 withAnimation(reduced ? nil : SpectrumStyle.motion(SpectrumStyle.open)) { reportAccent?(color) }
             }
             .onChange(of: gameplayAudioActive) { active in if active { player.remotePause() } }
-            .onChange(of: activeTab) { _ in
-                compactDock = false
+            .onChange(of: activeTab) { tab in
+                if !skin.glass || tab == 2 { compactDock = false }
                 artistName = nil; artistPath = []
                 cancelCoverSettlement()
                 queue = false; lyrics = false; library = false; addOnly = false; settings = false

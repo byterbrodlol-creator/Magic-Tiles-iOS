@@ -56,7 +56,7 @@ wave_marker="$container/Documents/wave-visual-state.txt"
 wave_rail_marker="$container/Documents/wave-rail-verified"
 library_playlist_marker="$container/Documents/library-playlist-verified"
 artist_album_marker="$container/Documents/artist-album-verified"
-for mode in classic library-classic settings-classic liquid library-liquid settings-liquid artist-liquid wave-search-liquid artist-album-empty vinyl spectrum rail queue library library-playlist settings prism-all prism-one crosslight optical-border motion lyrics-words lyrics-lines wave-energy wave-dark wave-rail wave-loading wave-opening wave-empty wave-search wave-rail-empty; do
+for mode in classic library-classic settings-classic liquid library-liquid throttled-liquid settings-liquid artist-liquid wave-search-liquid artist-album-empty vinyl spectrum rail queue library library-playlist settings prism-all prism-one crosslight optical-border motion lyrics-words lyrics-lines wave-energy wave-dark wave-rail wave-loading wave-opening wave-empty wave-search wave-rail-empty; do
   xcrun simctl terminate "$device" "$id" 2>/dev/null || true
   rm -f "$marker" "$wave_marker" "$wave_rail_marker" "$library_playlist_marker" "$artist_album_marker"
   state="$marker"
@@ -64,7 +64,8 @@ for mode in classic library-classic settings-classic liquid library-liquid setti
   if [[ "$mode" == wave-rail ]]; then state="$wave_rail_marker"; fi
   if [[ "$mode" == library-playlist ]]; then state="$library_playlist_marker"; fi
   if [[ "$mode" == artist-album-empty ]]; then state="$artist_album_marker"; fi
-  if [[ "$mode" == library-liquid || "$mode" == motion || "$mode" == wave-opening || "$mode" == wave-empty ]]; then
+  recorder=""
+  if [[ "$mode" == library-liquid || "$mode" == throttled-liquid || "$mode" == motion || "$mode" == wave-opening || "$mode" == wave-empty ]]; then
     xcrun simctl io "$device" recordVideo --codec=h264 "$root/captures/$mode.mp4" &
     recorder=$!
     sleep 1
@@ -74,7 +75,38 @@ for mode in classic library-classic settings-classic liquid library-liquid setti
     *classic) appearance="Apple Music Classic" ;;
     *liquid) appearance="Apple Music Liquid Glass" ;;
   esac
-  SIMCTL_CHILD_SPECTRUM_QA_CASE="$mode" xcrun simctl launch "$device" "$id" -MT.offlinePlayer.appearance "$appearance"
+  scenario="$mode"
+  if [[ "$mode" == throttled-liquid ]]; then scenario=library-liquid; fi
+  launch=$(SIMCTL_CHILD_SPECTRUM_QA_CASE="$scenario" xcrun simctl launch "$device" "$id" -MT.offlinePlayer.appearance "$appearance")
+  echo "$launch"
+  if [[ "$mode" == throttled-liquid ]]; then
+    # Repeat the same sequence at ~50% duty cycle. Limit only the just-launched
+    # simulator fixture. Leave the compositor and the recording process alone.
+    python3 - "${launch##*: }" "$state" <<'PY'
+import os, pathlib, signal, subprocess, sys, time
+pid, marker = int(sys.argv[1]), pathlib.Path(sys.argv[2])
+def fixture():
+    return pid > 1 and pathlib.Path(subprocess.check_output(
+        ["ps", "-p", str(pid), "-o", "comm="], text=True).strip()).name == "SpectrumVisual"
+if not fixture():
+    raise SystemExit("Expected the simulator fixture process")
+start = time.monotonic()
+idle = 0.0
+try:
+    while not marker.exists() and time.monotonic() - start < 45:
+        before = time.monotonic()
+        os.kill(pid, signal.SIGSTOP)
+        time.sleep(0.005)
+        os.kill(pid, signal.SIGCONT)
+        idle += time.monotonic() - before
+        time.sleep(0.005)
+finally:
+    if fixture():
+        os.kill(pid, signal.SIGCONT)
+elapsed = time.monotonic() - start
+print(f"Fixture duty cycle {1 - idle/elapsed:.1%} over {elapsed:.2f} seconds")
+PY
+  fi
   for attempt in {1..60}; do
     [[ ! -s "$state" ]] || break
     sleep 1
@@ -84,14 +116,14 @@ for mode in classic library-classic settings-classic liquid library-liquid setti
   sleep 1
   xcrun simctl io "$device" screenshot "$root/captures/$mode.png"
   if [[ "$mode" == wave-empty ]]; then sleep 2; fi
-  if [[ "$mode" == library-liquid || "$mode" == motion || "$mode" == wave-opening || "$mode" == wave-empty ]]; then
+  if [[ -n "$recorder" ]]; then
     kill -INT "$recorder"
     wait "$recorder" || true
     test -s "$root/captures/$mode.mp4"
   fi
   test -s "$root/captures/$mode.png"
   test -s "$state"
-  if [[ "$mode" == library-classic || "$mode" == library-liquid ]]; then
+  if [[ "$scenario" == library-classic || "$scenario" == library-liquid ]]; then
     grep -Fq 'miniTransport=passed' "$state"
   fi
   if [[ "$mode" == wave-* ]]; then

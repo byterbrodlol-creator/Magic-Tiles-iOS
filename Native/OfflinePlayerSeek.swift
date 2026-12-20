@@ -142,7 +142,7 @@ struct OfflineSeekRail: View {
 
 /// One geometry throughout: touching bars form the rail at zero and separate
 /// into real peaks as the gesture expands it. Playback updates only this view.
-private struct OfflineSeekGraphic: View, Animatable {
+struct OfflineSeekGraphic: View, Animatable {
     let peaks: [CGFloat]
     let centered: Bool
     let idleInk: Color

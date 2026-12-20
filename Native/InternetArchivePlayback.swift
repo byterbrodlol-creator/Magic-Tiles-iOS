@@ -11,9 +11,13 @@ import UIKit
     private var ending: NSObjectProtocol?
     private var failing: NSObjectProtocol?
     private var generation = UUID()
+    private var pendingSeek: (id: UUID, seconds: Double)?
     private(set) var hasFailed = false
 
     var time: Double {
+        // A clock tick can arrive before AVPlayer has applied a seek. Keep the
+        // user's position visible until the most recent request has settled.
+        if let pendingSeek { return pendingSeek.seconds }
         let value = player?.currentTime().seconds ?? 0
         return value.isFinite ? max(0, value) : 0
     }
@@ -62,10 +66,22 @@ import UIKit
 
     func play(volume: Float) { player?.volume = volume; player?.play() }
     func pause() { player?.pause() }
-    func seek(_ seconds: Double) { player?.seek(to: CMTime(seconds: seconds, preferredTimescale: 600)) }
+    func seek(_ seconds: Double) {
+        guard let player, seconds.isFinite else { return }
+        let id = UUID()
+        pendingSeek = (id, seconds)
+        let tolerance = CMTime(seconds: 0.05, preferredTimescale: 600)
+        player.seek(to: CMTime(seconds: seconds, preferredTimescale: 600),
+                    toleranceBefore: tolerance, toleranceAfter: tolerance) { [weak self] _ in
+            Task { @MainActor in
+                if self?.pendingSeek?.id == id { self?.pendingSeek = nil }
+            }
+        }
+    }
 
     func close() {
         generation = UUID()
+        pendingSeek = nil
         player?.pause()
         player = nil
         observation?.invalidate()

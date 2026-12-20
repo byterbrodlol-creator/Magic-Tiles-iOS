@@ -65,6 +65,47 @@ final class ApplePlayerUITests: XCTestCase {
         XCTAssertEqual(cover.label, "Library track 24")
     }
 
+    // Both 44 pt rails must retain a drag that ends outside their vertical
+    // bounds, commit the final x coordinate, then accept the very next tap.
+    @MainActor private func exerciseSliders(_ rail: XCUIElement) {
+        @MainActor func point(_ slider: XCUIElement, _ x: CGFloat) -> XCUICoordinate {
+            slider.coordinate(withNormalizedOffset: .init(dx: x, dy: 0.5))
+        }
+        @MainActor func dragOffRail(_ slider: XCUIElement, to x: CGFloat) {
+            let end = point(slider, x).withOffset(.init(dx: 0, dy: -38))
+            point(slider, 0.8).press(forDuration: 0.12, thenDragTo: end,
+                                     withVelocity: .slow, thenHoldForDuration: 0.1)
+        }
+        @MainActor func expectPosition(_ range: ClosedRange<Int>) {
+            let committed = NSPredicate(format: "value IN %@", range.map { String(format: "0:%02d", $0) })
+            XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: committed, object: rail)], timeout: 4), .completed)
+        }
+        waitForHittable(rail)
+        point(rail, 0.8).tap()
+        expectPosition(10...14)
+        dragOffRail(rail, to: 0.43)
+        expectPosition(5...7) // Paused 15 s fixture.
+        point(rail, 0.08).tap()
+        expectPosition(0...2)
+
+        let volume = control("apple-player-volume")
+        waitForHittable(volume)
+        let percent = NumberFormatter()
+        percent.locale = Locale(identifier: "en_US")
+        percent.numberStyle = .percent
+        @MainActor func expectVolume(_ level: Double) {
+            let text = volume.value as? String ?? ""
+            XCTAssertEqual(percent.number(from: text)?.doubleValue ?? -1, level, accuracy: 0.03, text)
+        }
+        point(volume, 0.8).tap()
+        expectVolume(0.8)
+        dragOffRail(volume, to: 0.25)
+        expectVolume(0.25)
+        point(volume, 0.6).tap()
+        expectVolume(0.6)
+        expectPosition(0...2)
+    }
+
     @MainActor private func exercise(_ appearance: String) {
         app.launchEnvironment["SPECTRUM_QA_CASE"] = "apple-gestures"
         app.launchArguments = ["-MT.offlinePlayer.appearance", appearance,
@@ -79,15 +120,22 @@ final class ApplePlayerUITests: XCTestCase {
         grabber.tap()
         XCTAssertTrue(mini.waitForExistence(timeout: 5))
         XCTAssertTrue(mini.isHittable)
+        let settingsTab = control("apple-dock-settings")
+        waitForHittable(settingsTab)
         if appearance == "Apple Music Liquid Glass", #available(iOS 26, *) {
-            let from = control("apple-dock-library"), to = control("apple-dock-settings")
-            XCTAssertTrue(from.isHittable && to.isHittable)
+            let from = control("apple-dock-library")
+            XCTAssertTrue(from.isHittable)
             from.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.5))
-                .press(forDuration: 0.12, thenDragTo: to.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.5)))
-            XCTAssertTrue(app.buttons.containing(.staticText, identifier: "Appearance").firstMatch.waitForExistence(timeout: 5))
-            XCTAssertFalse(grabber.exists)
+                .press(forDuration: 0.12, thenDragTo: settingsTab.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.5)))
+        } else {
+            settingsTab.tap()
         }
-        mini.tap()
+        let appearanceRow = app.buttons.containing(.staticText, identifier: "Appearance").firstMatch
+        waitForHittable(appearanceRow)
+        XCTAssertFalse(grabber.exists)
+        // Tap the physical center tab, including its tap/hold recognizer.
+        app.coordinate(withNormalizedOffset: .zero)
+            .withOffset(.init(dx: app.frame.midX, dy: settingsTab.frame.midY)).tap()
         XCTAssertTrue(grabber.waitForExistence(timeout: 5))
 
         let start = grabber.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.5))
@@ -97,18 +145,17 @@ final class ApplePlayerUITests: XCTestCase {
         XCTAssertTrue(grabber.isHittable)
         start.press(forDuration: 0.15, thenDragTo: start.withOffset(.init(dx: 0, dy: 155)))
         XCTAssertTrue(mini.waitForExistence(timeout: 5))
-        mini.tap()
+        waitForHittable(appearanceRow)
+        if appearance == "Apple Music Liquid Glass" {
+            let point = mini.coordinate(withNormalizedOffset: .init(dx: 0.50, dy: 0.50))
+            point.press(forDuration: 0.1, thenDragTo: point.withOffset(.init(dx: 0, dy: -162)))
+        } else {
+            mini.tap()
+        }
         XCTAssertTrue(grabber.waitForExistence(timeout: 5))
 
-        // Tap actual positions on the paused 15s fixture. A changed label alone
-        // is not enough: after release the displayed position must match both taps.
         let rail = control("apple-player-seek")
-        XCTAssertTrue(rail.isHittable)
-        for (fraction, range) in [(0.8, 10...14), (0.08, 0...2)] {
-            rail.coordinate(withNormalizedOffset: .init(dx: fraction, dy: 0.5)).tap()
-            let committed = NSPredicate(format: "value IN %@", range.map { String(format: "0:%02d", $0) })
-            XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: committed, object: rail)], timeout: 4), .completed)
-        }
+        exerciseSliders(rail)
 
         let largeCover = control("apple-player-large-cover")
         let smallCover = control("apple-player-artwork")
