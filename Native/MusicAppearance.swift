@@ -431,26 +431,30 @@ private enum MusicMotion {
                         .accessibilityLabel(track.displayTitle)
                         .accessibilityIdentifier("apple-player-large-cover")
                 } else {
-                    // The button owns the hit area. The single artwork overlay
-                    // moves between these fixed slots and ignores touches.
-                    Button(action: showArtwork) {
-                        coverSpace(.small, side: 52).contentShape(Rectangle())
-                    }
-                    .accessibilityLabel(L10n.text("Offline back to player"))
-                    .accessibilityValue(track.displayTitle)
-                    .accessibilityIdentifier("apple-player-artwork")
-                    .padding(.leading, 24).padding(.top, 2)
-
                     paneContent(track)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                         .clipped()
                         .padding(.top, header + 8)
-                        .transition(reduced ? .identity : .opacity.combined(with: .offset(y: 18)))
+                        .transition(reduced ? .identity : .asymmetric(
+                            insertion: .opacity.combined(with: .offset(y: 14))
+                                .animation(.easeOut(duration: 0.24).delay(0.13)),
+                            removal: .opacity.animation(.easeOut(duration: 0.09))))
                 }
 
                 metadata(track)
                     .frame(height: header)
                     .offset(y: pane == .artwork ? bottom : 0)
+
+                if pane != .artwork {
+                    // Above both the scrolling pane and header. The moving
+                    // image is paint only and never owns the touch target.
+                    MusicHitButton(label: L10n.text("Offline back to player"),
+                                   identifier: "apple-player-artwork", action: showArtwork)
+                        .frame(width: 52, height: 52)
+                        .anchorPreference(key: MusicCoverAnchors.self, value: .bounds) { [.small: $0] }
+                        .padding(.leading, 24).padding(.top, 2)
+                        .zIndex(2)
+                }
             }.frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
         }
     }
@@ -883,9 +887,8 @@ struct MusicScrollObserver: ViewModifier {
     }
 }
 
-// Only the leading title region owns the drag and context-menu recognizers.
-// Native buttons keep their entire hit regions, even when the title truncates.
-struct MiniTransportButton: UIViewRepresentable {
+// Native hit targets stay stationary underneath animated artwork and symbols.
+private struct MusicHitButton: UIViewRepresentable {
     let label: String
     let identifier: String
     let action: () -> Void
@@ -934,14 +937,14 @@ struct MiniTransportButton: UIViewRepresentable {
     @State private var count = 0
     var body: some View {
         HStack(spacing: 0) {
-            MiniTransportButton(label: L10n.text(player.artworkPlaying ? "Pause" : "Play"), identifier: "music.mini.toggle") {
+            MusicHitButton(label: L10n.text(player.artworkPlaying ? "Pause" : "Play"), identifier: "music.mini.toggle") {
                 player.toggle()
             }.frame(width: 50, height: 50)
                 .overlay {
                     MusicPlaySymbol(playing: player.artworkPlaying, size: 23)
                         .allowsHitTesting(false).accessibilityHidden(true)
                 }
-            MiniTransportButton(label: L10n.text("Next"), identifier: "music.mini.next") {
+            MusicHitButton(label: L10n.text("Next"), identifier: "music.mini.next") {
                 count &+= 1
                 player.skip(1)
             }.frame(width: 50, height: 50)
