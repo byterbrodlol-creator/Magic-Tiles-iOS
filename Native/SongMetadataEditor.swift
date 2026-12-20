@@ -1,6 +1,7 @@
 import SwiftUI
 import PhotosUI
 import UIKit
+import UniformTypeIdentifiers
 
 struct SongMetadataEditor: View {
     @Environment(\.musicAppearance) private var skin
@@ -89,8 +90,7 @@ struct SongMetadataEditor: View {
     }
     private var songEditSave:some View{
         Button{
-            error=game.updateSongInfo(trackID,title:name,artist:artist,cover:pendingCover,restoreCover:removeCover,lyrics:lyrics)
-            if error.isEmpty{close()}
+            saveSong()
         }label:{
             SpectrumReadyLabel(title:"SAVE",accent:statsAccent,animateOnAppear:false)
         }.buttonStyle(MenuMotionButtonStyle())
@@ -156,11 +156,11 @@ struct SongMetadataEditor: View {
                                     .foregroundStyle(statsAccent)
                             }
                             Divider()
-                            PhotosPicker(selection:$artwork,matching:.images){
+                            PhotosPicker(selection:$artwork,matching:coverFilter){
                                 songEditorAction("Choose cover from Photos",icon:"song.cover")
                             }.buttonStyle(MenuMotionButtonStyle()).foregroundStyle(statsAccent).disabled(editorBusy)
                             Divider()
-                            Button{pendingCover=nil;removeCover=true;artwork=nil}label:{songEditorAction("Restore embedded cover",icon:"song.restore")}
+                            Button{restoreEmbeddedCover()}label:{songEditorAction("Restore embedded cover",icon:"song.restore")}
                                 .buttonStyle(MenuMotionButtonStyle()).disabled(editorBusy)
         }.padding(12).background(SpectrumStyle.surface)
     }
@@ -204,6 +204,7 @@ struct SongMetadataEditor: View {
     @State private var lyrics=""
     @State private var artwork:PhotosPickerItem?
     @State private var pendingCover:Data?
+    @State private var pendingMotion:SelectedMotionCover?
     @State private var removeCover=false
     @State private var error=""
     @State private var readingCover=false
@@ -214,6 +215,22 @@ struct SongMetadataEditor: View {
     @Binding var coverSource: String
     @Binding var lyricSource: String
     @State private var alternateLyrics:TrackLookup.LyricsMatch?
+    private var coverFilter: PHPickerFilter {
+        if #available(iOS 26.0, *) { return .any(of: [.images, .videos]) }
+        return .images
+    }
+    private func restoreEmbeddedCover() {
+        pendingCover = nil
+        pendingMotion = nil
+        removeCover = true
+        artwork = nil
+        error = ""
+    }
+    private func saveSong() {
+        error = game.updateSongInfo(trackID, title: name, artist: artist, cover: pendingCover,
+                                    restoreCover: removeCover, lyrics: lyrics, motion: pendingMotion?.url)
+        if error.isEmpty { close() }
+    }
     private func webSearch(_ suffix:String)->URL?{
         var parts=URLComponents(string:"https://www.google.com/search")
         parts?.queryItems=[URLQueryItem(name:"q",value:name+" "+artist+" "+suffix)]
@@ -236,7 +253,7 @@ struct SongMetadataEditor: View {
             do{
                 let match=try await TrackLookup.cover(query,source:source)
                 try Task.checkCancellation()
-                pendingCover=match.data;removeCover=false;artwork=nil
+                pendingCover=match.data;pendingMotion=nil;removeCover=false;artwork=nil
                 lookupStatus="Cover found · "+match.description
             }catch is CancellationError{}
             catch{self.error=error.localizedDescription;lookupStatus=""}
@@ -381,11 +398,11 @@ struct SongMetadataEditor: View {
                                     .foregroundStyle(editorTint)
                             }
                             Divider()
-                            PhotosPicker(selection:$artwork,matching:.images){
+                            PhotosPicker(selection:$artwork,matching:coverFilter){
                                 Label("Choose cover from Photos",systemImage:"photo").frame(maxWidth:.infinity,alignment:.leading).padding(.vertical,16)
                             }.buttonStyle(RippleButtonStyle()).foregroundStyle(skin.apple ? .white : ThemeStyle.accent(GamePreferences.theme)).disabled(editorBusy)
                             Divider()
-                            Button("Restore embedded cover"){pendingCover=nil;removeCover=true;artwork=nil}
+                            Button("Restore embedded cover"){restoreEmbeddedCover()}
                                 .buttonStyle(RippleButtonStyle()).foregroundStyle(skin.apple ? .white : ThemeStyle.accent(GamePreferences.theme)).padding(.vertical,16).disabled(editorBusy)
                             Divider()
                             if lookupBusy{HStack{ProgressView();Text(L10n.notice(lookupStatus)).font(.caption);Spacer();Button("Cancel"){metadataTask?.cancel()}}.padding(.vertical,10)}
@@ -398,8 +415,7 @@ struct SongMetadataEditor: View {
                 }.background((skin.apple ? Color.black : spectrum ? SpectrumStyle.base:ThemeStyle.current.screen).ignoresSafeArea()).navigationTitle("Edit song").navigationBarTitleDisplayMode(.large).toolbar{
                     ToolbarItem(placement:.cancellationAction){Button("Cancel"){cancelLookup();close()}}
                     ToolbarItem(placement:.confirmationAction){Button("Save"){
-                        error=game.updateSongInfo(trackID,title:name,artist:artist,cover:pendingCover,restoreCover:removeCover,lyrics:lyrics)
-                        if error.isEmpty{close()}
+                        saveSong()
                     }.disabled(name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty || editorBusy)}
                 }
             }
@@ -419,15 +435,28 @@ struct SongMetadataEditor: View {
             readingCover = true
             error = ""
             defer { if !Task.isCancelled { readingCover = false } }
+            let movie = item.supportedContentTypes.contains { $0.conforms(to: .movie) || $0.conforms(to: .video) }
             do {
-                guard let data = try await item.loadTransferable(type: Data.self),
-                      let jpeg = await Task.detached(priority: .utility, operation: { CoverCache.jpeg(data) }).value
-                else { throw CocoaError(.fileReadCorruptFile) }
-                guard !Task.isCancelled, artwork == item else { return }
-                pendingCover = jpeg
+                if movie {
+                    guard let selection = try await item.loadTransferable(type: SelectedMotionCover.self)
+                    else { throw CocoaError(.fileReadCorruptFile) }
+                    guard !Task.isCancelled, artwork == item else { return }
+                    pendingMotion = selection
+                    pendingCover = selection.preview
+                } else {
+                    guard let data = try await item.loadTransferable(type: Data.self),
+                          let jpeg = await Task.detached(priority: .utility, operation: { CoverCache.jpeg(data) }).value
+                    else { throw CocoaError(.fileReadCorruptFile) }
+                    guard !Task.isCancelled, artwork == item else { return }
+                    pendingMotion = nil
+                    pendingCover = jpeg
+                }
                 removeCover = false
             } catch {
-                if !Task.isCancelled, artwork == item { self.error = "Cannot read image." }
+                if !Task.isCancelled, artwork == item {
+                    self.error = movie ? "Choose a 1:1 or 3:4 video up to 30 seconds, 60 fps and 24 MiB." : "Cannot read image."
+                    artwork = nil
+                }
             }
         }
     }

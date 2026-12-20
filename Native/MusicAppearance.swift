@@ -388,6 +388,9 @@ private enum MusicMotion {
                 }.padding(.leading, style.glass ? 15 : 18).padding(.trailing, 10)
                     .frame(height: style.glass ? 56 : 64)
                     .modifier(MiniSurface(glass: style.glass))
+#if SPECTRUM_VISUAL_CAPTURE
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { TelegramLayoutFixture.mini = $0 }
+#endif
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(space)) } action: { frame in
                         if !frame.isEmpty { miniFrame = frame }
                     }
@@ -785,22 +788,17 @@ private enum MusicMotion {
 
     private var upcoming: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 4) {
-                Text(L10n.text("Next")).font(.headline).lineLimit(1)
-                Spacer(minLength: 0)
-                let regular = player.queue.shuffle && !player.smartShuffle
-                Button { player.toggleShuffle() } label: {
-                    Image(systemName: "shuffle").musicSymbolResponse(regular, reduced: reduced).frame(width: 44, height: 44).contentShape(Rectangle())
-                        .background(.white.opacity(regular ? 0.28 : 0), in: Circle())
-                }.accessibilityLabel(L10n.text("Offline shuffle"))
-                    .accessibilityAddTraits(regular ? .isSelected : []).disabled(player.archiveRecording != nil)
-                Button { player.setSmartShuffle(!player.smartShuffle) } label: {
-                    SmartShuffleIcon(active: player.smartShuffle, accent: .white)
-                        .musicSymbolResponse(player.smartShuffle, reduced: reduced)
+            HStack {
+                Text(L10n.text("Next")).font(.headline)
+                Spacer()
+                Button { player.cycleShuffle() } label: {
+                    Image(systemName: "shuffle")
+                        .shuffleSparkles(player.smartShuffle)
+                        .musicSymbolResponse(player.queue.shuffleMode, reduced: reduced)
                         .frame(width: 44, height: 44).contentShape(Rectangle())
-                        .background(.white.opacity(player.smartShuffle ? 0.28 : 0), in: Circle())
-                }.accessibilityLabel(L10n.text("Smart Shuffle"))
-                    .accessibilityAddTraits(player.smartShuffle ? .isSelected : []).disabled(player.archiveRecording != nil)
+                        .background(.white.opacity(player.queue.shuffle ? 0.28 : 0), in: Circle())
+                }.shuffleAccessibility(player.queue.shuffleMode)
+                    .disabled(player.archiveRecording != nil)
                 Button { player.cycleRepeat() } label: {
                     Image(systemName: player.queue.repeatMode == .one ? "repeat.1" : "repeat")
                         .musicSymbolResponse(player.queue.repeatMode, reduced: reduced)

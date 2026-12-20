@@ -174,6 +174,13 @@ private enum OfflineLibrarySource: String, CaseIterable, Hashable {
 #if SPECTRUM_VISUAL_CAPTURE
         .task {
             guard !addOnly else { return }
+            if TelegramLayoutFixture.enabled {
+                do { try await Task.sleep(nanoseconds: 350_000_000) } catch { return }
+                TelegramLayoutFixture.prepare(game: game, imports: imports)
+                telegramSource = true
+                if skin.apple { pages = [.online] } else { selectSource(.online) }
+                return
+            }
             if ProcessInfo.processInfo.environment["SPECTRUM_QA_CASE"] == "library-playlist" {
                 for _ in 0..<40 {
                     if Task.isCancelled { return }
@@ -287,6 +294,9 @@ private enum OfflineLibrarySource: String, CaseIterable, Hashable {
             if !skin.apple, let current = player.track {
                 OfflinePanelMini(track: current, player: player, accent: accent, vinyl: vinyl,
                     vinylStyle: vinylStyle, artworkAction: close).padding(.horizontal, 16)
+#if SPECTRUM_VISUAL_CAPTURE
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { TelegramLayoutFixture.mini = $0 }
+#endif
             }
         }.foregroundStyle(.white)
 

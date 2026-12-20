@@ -105,6 +105,14 @@ import UIKit
                 }.padding(embedded ? 0 : 16)
                     .frame(minHeight: embedded ? 0 : geo.size.height, alignment: .topLeading)
             }.scrollDismissesKeyboard(.interactively)
+#if SPECTRUM_VISUAL_CAPTURE
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { TelegramLayoutFixture.viewport = $0 }
+                .task {
+                    if TelegramLayoutFixture.enabled {
+                        await TelegramLayoutFixture.exercise(reader: reader, imports: imports, skin: skin)
+                    }
+                }
+#endif
                 .onChange(of: session.collectionSource) { source in
                     guard source != nil else { return }
                     searchFocused = false
@@ -489,6 +497,10 @@ import UIKit
                     if case .inline = session.collectionSource { session.returnToInlineResults() }
                     else { searchQuery.wrappedValue = ""; session.dismissCollection() }
                 }.frame(minHeight: 44).disabled(imports.running)
+#if SPECTRUM_VISUAL_CAPTURE
+                    .id("telegram-back")
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { TelegramLayoutFixture.back = $0 }
+#endif
             } else {
                 Button(L10n.text("Disconnect Telegram")) { session.disconnect() }.font(.caption)
                     .frame(minHeight:44).disabled(importing || session.busy || imports.running)

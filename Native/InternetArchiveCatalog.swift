@@ -258,3 +258,92 @@ actor InternetArchiveCatalog {
         }
     }
 }
+
+/// Keep editions distinct. Punctuation, accents, qualifiers and featured artists
+/// are significant. The service receives artist and album only. Verify each
+/// song title locally, including on an album cache hit.
+struct MotionArtworkQuery: Equatable, Sendable {
+    let artist: String
+    let album: String
+    let title: String
+
+    static func normalized(_ text: String?) -> String {
+        (text ?? "").precomposedStringWithCanonicalMapping
+            .split(whereSeparator: \.isWhitespace).joined(separator: " ").lowercased()
+    }
+
+    init?(artist: String, album: String?, title: String) {
+        self.artist = Self.normalized(artist)
+        self.album = Self.normalized(album)
+        self.title = Self.normalized(title)
+        guard self.artist != "unknown artist", self.album != "unknown album",
+              [self.artist, self.album, self.title].allSatisfy({
+                  (1...180).contains($0.count) && $0.rangeOfCharacter(from: .controlCharacters) == nil
+              }) else { return nil }
+    }
+}
+
+struct MotionArtworkRelease: Codable, Sendable {
+    let artist: String
+    let album: String
+    let titles: Set<String>
+    let files: [URL]
+
+    func matches(_ query: MotionArtworkQuery) -> Bool {
+        artist == query.artist && album == query.album && titles.contains(query.title)
+    }
+}
+
+extension InternetArchiveCatalog {
+    func motionRelease(for query: MotionArtworkQuery) async throws -> MotionArtworkRelease? {
+        let page = try await search(query.artist + " " + query.album)
+        let matching = page.releases.filter {
+            MotionArtworkQuery.normalized($0.artist) == query.artist &&
+            MotionArtworkQuery.normalized($0.title) == query.album
+        }
+        guard matching.count == 1, let release = matching.first else { return nil }
+        try Task.checkCancellation()
+        let url = Self.base.appendingPathComponent("metadata").appendingPathComponent(release.id)
+        return try Self.motionRelease(from: await data(url), release: release)
+    }
+
+    static func motionRelease(from data: Data, release: ArchiveRelease) throws -> MotionArtworkRelease? {
+        let payload = try JSONDecoder().decode(MetadataResponse.self, from: data)
+        let normalize = MotionArtworkQuery.normalized
+        guard let meta = payload.metadata, meta.mediatype?.text == "audio",
+              meta.accessRestricted?.flag != true, meta.dark?.flag != true, payload.dark?.flag != true,
+              let files = payload.files, validID(release.id) else { return nil }
+        let artist = normalize(meta.creator?.text ?? release.artist)
+        let album = normalize(meta.album?.text ?? meta.title?.text ?? release.title)
+        guard !artist.isEmpty, !album.isEmpty, artist == normalize(release.artist),
+              album == normalize(release.title) else { return nil }
+        let originals = files.filter { $0.source?.text == "original" && $0.isPrivate?.flag != true &&
+            normalize($0.artist?.text ?? artist) == artist && normalize($0.album?.text ?? album) == album }
+        let titles = Set(originals.compactMap { file -> String? in
+            let ext = URL(fileURLWithPath: file.name).pathExtension.lowercased()
+            guard nativeFormats.contains(ext), ext != "mp4", fileURL(release: release.id, name: file.name) != nil,
+                  let title = file.title?.text else { return nil }
+            return normalize(title)
+        })
+        guard !titles.isEmpty else { return nil }
+        // A public URL, an audio import license or a music video alone does
+        // not identify a reusable animated cover. Require an explicit cover
+        // filename and a public-domain dedication for the artwork.
+        let covers = originals.compactMap { file -> URL? in
+            let path = URL(fileURLWithPath: file.name)
+            let stem = path.deletingPathExtension().lastPathComponent.lowercased()
+                .filter { $0.isLetter || $0.isNumber }
+            let names = ["cover", "front", "artwork", "albumart", "animatedcover", "animatedartwork", "motioncover"]
+            guard ["mp4", "mov", "m4v"].contains(path.pathExtension.lowercased()),
+                  names.contains(where: { stem == $0 || stem == $0 + "1x1" || stem == $0 + "3x4" }),
+                  let size = file.size?.text.flatMap(Int64.init), size > 0, size <= 24 * 1024 * 1024,
+                  let license = rights(file.license?.text ?? meta.license?.text).url,
+                  ["publicdomain/zero/1.0", "publicdomain/mark/1.0"].contains(
+                    license.path.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "/"))),
+                  license.query == nil, license.fragment == nil else { return nil }
+            return fileURL(release: release.id, name: file.name)
+        }
+        guard (1...2).contains(covers.count) else { return nil }
+        return MotionArtworkRelease(artist: artist, album: album, titles: titles, files: covers)
+    }
+}

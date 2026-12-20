@@ -1577,6 +1577,8 @@
 "Favorite button" = "Кнопка избранного";
 "Full-screen artwork" = "Полноэкранная обложка";
 "Animate artwork" = "Анимация обложки";
+"Choose a 1:1 or 3:4 video up to 30 seconds, 60 fps and 24 MiB." = "Выберите видео 1:1 или 3:4 длительностью до 30 с, с частотой до 60 кадр/с и размером до 24 МиБ.";
+"Look up public-domain covers by artist and album on Internet Archive. Saved videos work offline." = "Поиск обложек в общественном достоянии по исполнителю и альбому в Internet Archive. Сохранённые видео доступны офлайн.";
 "CLOUD" = "ОБЛАКО";
 "CLOUD CACHE" = "CLOUD CACHE";
 "Cloud menu summary" = "Музыка, резервные копии и прогресс iCloud";

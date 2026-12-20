@@ -3,6 +3,7 @@ import Foundation
 /// Value-only sequencing: no audio, UI, or persistence dependencies.
 struct OfflineQueue: Codable {
     enum RepeatMode: Int, CaseIterable, Codable { case off, all, one }
+    enum ShuffleMode { case off, regular, smart }
     private(set) var order: [UUID] = []
     private(set) var upcoming: [UUID] = []
     private(set) var history: [UUID] = []
@@ -15,8 +16,16 @@ struct OfflineQueue: Codable {
         var removed = Set<UUID>()
     }
     private var mix: SmartMix?
+    // Disabling a mix stops future picks, but a Wave song in progress keeps
+    // its badge and still counts toward spacing if the user cycles back.
+    private var recentWave: UUID?
     var smartShuffle: Bool { mix != nil }
-    func isWavePick(_ id: UUID) -> Bool { mix?.picks.contains(id) == true }
+    // Keep existing bookmarks compatible and derive the button state from
+    // the actual queue, including after a restore or a change of track.
+    var shuffleMode: ShuffleMode { smartShuffle ? .smart : shuffle ? .regular : .off }
+    func isWavePick(_ id: UUID) -> Bool {
+        mix?.picks.contains(id) == true || (current == id && recentWave == id)
+    }
     var waveSlots: [UUID] { upcoming.filter(isWavePick) }
     // Store the remaining non-shuffled sequence, not a second playback queue.
     // Consumed tracks and explicit queue edits are mirrored into it.
@@ -46,6 +55,7 @@ struct OfflineQueue: Codable {
         orderedUpcoming = orderedUpcoming.filter { valid.contains($0) }
         mix?.picks.formIntersection(valid)
         mix?.extras.formIntersection(valid)
+        if let recentWave, !valid.contains(recentWave) { self.recentWave = nil }
         playedInCycle = history.suffix(playedInCycle).filter { valid.contains($0) }.count
         history = history.filter { valid.contains($0) }
         if let current = current, !valid.contains(current) { self.current = nil; playedInCycle = 0 }
@@ -55,7 +65,8 @@ struct OfflineQueue: Codable {
     mutating func select(_ id: UUID, from source: [UUID]? = nil) {
         guard order.contains(id) || upcoming.contains(id) else { return }
         if let source = source {
-            if smartShuffle { mix = SmartMix() }
+            if smartShuffle { mix = SmartMix(picks: isWavePick(id) ? [id] : []) }
+            recentWave = nil
             let known = Set(order)
             let ids = Self.unique(source).filter { known.contains($0) }
             history = []
@@ -92,6 +103,7 @@ struct OfflineQueue: Codable {
 
     mutating func setShuffle(_ enabled: Bool) {
         if smartShuffle {
+            recentWave = [current, history.last].compactMap { $0 }.first(where: isWavePick)
             let extras = mix?.extras ?? []
             upcoming.removeAll { extras.contains($0) }
             orderedUpcoming.removeAll { extras.contains($0) }
@@ -111,10 +123,17 @@ struct OfflineQueue: Codable {
         }
     }
 
-    mutating func setSmartShuffle(_ enabled: Bool) {
-        guard enabled != smartShuffle else { return }
-        setShuffle(enabled)
-        if enabled { mix = SmartMix() }
+    mutating func cycleShuffle() {
+        switch shuffleMode {
+        case .off: setShuffle(true)
+        case .regular:
+            mix = SmartMix()
+            if let recentWave, recentWave == current || recentWave == history.last {
+                mix?.picks.insert(recentWave)
+            }
+            recentWave = nil
+        case .smart: setShuffle(false)
+        }
     }
 
     /// Partition the unplayed source before mixing. A local Wave selection
@@ -191,6 +210,7 @@ struct OfflineQueue: Codable {
         let newCycle = upcoming.isEmpty
         if newCycle {
             guard !automatic || repeatMode == .all else { return nil }
+            recentWave = nil
             if smartShuffle { mix = SmartMix() }
             upcoming = cycle(after: old)
             if shuffle {
@@ -310,6 +330,7 @@ extension OfflineQueue {
             mix = plan
         }
         current = current.map { mapping[$0] ?? $0 }
+        recentWave = recentWave.map { mapping[$0] ?? $0 }
         reconcile(available)
     }
 }

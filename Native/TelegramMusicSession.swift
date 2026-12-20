@@ -149,6 +149,16 @@ private enum TelegramCredentialStore {
     private static let maxBytes: Int64 = 100 * 1024 * 1024
 
     private init() {}
+#if SPECTRUM_VISUAL_CAPTURE
+    // The standalone simulator has no TDLib or live session.
+    func loadCollectionFixture(_ offer: TelegramCollectionOffer, cover: Data?) {
+        phase = .ready
+        access = .open
+        collectionSource = offer.source
+        collectionOffer = offer
+        collectionCover = cover
+    }
+#endif
     private static var bundledCredentials: (id: String, hash: String)? {
         guard let id = Bundle.main.object(forInfoDictionaryKey: "MTTelegramAPIID") as? String,
               let hash = Bundle.main.object(forInfoDictionaryKey: "MTTelegramAPIHash") as? String,

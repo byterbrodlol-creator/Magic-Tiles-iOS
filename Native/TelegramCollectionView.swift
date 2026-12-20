@@ -135,7 +135,11 @@ import UIKit
                 SpectrumTransferRail(accent: tone, fraction: fraction)
             }
             HStack(alignment: .firstTextBaseline) {
-                Text(L10n.notice(status)).frame(maxWidth: .infinity, alignment: .leading)
+                // Changing song titles must not move every visible row on each transfer.
+                // The title is also in the track list. Keep errors and VoiceOver text intact.
+                Text(L10n.notice(status))
+                    .lineLimit(running && !typeSize.isAccessibilitySize ? 1 : nil)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 if let fraction {
                     Text(fraction.formatted(.percent.precision(.fractionLength(0))))
                         .monospacedDigit().fixedSize()
@@ -189,9 +193,17 @@ import UIKit
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             HStack(spacing: 4) {
-                if saved { TelegramVectorIcon(glyph: .check, size: 14) }
-                Text(row.stateLabel).font(.caption2.bold()).textCase(skin.apple ? nil : .uppercase)
-                    .accessibilityValue(row.progressValue)
+                ZStack(alignment: .trailing) {
+                    if !failed && !typeSize.isAccessibilitySize {
+                        // Reserve the same trailing column when a download becomes Saved.
+                        Text(L10n.text("Downloading")).hidden().accessibilityHidden(true)
+                        Text(L10n.text("Saved")).padding(.leading, 18).hidden().accessibilityHidden(true)
+                    }
+                    HStack(spacing: 4) {
+                        if saved { TelegramVectorIcon(glyph: .check, size: 14) }
+                        Text(row.stateLabel).accessibilityValue(row.progressValue)
+                    }
+                }.font(.caption2.bold()).textCase(skin.apple ? nil : .uppercase)
                 if failed && !running {
                     Button { retry(row.id) } label: {
                         Text(L10n.text("Retry")).font(.caption.bold())

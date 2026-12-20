@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import AVFoundation
 
 /// Standalone simulator target, not bundled in the standard IPA. Uses the
 /// production view, local audio importer, analysis, and transport.
@@ -147,7 +148,6 @@ import UIKit
         let previousCue = player.crossfadeOverride(for: first)
         defer {
             player.stop()
-            player.setSmartShuffle(false)
             player.setCrossfadeOverride(previousCue, for: first)
             player.setCrossfade(settings)
             defaults.set(permission, forKey: WaveTelegram.automaticEnabledKey)
@@ -171,7 +171,11 @@ import UIKit
         }
         player.attach(game)
         player.select(first.id, source: source.map(\.id), autoplay: false)
-        player.setSmartShuffle(true)
+        guard player.queue.shuffleMode == .off else { return failure("initial shuffle") }
+        player.cycleShuffle()
+        guard player.queue.shuffleMode == .regular, player.queue.upcoming == [next.id],
+              !player.isWavePick(next.id) else { return failure("regular shuffle") }
+        player.cycleShuffle()
         guard await waitFor({ !player.loading && player.isWavePick(wave.id) }),
               player.smartShuffle, player.queue.upcoming == [next.id, wave.id] else { return failure("ranking") }
         player.resume()
@@ -194,10 +198,95 @@ import UIKit
         guard await waitFor({ player.playing && player.clock.time > 0.1 }),
               player.track?.id == wave.id, player.isWavePick(wave.id),
               player.queue.history == source.map(\.id), player.queue.upcoming.isEmpty else { return failure("Wave") }
-        return "passed overlap=\(overlap) seek=passed wave=passed"
+        player.cycleShuffle()
+        guard player.queue.shuffleMode == .off, player.track?.id == wave.id, player.isWavePick(wave.id),
+              player.playing, player.queue.upcoming.isEmpty else { return failure("shuffle off") }
+        return "passed overlap=\(overlap) seek=passed wave=passed shuffleCycle=passed"
+    }
+
+    /// Exercise the Photos transfer's processing and library commit path with
+    /// generated media. This launch never opens Photos or edits the QA songs.
+    @available(iOS 26.0, *)
+    private func exerciseMotionCover() async throws -> String {
+        let files = FileManager.default
+        let folder = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try files.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? files.removeItem(at: folder) }
+        let clip = folder.appendingPathComponent("portrait.mp4")
+        try await MotionArtworkVideoTests.writeMovie(clip, width: 192, height: 256)
+        guard let wav = Bundle.main.url(forResource: "fixture-0", withExtension: "wav") else { return "failed WAV" }
+        let video = AVURLAsset(url: clip), sound = AVURLAsset(url: wav)
+        let input = AVMutableComposition()
+        let range = CMTimeRange(start: .zero, duration: try await video.load(.duration))
+        for (type, asset) in [(AVMediaType.video, video), (AVMediaType.audio, sound)] {
+            guard let from = try await asset.loadTracks(withMediaType: type).first,
+                  let to = input.addMutableTrack(withMediaType: type, preferredTrackID: kCMPersistentTrackID_Invalid)
+            else { return "failed input tracks" }
+            try to.insertTimeRange(range, of: from, at: .zero)
+        }
+        guard let exporter = AVAssetExportSession(asset: input, presetName: AVAssetExportPresetPassthrough)
+        else { return "failed input session" }
+        let source = folder.appendingPathComponent("with-audio.mov")
+        try await exporter.export(to: source, as: .mov)
+        let original = AVURLAsset(url: source)
+        guard try await original.loadTracks(withMediaType: .audio).count == 1 else { return "failed source audio" }
+
+        let selection = try await SelectedMotionCover.prepare(source)
+        defer { withExtendedLifetime(selection) {} }
+        guard let jpeg = UIImage(data: selection.preview), MotionArtworkRatio(size: jpeg.size) == .portrait
+        else { return "failed preview" }
+        let track = SavedTrack(id: UUID(), title: "Test", filename: "fixture.wav",
+                               fingerprint: UUID().uuidString, duration: 15)
+        let library = SongLibrary(tracks: [track], playlists: [], saveTracks: { _ in }, savePlaylists: { _ in })
+        let audio = folder.appendingPathComponent(track.filename)
+        try files.copyItem(at: wav, to: audio)
+        defer { try? SongLibrary.removeFiles(library.tracks[0], audio: audio) }
+        guard let embedded = SongLibrary.coverURL(track), let custom = SongLibrary.customCoverURL(track)
+        else { return "failed cover paths" }
+        try selection.preview.write(to: embedded)
+        func save(_ data: Data?, motion: URL? = nil, restore: Bool = false) -> Bool {
+            library.updateSongInfo(track.id, title: track.title, artist: "QA", cover: data,
+                                   restoreCover: restore, motion: motion).isEmpty
+        }
+        guard save(selection.preview, motion: selection.url),
+              let first = SongLibrary.customMotionCoverURL(library.tracks[0]),
+              SongLibrary.displayCoverURL(library.tracks[0]) == custom,
+              try Data(contentsOf: custom) == selection.preview else { return "failed save" }
+        let restored = try JSONDecoder().decode(SavedTrack.self, from: JSONEncoder().encode(library.tracks[0]))
+        guard SongLibrary.customMotionCoverURL(restored) == first,
+              !save(selection.preview, motion: folder.appendingPathComponent("missing.mov")),
+              SongLibrary.customMotionCoverURL(library.tracks[0]) == first else { return "failed rollback" }
+        guard save(selection.preview), !files.fileExists(atPath: first.path),
+              SongLibrary.customMotionCoverURL(library.tracks[0]) == nil else { return "failed static replacement" }
+        guard save(selection.preview, motion: selection.url),
+              let second = SongLibrary.customMotionCoverURL(library.tracks[0]), second != first,
+              save(nil, restore: true), !files.fileExists(atPath: second.path),
+              !files.fileExists(atPath: custom.path), SongLibrary.displayCoverURL(library.tracks[0]) == embedded
+        else { return "failed embedded restore" }
+        guard save(selection.preview, motion: selection.url),
+              let saved = SongLibrary.customMotionCoverURL(library.tracks[0]) else { return "failed final save" }
+        try files.removeItem(at: selection.url)
+        let pinned = try await MotionArtworkClip(file: saved, id: saved.lastPathComponent)
+        guard pinned.ratio == .portrait else { return "failed saved movie" }
+        try SongLibrary.removeFiles(library.tracks[0], audio: audio)
+        guard [saved, custom, embedded, audio].allSatisfy({ !files.fileExists(atPath: $0.path) }),
+              withExtendedLifetime(pinned, { files.fileExists(atPath: pinned.url.path) })
+        else { return "failed delete" }
+        return "passed preview=passed silent=passed save=passed restore=passed delete=passed"
     }
 
     private func prepare() async {
+        if scenario == "motion-cover" {
+            let result: String
+            if #available(iOS 26.0, *) {
+                do { result = try await exerciseMotionCover() }
+                catch { result = "failed \(error)" }
+            } else { result = "requires iOS 26" }
+            let marker = URL(fileURLWithPath: NSHomeDirectory())
+                .appendingPathComponent("Documents/spectrum-visual-state.txt")
+            try? "mode=\(scenario) \(result)\n".write(to: marker, atomically: true, encoding: .utf8)
+            return
+        }
         // Each screenshot starts with repeat off and shuffle off. App launches now
         // persist these values, so explicitly reset only the simulator fixture.
         CloudPlaybackHistory.shared.restore(CloudPlaybackState())
@@ -294,7 +383,75 @@ import UIKit
         }
         // Start on Library before mounting the player so the recording has no
         // artificial full-screen-to-mini transition at launch.
-        if scenario == "library-liquid" || scenario == "library-classic" { tab = 0 }
+        if scenario == "library-liquid" || scenario == "library-classic" || TelegramLayoutFixture.enabled { tab = 0 }
         ready = true
+    }
+}
+
+/// Run the recorded completion transition in the production Online page. Geometry
+/// is observed without publishing back into SwiftUI or triggering extra layouts.
+@MainActor enum TelegramLayoutFixture {
+    static let mode = ProcessInfo.processInfo.environment["SPECTRUM_QA_CASE"] ?? ""
+    static let enabled = mode.hasPrefix("online-")
+    static var mini = CGRect.zero
+    static var viewport = CGRect.zero
+    private static var origin: CGFloat?
+    private static var drift: CGFloat = 0
+    static var back = CGRect.zero {
+        didSet {
+            if let origin { drift = max(drift, abs(back.minY - origin)) }
+        }
+    }
+
+    static func prepare(game: Game, imports: PlayerArtistImports) {
+        guard let link = SpotifyCollectionLink.parse("spotify:album:0000000000000000000000") else { return }
+        let rows = (1...10).map { index in
+            TelegramCollectionRow(id: index, title: index == 10 ? "Through the rain and the city lights" : "Night train \(index)",
+                                  artist: "Spectrum QA", cover: nil, state: index == 10 ? .downloading(0) : .saved)
+        }
+        let offer = TelegramCollectionOffer(source: .spotify(link), bot: 1, requestID: 1, cardID: 2,
+            card: .init(kind: .album, title: "Night Drive", artist: "Spectrum QA", count: rows.count, coverFileID: nil),
+            choice: .init(chatID: 1, messageID: 2, label: "Get all", data: "fixture"))
+        let cover = game.library.first.flatMap { Game.displayCoverURL($0) }.flatMap { try? Data(contentsOf: $0) }
+        TelegramMusicSession.shared.loadCollectionFixture(offer, cover: cover)
+        imports.loadCollectionFixture(rows, owner: game.accountOwner, status: "Downloading audio", active: true)
+    }
+
+    static func exercise(reader: ScrollViewProxy, imports: PlayerArtistImports, skin: MusicAppearance) async {
+        let file = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Documents/online-visual-state.txt")
+        func write(_ result: String) {
+            let detail = "mode=\(mode) skin=\(skin.rawValue) \(result) drift=\(drift) back=\(back) viewport=\(viewport) mini=\(mini)\n"
+            try? detail.write(to: file, atomically: true, encoding: .utf8)
+        }
+        // Wait for the navigation push and for SwiftUI to measure the lazy rows.
+        try? await Task.sleep(nanoseconds: 900_000_000)
+        for _ in 0..<12 {
+            guard !Task.isCancelled else { return }
+            reader.scrollTo("telegram-back", anchor: .bottom)
+            try? await Task.sleep(nanoseconds: 140_000_000)
+            if !mini.isEmpty && !viewport.isEmpty && !back.isEmpty && abs(back.maxY - viewport.maxY) < 1 { break }
+        }
+        guard !mini.isEmpty, !viewport.isEmpty, back.height >= 43, abs(back.maxY - viewport.maxY) < 1,
+              var last = imports.collectionRows.last else { write("failed to scroll"); return }
+        origin = back.minY
+        drift = 0
+        defer { origin = nil }
+        let owner = imports.collectionOwner
+        for step in 1...8 {
+            let running = step < 8
+            last.state = running ? .downloading(Double(step) / 8) : .saved
+            var rows = imports.collectionRows
+            rows[rows.count - 1] = last
+            let status = running ? "Downloading audio · \(last.title)" : "Saved to music library"
+            imports.loadCollectionFixture(rows, owner: owner, status: status, active: running)
+            try? await Task.sleep(nanoseconds: running ? 100_000_000 : 500_000_000)
+            guard !Task.isCancelled else { return }
+            guard !mini.isEmpty, back.minY >= viewport.minY, back.maxY <= viewport.maxY + 1,
+                  viewport.maxY <= mini.minY + 1, drift < 1 else {
+                write("overlap or layout shift step=\(step)")
+                return
+            }
+        }
+        write("stable=passed")
     }
 }

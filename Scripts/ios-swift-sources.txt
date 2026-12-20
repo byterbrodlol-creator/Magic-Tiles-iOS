@@ -135,6 +135,9 @@ Native/OfflinePlayerView.swift
 Native/OfflinePlayerLayout.swift
 Native/OfflineNowPlaying.swift
 Native/OfflineLockScreenArtwork.swift
+Native/MotionArtworkVideo.swift
+Native/MotionArtworkStore.swift
+Native/SelectedMotionCover.swift
 Native/OnlineMusicCatalog.swift
 Native/OnlineMusicDownload.swift
 Native/OnlineTransferState.swift

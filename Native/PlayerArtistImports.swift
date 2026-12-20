@@ -17,6 +17,16 @@ import SwiftUI
     private(set) var collectionOwner: String?
     private var collectionAudio: [TelegramMusicTrack] = []
 
+#if SPECTRUM_VISUAL_CAPTURE
+    func loadCollectionFixture(_ rows: [TelegramCollectionRow], owner: String?, status: String, active: Bool) {
+        collectionOwner = owner
+        collectionRevision = session.artistSearchRevision
+        collectionRows = rows
+        progressText = status
+        running = active
+    }
+#endif
+
     func cancel() {
         worker?.cancel()
         if ownsDownload { session.cancelDownload() }

@@ -2,6 +2,7 @@ import Foundation
 
 @main struct InternetArchiveCatalogTests {
     static func main() throws {
+        try checkMotionArtwork()
         let listing = Data(#"{"response":{"numFound":27,"docs":[{"identifier":"nice-album","title":["Album"],"creator":["Synth Artist"]},{"identifier":"nice-album"},{"identifier":"../bad"}]}}"#.utf8)
         let page = try InternetArchiveCatalog.parseSearch(listing, page: 1)
         precondition(page.releases.map(\.id) == ["nice-album"] && page.next == 2)
@@ -53,5 +54,35 @@ import Foundation
         precondition(InternetArchiveLyrics.match(candidates, track: tracks[0], duration: 185.2) == "[00:01]correct")
         precondition(InternetArchiveLyrics.match(Array(candidates.prefix(2)), track: tracks[0], duration: 185.2) == nil)
         print("Internet Archive query, rights, multi-file, pagination and LRC tests passed")
+    }
+
+    static func checkMotionArtwork() throws {
+        let album = ArchiveRelease(id: "winter", title: "Winter (Live)", artist: "Con Te")
+        let json = #"""
+        {"metadata":{"mediatype":"audio","creator":"Con Te","album":"Winter (Live)","licenseurl":"https://creativecommons.org/publicdomain/zero/1.0/"},
+         "files":[{"name":"01 Snow.flac","title":"Snow","source":"original"},
+                  {"name":"cover.1x1.mp4","size":"5678","source":"original"},
+                  {"name":"artwork 3x4.mov","size":"8910","source":"original"},
+                  {"name":"concert.mp4","size":"1234","source":"original"},
+                  {"name":"cover.mov","size":"882","source":"original","private":"true"},
+                  {"name":"front.mov","size":"874","source":"original","licenseurl":"https://creativecommons.org/licenses/by-nd/4.0/"}]}
+        """#
+        func read(_ data: String) throws -> MotionArtworkRelease? {
+            try InternetArchiveCatalog.motionRelease(from: Data(data.utf8), release: album)
+        }
+        let match = try read(json)!
+        precondition(match.files.map(\.lastPathComponent) == ["cover.1x1.mp4", "artwork 3x4.mov"])
+        precondition(match.matches(MotionArtworkQuery(artist: " Con  Te ", album: "winter (LIVE)", title: "Snow")!))
+        precondition(!match.matches(MotionArtworkQuery(artist: "Con Te", album: "Winter", title: "Snow")!))
+        precondition(!match.matches(MotionArtworkQuery(artist: "Other", album: "Winter (Live)", title: "Snow")!))
+        precondition(!match.matches(MotionArtworkQuery(artist: "Con Te", album: "Winter (Live)", title: "Snow (Edit)")!))
+        precondition(MotionArtworkQuery(artist: "Con Te", album: nil, title: "Snow") == nil)
+        for (old, new) in [("publicdomain/zero", "licenses/by"), ("Winter (Live)", "Winter (Deluxe)"),
+                           ("creativecommons.org", "creativecommons.org.example"), ("01 Snow.flac", "../Snow.flac"),
+                           (#""mediatype":"audio""#, #""mediatype":"audio","access-restricted-item":"true""#)] {
+            let rejected = try read(json.replacingOccurrences(of: old, with: new))
+            precondition(rejected == nil)
+        }
+        print("Motion artwork exact album, track, artist, source, rights and variant checks passed")
     }
 }

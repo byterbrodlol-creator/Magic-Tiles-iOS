@@ -77,6 +77,7 @@ struct OfflineArrowIcon: View {
     let accent: Color
     var active = false
     var repeatOne = false
+    var smart = false
     @Environment(\.accessibilityReduceMotion) private var reduced
     @State private var run: ArrowReaction?
 
@@ -125,6 +126,8 @@ struct OfflineArrowIcon: View {
                         .offset(y: 2 * (1 - sample.one))
                 }
             }
+            .shuffleSparkles(smart)
+            .foregroundStyle(accent)
             .scaleEffect(sample.scale)
         }
         .frame(width: 31, height: 31)

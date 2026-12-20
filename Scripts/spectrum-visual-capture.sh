@@ -13,7 +13,7 @@ sources=()
 while IFS= read -r source; do
   if [[ "$source" != Native/MagicTiles.swift ]]; then sources+=("$source"); fi
 done < Scripts/ios-swift-sources.txt
-xcrun --sdk iphonesimulator swiftc -swift-version 5 -D SPECTRUM_VISUAL_CAPTURE -parse-as-library -Onone -module-name MagicTiles -target "$target" -sdk "$sdk" -I PhononCore/include -Xlinker -lc++ "${sources[@]}" Tests/SpectrumVisualFixture.swift "$root"/objects/*.o -o "$app/SpectrumVisual"
+xcrun --sdk iphonesimulator swiftc -swift-version 5 -D SPECTRUM_VISUAL_CAPTURE -parse-as-library -Onone -module-name MagicTiles -target "$target" -sdk "$sdk" -I PhononCore/include -Xlinker -lc++ "${sources[@]}" Tests/SpectrumVisualFixture.swift Tests/MotionArtworkVideoTests.swift "$root"/objects/*.o -o "$app/SpectrumVisual"
 bash Scripts/cloud-assets.sh "$app" iphonesimulator
 cp -R Native/Localization/*.lproj "$app/"
 cp Native/ArtistITunesBadge.png "$app/"
@@ -57,16 +57,20 @@ wave_marker="$container/Documents/wave-visual-state.txt"
 wave_rail_marker="$container/Documents/wave-rail-verified"
 library_playlist_marker="$container/Documents/library-playlist-verified"
 artist_album_marker="$container/Documents/artist-album-verified"
-for mode in smart-playback telegram-spectrum telegram-classic telegram-liquid classic library-classic settings-classic liquid library-liquid throttled-liquid settings-liquid settings-hold-liquid artist-liquid wave-search-liquid artist-album-empty vinyl spectrum rail queue library library-playlist settings prism-all prism-one crosslight optical-border motion lyrics-words lyrics-lines wave-energy wave-dark wave-rail wave-loading wave-opening wave-empty wave-search wave-rail-empty; do
+for mode in motion-cover smart-playback telegram-spectrum telegram-classic telegram-liquid online-spectrum online-classic online-liquid classic library-classic settings-classic liquid library-liquid throttled-liquid settings-liquid settings-hold-liquid artist-liquid wave-search-liquid artist-album-empty vinyl spectrum rail queue library library-playlist settings prism-all prism-one crosslight optical-border motion lyrics-words lyrics-lines wave-energy wave-dark wave-rail wave-loading wave-opening wave-empty wave-search wave-rail-empty; do
   xcrun simctl terminate "$device" "$id" 2>/dev/null || true
   rm -f "$marker" "$wave_marker" "$wave_rail_marker" "$library_playlist_marker" "$artist_album_marker"
   state="$marker"
+  if [[ "$mode" == online-* ]]; then
+    state="$container/Documents/online-visual-state.txt"
+    rm -f "$state"
+  fi
   if [[ "$mode" == wave-* ]]; then state="$wave_marker"; fi
   if [[ "$mode" == wave-rail ]]; then state="$wave_rail_marker"; fi
   if [[ "$mode" == library-playlist ]]; then state="$library_playlist_marker"; fi
   if [[ "$mode" == artist-album-empty ]]; then state="$artist_album_marker"; fi
   recorder=""
-  if [[ "$mode" == library-liquid || "$mode" == throttled-liquid || "$mode" == motion || "$mode" == wave-opening || "$mode" == wave-empty ]]; then
+  if [[ "$mode" == library-liquid || "$mode" == throttled-liquid || "$mode" == online-* || "$mode" == motion || "$mode" == wave-opening || "$mode" == wave-empty ]]; then
     xcrun simctl io "$device" recordVideo --codec=h264 "$root/captures/$mode.mp4" &
     recorder=$!
     sleep 1
@@ -80,8 +84,8 @@ for mode in smart-playback telegram-spectrum telegram-classic telegram-liquid cl
   if [[ "$mode" == throttled-liquid ]]; then scenario=library-liquid; fi
   launch=$(SIMCTL_CHILD_SPECTRUM_QA_CASE="$scenario" xcrun simctl launch "$device" "$id" -MT.offlinePlayer.appearance "$appearance")
   echo "$launch"
-  if [[ "$mode" == throttled-liquid ]]; then
-    # Repeat the same sequence at ~50% duty cycle. Limit only the just-launched
+  if [[ "$mode" == throttled-liquid || "$mode" == online-* ]]; then
+    # Run at ~50% duty cycle. Limit only the just-launched
     # simulator fixture. Leave the compositor and the recording process alone.
     python3 - "${launch##*: }" "$state" <<'PY'
 import os, pathlib, signal, subprocess, sys, time
@@ -113,6 +117,10 @@ PY
     sleep 1
   done
   if [[ -s "$state" ]]; then tee "$root/captures/$mode.txt" < "$state"; fi
+  if [[ "$mode" == motion-cover ]]; then
+    grep -Fxq 'mode=motion-cover passed preview=passed silent=passed save=passed restore=passed delete=passed' "$state"
+    continue
+  fi
   if [[ "$mode" == smart-playback ]]; then
     grep -Fq 'mode=smart-playback passed' "$state"
     continue
@@ -130,6 +138,10 @@ PY
   test -s "$state"
   if [[ "$mode" == telegram-* ]]; then
     grep -Fxq "mode=$mode skin=$appearance rows=4 covers=3" "$state"
+    continue
+  fi
+  if [[ "$mode" == online-* ]]; then
+    grep -Fq "mode=$mode skin=$appearance stable=passed" "$state"
     continue
   fi
   if [[ "$scenario" == library-classic || "$scenario" == library-liquid ]]; then

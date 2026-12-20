@@ -24,6 +24,35 @@ final class ApplePlayerUITests: XCTestCase {
         exercise("Apple Music Liquid Glass")
     }
 
+    @MainActor func testSpectrumShuffle() {
+        app.launchEnvironment["SPECTRUM_QA_CASE"] = "spectrum"
+        app.launchArguments = ["-MT.offlinePlayer.appearance", "Spectrum",
+                               "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launch()
+        defer { app.terminate() }
+        exerciseShuffle("Spectrum")
+    }
+
+    @MainActor private func exerciseShuffle(_ appearance: String) {
+        let button = control("player-shuffle")
+        waitForHittable(button, timeout: 20)
+        XCTAssertEqual(button.value as? String, "Off")
+        let original = button.frame
+        for state in ["On", "Smart Shuffle", "Off"] {
+            button.tap()
+            let updated = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", state), object: button)
+            XCTAssertEqual(XCTWaiter.wait(for: [updated], timeout: 5), .completed, app.debugDescription)
+            XCTAssertEqual(button.isSelected, state != "Off")
+            XCTAssertEqual(button.frame, original)
+            if state == "Smart Shuffle" {
+                let shot = XCTAttachment(screenshot: app.screenshot())
+                shot.name = "\(appearance) – smart shuffle"
+                shot.lifetime = .keepAlways
+                add(shot)
+            }
+        }
+    }
+
     @MainActor func testClassicLibraryEnd() { playLastSong("Apple Music Classic") }
     @MainActor func testLiquidLibraryEnd() throws {
         if #unavailable(iOS 26) { throw XCTSkip("Liquid Glass requires iOS 26.") }
@@ -157,6 +186,7 @@ final class ApplePlayerUITests: XCTestCase {
         }
         let appearanceRow = app.buttons.containing(.staticText, identifier: "Appearance").firstMatch
         waitForHittable(appearanceRow)
+        XCTAssertFalse(app.staticTexts["Smart Shuffle"].firstMatch.exists)
         XCTAssertFalse(grabber.exists)
         // A partial hold on the physical center tab must still open the player.
         app.coordinate(withNormalizedOffset: .zero)
@@ -202,6 +232,8 @@ final class ApplePlayerUITests: XCTestCase {
                 line.tap()
                 XCTAssertTrue(line.isSelected)
                 XCTAssertEqual(rail.value as? String, "0:03")
+            } else {
+                exerciseShuffle(appearance)
             }
             let shot = XCTAttachment(screenshot: app.screenshot())
             shot.name = "\(appearance) – \(pane)"
@@ -247,8 +279,14 @@ final class ApplePlayerUITests: XCTestCase {
         exerciseMiniProgress(appearance, row: appearanceRow, mini: mini)
         // The last settings row must scroll above the dock, not underneath it.
         let help = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Help")).firstMatch
-        for _ in 0..<4 where !help.isHittable { app.swipeUp() }
-        XCTAssertTrue(help.isHittable)
+        // A sliver of the row can be hittable while the center is behind the mini player.
+        for _ in 0..<4 {
+            if help.exists && help.frame.maxY < mini.frame.minY && help.isHittable { break }
+            app.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.58)).press(forDuration: 0.1,
+                thenDragTo: app.coordinate(withNormalizedOffset: .init(dx: 0.5, dy: 0.25)))
+        }
+        waitForHittable(help)
+        XCTAssertLessThan(help.frame.maxY, mini.frame.minY)
         help.tap()
         XCTAssertTrue(app.staticTexts["Hold Play to switch modes"].firstMatch.waitForExistence(timeout: 4))
     }

@@ -43,7 +43,7 @@ import AVFoundation
     @AppStorage("MT.offlinePlayer.vinylMotion") private var vinylMotion = true
     @AppStorage("MT.offlinePlayer.lockScreenFavorite") private var lockScreenFavorite = true
     @AppStorage("MT.offlinePlayer.lockScreenImmersive") private var lockScreenImmersive = true
-    @AppStorage("MT.offlinePlayer.lockScreenMotion") private var lockScreenMotion = true
+    @AppStorage("MT.offlinePlayer.lockScreenMotion") private var lockScreenMotion = false
     @State private var library = false
     @State private var waveDockAccent: Color?
     private var visibleDockAccent: Color { (libraryVisible && !settingsVisible ? waveDockAccent : nil) ?? accent }
@@ -192,6 +192,7 @@ import AVFoundation
             .onReceive(NotificationCenter.default.publisher(for:CloudPlaybackHistory.restored)) { _ in player.restoreQueue() }
             .onChange(of: game.library.map(\.id)) { _ in player.reconcile() }
             .onChange(of: game.accountOwner) { _ in player.profileChanged() }
+            .onChange(of: player.track?.customCoverVersion) { _ in player.refreshLockScreen() }
             .onChange(of: [lockScreenFavorite, lockScreenImmersive, lockScreenMotion, player.track?.favorite == true]) { _ in player.refreshLockScreen() }
             .onChange(of: scenePhase) { phase in player.setForeground(phase == .active) }
             .onChange(of: wave) { _ in react(.wave) }
@@ -285,13 +286,13 @@ import AVFoundation
                 }
             }
             if scenario == "crosslight" || scenario == "optical-border" {
-                shuffleTrigger += 1; player.toggleShuffle()
+                shuffleTrigger += 1; player.cycleShuffle()
             }
         } else if scenario == "motion" {
             player.resume()
             try? await Task.sleep(nanoseconds: 500_000_000)
             guard !Task.isCancelled else { return }
-            shuffleTrigger += 1; player.toggleShuffle()
+            shuffleTrigger += 1; player.cycleShuffle()
             repeatTrigger += 1; player.cycleRepeat()
             withAnimation(motion) { coverDrag = -0.12 * coverPageWidth }
             try? await Task.sleep(nanoseconds: 120_000_000)
@@ -635,13 +636,11 @@ import AVFoundation
         let outer: CGFloat = compact ? 44 : 48
         let skipWidth: CGFloat = compact ? 44 : 54
         return HStack(spacing: compact ? 0 : 4) {
-            Button { player.toggleShuffle(); shuffleTrigger += 1; react(.shuffle) } label: {
-                Group {
-                    if player.smartShuffle { SmartShuffleIcon(active: true, accent: accent) }
-                    else { OfflineArrowIcon(shuffle: true, trigger: shuffleTrigger, accent: accent, active: player.queue.shuffle) }
-                }.frame(width: outer, height: 52).contentShape(Rectangle())
-            }.accessibilityLabel(L10n.text("Offline shuffle"))
-                .accessibilityValue(L10n.text(player.smartShuffle ? "Smart Shuffle" : player.queue.shuffle ? "On" : "Off"))
+            Button { player.cycleShuffle(); shuffleTrigger += 1; react(.shuffle) } label: {
+                OfflineArrowIcon(shuffle: true, trigger: shuffleTrigger, accent: accent,
+                                 active: player.queue.shuffle, smart: player.smartShuffle)
+                    .frame(width: outer, height: 52).contentShape(Rectangle())
+            }.shuffleAccessibility(player.queue.shuffleMode)
                 .disabled(player.archiveRecording != nil)
             Button { skip(-1) } label: {
                 OfflineSkipIcon(forward: false, trigger: prevTrigger).frame(width: skipWidth, height: 52).contentShape(Rectangle())

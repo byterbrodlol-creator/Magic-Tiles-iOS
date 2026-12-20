@@ -7,18 +7,23 @@ enum OfflinePlayerPalette {
     static let surface = Color(red: 27.0 / 255, green: 29.0 / 255, blue: 33.0 / 255)
 }
 
-struct SmartShuffleIcon: View {
-    let active: Bool
-    let accent: Color
-
-    var body: some View {
-        ZStack(alignment: .topTrailing) {
-            Image(systemName: "shuffle").font(.system(size: 16, weight: .semibold))
-                .padding(.top, 6).padding(.trailing, 7)
-            Image(systemName: "sparkles").font(.system(size: 10, weight: .semibold))
+extension View {
+    // An overlay keeps the original arrows centered and the hit target fixed.
+    func shuffleSparkles(_ visible: Bool) -> some View {
+        overlay(alignment: .topTrailing) {
+            if visible {
+                Image(systemName: "sparkles").font(.system(size: 10, weight: .semibold))
+                    .offset(x: 8, y: -7).accessibilityHidden(true)
+            }
         }
-        .foregroundStyle(active ? accent : Color.secondary)
-        .accessibilityHidden(true)
+    }
+
+    func shuffleAccessibility(_ mode: OfflineQueue.ShuffleMode) -> some View {
+        accessibilityLabel(L10n.text("Offline shuffle"))
+            .accessibilityValue(L10n.text(mode == .smart ? "Smart Shuffle" : mode == .regular ? "On" : "Off"))
+            .accessibilityHint(mode == .smart ? L10n.text("A Wave pick after every 2–3 songs") : "")
+            .accessibilityAddTraits(mode == .off ? [] : .isSelected)
+            .accessibilityIdentifier("player-shuffle")
     }
 }
 
@@ -143,7 +148,7 @@ struct OfflineArrowShape: Shape {
     @AppStorage("MT.vibration") private var vibration = 1.0
     @AppStorage("MT.offlinePlayer.lockScreenFavorite") private var lockScreenFavorite = true
     @AppStorage("MT.offlinePlayer.lockScreenImmersive") private var lockScreenImmersive = true
-    @AppStorage("MT.offlinePlayer.lockScreenMotion") private var lockScreenMotion = true
+    @AppStorage("MT.offlinePlayer.lockScreenMotion") private var lockScreenMotion = false
     @AppStorage(MusicAppearance.miniProgressKey) private var miniProgress = false
     @State private var page = "root"
     private var title: String {
@@ -192,9 +197,8 @@ struct OfflineArrowShape: Shape {
                 }.id(page).transition(reduced ? .identity : .opacity.combined(with: .offset(x: 12)))
             }.padding(16).buttonStyle(.plain)
         }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            if dockInset > 0 { Color.clear.frame(height: dockInset).allowsHitTesting(false) }
-        }
+        // Keep the scrolling rows and their hit targets above the floating player.
+        .clipped().padding(.bottom, dockInset)
         .background {
             (skin.apple ? Color(uiColor: .systemGroupedBackground) : SpectrumStyle.base).ignoresSafeArea()
         }
@@ -213,7 +217,6 @@ struct OfflineArrowShape: Shape {
             category("appearance", "Appearance", "Player style and themes")
             category("lyrics", "Lyrics", "Sync to word timestamps")
             heading("Playback")
-            smartShuffleSetting
             crossfadeCategory
             category("timer", "Offline sleep timer", sleepMinutes == 0 ? L10n.text("Off") : L10n.format("Offline minutes %lld", Int64(sleepMinutes)), localized: true)
             category("audio", "Audio & haptics", "Volume")
@@ -237,8 +240,6 @@ struct OfflineArrowShape: Shape {
                 category("lyrics", "Lyrics", "Sync to word timestamps")
             }
             appleSection("Playback") {
-                smartShuffleSetting
-                settingsDivider
                 crossfadeCategory
                 settingsDivider
                 category("timer", "Offline sleep timer", sleepMinutes == 0 ? L10n.text("Off") : L10n.format("Offline minutes %lld", Int64(sleepMinutes)), localized: true)
@@ -265,29 +266,6 @@ struct OfflineArrowShape: Shape {
         let settings = player.crossfade
         let status = settings.enabled ? L10n.format("%.1f s", settings.duration) : L10n.text("Off")
         return category("crossfade", "Smart Crossfade", status, localized: true)
-    }
-
-    private var smartShuffleSetting: some View {
-        let value = Binding(get: { player.smartShuffle }, set: { player.setSmartShuffle($0) })
-        let label = HStack(spacing: 12) {
-            if !skin.apple { Rectangle().fill(accent).frame(width: 2, height: 34) }
-            SmartShuffleIcon(active: value.wrappedValue, accent: accent).frame(width: 30)
-            VStack(alignment: .leading, spacing: 4) {
-                Text(L10n.text("Smart Shuffle")).font(skin.apple ? .body : .system(size: 15, weight: .semibold))
-                Text(L10n.text("A Wave pick after every 2–3 songs"))
-                    .font(skin.apple ? .caption : .system(size: 11)).foregroundStyle(.secondary)
-            }.multilineTextAlignment(.leading)
-        }
-        return Group {
-            if skin.apple {
-                Toggle(isOn: value) { label }.toggleStyle(.switch).tint(accent)
-            } else {
-                spectrumSwitch(value, label: label)
-            }
-        }
-        .padding(.horizontal, 12).frame(minHeight: 58)
-        .background { if !skin.apple { SpectrumStyle.surface } }
-        .accessibilityIdentifier("smart-shuffle-toggle")
     }
 
     private func appleSection<Content: View>(_ key: String, @ViewBuilder content: () -> Content) -> some View {
@@ -377,7 +355,11 @@ struct OfflineArrowShape: Shape {
 #if compiler(>=6.2)
             if #available(iOS 26.0, *) {
                 switchRow("Full-screen artwork", value: $lockScreenImmersive)
-                if lockScreenImmersive { switchRow("Animate artwork", value: $lockScreenMotion) }
+                if lockScreenImmersive {
+                    switchRow("Animate artwork", value: $lockScreenMotion)
+                    Text(L10n.text("Look up public-domain covers by artist and album on Internet Archive. Saved videos work offline."))
+                        .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
             }
 #endif
         case "audio":

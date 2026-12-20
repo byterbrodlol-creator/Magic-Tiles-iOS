@@ -1,14 +1,14 @@
 import Foundation
 import MediaPlayer
 import UIKit
-import ImageIO
-import AVFoundation
 
 /// Owns the system controls only while the music mode owns audio playback.
 @MainActor final class OfflineNowPlaying {
     private var targets: [(MPRemoteCommand, Any)] = []
     private var info: [String: Any] = [:]
     private var artworkTask: Task<Void, Never>?
+    private var motionTask: Task<[MotionArtworkClip], Never>?
+    private var generation = UUID()
     private var artworkID: UUID?
     private var artworkSettings: OfflineLockScreenArtwork.Settings?
     private var artworkRevision: String?
@@ -50,16 +50,26 @@ import AVFoundation
     }
 
     func update(track: SavedTrack?, duration: Double, time: Double, playing: Bool, favoritable: Bool) {
-        guard active, let track = track else { return }
+        guard active else { return }
+        guard let track else {
+            cancelArtwork()
+            clearFavorite()
+            info.removeAll()
+            MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+            return
+        }
         updateFavorite(track: track, enabled: favoritable && OfflineLockScreenArtwork.favoriteEnabled)
         let settings = OfflineLockScreenArtwork.Settings.current
         let coverURL = SongLibrary.displayCoverURL(track)
         let attributes = coverURL.flatMap { try? $0.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey]) }
-        let revision = coverURL.map { url in
+        let imageRevision = coverURL.map { url in
             "\(url.lastPathComponent)-\(attributes?.contentModificationDate?.timeIntervalSince1970 ?? 0)-\(attributes?.fileSize ?? 0)"
         }
+        let album = track.metadata?.album ?? track.archiveCredit?.album
+        let revision = [imageRevision ?? "", track.customCoverVersion?.uuidString ?? "", track.artist,
+                        track.displayTitle, album ?? ""].joined(separator: "\u{0}")
         if artworkID != track.id || artworkSettings != settings || artworkRevision != revision {
-            artworkTask?.cancel()
+            cancelArtwork()
             artworkID = track.id
             artworkSettings = settings
             artworkRevision = revision
@@ -67,31 +77,22 @@ import AVFoundation
                     MPMediaItemPropertyArtist: L10n.artist(track),
                     MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.audio.rawValue,
                     MPNowPlayingInfoPropertyExternalContentIdentifier: track.id.uuidString]
-            let id = track.id
-            if let url = coverURL {
-                artworkTask = Task { [weak self] in
-                    let worker = Task.detached(priority: .utility) { () -> UIImage? in
-                        guard !Task.isCancelled,
-                              let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-                              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
-                                kCGImageSourceCreateThumbnailFromImageAlways: true,
-                                kCGImageSourceCreateThumbnailWithTransform: true,
-                                kCGImageSourceThumbnailMaxPixelSize: 1600
-                              ] as CFDictionary) else { return nil }
-                        return UIImage(cgImage: image)
-                    }
-                    let image = await withTaskCancellationHandler(operation: { await worker.value }, onCancel: { worker.cancel() })
-                    guard let self = self, !Task.isCancelled, self.active, self.artworkID == id, self.artworkSettings == settings, self.artworkRevision == revision, let image = image else { return }
-                    self.info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
-                    // The system requests the video only when immersive art is visible.
+            if let album { info[MPMediaItemPropertyAlbumTitle] = album }
+            let ticket = generation
+            let lookup = MotionArtworkQuery(artist: track.artist, album: album, title: track.displayTitle)
+            artworkTask = Task { [weak self] in
+                let image = await OfflineLockScreenArtwork.image(at: coverURL)
+                guard let self, !Task.isCancelled, self.active, self.generation == ticket else { return }
+                if let image { self.installStill(image) }
 #if compiler(>=6.2)
-                    if #available(iOS 26.0, *), settings.immersive, let source = image.cgImage {
-                        self.info[MPNowPlayingInfoProperty3x4AnimatedArtwork] = OfflineLockScreenArtwork.make(source: source, id: id, revision: revision ?? "cover", portrait: true, motion: settings.motion)
-                        self.info[MPNowPlayingInfoProperty1x1AnimatedArtwork] = OfflineLockScreenArtwork.make(source: source, id: id, revision: revision ?? "cover", portrait: false, motion: settings.motion)
-                    }
-#endif
-                    self.publish()
+                if #available(iOS 26.0, *), settings.immersive {
+                    let custom = settings.motion ? SongLibrary.customMotionCoverURL(track) : nil
+                    self.prepareMotion(image: image, custom: custom,
+                        query: track.customCover == true ? nil : lookup, ticket: ticket, settings: settings,
+                        id: MotionArtworkStore.key(revision + String(settings.motion)))
                 }
+#endif
+                self.publish()
             }
         }
         info[MPMediaItemPropertyPlaybackDuration] = max(0, duration)
@@ -101,9 +102,83 @@ import AVFoundation
         publish()
     }
 
+    private func cancelArtwork() {
+        generation = UUID()
+        artworkTask?.cancel()
+        artworkTask = nil
+        motionTask?.cancel()
+        motionTask = nil
+        artworkID = nil
+        artworkRevision = nil
+        artworkSettings = nil
+    }
+
+    private func installStill(_ image: UIImage) {
+        info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+    }
+
+#if compiler(>=6.2)
+    @available(iOS 26.0, *)
+    private func prepareMotion(image: UIImage?, custom: URL?, query: MotionArtworkQuery?,
+                               ticket: UUID, settings: OfflineLockScreenArtwork.Settings, id: String) {
+        let keys = MPNowPlayingInfoCenter.supportedAnimatedArtworkKeys
+        let supported = Set(MotionArtworkRatio.allCases.filter { keys.contains(OfflineLockScreenArtwork.key(for: $0)) })
+        guard !supported.isEmpty else { return }
+        let enabled = settings.motion && (custom != nil || query != nil)
+        if let source = image?.cgImage {
+            for ratio in supported {
+                info[OfflineLockScreenArtwork.key(for: ratio)] = OfflineLockScreenArtwork.placeholder(
+                    source: source, ratio: ratio, id: id
+                ) { [weak self] in
+                    guard enabled, let self else { return nil }
+                    let clips = await self.resolveArtwork(ticket, custom: custom, query: query, supported: supported)
+                    return clips.first { $0.ratio == ratio }?.url
+                }
+            }
+        } else if enabled {
+            // Without a local still there is no preview to solicit a video
+            // request. Give short skips time to cancel the lookup.
+            Task { [weak self] in
+                try? await Task.sleep(nanoseconds: 1_500_000_000)
+                _ = await self?.resolveArtwork(ticket, custom: custom, query: query, supported: supported)
+            }
+        }
+    }
+
+    @available(iOS 26.0, *)
+    private func resolveArtwork(_ ticket: UUID, custom: URL?, query: MotionArtworkQuery?,
+                                supported: Set<MotionArtworkRatio>) async -> [MotionArtworkClip] {
+        guard active, ticket == generation, !UIAccessibility.isReduceMotionEnabled else { return [] }
+        // Both ratio handlers may run concurrently. Resolve the album once.
+        if let motionTask { return await motionTask.value }
+        let task = Task<[MotionArtworkClip], Never>(priority: .utility) { [weak self] in
+            var clips: [MotionArtworkClip] = []
+            if let custom {
+                if let clip = try? await MotionArtworkClip(file: custom, id: custom.lastPathComponent),
+                   supported.contains(clip.ratio) { clips.append(clip) }
+            } else if let query {
+                clips = await MotionArtworkStore.shared.clips(for: query, supported: supported, allowNetwork: true)
+            }
+            guard let self, self.active, self.generation == ticket, !Task.isCancelled,
+                  let first = clips.first else { return [] }
+            // A new ID gives the system a preview matching the actual first
+            // frame. Remove placeholders for variants the album doesn't have.
+            for variant in supported { self.info.removeValue(forKey: OfflineLockScreenArtwork.key(for: variant)) }
+            for clip in clips {
+                self.info[OfflineLockScreenArtwork.key(for: clip.ratio)] = OfflineLockScreenArtwork.movie(clip)
+            }
+            if self.info[MPMediaItemPropertyArtwork] == nil { self.installStill(UIImage(cgImage: first.firstFrame)) }
+            self.publish()
+            return clips
+        }
+        motionTask = task
+        return await task.value
+    }
+#endif
+
     func updateWave(track: WaveCandidate?, duration: Double, time: Double, playing: Bool) {
         guard active else { return }
-        if artworkID != nil { artworkTask?.cancel(); artworkTask = nil; artworkID = nil; artworkRevision = nil }
+        if artworkID != nil { cancelArtwork() }
         if favoriteID != nil { clearFavorite() }
         guard let track else {
             info.removeAll()
@@ -160,7 +235,7 @@ import AVFoundation
     func deactivate() {
         guard active else { return }
         active = false
-        artworkTask?.cancel(); artworkTask = nil; artworkID = nil; artworkSettings = nil; artworkRevision = nil
+        cancelArtwork()
         clearFavorite(); player = nil
         for (command, token) in targets {
             command.removeTarget(token)

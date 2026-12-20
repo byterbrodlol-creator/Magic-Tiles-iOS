@@ -99,12 +99,6 @@ final class OfflinePlaybackClock: ObservableObject {
     func isTemporary(_ id: UUID) -> Bool { smartItems[id] != nil }
     func isWavePick(_ id: UUID) -> Bool { queue.isWavePick(id) || isTemporary(id) }
 
-    func setSmartShuffle(_ enabled: Bool) {
-        queue.setSmartShuffle(enabled)
-        rebuildMix()
-        remember()
-    }
-
     func profileChanged() {
         endDiscovery()
         let temporary = Set(smartItems.keys)
@@ -316,10 +310,9 @@ final class OfflinePlaybackClock: ObservableObject {
     func enqueue(_ id: UUID) { queue.append(id); remember() }
     func playNext(_ id: UUID) { queue.playNext(id); remember() }
     func removeUpcoming(_ id: UUID) { queue.remove(id); trimDiscoveries(); remember() }
-    func toggleShuffle() {
-        queue.setShuffle(smartShuffle || !queue.shuffle)
-        endDiscovery()
-        trimDiscoveries()
+    func cycleShuffle() {
+        queue.cycleShuffle()
+        rebuildMix()
         remember()
     }
     func shuffleUpcoming() { queue.shuffleUpcoming(); remember() }

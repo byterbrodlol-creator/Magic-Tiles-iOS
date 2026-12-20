@@ -503,9 +503,9 @@ final class Game: NSObject, ObservableObject {
             if !Task.isCancelled { retry = 120 }
         }
     }
-    func updateSongInfo(_ id:UUID,title:String,artist:String,cover:Data?,restoreCover:Bool,lyrics:String?=nil)->String {
+    func updateSongInfo(_ id:UUID,title:String,artist:String,cover:Data?,restoreCover:Bool,lyrics:String?=nil,motion:URL?=nil)->String {
         objectWillChange.send()
-        let result=songLibrary.updateSongInfo(id,title:title,artist:artist,cover:cover,restoreCover:restoreCover,lyrics:lyrics)
+        let result=songLibrary.updateSongInfo(id,title:title,artist:artist,cover:cover,restoreCover:restoreCover,lyrics:lyrics,motion:motion)
         if result.isEmpty,selectedTrackID==id,let track=songLibrary.track(id:id){
             self.title=track.displayTitle;self.lyricTicker=LyricTimeline(track.displayLyrics);refreshAdaptiveCover(track)
         }
