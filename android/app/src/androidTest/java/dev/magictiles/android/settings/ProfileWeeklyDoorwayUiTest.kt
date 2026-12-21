@@ -126,9 +126,15 @@ class ProfileWeeklyDoorwayUiTest {
         settingsHandle().performClick()
         dateIs(monday.minusWeeks(1))
         back()
-        assertFalse(dockHidden.get())
-        assertEquals(0,rootBacks.get())
-        assertTrue(pageReads.get()>=6)
+        // Back dispatch is synchronous, but the dock callback is published by a
+        // subsequent Compose SideEffect. Check the actual closed UI after idle.
+        settingsHandle().assertContentDescriptionEquals("Open recap").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Close recap").assertDoesNotExist()
+        compose.runOnIdle {
+            assertFalse("Settings dock must return after recap closes",dockHidden.get())
+            assertEquals(0,rootBacks.get())
+            assertTrue(pageReads.get()>=6)
+        }
     }
 
     @Test fun signedProfileGestureBackAndPickerEachOwnTheirDismissal(){

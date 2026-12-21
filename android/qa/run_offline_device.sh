@@ -4,8 +4,8 @@ set -euo pipefail
 : "${RUNNER_TEMP:?}" "${ANDROID_HOME:?}" "${ANDROID_AVD_HOME:?}"
 export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
 export ANDROID_SERIAL=emulator-5554
-lane="${1:?expected saf, art, or visuals}"
-case "$lane" in saf|art|visuals) ;; *) echo 'Unknown offline lane' >&2; exit 2 ;; esac
+lane="${1:?expected saf, art, art-targeted, or visuals}"
+case "$lane" in saf|art|art-targeted|visuals) ;; *) echo 'Unknown offline lane' >&2; exit 2 ;; esac
 capture="$RUNNER_TEMP/port-captures"
 apk_dir="$RUNNER_TEMP/android-apk"
 apk="$apk_dir/Magic-Tiles-Android-debug.apk"
@@ -77,7 +77,7 @@ case "$lane" in
     python3 android/qa/device_smoke.py "$apk" "$capture" --views-only
     test -s "$capture/empty-visual-evidence.json"
     ;;
-  art)
+  art|art-targeted)
     # No public storage picker or shared app state from either visual lane.
     adb shell cmd connectivity airplane-mode enable
     adb shell svc wifi disable
@@ -87,8 +87,43 @@ case "$lane" in
     adb install "$apk"
     adb install "$tests"
     adb shell am force-stop "$pkg"
-    adb shell am instrument -w -r "$pkg.test/androidx.test.runner.AndroidJUnitRunner" | tee "$capture/instrumentation.txt"
-    grep -Eq '^OK \([1-9][0-9]* tests?\)' "$capture/instrumentation.txt"
+    suite=()
+    if [[ "$lane" == art-targeted ]]; then
+      cases=(
+        "$pkg.library.LibraryRecentHistoryTest#onlyActualPlayedStartsAndResumesBecomeRecent"
+        "$pkg.player.ApplePlayerActionsTest#appleMiniLongPressAndPlayerOverflowShareActionsAndQueuePlayNextMovesRealSession"
+        "$pkg.settings.ProfileWeeklyDoorwayUiTest#guestAndSettingsUseOneProductionReportButKeepIndependentSelectedWeeks"
+        "$pkg.player.PlaybackThreadOwnershipTest#connectedSnapshotUpdatesFromIoKeepQueueOrderAndNoWritesAfterRelease"
+      )
+      printf -v selection '%s,' "${cases[@]}"
+      # Quote the comma-separated class selection only for the remote shell, whose # tokens are JUnit method filters.
+      suite=(-e class "'${selection%,}'")
+    fi
+    adb shell am instrument -w -r "${suite[@]}" "$pkg.test/androidx.test.runner.AndroidJUnitRunner" | tee "$capture/instrumentation.txt"
+    if [[ "$lane" == art-targeted ]]; then
+      grep -Eq '^OK \(4 tests\)[[:space:]]*$' "$capture/instrumentation.txt"
+      python3 - "$capture/instrumentation.txt" "${cases[@]}" <<'PY_STATUS'
+import sys
+from pathlib import Path
+
+status = {}
+results = []
+for line in Path(sys.argv[1]).read_text().splitlines():
+    if line.startswith("INSTRUMENTATION_STATUS: ") and "=" in line:
+        k, v = line.split(": ", 1)[1].split("=", 1)
+        status[k] = v
+    if line.startswith("INSTRUMENTATION_STATUS_CODE: "):
+        code = int(line.split(": ", 1)[1])
+        if code <= 0:
+            results.append((code, status.get("class", "") + "#" + status.get("test", "")))
+        status.clear()
+expected = sorted((0, case) for case in sys.argv[2:])
+if sorted(results) != expected:
+    raise SystemExit(f"Expected each named ART case to complete without a skip, got {results}")
+PY_STATUS
+    else
+      grep -Eq '^OK \([1-9][0-9]* tests?\)' "$capture/instrumentation.txt"
+    fi
     if grep -Eq 'INSTRUMENTATION_FAILED|FAILURES!!!|Process crashed' "$capture/instrumentation.txt"; then exit 1; fi
     ;;
 esac

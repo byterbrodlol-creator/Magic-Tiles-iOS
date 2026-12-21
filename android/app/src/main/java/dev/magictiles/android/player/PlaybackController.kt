@@ -25,11 +25,13 @@ class PlaybackController internal constructor(context:Context) {
     private val app=context.applicationContext
     private val prefs=app.playerPrefs()
     private val audio=app.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-    private val handler=Handler(Looper.getMainLooper())
+    private val applicationLooper=Looper.getMainLooper()
+    private val handler=Handler(applicationLooper)
     private var disposed=false
     private var player:MediaController?=null
     private val pending=ArrayDeque<(MediaController)->Unit>()
-    private val future=MediaController.Builder(app,SessionToken(app,ComponentName(app,PlaybackService::class.java))).buildAsync()
+    private val future=MediaController.Builder(app,SessionToken(app,ComponentName(app,PlaybackService::class.java)))
+        .setApplicationLooper(applicationLooper).buildAsync()
     var track by mutableStateOf<Track?>(null); private set
     var queue by mutableStateOf<List<Track>>(emptyList()); private set
     var index by mutableIntStateOf(-1); private set
@@ -47,7 +49,7 @@ class PlaybackController internal constructor(context:Context) {
     private var extras=prefs.getStringSet("extras",emptySet()).orEmpty().toSet()
     private var knownLibrary:Set<String> = emptySet()
     private var librarySnapshot:List<Track> = emptyList()
-    internal var favoritesSnapshot:Set<String> = emptySet()
+    private var favoritesSnapshot:Set<String> = emptySet()
     private var connectionFailed=false
     private var visible=true
     private val clock=object: Runnable {
@@ -83,12 +85,21 @@ class PlaybackController internal constructor(context:Context) {
         playing=p.playWhenReady && p.playbackState!=Player.STATE_ENDED; buffering=p.playbackState==Player.STATE_BUFFERING
         repeatMode=p.repeatMode; positionMs=p.currentPosition.coerceAtLeast(0); durationMs=duration(p)
     }
-    private fun cmd(block:(MediaController)->Unit){
-        val p=player
-        if(p!=null) block(p) else if(!disposed && !connectionFailed) pending.addLast(block)
+    /** Flows may resume on the producer's thread. Media3 and this wrapper's mutable state share one owner. */
+    private fun onPlaybackThread(block:()->Unit){
+        if(Looper.myLooper()===applicationLooper)block() else handler.post{block()}
     }
-    fun setVisible(active:Boolean){
+    private fun cmd(block:(MediaController)->Unit)=onPlaybackThread{
+        if(disposed||connectionFailed)return@onPlaybackThread
+        val p=player
+        if(p!=null)block(p) else pending.addLast(block)
+    }
+    fun setVisible(active:Boolean)=onPlaybackThread{
+        if(disposed)return@onPlaybackThread
         visible=active;handler.removeCallbacks(clock);if(active)clock.run()
+    }
+    internal fun updateFavorites(favorites:Set<String>)=onPlaybackThread{
+        if(!disposed)favoritesSnapshot=favorites
     }
     fun play(tracks:List<Track>,index:Int){
         val selected=tracks.getOrNull(index) ?: return
@@ -207,11 +218,24 @@ class PlaybackController internal constructor(context:Context) {
     }}
     private fun persistMix(){prefs.edit().putInt("shuffle",shuffle).putStringSet("picks",picks).putStringSet("extras",extras)
         .putString("original",JSONArray(naturalOrder).toString()).apply()}
-    fun setSleep(minutes:Int){sleepUntil=if(minutes==0)0 else System.currentTimeMillis()+minutes.coerceIn(1,60)*60_000L;app.visualPrefs().edit().putLong(SLEEP,sleepUntil).apply()}
+    fun setSleep(minutes:Int)=onPlaybackThread{
+        if(disposed)return@onPlaybackThread
+        sleepUntil=if(minutes==0)0 else System.currentTimeMillis()+minutes.coerceIn(1,60)*60_000L
+        app.visualPrefs().edit().putLong(SLEEP,sleepUntil).apply()
+    }
     private fun readVolume()=audio.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat()/audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
-    fun adjustSystemVolume(value:Float){val max=audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC);if(!audio.isVolumeFixed)runCatching{audio.setStreamVolume(AudioManager.STREAM_MUSIC,(value.coerceIn(0f,1f)*max+0.5f).toInt(),0)};volume=readVolume()}
-    fun clearError(){error=null}
-    fun release(){disposed=true;pending.clear();handler.removeCallbacks(clock);player?.removeListener(listener);MediaController.releaseFuture(future);player=null}
+    fun adjustSystemVolume(value:Float)=onPlaybackThread{
+        if(disposed)return@onPlaybackThread
+        val max=audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+        if(!audio.isVolumeFixed)runCatching{audio.setStreamVolume(AudioManager.STREAM_MUSIC,(value.coerceIn(0f,1f)*max+0.5f).toInt(),0)}
+        volume=readVolume()
+    }
+    fun clearError()=onPlaybackThread{if(!disposed)error=null}
+    fun release()=onPlaybackThread{
+        if(disposed)return@onPlaybackThread
+        disposed=true;pending.clear();handler.removeCallbacks(clock)
+        player?.removeListener(listener);MediaController.releaseFuture(future);player=null
+    }
 }
 @Composable fun rememberPlayback():PlaybackController {
     val context=LocalContext.current.applicationContext
@@ -220,7 +244,7 @@ class PlaybackController internal constructor(context:Context) {
         dev.magictiles.android.library.LibraryStore.get(context).observeTracks().collect { ctl.reconcile(it) }
     }
     LaunchedEffect(ctl,context){
-        dev.magictiles.android.library.LibraryStore.get(context).observeFavorites().collect {ctl.favoritesSnapshot=it}
+        dev.magictiles.android.library.LibraryStore.get(context).observeFavorites().collect {ctl.updateFavorites(it)}
     }
     val owner=androidx.lifecycle.compose.LocalLifecycleOwner.current
     DisposableEffect(owner,ctl) {

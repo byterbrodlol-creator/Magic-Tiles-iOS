@@ -120,7 +120,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        lane: [saf, art, visuals]
+        # The corrective branch only replays identified ART issues; existing SAF/visual evidence is untouched.
+        lane: ${{ fromJSON(github.ref_name == 'android/art-corrective-qa' && '["art-targeted", "art"]' || '["saf", "art", "visuals"]') }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -130,7 +131,7 @@ jobs:
           name: Magic-Tiles-Android-debug
           path: ${{ runner.temp }}/android-apk
       - uses: actions/download-artifact@v4
-        if: matrix.lane == 'art'
+        if: matrix.lane == 'art' || matrix.lane == 'art-targeted'
         with:
           name: android-instrumentation-fixture
           path: ${{ runner.temp }}/android-tests
