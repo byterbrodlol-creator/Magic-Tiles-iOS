@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
-# Keep the booted emulator, smoke, and instrumentation under one step and one PID owner.
+# Each CI lane boots and owns a fresh emulator; SAF cannot suppress ART or visual evidence.
 set -euo pipefail
 : "${RUNNER_TEMP:?}" "${ANDROID_HOME:?}" "${ANDROID_AVD_HOME:?}"
 export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
 export ANDROID_SERIAL=emulator-5554
+lane="${1:?expected saf, art, or visuals}"
+case "$lane" in saf|art|visuals) ;; *) echo 'Unknown offline lane' >&2; exit 2 ;; esac
 capture="$RUNNER_TEMP/port-captures"
 apk_dir="$RUNNER_TEMP/android-apk"
 apk="$apk_dir/Magic-Tiles-Android-debug.apk"
@@ -63,22 +65,30 @@ for _ in {1..120}; do
 done
 [[ "$booted" == 1 ]] || { tail -100 "$RUNNER_TEMP/emulator.log"; exit 1; }
 
-smoke=0
-instrument=0
-python3 android/qa/device_smoke.py "$apk" "$capture" || smoke=$?
-printf 'smoke_exit=%s\n' "$smoke" >&3
-if [[ "$(timeout 6 adb get-state 2>/dev/null)" == device ]]; then
-  if ! adb shell pm path "$pkg" | grep -q '^package:'; then adb install "$apk" || instrument=$?; fi
-  if [[ "$instrument" == 0 ]]; then adb install "$tests" || instrument=$?; fi
-  if [[ "$instrument" == 0 ]]; then adb shell am force-stop "$pkg" || instrument=$?; fi
-  if [[ "$instrument" == 0 ]]; then
-    adb shell am instrument -w -r "$pkg.test/androidx.test.runner.AndroidJUnitRunner" | tee "$capture/instrumentation.txt" || instrument=$?
-    grep -Eq '^OK \([1-9][0-9]* tests?\)' "$capture/instrumentation.txt" || instrument=1
-    if grep -Eq 'INSTRUMENTATION_FAILED|FAILURES!!!|Process crashed' "$capture/instrumentation.txt"; then instrument=1; fi
-  fi
-else
-  echo 'Instrumentation did not run: Android emulator transport was unavailable.' | tee "$capture/instrumentation.txt"
-  instrument=1
-fi
-printf 'instrumentation_exit=%s\n' "$instrument" >&3
-[[ "$smoke" == 0 && "$instrument" == 0 ]]
+printf 'lane=%s\nsystem_image=%s\n' "$lane" "${ANDROID_TEST_IMAGE:?}" >&3
+case "$lane" in
+  saf)
+    # Full genuine Android document picker + production import/playback is still required.
+    python3 android/qa/device_smoke.py "$apk" "$capture"
+    test -s "$capture/smoke.json"
+    ;;
+  visuals)
+    # Separate fresh emulator, honest guest/empty production UI, explicitly no SAF or playback.
+    python3 android/qa/device_smoke.py "$apk" "$capture" --views-only
+    test -s "$capture/empty-visual-evidence.json"
+    ;;
+  art)
+    # No public storage picker or shared app state from either visual lane.
+    adb shell cmd connectivity airplane-mode enable
+    adb shell svc wifi disable
+    adb shell svc data disable
+    test "$(adb shell settings get global airplane_mode_on | tr -d '\r')" = 1
+    if adb shell pm path "$pkg" | grep -q '^package:'; then echo 'Expected a fresh AVD' >&2; exit 1; fi
+    adb install "$apk"
+    adb install "$tests"
+    adb shell am force-stop "$pkg"
+    adb shell am instrument -w -r "$pkg.test/androidx.test.runner.AndroidJUnitRunner" | tee "$capture/instrumentation.txt"
+    grep -Eq '^OK \([1-9][0-9]* tests?\)' "$capture/instrumentation.txt"
+    if grep -Eq 'INSTRUMENTATION_FAILED|FAILURES!!!|Process crashed' "$capture/instrumentation.txt"; then exit 1; fi
+    ;;
+esac

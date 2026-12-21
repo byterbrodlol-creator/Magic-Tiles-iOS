@@ -10,37 +10,20 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.animation.*
-import androidx.compose.animation.core.*
-import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.selection.selectableGroup
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.RectangleShape
-import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.Outline
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.semantics.*
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import dev.magictiles.android.settings.AccountPage
-import dev.magictiles.android.settings.tr
 import dev.magictiles.android.settings.prefBool
 import dev.magictiles.android.game.GameLooks
 import androidx.compose.ui.platform.LocalView
@@ -128,6 +111,7 @@ internal val MagicAppleScheme = darkColorScheme(primary = Color(0xffff375f), onP
     var intro by rememberSaveable { mutableStateOf(!prefs.getBoolean("intro.v1", false)) }
     var mode by rememberSaveable { mutableStateOf(if (context.getSharedPreferences("magic.settings",Context.MODE_PRIVATE).getBoolean("startupMusic",false)) "music" else "game") }
     var tab by rememberSaveable { mutableIntStateOf(1) }
+    var appleBackgroundTab by rememberSaveable { mutableIntStateOf(0) }
     var gameTab by rememberSaveable { mutableIntStateOf(1) }
     var gameDock by remember { mutableStateOf(true) }
     var gameplayActive by remember { mutableStateOf(false) }
@@ -174,9 +158,20 @@ internal val MagicAppleScheme = darkColorScheme(primary = Color(0xffff375f), onP
                 val vinyl by prefBool(musicPrefs,"vinylStyle",true)
                 val view=LocalView.current
                 val reduced=!view.isInEditMode && !ValueAnimator.areAnimatorsEnabled()
-                val accent=RootModeAccent(mode=="music",look)
+                val spectrum=look==Appearance.Spectrum
+                val artAccent=if(spectrum)musicArtworkTint(playback.track)?.let(::spectrumPlayerAccent) else null
+                val fallbackAccent=RootModeAccent(mode=="music",look)
+                val accent=if(mode=="music"&&spectrum)artAccent?:fallbackAccent else fallbackAccent
+                LaunchedEffect(spectrum,tab,overlay){
+                    if(!spectrum&&overlay=="player"){
+                        overlay=""
+                        tab=1
+                    }else if(!spectrum&&tab!=1)appleBackgroundTab=tab
+                }
                 BackHandler(enabled = overlay.isEmpty() && mode == "music") {
-                    if (tab != 1) tab = 1 else { playback.stop(); mode = "game" }
+                    if(!spectrum&&tab==1&&playback.track!=null)tab=appleBackgroundTab
+                    else if(spectrum&&tab!=1)tab=1
+                    else { playback.stop(); mode = "game" }
                 }
                 SpectrumModeHost(
                     music=mode=="music",gameTab=gameTab,musicTab=tab,accent=accent,appearance=look,vinyl=vinyl,
@@ -194,6 +189,18 @@ internal val MagicAppleScheme = darkColorScheme(primary = Color(0xffff375f), onP
                         }
                     },player={returnToGame->
                         MaterialTheme(colorScheme=if(look==Appearance.Spectrum)MagicSpectrumScheme else MagicAppleScheme) {
+                            if(!spectrum)AppleMusicHost(playback,look,tab,recapOpen,onTab={tab=it},
+                                onGame=returnToGame,onSources={overlay="sources"},recapTravel=recapTravel){visibleTab,dockInset->
+                                scenes.SaveableStateProvider("tab:$visibleTab"){
+                                    if(visibleTab==2)SettingsScreen(onAppearance=selectAppearance,onSources={overlay="sources"},
+                                        onRecapVisibility={recapOpen=it},onGuide={overlay="guide"},
+                                        onLanguage=selectLanguage,contentBottomPadding=dockInset,onRecapTravel={recapTravel=it})
+                                    else Box(Modifier.fillMaxSize().padding(bottom=dockInset)){
+                                        LibraryScreen(onPlay=onPlay,onSources={overlay="sources"},
+                                            onEnqueue=playback::enqueue,currentTrackId=playback.track?.id)
+                                    }
+                                }
+                            }else CompositionLocalProvider(LocalMusicAccent provides artAccent){
                             if(tab==2)Box(Modifier.fillMaxSize()){
                                 val density=LocalDensity.current
                                 var chromeHeight by remember{mutableStateOf(0.dp)}
@@ -206,8 +213,6 @@ internal val MagicAppleScheme = darkColorScheme(primary = Color(0xffff375f), onP
                                     chromeHeight=with(density){it.height.toDp()}
                                 }){
                                     MiniPlayer(playback,onExpand={overlay="player"})
-                                    // Apple chrome remains inside Apple mode; never draw the Spectrum dock twice.
-                                    if(look!=Appearance.Spectrum)AppleFallbackDock(tab,{tab=it},returnToGame,look)
                                 }
                             }else Column(Modifier.fillMaxSize()){
                                 Box(Modifier.weight(1f)){
@@ -220,16 +225,18 @@ internal val MagicAppleScheme = darkColorScheme(primary = Color(0xffff375f), onP
                                     }
                                 }
                                 if(tab!=1)MiniPlayer(playback,onExpand={overlay="player"})
-                                if(look!=Appearance.Spectrum)AppleFallbackDock(tab,{tab=it},returnToGame,look)
+                            }
                             }
                         }
                     }
                 )
-                if (overlay == "player" || overlay == "sources") {
+                if ((spectrum && overlay == "player") || overlay == "sources") {
                     BackHandler { overlay = "" }
                     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                        if (overlay == "player") PlayerScreen(playback, onSources = { overlay = "sources" }, onClose = { overlay = "" })
-                        else SourcesScreen(onBack = { overlay = "" }, onPlay = onPlay)
+                        CompositionLocalProvider(LocalMusicAccent provides artAccent){
+                            if (overlay == "player") PlayerScreen(playback, onSources = { overlay = "sources" }, onClose = { overlay = "" })
+                            else SourcesScreen(onBack = { overlay = "" }, onPlay = onPlay, onArchiveQueue = playback::queueImported)
+                        }
                     }
                 }
             }
@@ -277,35 +284,5 @@ internal val MagicAppleScheme = darkColorScheme(primary = Color(0xffff375f), onP
             }
                 .firstOrNull{c->val v=luminance(c);(maxOf(v,bg)+.05f)/(minOf(v,bg)+.05f)>=4.5f}?:Color.White
         }
-    }
-}
-@OptIn(ExperimentalFoundationApi::class)
-@Composable private fun AppleFallbackDock(tab: Int, select: (Int) -> Unit, returnToGame: () -> Unit, look: Appearance) {
-    val pill = look == Appearance.IOS26
-    val shape = if (pill) RoundedCornerShape(32.dp) else RectangleShape
-    val names = listOf(tr("Music library"),tr("Player"),tr("Settings"))
-    val icons = listOf(Icons.Default.LibraryMusic,Icons.Default.PlayArrow,Icons.Default.Settings)
-    val ids = listOf("Open library","Open player","Open settings")
-    val returnLabel = tr("Return to game")
-    val marker = Color(0xff47474c)
-    BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = if (pill) 12.dp else 6.dp, vertical = 4.dp)
-        .height(60.dp).clip(shape).background(MaterialTheme.colorScheme.surface).selectableGroup()) {
-        val itemWidth = maxWidth / 3
-        val x by animateDpAsState(itemWidth * tab, tween(230), label = "dock selection")
-        Box(Modifier.offset(x = x + 3.dp).align(Alignment.CenterStart).width(itemWidth - 6.dp).height(50.dp)
-            .background(marker, RoundedCornerShape(if (pill) 28.dp else 9.dp)))
-        Row(Modifier.fillMaxSize()) { names.forEachIndexed { index, title ->
-            val selected = index == tab
-            val ink = if (!selected) Color.LightGray else MaterialTheme.colorScheme.primary
-            Column(Modifier.weight(1f).fillMaxHeight().combinedClickable(
-                onLongClick = if (index == 1) returnToGame else null,
-                onLongClickLabel = if (index == 1) returnLabel else null, role = Role.Tab,
-                onClick = { select(index) }
-            ).semantics { contentDescription = ids[index]; this.selected = selected },
-                verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-                Icon(icons[index], contentDescription = null, modifier = Modifier.size(21.dp), tint = ink)
-                Text(title, color = ink, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-        } }
     }
 }

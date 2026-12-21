@@ -59,6 +59,11 @@ internal fun splitLibraryCredit(title:String):Pair<String,String>? {
     return if(artist.isNotEmpty()&&track.isNotEmpty())artist to track else null
 }
 internal enum class TrackSort(val label:String){ Queue("Queue"), Added("Date added"), Title("Title"), Artist("Artist"), Album("Album"), Duration("Duration") }
+/** Stable playable IDs only: a same-title song or removed file is never silently relinked. */
+internal fun recentLibraryRows(tracks:List<Track>,fingerprints:List<String>):List<Track>{
+    val known=tracks.associateBy{it.id}
+    return fingerprints.distinct().mapNotNull{known[it]}
+}
 internal fun projectTracks(base:List<Track>,query:String,sort:TrackSort,reverse:Boolean,added:Map<String,Long>):List<Track>{
     val q=query.trim()
     val matching=if(q.isEmpty())base else base.filter{t->listOf(t.title,t.artist,t.album).any{it.contains(q,ignoreCase=true)}}

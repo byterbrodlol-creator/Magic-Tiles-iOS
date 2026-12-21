@@ -16,8 +16,9 @@ the Android 1080-wide smoke screenshots. Source references:
 The geometry tests check the source marker endpoints, grid and native aperture;
 the Compose fixture checks control height, selection and the empty catalogue
 action without contacting a provider. The 380 ms source opening uses the
-reference Bézier; the selector returns in 180 ms, and the leaving Wave content
-is detached promptly to stop its existing view-owned operations. The
+reference Bézier; the selector and reversed aperture both return in 180 ms.
+The closing Wave layer is noninteractive and its work and temporary playback
+are cancelled at source exit, independently of its retained visual lifetime. The
 indeterminate transfer rail is 4 pt high, a 40%-wide diagonal band on a 1.72 s
 clock; measured transfer progress uses the pinned 280 ms curve.
 
@@ -27,5 +28,5 @@ platform dock/glass is outside this patch. SF symbols are represented by app
 geometry or Android vectors. The compact visible SAF action on an empty library
 is Android-specific; once populated, Spectrum exposes it in the source menu and
 Apple exposes it on Songs. Artist catalogue opt-in/confirmation, dismissal
-during transfer, adaptive palette delivery from the host, Wave close content,
+during transfer, adaptive palette delivery from the host, complete Wave poster pixels,
 and native sheet navigation are not asserted pixel- or frame-identical.

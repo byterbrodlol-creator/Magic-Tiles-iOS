@@ -1,5 +1,7 @@
 package dev.magictiles.android.settings
 import android.content.Context
+import android.content.SharedPreferences
+import android.provider.Settings
 import android.graphics.*
 import android.net.Uri
 import android.util.Base64
@@ -33,10 +35,10 @@ import java.io.ByteArrayOutputStream
 import kotlin.math.*
 
 private val symbols=linkedMapOf("music.note" to "♫","star.fill" to "★","bolt.fill" to "ϟ","moon.fill" to "☾","heart.fill" to "♥","flame.fill" to "♨")
-@Composable internal fun Avatar(profile:JSONObject?,size:Int){
+@Composable internal fun Avatar(profile:JSONObject?,size:Int,modifier:Modifier=Modifier){
     val k=skin();val base=profile?.optString("avatarJpeg").orEmpty()
     val bmp=remember(base){if(base.length in 60..32768)runCatching{val bytes=Base64.decode(base,Base64.DEFAULT);val o=BitmapFactory.Options().apply{inJustDecodeBounds=true};BitmapFactory.decodeByteArray(bytes,0,bytes.size,o);if(o.outWidth in 1..256 && o.outHeight in 1..256)BitmapFactory.decodeByteArray(bytes,0,bytes.size)?.asImageBitmap() else null}.getOrNull()else null}
-    Box(Modifier.size(size.dp).clip(CircleShape).border(1.dp,Color.White,CircleShape).background(k.panel),contentAlignment=Alignment.Center){if(bmp!=null)Image(bmp,null,Modifier.fillMaxSize(),contentScale=ContentScale.Crop)else Text(symbols[profile?.optString("avatar")]?:"♫",color=k.accent,fontSize=(size*.44).sp)}
+    Box(modifier.size(size.dp).clip(CircleShape).border(1.dp,Color.White,CircleShape).background(k.panel),contentAlignment=Alignment.Center){if(bmp!=null)Image(bmp,null,Modifier.fillMaxSize(),contentScale=ContentScale.Crop)else Text(symbols[profile?.optString("avatar")]?:"♫",color=k.accent,fontSize=(size*.44).sp)}
 }
 private fun safePhoto(ctx:Context,uri:Uri):String {
     val b=ByteArrayOutputStream();checkNotNull(ctx.contentResolver.openInputStream(uri)).use{input->val buf=ByteArray(32768);while(true){val n=input.read(buf);if(n<0)break;require(b.size()+n<=25*1024*1024){"Choose a readable photo smaller than 25 MB."};b.write(buf,0,n)}}
@@ -49,7 +51,19 @@ private fun safePhoto(ctx:Context,uri:Uri):String {
     OutlinedTextField(v,change,label={Text(tr(label))},singleLine=true,modifier=Modifier.fillMaxWidth(),visualTransformation=if(secret)PasswordVisualTransformation()else VisualTransformation.None,keyboardOptions=androidx.compose.foundation.text.KeyboardOptions(keyboardType=if(secret)KeyboardType.Password else KeyboardType.Text))
 }
 @Composable fun AccountPage(onBack:()->Unit){
-    val ctx=LocalContext.current;val client=remember{AccountClient.get(ctx)};val profile by client.profile.collectAsState();val sync by client.stats.collectAsState()
+    val ctx=LocalContext.current
+    val prefs=remember(ctx){ctx.getSharedPreferences("magic.settings",Context.MODE_PRIVATE)}
+    val reduced=Settings.Global.getFloat(ctx.contentResolver,Settings.Global.ANIMATOR_DURATION_SCALE,1f)==0f
+    ProfileAccountContent(onBack,null,prefs,reduced)
+}
+@Composable internal fun EmbeddedAccountPage(portal:ProfilePortalBinding,onBack:()->Unit,prefs:SharedPreferences,
+    reduced:Boolean,weeklyReader:WeeklyReportReader?=null,account:AccountClient?=null){
+    ProfileAccountContent(onBack,portal,prefs,reduced,weeklyReader,account)
+}
+@Composable internal fun ProfileAccountContent(onBack:()->Unit,portal:ProfilePortalBinding?,prefs:SharedPreferences,
+    reduced:Boolean,weeklyReader:WeeklyReportReader?=null,account:AccountClient?=null){
+    val ctx=LocalContext.current;val client=remember(ctx,account){account?:AccountClient.get(ctx)}
+    val profile by client.profile.collectAsState();val sync by client.stats.collectAsState()
     val scope=rememberCoroutineScope();var sub by rememberSaveable{mutableStateOf("Profile")};var busy by remember{mutableStateOf(false)};var message by remember{mutableStateOf("")}
     var codes by remember{mutableStateOf(emptyList<String>())};var selectedUser by remember{mutableStateOf<JSONObject?>(null)}
     fun run(f:suspend()->Unit){if(busy)return;busy=true;message="";scope.launch{try{f()}catch(e:Exception){if(e is CancellationException)throw e;message=e.localizedMessage?:"Request failed"}finally{busy=false}}}
@@ -65,15 +79,41 @@ private fun safePhoto(ctx:Context,uri:Uri):String {
         return
     }
     if(codes.isNotEmpty()){RecoveryPage(codes,profile?.optString("username").orEmpty()){codes=emptyList()};return}
-    Column(Modifier.fillMaxSize().background(k.base).verticalScroll(rememberScrollState()).imePadding().padding(16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
-        TextButtonCompat("‹  "+tr("Back"),::back)
-        Title(if(selectedUser!=null)"Player profile"else sub,29)
+    val title=if(selectedUser!=null)"Player profile"
+        else if(portal?.editorial==true&&profile==null&&sub=="Profile")"ACCOUNT" else sub
+    val base=if(portal?.editorial==true)Color(0xff111310)else k.base
+    // Apple's own signed-in/guest overview has a local recap. A visitor, editing
+    // form, or account submenu must never expose the device's report.
+    val privateOverview=sub=="Profile"&&selectedUser==null
+    key(profile?.optString("id")){
+      WeeklyRecapSurface(profile,prefs,reduced,privateOverview,weeklyReader,handleTag="profile.weekly.handle",
+          launchAvatarInset=0.dp,launchAvatarRing=if(portal==null&&profile!=null)1.dp else 0.dp){weekly->
+       Column(Modifier.fillMaxSize().background(base)){
+        if(portal!=null)EmbeddedProfileToolbar(title,portal.editorial,portal.entrance,::back)
+        Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState(),enabled=!weekly.front).imePadding(),
+          horizontalAlignment=Alignment.CenterHorizontally){
+       Column(Modifier.widthIn(max=if(portal!=null)580.dp else Dp.Infinity).fillMaxWidth()
+           .padding(if(portal!=null)20.dp else 16.dp),verticalArrangement=Arrangement.spacedBy(if(portal!=null)16.dp else 10.dp)){
+        if(portal==null){
+            TextButtonCompat("‹  "+tr("Back"),::back)
+            Title(title,29)
+        }
         if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
         if(message.isNotEmpty())Hint(message)
         val me=profile
         if(me==null){
             var flow by rememberSaveable{mutableIntStateOf(0)};var user by remember{mutableStateOf("")};var pass by remember{mutableStateOf("")};var nick by remember{mutableStateOf("")};var recovery by remember{mutableStateOf("")};var importGuest by remember{mutableStateOf(false)}
-            LocalGameSummary();WeeklyPersonal()
+            if(privateOverview)Column {
+                Row(Modifier.then(weekly.bannerBounds).fillMaxWidth()
+                    .background(if(portal?.editorial==true)Color(0xff262924)else k.panel).padding(16.dp),
+                    horizontalArrangement=Arrangement.spacedBy(12.dp),verticalAlignment=Alignment.CenterVertically){
+                    Text(tr("Weekly music statistics"),Modifier.weight(1f),color=k.ink,fontSize=17.sp,
+                        fontWeight=androidx.compose.ui.text.font.FontWeight.SemiBold)
+                    WeeklyProfileAvatar(null,52.dp,0.dp,modifier=weekly.avatarBounds.alpha(if(weekly.hideLaunchedAvatar)0f else 1f))
+                }
+                Spacer(Modifier.height(44.dp))
+            }
+            LocalGameSummary();WeeklyPersonal(weeklyReader)
             Segments(listOf("Sign in","Register","Recover"),flow,{flow=it;pass="";recovery=""})
             Field("Username",user){user=it};if(flow==1){Field("Nickname",nick){nick=it};Sw("Import local progress",importGuest){importGuest=it}}
             if(flow==2)Field("Recovery code",recovery,true){recovery=it}
@@ -84,8 +124,18 @@ private fun safePhoto(ctx:Context,uri:Uri):String {
             val obj=selectedUser!!;val who=obj.optJSONObject("profile")?:JSONObject()
             ProfileIdentity(who);ProfileStats(obj.optJSONObject("stats"))
         }else when(sub){
-            "Profile"->{ProfileIdentity(me);ProfileStats(sync?.optJSONObject("stats"));LocalGameSummary();WeeklyPersonal()
-                for(s in listOf("Edit profile","Friends","Notifications","Security"))Choice(s){sub=s}
+            "Profile"->{
+                Column{
+                    Box(Modifier.then(weekly.bannerBounds).fillMaxWidth()){
+                        if(portal!=null)EmbeddedProfileIdentity(me,portal,weekly){sub="Edit profile"}
+                        else ProfileIdentity(me,weekly.avatarBounds.alpha(if(weekly.hideLaunchedAvatar)0f else 1f))
+                    }
+                    Spacer(Modifier.height(44.dp))
+                }
+                ProfileStats(sync?.optJSONObject("stats"));LocalGameSummary();WeeklyPersonal(weeklyReader)
+                val controls=if(portal?.editorial==true)listOf("Friends","Notifications","Security")
+                    else listOf("Edit profile","Friends","Notifications","Security")
+                for(s in controls)Choice(s){sub=s}
                 Choice("Sync now"){run{GameProgress.get(ctx).drainClaims(me.getString("id"));client.sync()}}
                 val history=sync?.optJSONArray("matches").items();if(history.isNotEmpty()){Title("Recent matches",16);history.take(10).forEach{m->Hint(m.optString("difficulty")+" · "+m.optInt("score")+" · #"+m.optInt("place"))}}
             }
@@ -98,7 +148,11 @@ private fun safePhoto(ctx:Context,uri:Uri):String {
             "Friends","Notifications"->SocialPage(client,sub=="Notifications",{selectedUser=it},{socialRoom=it})
         }
         Spacer(Modifier.height(20.dp))
+       }
+      }
+     }
     }
+   }
 }
 @Composable private fun ProfileStats(stats:JSONObject?){
     stats?:return
@@ -173,12 +227,19 @@ private fun safePhoto(ctx:Context,uri:Uri):String {
 
 
 /** Private device listening history is never attached to a visitor profile or sent to account sync. */
-@Composable private fun WeeklyPersonal(){
-    val ctx=LocalContext.current;val history=remember{HistoryStore.get(ctx)}
-    val revision by history.version.collectAsState();var rows by remember{mutableStateOf(emptyList<TopEntry>())}
-    val stream=remember{LibraryStore.get(ctx).observeTracks()};val tracks by stream.collectAsState(initial=emptyList())
-    val art=rememberWeeklyArtwork(tracks)
-    LaunchedEffect(revision){try{rows=history.report(monday()).tracks.take(3)}catch(e:Exception){if(e is CancellationException)throw e;rows=emptyList()}}
+@Composable private fun WeeklyPersonal(reader:WeeklyReportReader?){
+    val ctx=LocalContext.current;val history=remember(ctx,reader){if(reader==null)HistoryStore.get(ctx)else null}
+    val revision by (reader?.version?:checkNotNull(history).version).collectAsState()
+    var rows by remember(reader){mutableStateOf(emptyList<TopEntry>())}
+    val art=if(reader!=null)reader.artwork else {
+        val stream=remember(ctx){LibraryStore.get(ctx).observeTracks()};val tracks by stream.collectAsState(initial=emptyList())
+        rememberWeeklyArtwork(tracks)
+    }
+    LaunchedEffect(reader,revision){
+        try{
+            rows=(if(reader==null)checkNotNull(history).report(monday())else reader.report(reader.referenceMonday?:monday())).tracks.take(3)
+        }catch(e:Exception){if(e is CancellationException)throw e;rows=emptyList()}
+    }
     if(rows.isNotEmpty()){
         Title("Latest week",18)
         rows.forEach{r->

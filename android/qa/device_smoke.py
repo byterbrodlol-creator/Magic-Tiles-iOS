@@ -1,10 +1,11 @@
 """Install the APK on a disposable *emulator*. Exercise the real launcher UI offline.
 
-Usage: ANDROID_SERIAL=emulator-5554 python3 device_smoke.py app.apk captures
+Usage: ANDROID_SERIAL=emulator-5554 python3 device_smoke.py app.apk captures [--views-only]
 The clean install must not contain prior user data. Never use on a personal device.
 """
 from __future__ import annotations
 
+import argparse
 import hashlib
 import json
 import math
@@ -155,6 +156,26 @@ class Phone:
         (self.dest / f"{name}.png").write_bytes(image)
         self.names.append(name)
 
+    def capture_empty_surfaces(self):
+        # Observe these real production states before invoking Android's file picker.
+        # This is intentionally separate from post-SAF media playback acceptance.
+        self.stage = "empty-player-before-import"
+        self.tap("Open player")
+        self.element("Import a song first")
+        self.capture("03c-player-empty-before-import")
+        self.stage = "settings-before-import"
+        self.tap("Open settings")
+        self.element("Open recap")
+        self.capture("03d-settings-empty-before-import")
+        for name, theme in (("spectrum", "Spectrum"), ("ios18", "iOS 18"), ("ios26", "iOS 26")):
+            self.stage = f"empty-recap-{name}-before-import"
+            self.tap(theme)
+            self.tap("Open recap")
+            self.element("Close recap")
+            self.capture(f"04-empty-recap-{name}")
+            self.tap("Close recap")
+            self.element("Open recap")
+
     def import_and_play(self):
         self.stage = "create-offline-import-fixture"
         title = "Port Test Recording"
@@ -202,7 +223,7 @@ class Phone:
         if "Status: ok" not in output or "Error:" in output:
             raise AssertionError(f"Launcher failed: {output}")
 
-    def run(self, apk: Path):
+    def run(self, apk: Path, views_only: bool = False):
         if self.shell("getprop", "ro.kernel.qemu") != "1" and self.shell("getprop", "ro.boot.qemu") != "1":
             raise ValueError("Not an emulator")
         if self.shell("pm", "path", PKG, check=False).startswith("package:"):
@@ -232,6 +253,18 @@ class Phone:
         # Preserve evidence that the actual Library opened even if the native
         # file picker, media decoder, or emulator fails later in this smoke.
         self.capture("03a-library-before-import")
+        if views_only:
+            self.capture_empty_surfaces()
+            self.assert_no_app_crash()
+            (self.dest / "empty-visual-evidence.json").write_text(json.dumps({
+                "status": "empty-surfaces-observed", "offline": True,
+                "apk_sha256": hashlib.sha256(apk.read_bytes()).hexdigest(),
+                "device": self.shell("getprop", "ro.product.model"),
+                "api": self.shell("getprop", "ro.build.version.sdk"),
+                "import_and_playback": "not measured; separate native SAF lane",
+                "screens": self.names,
+            }, indent=2))
+            return
         self.import_and_play()
         self.capture("03-library")
         self.stage = "wave-player-and-settings"
@@ -258,9 +291,7 @@ class Phone:
         self.launch()
         self.element("Open play", "Open library", "Open player", "Open settings")
         self.capture("09-relaunch")
-        crashes = self.adb("logcat", "-b", "crash", "-d").decode(errors="replace")
-        if f"Process: {PKG}," in crashes:
-            raise AssertionError("App crash; see crash-buffer.txt")
+        self.assert_no_app_crash()
         (self.dest / "smoke.json").write_text(json.dumps({
             "apk_sha256": hashlib.sha256(apk.read_bytes()).hexdigest(),
             "device": self.shell("getprop", "ro.product.model"),
@@ -270,12 +301,22 @@ class Phone:
             "screens": self.names, "status": "pass"
         }, indent=2))
 
+    def assert_no_app_crash(self):
+        crashes = self.adb("logcat", "-b", "crash", "-d").decode(errors="replace")
+        if f"Process: {PKG}," in crashes:
+            raise AssertionError("App crash; see crash-buffer.txt")
+
 
 if __name__ == "__main__":
-    inp, dest = map(Path, sys.argv[1:])
+    args = argparse.ArgumentParser(description=__doc__)
+    args.add_argument("apk", type=Path)
+    args.add_argument("dest", type=Path)
+    args.add_argument("--views-only", action="store_true", help="Capture real empty surfaces; do not claim native SAF or playback")
+    inp = args.parse_args()
+    dest = inp.dest
     phone = Phone(os.environ.get("ANDROID_SERIAL", ""), dest)
     try:
-        phone.run(inp)
+        phone.run(inp.apk, views_only=inp.views_only)
     except Exception as failure:
         (dest / "smoke-failure.json").write_text(json.dumps({
             "status": "device-transport-lost" if isinstance(failure, DeviceTransportLost) else "failed",

@@ -90,9 +90,13 @@ import kotlinx.coroutines.launch
         try{album=ArtistCatalog.album(id)}catch(e:CancellationException){throw e}catch(e:Exception){error=l("Could not load catalog");album=emptyList()}
     }
     fun store(url:String){runCatching{ctx.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(url)))}.onFailure{error=l("Could not open link")}}
-    fun choose(song:ArtistSong){
-        val idx=local.indexOfFirst{artistAudioMatches(song,it.title,it.artist,it.durationMs)}
-        if(idx>=0)onPlay(local,idx)else preview=song
+    val actionRow:@Composable (ArtistSong,Boolean)->Unit={song,albumRow->
+        val index=local.indexOfFirst{artistAudioMatches(song,it.title,it.artist,it.durationMs)}
+        ArtistCatalogActionRow(song,local.getOrNull(index),albumRow,
+            play={if(index>=0){showAll=false;onPlay(local,index)}},
+            preview={if(song.sample!=null){showAll=false;preview=song}},
+            download={importSong=song},
+            openStore={song.store?.let(::store)})
     }
     val scroll=rememberLazyListState()
     val info=fetched
@@ -120,15 +124,17 @@ import kotlinx.coroutines.launch
             }
             if(loading)item{LibraryTransferRail(modifier=Modifier.padding(horizontal=16.dp))}
             if(info!=null&&info.songs.isNotEmpty()){
-                item {Text(l("Artist popular"),Modifier.padding(horizontal=16.dp).semantics{heading()},
-                    color=Color.White,fontSize=22.sp,fontWeight=FontWeight.Bold)}
-                items(if(showAll)info.songs else info.songs.take(5),key={"apple:"+it.id}){song->
-                    Box(Modifier.padding(horizontal=16.dp)){ LibRow(song.title,song.album,Icons.Filled.MusicNote,onClick={choose(song)}) }
-                }
-                if(info.songs.size>5)item{
-                    TextButton(onClick={showAll=!showAll},modifier=Modifier.padding(horizontal=16.dp)){
-                        Text(l(if(showAll)"Show less" else "Artist all"),color=accent)
+                item("popular-heading"){
+                    Row(Modifier.fillMaxWidth().padding(horizontal=16.dp),verticalAlignment=Alignment.CenterVertically){
+                        Text(l("Artist popular"),Modifier.weight(1f).semantics{heading()},
+                            color=Color.White,fontSize=22.sp,fontWeight=FontWeight.Bold)
+                        TextButton(onClick={showAll=true},modifier=Modifier.heightIn(min=44.dp)){
+                            Text(l("Artist all"),color=accent,fontSize=12.sp,fontWeight=FontWeight.Bold)
+                        }
                     }
+                }
+                items(info.songs.take(5),key={"apple:"+it.id}){song->
+                    Box(Modifier.padding(horizontal=16.dp)){ actionRow(song,false) }
                 }
             }
             if(info!=null&&info.releases.isNotEmpty()){
@@ -191,11 +197,22 @@ import kotlinx.coroutines.launch
             if(songs==null)item("album-catalog-loading"){LibraryTransferRail()}
             else if(songs.isEmpty())item("album-catalog-retry"){
                 TextButton(onClick={albumRetry++}){Text(l("Artist retry"),color=accent,fontSize=17.sp)}
-            }else items(songs,key={"release:"+it.id}){s->
-                LibRow(s.title,s.artist,Icons.Filled.MusicNote,onClick={choose(s)})
+            }else {
+                if(selected.count>songs.size)item("artist-album-partial-catalog"){
+                    val label=String.format(java.util.Locale.getDefault(),l("Artist tracks listed").replace("%lld","%d"),songs.size,selected.count)
+                    Text(label,color=Color.White.copy(alpha=.6f),fontSize=12.sp)
+                }
+                items(songs,key={"release:"+it.id}){song->actionRow(song,true)}
             }
         }
     }}
+    if(showAll&&info!=null&&preview==null&&importSong==null)ArtistAlbumPage(close={showAll=false}){
+        Text(l("Artist all"),Modifier.padding(horizontal=16.dp,vertical=8.dp).semantics{heading()},
+            fontSize=22.sp,fontWeight=FontWeight.Bold,color=Color.White)
+        LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
+            items(info.songs,key={it.id}){song->actionRow(song,false)}
+        }
+    }
     preview?.let{song->ArtistPreview(song,close={preview=null},visit={song.store?.let(::store)},download={preview=null;importSong=song})}
     importSong?.let{song->ArtistImportDialog(song,close={importSong=null},onSources={importSong=null;onSources()})}
     importAlbum?.let{selected->ArtistAlbumImportDialog(name,selected,close={importAlbum=null},onSources={importAlbum=null;onSources()})}

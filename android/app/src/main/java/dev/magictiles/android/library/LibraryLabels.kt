@@ -6,6 +6,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import dev.magictiles.android.settings.MagicStrings
 
 private val additionalRu=mapOf(
+    "Could not update this offline copy." to "Не удалось изменить офлайн-копию.",
     "ARTIST PROFILE" to "ПРОФИЛЬ ИСПОЛНИТЕЛЯ",
     "Check the exact album in Deezer. This sends only the album and artist names; it does not contact Telegram." to "Проверка точного альбома в Deezer отправляет только название альбома и имя исполнителя. Запрос в Telegram не отправляется.",
     "Verified album order" to "Проверенный порядок треков",

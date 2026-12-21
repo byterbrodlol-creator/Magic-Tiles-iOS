@@ -46,4 +46,24 @@ import org.junit.runner.RunWith
         compose.onNodeWithText("GET ALL").assertHeightIsEqualTo(52.dp).performClick()
         compose.runOnIdle{assertEquals(1,pressed)}
     }
+    @Test fun waveCloseDisablesTheRetainedLayerBeforeTheNative180msExitCompletes() {
+        var open by mutableStateOf(false)
+        val activity=mutableListOf<Boolean>()
+        var disposed=0
+        compose.mainClock.autoAdvance=false
+        compose.setContent {
+            SpectrumWaveTransition(open,reduced=false,standard={androidx.compose.material3.Text("Local collection")}){active->
+                SideEffect{activity.add(active)}
+                DisposableEffect(Unit){onDispose{disposed++}}
+                androidx.compose.material3.Text("Prepared Wave")
+            }
+        }
+        compose.runOnIdle{open=true}
+        compose.mainClock.advanceTimeBy(450)
+        compose.runOnIdle{assertEquals(true,activity.last());assertEquals(0,disposed);open=false}
+        compose.mainClock.advanceTimeBy(32)
+        compose.runOnIdle{assertEquals(false,activity.last());assertEquals(0,disposed)}
+        compose.mainClock.advanceTimeBy(220)
+        compose.runOnIdle{assertEquals(1,disposed)}
+    }
 }

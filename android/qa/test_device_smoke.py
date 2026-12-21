@@ -1,6 +1,7 @@
 import unittest
+from unittest.mock import Mock, call
 
-from device_smoke import PKG, launcher_component, session_is_playing
+from device_smoke import PKG, Phone, launcher_component, session_is_playing
 
 
 class DeviceEvidenceTest(unittest.TestCase):
@@ -10,6 +11,21 @@ class DeviceEvidenceTest(unittest.TestCase):
         for invalid in ("No activity found", "other.app/.MainActivity", f"{PKG}.impostor/.MainActivity"):
             with self.assertRaises(AssertionError):
                 launcher_component(invalid)
+
+    def test_empty_visuals_use_navigable_real_controls_in_each_appearance(self):
+        phone = Mock(spec=Phone)
+        Phone.capture_empty_surfaces(phone)
+        self.assertEqual(phone.mock_calls, [
+            call.tap("Open player"), call.element("Import a song first"),
+            call.capture("03c-player-empty-before-import"),
+            call.tap("Open settings"), call.element("Open recap"),
+            call.capture("03d-settings-empty-before-import"),
+            *[action for key, theme in (("spectrum", "Spectrum"), ("ios18", "iOS 18"), ("ios26", "iOS 26"))
+              for action in (call.tap(theme), call.tap("Open recap"), call.element("Close recap"),
+                             call.capture(f"04-empty-recap-{key}"), call.tap("Close recap"), call.element("Open recap"))],
+        ])
+        phone.import_and_play.assert_not_called()
+        self.assertEqual(phone.stage, "empty-recap-ios26-before-import")
 
     def test_title_and_state_must_belong_to_magic_tiles(self):
         title = "Port Test Recording"

@@ -51,6 +51,8 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import dev.magictiles.android.model.*
 import dev.magictiles.android.player.rememberLocalAnalysisAvailable
+import dev.magictiles.android.settings.HistoryStore
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -97,7 +99,10 @@ private val categories=listOf("Playlists" to Icons.AutoMirrored.Filled.QueueMusi
     val spectrum=LocalAppearance.current==Appearance.Spectrum
     val prefs=remember(context){context.getSharedPreferences("library-ui",0)}
     var stack by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
-    val page=stack.lastOrNull()?:"Home"
+    val destination=stack.lastOrNull()?:"Home"
+    val wavePage=spectrum&&destination=="Wave"
+    // The underlying Music list keeps its real selection, query and scroll during source travel.
+    val page=if(wavePage)"Home" else destination
     val section=pageKey(page)
     val selectedList=arg(page).toLongOrNull()?.let{id->lists.firstOrNull{it.id==id}}
     val selectedFolder=arg(page).toLongOrNull()?.let{id->folders.firstOrNull{it.id==id}}
@@ -107,13 +112,31 @@ private val categories=listOf("Playlists" to Icons.AutoMirrored.Filled.QueueMusi
     var filter by rememberSaveable{mutableStateOf("Songs")}
     var dialog by remember{mutableStateOf<Pair<String,String>?>(null)}
     var source by rememberSaveable{mutableStateOf("All sources")}
+    val recentScope=source=="Cloud recently played"
+    val history=remember(context){HistoryStore.get(context)}
+    var recentFingerprints by remember(recentScope){mutableStateOf(emptyList<String>())}
+    LaunchedEffect(history,recentScope){
+        if(recentScope)history.recentRevision.collectLatest{recentFingerprints=history.recentLibraryFingerprints()}
+    }
     var chooseSource by remember{mutableStateOf(false)}
     var sorting by remember{mutableStateOf(false)}
     var notice by rememberSaveable{mutableStateOf("")}
     var importing by remember {mutableStateOf("")}
     val stateHolder=rememberSaveableStateHolder()
-    fun closePage(){ if(stack.isNotEmpty()){stateHolder.removeState(stack.last());stack=ArrayList(stack.dropLast(1));query=""} }
-    fun open(value:String){if(value=="Online")onSources() else{query="";stack=ArrayList(stack+value)}}
+    fun closePage(){
+        if(stack.isNotEmpty()){
+            val leavingSpectrumWave=spectrum&&stack.last()=="Wave"
+            stateHolder.removeState(stack.last());stack=ArrayList(stack.dropLast(1))
+            if(!leavingSpectrumWave)query=""
+        }
+    }
+    fun open(value:String){
+        if(value=="Online")onSources() else{
+            if(!(spectrum&&value=="Wave"&&page=="Home"))query=""
+            if(value.startsWith("List:"))source="All sources"
+            stack=ArrayList(stack+value)
+        }
+    }
     BackHandler(stack.isNotEmpty()){closePage()}
     fun perform(block:suspend ()->Unit){scope.launch{try{block()}catch(e:CancellationException){throw e}catch(e:Exception){notice=e.localizedMessage?:l("Something went wrong")}}}
     val picker=rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()){ uris->
@@ -135,17 +158,18 @@ private val categories=listOf("Playlists" to Icons.AutoMirrored.Filled.QueueMusi
     val title=when(section){"Home"->l("Music library");"List"->selectedList?.name?:l("Playlists");"Folder"->selectedFolder?.name?:l("Playlists");"Album"->albums.firstOrNull{it.key==arg(page)}?.title?:l("Albums");"Artist"->arg(page);else->l(section)}
     val trackPage=section in listOf("Songs","Search","Favorites","FLAC","Album","Artist","List") || spectrum&&section=="Home"&&filter!="Playlists"
     val current=if(section=="Home")filter else section
-    val base=remember(tracks,byId,page,filter,favorites,selectedList,source,origins){val rows=when(current){
+    val base=remember(tracks,byId,page,filter,favorites,selectedList,source,origins,recentFingerprints){val rows=when(current){
         "Favorites"->tracks.filter{it.id in favorites};"FLAC"->tracks.filter{it.uri.substringBefore('?').endsWith(".flac",true)}
         "Album"->tracks.filter{albumKey(it)==arg(page)};"Artist"->artistGroups[arg(page)].orEmpty();"List"->selectedList?.trackIds?.mapNotNull{byId[it]}.orEmpty();else->tracks
     }
-        if(source=="All sources")rows else rows.filter{t->(origins[t.id]?.origin ?: when{
+        if(recentScope)recentLibraryRows(rows,recentFingerprints) else if(source=="All sources")rows else rows.filter{t->(origins[t.id]?.origin ?: when{
             t.uri.startsWith("content:") -> "Cloud"
             t.uri.startsWith("https:") -> "Online"
             else -> "Local"
         })==source}
     }
-    val grouped = spectrum && page=="Home" && current=="Songs" && query.isBlank()
+    val grouped = (spectrum&&page=="Home"&&current=="Songs"&&query.isBlank()) ||
+        (!spectrum&&section=="Songs"&&(sort==TrackSort.Added||recentScope))
     var projection by remember(page,current) { mutableStateOf(emptyList<Track>() to emptyList<LibrarySongItem>()) }
     LaunchedEffect(base,query,sort,reverse,dates,grouped,lists) {
         projection=withContext(Dispatchers.Default) {
@@ -156,7 +180,7 @@ private val categories=listOf("Playlists" to Icons.AutoMirrored.Filled.QueueMusi
     val (visible,songRows)=projection
     // Stable media ids, not row indices: album headers/groups do not remove tracks from playback.
     val queueIndex=remember(visible){visible.mapIndexed{i,t->t.id to i}.toMap()}
-    val orderScope=section=="Songs"||(page=="Home"&&current=="Songs"&&spectrum)||(section=="List"&&selectedList?.isAlbum==false)
+    val orderScope=!recentScope&&(section=="Songs"||(page=="Home"&&current=="Songs"&&spectrum)||(section=="List"&&selectedList?.isAlbum==false))
     val reorderable=remember(sort,orderScope,songRows) {
         if(sort==TrackSort.Queue&&orderScope)songRows.filter{it.collection==null}.map{it.track.id} else emptyList()
     }
@@ -194,8 +218,7 @@ private val categories=listOf("Playlists" to Icons.AutoMirrored.Filled.QueueMusi
     val accent=libraryAccent()
     val look=LocalAppearance.current
     val reduced=libraryReducedMotion()
-    val spectrumSource=spectrum&&(page=="Home"||section=="Wave")
-    val wavePage=spectrumSource&&section=="Wave"
+    val spectrumSource=spectrum&&page=="Home"
     val collectionPage=section=="Album"||section=="List"
     BoxWithConstraints(Modifier.fillMaxSize().background(paper)) {
     val libraryWidth=maxWidth
@@ -222,7 +245,7 @@ private val categories=listOf("Playlists" to Icons.AutoMirrored.Filled.QueueMusi
             }
             if(trackPage&&!wavePage&&(page!="Home"||spectrum))Box{
                 IconButton(onClick={chooseSource=true},modifier=Modifier.size(44.dp)){Icon(Icons.Filled.FilterList,l("Filter by source"),modifier=Modifier.size(22.dp),tint=if(spectrum||source!="All sources")accent else Color.White)}
-                DropdownMenu(chooseSource,{chooseSource=false}){listOf("All sources","Local","Telegram","Archive","Online","Cloud").forEach{opt->
+                DropdownMenu(chooseSource,{chooseSource=false}){listOf("All sources","Local","Telegram","Archive","Online","Cloud","Cloud recently played").forEach{opt->
                     DropdownMenuItem(text={Text(l(opt))},trailingIcon={if(source==opt)Icon(Icons.Filled.Check,null)},onClick={source=opt;chooseSource=false})
                 }
                     if(spectrum&&page=="Home"){
@@ -243,7 +266,7 @@ private val categories=listOf("Playlists" to Icons.AutoMirrored.Filled.QueueMusi
                     TrackSort.entries.forEach{item->DropdownMenuItem(text={Text(l(if(item==TrackSort.Queue&&section=="List")"Playlist order" else item.label))},trailingIcon={if(item==sort)Icon(Icons.Filled.Check,null)},onClick={sort=item;prefs.edit().putString("sort",item.name).apply();sorting=false})}
                     if(sort!=TrackSort.Queue){HorizontalDivider();DropdownMenuItem(text={Text(l("Reverse order"))},trailingIcon={if(reverse)Icon(Icons.Filled.Check,null)},onClick={reverse=!reverse;prefs.edit().putBoolean("reverse",reverse).apply();sorting=false})}
                 }}
-            if(page=="Home"&&tracks.isEmpty()||page=="Songs")IconButton(enabled=importing.isEmpty(),modifier=Modifier.size(44.dp),
+            if(!wavePage&&(page=="Home"&&tracks.isEmpty()||page=="Songs"))IconButton(enabled=importing.isEmpty(),modifier=Modifier.size(44.dp),
                 onClick={picker.launch(arrayOf("audio/*","application/ogg","audio/flac"))}){
                 Icon(Icons.Filled.FileOpen,l("Import audio"),modifier=Modifier.size(20.dp),tint=if(spectrum)accent else Color.White)
             }
@@ -253,7 +276,7 @@ private val categories=listOf("Playlists" to Icons.AutoMirrored.Filled.QueueMusi
         if(spectrumSource)SpectrumLibrarySources(if(wavePage)1 else 0,onSelect={index->when(index){
             0->if(wavePage)closePage()
             1->if(!wavePage)open("Wave")
-            2->onSources()
+            2->{if(wavePage)closePage();onSources()}
         }})
         if(importing.isNotBlank()){
             Text(importing,Modifier.padding(horizontal=16.dp,vertical=4.dp),fontSize=12.sp,color=Color.White)
@@ -263,22 +286,15 @@ private val categories=listOf("Playlists" to Icons.AutoMirrored.Filled.QueueMusi
             OutlinedTextField(value=query,onValueChange={query=it},modifier=Modifier.fillMaxWidth().padding(horizontal=20.dp,vertical=6.dp),
                 placeholder={Text(l("Search track, artist or album"))},
                 leadingIcon={Icon(Icons.Filled.Search,null)},singleLine=true)
+        val standard:@Composable ()->Unit={
         stateHolder.SaveableStateProvider(page){
             when{
                 section=="Artist" -> ArtistProfile(arg(page),visible,onPlay,related={other->open("Artist:"+other)},onSources=onSources,onBack=::closePage){track,index->
                     TrackRow(track,track.id in favorites,currentTrackId==track.id,play={onPlay(visible,index)},
                         number=index+1,showArtist=false,spectrum=spectrum){key->action(track,key)}
                 }
-                section=="Wave" -> {
-                    val reveal=remember { Animatable(if(wavePage&&!reduced)0f else 1f) }
-                    LaunchedEffect(wavePage,reduced){
-                        if(wavePage&&!reduced)reveal.animateTo(1f,tween(LibraryGeometry.openMs,easing=libraryCurve))
-                        else reveal.snapTo(1f)
-                    }
-                    Box(Modifier.fillMaxSize().then(if(wavePage)Modifier.libraryWaveClip(reveal.asState()) else Modifier)
-                        .padding(horizontal=if(spectrum)0.dp else 16.dp)){
-                        LibraryWave(tracks,favorites,onPlay,onSources)
-                    }
+                section=="Wave" -> Box(Modifier.fillMaxSize().padding(horizontal=16.dp)){
+                    LibraryWave(tracks,favorites,onPlay,onSources)
                 }
                 else -> {
                     val lazyState=rememberLazyListState()
@@ -335,6 +351,7 @@ private val categories=listOf("Playlists" to Icons.AutoMirrored.Filled.QueueMusi
                                     canMoveUp=position!=null&&position>0,
                                     canMoveDown=position!=null&&position<reorderable.lastIndex,
                                     spectrum=spectrum,dragging=t.id==drag.from,dropTarget=t.id==drag.to,
+                                    archive=origins[t.id]?.origin=="Archive",cloud=origins[t.id]?.origin=="Cloud",
                                     modifier=Modifier.animateItem(fadeInSpec=null,fadeOutSpec=null,
                                         placementSpec=tween(180,easing=libraryEaseOut))
                                 ){key->action(t,key)}
@@ -345,6 +362,10 @@ private val categories=listOf("Playlists" to Icons.AutoMirrored.Filled.QueueMusi
                 }
             }
         }
+        }
+        if(spectrumSource)SpectrumWaveTransition(wavePage,reduced,standard){active->
+            LibraryWave(tracks,favorites,onPlay,{if(active){closePage();onSources()}},paneActive=active)
+        }else standard()
     }
     if(notice.isNotEmpty()) Surface(
         color=if(spectrum)librarySpectrumSurface else Color(0xFF1C1C1E),
@@ -463,7 +484,7 @@ private fun LazyListScope.albumGrid(rows:List<AlbumCard>,width:Dp,look:Appearanc
 @Composable private fun TrackRow(
     t:Track,favorite:Boolean,current:Boolean,play:()->Unit,number:Int,insidePlaylist:Boolean=false,
     showArtist:Boolean=true,grip:Boolean=false,canMoveUp:Boolean=false,canMoveDown:Boolean=false,
-    spectrum:Boolean=false,dragging:Boolean=false,dropTarget:Boolean=false,modifier:Modifier=Modifier,
+    spectrum:Boolean=false,dragging:Boolean=false,dropTarget:Boolean=false,archive:Boolean=false,cloud:Boolean=false,modifier:Modifier=Modifier,
     action:(String)->Unit
 ){
     val l=libraryLabels()
@@ -486,6 +507,15 @@ private fun LazyListScope.albumGrid(rows:List<AlbumCard>,width:Dp,look:Appearanc
         }
         return
     }
+    val context=LocalContext.current
+    var links by remember(t.id,archive){mutableStateOf<ArchiveLibraryLinks?>(null)}
+    LaunchedEffect(t.id,archive){if(archive)links=LibraryStore.get(context).archiveLinks(t.id)}
+    var linkError by remember(t.id){mutableStateOf(false)}
+    fun openLink(url:String){
+        runCatching{context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,android.net.Uri.parse(url)))}
+            .onFailure{linkError=true}
+    }
+    val pinControl=if(cloud)rememberLibraryPinControl(t) else null
     val colors=MaterialTheme.colorScheme
     val currentAction by rememberUpdatedState(action)
     var menu by remember(t.id){mutableStateOf(false)}
@@ -552,7 +582,8 @@ private fun LazyListScope.albumGrid(rows:List<AlbumCard>,width:Dp,look:Appearanc
                                 letterSpacing=0.sp,fontWeight=if(spectrum)FontWeight.SemiBold else FontWeight.Normal,
                                 color=if(spectrum&&current)accent else Color.White)
                             val elapsed="%d:%02d".format(t.durationMs/60000,t.durationMs/1000%60)
-                            Text(if(spectrum)t.artist+" · "+elapsed else t.artist,maxLines=1,overflow=TextOverflow.Ellipsis,
+                            val provider=if(cloud&&spectrum)l("Cloud song")+" · " else ""
+                            Text(provider+(if(spectrum)t.artist+" · "+elapsed else t.artist),maxLines=1,overflow=TextOverflow.Ellipsis,
                                 color=Color.White.copy(alpha=.60f),fontSize=if(spectrum)12.sp else 15.sp,letterSpacing=0.sp)
                         }
                         if(!spectrum&&favorite)Icon(Icons.Default.Star,l("Favorites"),Modifier.size(12.dp),tint=accent)
@@ -574,13 +605,22 @@ private fun LazyListScope.albumGrid(rows:List<AlbumCard>,width:Dp,look:Appearanc
                     }
                     DropdownMenu(expanded=menu,onDismissRequest={menu=false}){
                         choices.forEach{item->
+                            if(item=="Delete song")pinControl?.action?.let{action->
+                                DropdownMenuItem(text={Text(l(action.label))},enabled=pinControl.enabled,
+                                    onClick={menu=false;pinControl.activate()})
+                            }
+                            if(item=="Delete song") links?.let{links->
+                                DropdownMenuItem(text={Text(l("Online open source"))},onClick={menu=false;openLink(links.source)})
+                                DropdownMenuItem(text={Text(l("Archive license"))},onClick={menu=false;openLink(links.license)})
+                            }
                             DropdownMenuItem(text={Text(l(if(item=="Favorite"&&favorite)"Unfavorite" else item))},
                                 onClick={menu=false;currentAction(item)})
                         }
                     }
                 }
             }
-            if(spectrum)Canvas(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(2.dp)){
+            if(pinControl?.active==true)LibraryTransferRail(modifier=Modifier.align(Alignment.BottomCenter))
+            else if(spectrum)Canvas(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(2.dp)){
                 drawRect(accent,size=androidx.compose.ui.geometry.Size(size.width*hold.value,size.height))
             }
         }
@@ -607,4 +647,8 @@ private fun LazyListScope.albumGrid(rows:List<AlbumCard>,width:Dp,look:Appearanc
     } else body()
     HorizontalDivider(Modifier.padding(start=if(spectrum)0.dp else 58.dp),color=Color.White.copy(alpha=if(spectrum).08f else .16f))
     }
+    if(pinControl?.failed==true)AlertDialog(onDismissRequest=pinControl.dismissError,title={Text(l("Could not update this offline copy."))},
+        confirmButton={TextButton(onClick=pinControl.dismissError){Text(l("Close"))}})
+    if(linkError)AlertDialog(onDismissRequest={linkError=false},title={Text(l("Could not open link"))},
+        confirmButton={TextButton(onClick={linkError=false}){Text(l("Close"))}})
 }

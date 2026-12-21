@@ -68,7 +68,7 @@ private val LocalMusicGlass=staticCompositionLocalOf<GlassBackdrop?>{null}
  */
 @Composable fun AppleMusicHost(
     playback:PlaybackController,appearance:Appearance,tab:Int,recapOpen:Boolean,onTab:(Int)->Unit,
-    onGame:()->Unit,onSources:()->Unit,content:@Composable (visibleTab:Int,dockInset:Dp)->Unit
+    onGame:()->Unit,onSources:()->Unit,recapTravel:Float=0f,content:@Composable (visibleTab:Int,dockInset:Dp)->Unit
 ){
     val motion=playerMotionAllowed()
     val liquid=appearance==Appearance.IOS26
@@ -79,6 +79,10 @@ private val LocalMusicGlass=staticCompositionLocalOf<GlassBackdrop?>{null}
     val scope=rememberCoroutineScope()
     var interactive by remember{mutableStateOf<Float?>(null)}
     val openValue by rememberUpdatedState(expanded)
+    val menu=remember{AppleTrackMenu()}
+    val recap=if(tab==2 && !expanded)max(recapTravel.coerceIn(0f,1f),if(recapOpen&&!motion)1f else 0f)else 0f
+    val dockActive=!expanded && recap<.01f
+    LaunchedEffect(dockActive){if(!dockActive)menu.close()}
     val p=(interactive ?: stage.value).coerceIn(0f,1f)
     LaunchedEffect(expanded,motion){
         if(!motion)stage.snapTo(if(expanded)1f else 0f)
@@ -131,16 +135,18 @@ private val LocalMusicGlass=staticCompositionLocalOf<GlassBackdrop?>{null}
         }else Modifier)){
             content(last,dockHeight)
         }
-        if(!recapOpen || last!=2 || busy) {
+        if(recap<.999f || busy) {
             CompositionLocalProvider(LocalMusicGlass provides if(nativeBlur&&p<.26f)GlassBackdrop(blur,host.topLeft)else null){
                 Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().graphicsLayer{
-                    alpha=(1-p/.26f).coerceIn(0f,1f)
-                }.then(if(expanded)Modifier.semantics{invisibleToUser()}else Modifier)
+                    alpha=(1-p/.26f).coerceIn(0f,1f)*(1-recap)
+                    translationY=66.dp.toPx()*recap
+                }.then(if(expanded||recap>.01f)Modifier.semantics{invisibleToUser()}else Modifier)
                     .padding(bottom=if(liquid)6.dp else 0.dp),
                     verticalArrangement=Arrangement.spacedBy(if(liquid)8.dp else 0.dp)){
-                    NativeMiniPlayer(playback,appearance,{choose(1)},showArtwork=!flying,onArtworkFrame={miniArt=it},onCardFrame={mini=it},
-                        onLift={travel(it,false)})
-                    AppleMusicDock(liquid,last,choose={choose(it)},onGame=onGame)
+                    NativeMiniPlayer(playback,appearance,{if(dockActive)choose(1)},showArtwork=!flying,onArtworkFrame={miniArt=it},onCardFrame={mini=it},
+                        onLift={if(dockActive)travel(it,false)},onMore={if(dockActive)playback.track?.let(menu::open)},
+                        contextMenu={menu.Anchor(playback,{choose(0)},{choose(2)})})
+                    AppleMusicDock(liquid,last,choose={if(dockActive)choose(it)},onGame={if(dockActive)onGame()})
                 }
             }
         }
@@ -163,7 +169,7 @@ private val LocalMusicGlass=staticCompositionLocalOf<GlassBackdrop?>{null}
                     translationY=band
                     alpha=((p-.76f)/.23f).coerceIn(0f,1f)
                 }.then(if(!expanded)Modifier.semantics{invisibleToUser()}else Modifier)){
-                    PlayerScreen(playback,onSources=onSources,onClose={choose(origin)},onLibrary={choose(0)},
+                    PlayerScreen(playback,onSources=onSources,onClose={choose(origin)},onLibrary={choose(0)},onSettings={choose(2)},
                         drawAppleBackdrop=false,drawAppleArtwork=!flying,onAppleArtworkFrame={largeArt=it},
                         onAppleBackdropTint={palette=it},onAppleDismissTravel={travel(it,true)})
                 }

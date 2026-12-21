@@ -19,9 +19,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.*
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.RoundRect
-import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.layout.*
 import androidx.compose.ui.platform.*
@@ -67,83 +64,40 @@ internal class Skin(a:Appearance){
     val a=remember(ctx){AccountClient.get(ctx)};val profile by a.profile.collectAsState()
     LaunchedEffect(a){runCatching{a.initialize()}}
     val reduced=Settings.Global.getFloat(ctx.contentResolver,Settings.Global.ANIMATOR_DURATION_SCALE,1f)==0f
-    SettingsContent(profile,p,reduced,onAppearance,onSources,onRecapVisibility,onGuide,onLanguage,contentBottomPadding,onRecapTravel=onRecapTravel)
+    val editorial=ctx.getSharedPreferences("interface",Context.MODE_PRIVATE).getString("style","Spectrum")!="Legacy"
+    SettingsContent(profile,p,reduced,onAppearance,onSources,onRecapVisibility,onGuide,onLanguage,contentBottomPadding,
+        onRecapTravel=onRecapTravel,profileEditorial=editorial)
 }
 
 /** The actual Settings UI; profile lookup is kept outside so device checks can use a fictional profile. */
 @Composable internal fun SettingsContent(profile:JSONObject?,p:SharedPreferences,reduced:Boolean,onAppearance:(Appearance)->Unit,
     onSources:()->Unit,onRecapVisibility:(Boolean)->Unit={},onGuide:()->Unit={},onLanguage:(String)->Unit={},
-    contentBottomPadding:Dp=0.dp,weeklyReader:WeeklyReportReader?=null,onRecapTravel:(Float)->Unit={}){
+    contentBottomPadding:Dp=0.dp,weeklyReader:WeeklyReportReader?=null,onRecapTravel:(Float)->Unit={},
+    profileEditorial:Boolean=true,profileFixture:(@Composable (ProfilePortalBinding,()->Unit)->Unit)?=null,
+    profileAccount:AccountClient?=null){
     val k=skin();val ap=LocalAppearance.current
     var page by rememberSaveable{mutableStateOf("Settings")}
-    var savedOpen by rememberSaveable{mutableStateOf(false)}
-    val anim by prefBool(p,"weeklyMotion",true)
-    val motion=anim&&!reduced
-    var progress by remember{mutableFloatStateOf(if(savedOpen)1f else 0f)}
-    var reveal by remember{mutableStateOf(WeeklyRevealState(savedOpen))}
-    var appliedEpoch by remember{mutableLongStateOf(reveal.command.epoch)}
-    val command=reveal.command
-    val dragging=reveal.drag!=null
-    fun currentFrame()=reveal.presentation(progress,appliedEpoch)
-    fun update(next:WeeklyRevealState){reveal=next;savedOpen=next.command.open}
-    fun closeRecap(){update(reveal.settle(false,currentFrame()))}
-    LaunchedEffect(command,motion,dragging,k.glass){
-        if(!dragging){
-            if(appliedEpoch!=command.epoch){
-                command.start?.let{progress=it}
-                appliedEpoch=command.epoch
-            }
-            val physics=WeeklyShellSpring(progress,command.open,k.glass)
-            if(!motion)progress=physics.target
-            else if(progress!=physics.target){
-                var previous=withFrameNanos{it}
-                while(progress!=physics.target){
-                    val tick=withFrameNanos{it}
-                    progress=physics.frame((tick-previous)/1_000_000_000.0)
-                    previous=tick
-                }
-            }
-        }
-    }
-    val u=currentFrame()
-    val open=command.open
-    val revealOwnsBack=page=="Settings"&&reveal.ownsBack(u)
+    var profileRequested by rememberSaveable{mutableStateOf(false)}
+    var profileMounted by remember{mutableStateOf(profileRequested)}
+    var restoredProfile by remember{mutableStateOf(profileRequested)}
+    var profileSource by remember{mutableStateOf<ProfileAnchor?>(null)}
     val visibility by rememberUpdatedState(onRecapVisibility)
     val travel by rememberUpdatedState(onRecapTravel)
-    SideEffect{visibility(page=="Profile"||open||u>0f);travel(if(page=="Settings")u else 0f)}
     DisposableEffect(Unit){onDispose{visibility(false);travel(0f)}}
-    if(page=="Profile"){AccountPage{page="Settings"};return}
-    val density=LocalDensity.current
-    BackHandler(enabled=revealOwnsBack||page!="Settings"){
-        if(revealOwnsBack)closeRecap() else page="Settings"
-    }
-    var rawEdge by remember{mutableStateOf<Dp?>(null)}
+    BackHandler(enabled=page!="Settings"){page="Settings"}
     var rootOffset by remember{mutableStateOf(Offset.Zero)}
     var face by remember{mutableStateOf<Offset?>(null)}
     var faceSize by remember{mutableFloatStateOf(0f)}
-    var albumBackdrop by remember{mutableStateOf<String?>(null)}
+    val anim by prefBool(p,"weeklyMotion",true)
     val compare by prefBool(p,"weeklyCompare",true)
     val hours by prefBool(p,"weeklyHours",false)
-    BoxWithConstraints(Modifier.fillMaxSize().background(k.base).onGloballyPositioned{rootOffset=it.positionInRoot()}){
-        val measured=rawEdge?:0.dp
-        val metrics=weeklyShellGeometry(maxWidth.value,maxHeight.value,measured.value,u,k.apple)
-        val fade=metrics.fade
-        val reportReady=u>=.999f && !dragging && open
-        val front=page=="Settings"&&u>0f
-        val compact=metrics.landscape
-        val viewport=maxHeight
-        LaunchedEffect(front){if(!front)albumBackdrop=null}
-        val drag=Modifier.draggable(
-            orientation=Orientation.Vertical,
-            state=rememberDraggableState{px->update(reveal.move(with(density){px.toDp().value}))},
-            onDragStarted={update(reveal.begin(currentFrame(),metrics.span))},
-            onDragStopped={pxPerSecond->update(reveal.release(with(density){pxPerSecond.toDp().value}))},
-        )
-        val rootScroll=rememberScrollState()
+    val rootScroll=rememberScrollState()
+    Box(Modifier.fillMaxSize().background(k.base).onGloballyPositioned{rootOffset=it.positionInRoot()}){
+      WeeklyRecapSurface(profile,p,reduced,page=="Settings"&&!profileMounted,weeklyReader,onTravel={active,u->visibility(profileMounted||active);travel(u)}){doorway->
         key(page){
             val sc=if(page=="Settings")rootScroll else rememberScrollState()
-            Column(Modifier.fillMaxSize().graphicsLayer{alpha=1f-(fade*1.45f).coerceAtMost(1f)}
-                .then(if(front)Modifier.clearAndSetSemantics{} else Modifier).verticalScroll(sc,enabled=!front)
+            Column(Modifier.fillMaxSize().then(if(profileMounted)Modifier.clearAndSetSemantics{} else Modifier)
+                .verticalScroll(sc,enabled=!doorway.front&&!profileMounted)
                 .padding(start=16.dp,end=16.dp,top=16.dp,bottom=16.dp+contentBottomPadding),verticalArrangement=Arrangement.spacedBy(10.dp)){
                 Column{
                     WeeklySettingsTitle(page,k){page="Settings"}
@@ -151,17 +105,21 @@ internal class Skin(a:Appearance){
                 }
                 if(page=="Settings"){
                     Column {
-                        WeeklyProfileBanner(profile,k,compact,motion,avatarHidden=front&&face!=null,
-                            modifier=Modifier.onGloballyPositioned{c->
-                                rawEdge=with(density){(c.positionInRoot().y-rootOffset.y+c.size.height).toDp()}
-                            },onClick={page="Profile"}){xy,sz->face=xy;faceSize=sz}
+                        WeeklyProfileBanner(profile,k,doorway.compact,doorway.motion&&!profileMounted,
+                            avatarHidden=doorway.hideLaunchedAvatar||(!reduced&&profileMounted&&profile!=null&&profileSource!=null),
+                            modifier=doorway.bannerBounds,onClick={
+                                if(!profileMounted&&!doorway.front){
+                                    profileSource=face?.takeIf{faceSize>0f}?.let{ProfileAnchor(it.x,it.y,faceSize)}
+                                    restoredProfile=false;profileMounted=true;profileRequested=true
+                                }
+                            }){xy,sz->doorway.onAvatarBounds(xy,sz);face=xy;faceSize=sz}
                         Spacer(Modifier.height(44.dp))
                     }
                     WeeklyAppearanceLink{page="Appearance"}
-                    WeeklyAppearanceChoices(ap.ordinal,compact,motion){onAppearance(Appearance.entries[it])}
+                    WeeklyAppearanceChoices(ap.ordinal,doorway.compact,doorway.motion){onAppearance(Appearance.entries[it])}
                     Column{
-                        WeeklyPreferenceGroup(compare,hours,anim,reduced,compact,k){key,v->p.edit().putBoolean(key,v).apply()}
-                        BackupActions(k,compact)
+                        WeeklyPreferenceGroup(compare,hours,anim,reduced,doorway.compact,k){key,v->p.edit().putBoolean(key,v).apply()}
+                        BackupActions(k,doorway.compact)
                     }
                     for((group,options) in listOf("Personalize" to listOf("Lyrics"),"Playback" to listOf("Smart Crossfade","Offline sleep timer","Audio & haptics"),"System" to (listOf("Startup","Lock Screen")+(if(!k.apple)listOf("Performance")else emptyList())+listOf("CLOUD","Telegram","Language","Help")))){
                         Title(group,17);options.forEach{s->Choice(s){if(s=="CLOUD"||s=="Telegram")onSources()else page=s}}
@@ -170,54 +128,18 @@ internal class Skin(a:Appearance){
                 Spacer(Modifier.height(28.dp))
             }
         }
-        if(front) {
-            val shield=Modifier.matchParentSize().clickable(remember{MutableInteractionSource()},indication=null){}.clearAndSetSemantics{}
-            if(reportReady)Box(shield)
-            Box(Modifier.matchParentSize().background(k.base.copy(alpha=fade)).clearAndSetSemantics{})
-            if(k.glass)WeeklyGlassBackdrop(albumBackdrop,fade,Modifier.matchParentSize())
-            val maskInset=max(0f,16f-metrics.inset)*(1f-fade)
-            val corner=k.radius*(1f-fade)
-            // Measure once at full report width/height. Only the reveal mask moves.
-            Box(Modifier.offset(x=metrics.inset.dp,y=metrics.reportY.dp).width(metrics.width.dp)
-                .height((viewport-64.dp).coerceAtLeast(0.dp)).drawWithContent {
-                    val left=maskInset.dp.toPx().coerceAtMost(size.width*.5f)
-                    val mask=Path().apply{addRoundRect(RoundRect(left,0f,size.width-left,
-                        metrics.reportClip.dp.toPx().coerceAtMost(size.height),CornerRadius(corner.toPx())))}
-                    clipPath(mask){this@drawWithContent.drawContent()}
-                }.then(if(!reportReady)Modifier.clearAndSetSemantics{}else Modifier)){
-                WeeklyPanel(p,systemMotionAllowed=!reduced,reader=weeklyReader,padding=metrics.padding.dp,
-                    landscape=metrics.landscape,onBackdrop={albumBackdrop=it})
+      }
+        if(profileMounted){
+            val close={profileRequested=false}
+            SettingsProfilePortal(profile,profileRequested,profileSource,rootOffset,reduced,profileEditorial,restoredProfile,
+                onClose=close,onClosed={profileMounted=false;profileSource=null;restoredProfile=false}){binding->
+                if(profileFixture!=null)profileFixture(binding,close)
+                else EmbeddedAccountPage(binding,close,p,reduced,weeklyReader,profileAccount)
             }
-            Box(Modifier.offset(x=metrics.inset.dp).width(metrics.width.dp)){
-                WeeklyRecapHeader(k,metrics.width.dp,metrics.padding.dp,metrics.headerFade,reportReady,drag,::closeRecap)
-            }
-            face?.let{original->
-                val originalSize=(with(density){faceSize.toDp()}).value.coerceAtLeast(1f)
-                val first=original-rootOffset
-                val xCentre=with(density){first.x.toDp().value}+originalSize/2
-                val yCentre=with(density){first.y.toDp().value}+originalSize/2
-                val endX=metrics.inset+metrics.padding+18f
-                val endY=32f
-                val x=xCentre+(endX-xCentre)*fade-originalSize/2
-                val y=yCentre+(endY-yCentre)*fade-originalSize/2
-                val factor=(originalSize+(36f-originalSize)*fade)/originalSize
-                val ring=if(k.apple&&!k.glass)0f else 2f
-                WeeklyProfileAvatar(profile,originalSize.dp,((ring+(1f-ring)*fade)/factor).dp,(4f*(1f-fade)/factor).dp,
-                    Modifier.offset(x=x.dp,y=y.dp).graphicsLayer{scaleX=factor;scaleY=factor}
-                        .clearAndSetSemantics{testTag="weekly.reveal.avatar.moving"})
-            }
-            if(!reportReady)Box(shield)
-        }
-        if(page=="Settings"&&(front||(rawEdge!=null&&measured in 0.dp..maxHeight))){
-            WeeklyHandleChrome(u,k,Modifier.align(Alignment.TopCenter).offset(y=metrics.handleY.dp).size(width=148.dp,height=48.dp)
-                .testTag("weekly.reveal.handle")
-                .semantics{contentDescription=if(open)"Close recap handle" else "Open recap"}
-                .clickable(interactionSource=remember{MutableInteractionSource()},indication=null){
-                    update(reveal.settle(!reveal.command.open,currentFrame()))
-                }.then(drag))
         }
     }
 }
+
 @Composable internal fun TextButtonCompat(text:String,onClick:()->Unit){TextButton(onClick=onClick){Text(text,color=skin().accent)}}
 @Composable private fun SettingsDetail(s:String,p:SharedPreferences,k:Skin,onGuide:()->Unit,onLanguage:(String)->Unit){
     when(s){

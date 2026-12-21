@@ -117,6 +117,10 @@ jobs:
     if: always() && !cancelled() && needs.package.outputs.apk_ready == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 28
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: [saf, art, visuals]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -126,12 +130,15 @@ jobs:
           name: Magic-Tiles-Android-debug
           path: ${{ runner.temp }}/android-apk
       - uses: actions/download-artifact@v4
+        if: matrix.lane == 'art'
         with:
           name: android-instrumentation-fixture
           path: ${{ runner.temp }}/android-tests
       - name: Provision clean Android 15 phone
         id: provision
         shell: bash
+        env:
+          DEVICE_LANE: ${{ matrix.lane }}
         run: |
           set -euo pipefail
           sudo chmod a+rw /dev/kvm
@@ -142,9 +149,14 @@ jobs:
           export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
           mkdir -p "$ANDROID_AVD_HOME"
           printf '%s\n' "ANDROID_USER_HOME=$ANDROID_USER_HOME" "ANDROID_EMULATOR_HOME=$ANDROID_EMULATOR_HOME" "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
-          sdkmanager --install 'emulator' 'platform-tools' 'system-images;android-35;google_apis;x86_64'
+          # Hosted Google APIs Android 15's picker crashed QEMU at activity return
+          # on both GLES configurations. Try AOSP's genuine native picker, not test seeding.
+          image='system-images;android-35;google_apis;x86_64'
+          if [[ "$DEVICE_LANE" == saf ]]; then image='system-images;android-35;default;x86_64'; fi
+          printf '%s\n' "ANDROID_TEST_IMAGE=$image" >> "$GITHUB_ENV"
+          sdkmanager --install 'emulator' 'platform-tools' "$image"
           printf 'no\n' | avdmanager create avd --force --name port-check \
-            --path "$ANDROID_AVD_HOME/port-check.avd" --package 'system-images;android-35;google_apis;x86_64' --device pixel_6 \
+            --path "$ANDROID_AVD_HOME/port-check.avd" --package "$image" --device pixel_6 \
             2>&1 | tee "$RUNNER_TEMP/avd-create.log"
           if [[ ! -s "$ANDROID_AVD_HOME/port-check.ini" && -s "$ANDROID_AVD_HOME/port-check.avd/config.ini" ]]; then
             # Register only the device directory that avdmanager actually created.
@@ -153,14 +165,16 @@ jobs:
           fi
           test -s "$ANDROID_AVD_HOME/port-check.avd/config.ini"
           emulator -list-avds | grep -Fx port-check
-      - name: Run the offline app and instrumentation on one owned emulator
+      - name: Run ${{ matrix.lane }} on an independent offline emulator
         shell: bash
-        run: bash android/qa/run_offline_device.sh
+        env:
+          DEVICE_LANE: ${{ matrix.lane }}
+        run: bash android/qa/run_offline_device.sh "$DEVICE_LANE"
       - name: Device evidence (not a full parity certificate)
         uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: android-native-ui-captures
+          name: android-native-${{ matrix.lane }}-evidence
           path: |
             ${{ runner.temp }}/port-captures/
             ${{ runner.temp }}/emulator.log

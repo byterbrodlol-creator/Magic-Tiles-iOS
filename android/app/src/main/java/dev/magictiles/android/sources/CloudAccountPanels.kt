@@ -31,7 +31,7 @@ import kotlinx.coroutines.*
     }
 }
 
-@Composable internal fun RemoteBackupPanel(store:CloudStore,s:CloudSlot,grant:()->Unit){
+@Composable internal fun RemoteBackupPanel(store:CloudStore,s:CloudSlot,grant:()->Unit,restoreOnly:Boolean=false){
     val scope=rememberCoroutineScope()
     var write by remember(s.id){mutableStateOf(store.flag(s,"write"))}
     var auto by remember(s.id){mutableStateOf(store.flag(s,"autoBackup"))};var sync by remember(s.id){mutableStateOf(store.flag(s,"sync"))}
@@ -52,15 +52,19 @@ import kotlinx.coroutines.*
         item{Text(s.name,style=MaterialTheme.typography.headlineSmall);Text("Backups are not encrypted. Only use a private folder or account. Originals on the provider are never changed.")}
         if(notice.isNotBlank())item{Text(notice)}
         if(busy)item{LinearProgressIndicator(Modifier.fillMaxWidth());TextButton(onClick={task?.cancel()}){Text("Cancel")}}
-        item{Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){Switch(write,{if(it)grant()else{store.disableWrite(s);write=false;auto=false;sync=false}},enabled=!busy);Text(" Allow backup writes")}}
-        if(write){
+        if(!restoreOnly)item{Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){Switch(write,{if(it)grant()else{store.disableWrite(s);write=false;auto=false;sync=false}},enabled=!busy);Text(" Allow backup writes")}}
+        if(write&&!restoreOnly){
             item{Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){Switch(include,{include=it},enabled=!busy);Text(" Include audio in manual backups")}}
             item{Button(enabled=!busy,onClick={run{CloudTransfers.backup(store,s,include);notice="Backup saved on device and in "+s.name}}){Text("Save backup here")}}
             item{Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){Switch(auto,{auto=it;store.setFlag(s,"autoBackup",it)});Text(" Automatic metadata backups")}}
             item{Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){Switch(sync,{if(it)confirmSync=true else{sync=false;store.setFlag(s,"sync",false)}});Text(" Android device sync")}}
             if(sync)item{Button(enabled=!busy,onClick={run{val n=CloudSync.synchronize(store,s);notice="Sync complete · $n remote changes"}}){Text("Sync now")}}
         }
-        item{OutlinedButton(enabled=!busy,onClick={run{versions=CloudTransfers.versions(store,s);notice="${versions.size} backups"}}){Text("Browse remote versions")}}
+        item{SourceAction("Cloud versions",SourceGlyph.BACKUP,!busy){run{
+            versions=CloudTransfers.versions(store,s);notice="${versions.size} backups"
+            CloudActivityLog.add(store.appContext,CloudOperation.Browse,CloudOutcome.Done)
+        }}}
+        if(restoreOnly)item{SourceLabel("Reading an existing backup does not grant writes or configure sync.",13,color=SourceOfflineMuted)}
         items(versions,key={it.key}){v->TextButton(enabled=!busy,onClick={preflight(v)}){Text(v.name)}}
     }
     preview?.let{(name,ready)->
@@ -71,7 +75,7 @@ import kotlinx.coroutines.*
             confirmButton={TextButton(onClick={preview=null;run {
                 ready.use {
                     val safety=SpectrumBackup.save(store.appContext,true,"Safety",includeStats=true)
-                    try {val n=it.apply(store.appContext);notice="Remote backup merged · $n track records. Recovery: ${safety.name}"}
+                    try {val n=it.apply(store.appContext);CloudActivityLog.add(store.appContext,CloudOperation.Merge,CloudOutcome.Done);notice="Remote backup merged · $n track records. Recovery: ${safety.name}"}
                     catch(_:CancellationException){notice="Restore interrupted. Recovery version retained: ${safety.name}"}
                     catch(e:Exception){notice="Restore did not complete. Recovery version retained: ${safety.name}. ${e.localizedMessage.orEmpty()}"}
                 }

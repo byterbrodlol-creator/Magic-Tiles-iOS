@@ -25,6 +25,17 @@ internal fun weeklyShellGeometry(width:Float,height:Float,bannerBottom:Float,pro
         ((fade-.65f)/.35f).coerceIn(0f,1f),landscape)
 }
 
+
+internal data class WeeklyAnchoredChrome(val handleX:Float,val maskInset:Float)
+
+/** Native WeeklyReveal uses the real overview bounds; tablets/split view need not center the banner. */
+internal fun weeklyAnchoredChrome(windowWidth:Float,bannerLeft:Float,bannerRight:Float,
+    reportInset:Float,fade:Float):WeeklyAnchoredChrome {
+    val bannerCenter=(bannerLeft+bannerRight)*.5f
+    return WeeklyAnchoredChrome(bannerCenter*(1f-fade)+windowWidth*.5f*fade-74f,
+        (bannerLeft-reportInset).coerceAtLeast(0f)*(1f-fade))
+}
+
 internal data class WeeklyTabMetrics(
     val width:Float,val height:Float,val y:Float,val topRadius:Float,val bottomRadius:Float,
     val taper:Float,val titleY:Float,val titleAlpha:Float,val gripWidth:Float,val gripY:Float,

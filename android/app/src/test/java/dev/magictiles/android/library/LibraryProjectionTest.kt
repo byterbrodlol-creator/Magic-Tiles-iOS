@@ -51,6 +51,13 @@ class LibraryProjectionTest {
         assertNull(splitLibraryCredit("AC-DC"))
         assertNull(splitLibraryCredit("Artist - "))
     }
+    @Test fun recentlyPlayedOnlyRelinksExactKnownFingerprintsInActualPlaybackOrder(){
+        val library=listOf(three,one,two,one.copy(id="other-recording"))
+        val recent=recentLibraryRows(library,listOf("b","removed","a","b","a"))
+        assertEquals(listOf(two,one),recent)
+        assertEquals(listOf(two,one),projectTracks(recent,"blue",TrackSort.Queue,false,emptyMap()))
+        assertEquals(listOf(one,two),projectTracks(recent,"blue",TrackSort.Title,false,emptyMap()))
+    }
     @Test fun promoStoreLinksStayBoundToMatchingRecording(){
         assertNotNull(ArtistCatalog.storeURL("https://music.apple.com/album/1?i=123",123))
         assertNull(ArtistCatalog.storeURL("https://music.apple.com/album/1?i=124",123))

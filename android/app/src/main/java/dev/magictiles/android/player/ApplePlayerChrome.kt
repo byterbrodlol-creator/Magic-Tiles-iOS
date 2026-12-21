@@ -95,7 +95,8 @@ internal fun spectrumPlayerAccent(color:Color):Color{
 @Composable internal fun ApplePlayerChrome(
     track:Track,controller:PlaybackController,appearance:Appearance,pane:PlayerPane,favorite:Boolean,
     onPane:(PlayerPane)->Unit,onLibrary:()->Unit,onClose:()->Unit,onArtist:()->Unit,
-    onFavorite:()->Unit,onMore:()->Unit,modifier:Modifier=Modifier,showHero:Boolean=true,
+    onFavorite:()->Unit,onMore:()->Unit,moreMenu:@Composable ()->Unit={},modifier:Modifier=Modifier,showHero:Boolean=true,
+    favoriteAvailable:Boolean=!track.id.isEphemeralTrackId(),favoriteEnabled:Boolean=true,
     onArtworkFrame:(Rect)->Unit={},
     onDismissTravel:(Float?)->Unit={},paneContent:@Composable BoxScope.()->Unit
 ){
@@ -135,7 +136,7 @@ internal fun spectrumPlayerAccent(color:Color):Color{
                     exit=if(reduced)ExitTransition.None else fadeOut(tween(75))){
                     Box(Modifier.fillMaxSize().clip(RectangleShape),content= paneContent)
                 }
-                ApplePlayerMeta(track,pane,controller,favorite,onArtist,onFavorite,onMore,Modifier.offset(y=titleY).height(56.dp)
+                ApplePlayerMeta(track,pane,controller,favorite,onArtist,onFavorite,onMore,moreMenu,favoriteAvailable,favoriteEnabled,Modifier.offset(y=titleY).height(56.dp)
                     .fillMaxWidth().padding(start=leading,end=22.dp))
                 val sleeveMotion=remember{Animatable(0f)}
                 val moving=pane==PlayerPane.Cover&&controller.playing&&!reduced&&showHero
@@ -186,7 +187,8 @@ internal fun spectrumPlayerAccent(color:Color):Color{
 }
 
 @Composable private fun ApplePlayerMeta(track:Track,pane:PlayerPane,controller:PlaybackController,favorite:Boolean,
-                                      artist:()->Unit,like:()->Unit,more:()->Unit,modifier:Modifier){
+                                      artist:()->Unit,like:()->Unit,more:()->Unit,moreMenu:@Composable ()->Unit,
+                                      favoriteAvailable:Boolean,favoriteEnabled:Boolean,modifier:Modifier){
     val titleSize by animateFloatAsState(if(pane==PlayerPane.Cover)21f else 17f,tween(300,easing=playerEase),label="title type")
     val artistSize by animateFloatAsState(if(pane==PlayerPane.Cover)20f else 15f,tween(300,easing=playerEase),label="artist type")
     Row(modifier,verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
@@ -199,11 +201,15 @@ internal fun spectrumPlayerAccent(color:Color):Color{
             Text(track.artist,color=Color.White.copy(alpha=.72f),fontSize=artistSize.sp,lineHeight=(artistSize+2).sp,
                 maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.clickable(enabled=track.artist.isNotBlank(),onClick=artist))
         }
-        if(!track.id.isEphemeralTrackId())PlayerTap(tr("Favorites"),Modifier.size(44.dp),selected=favorite,click=like){
+        if(favoriteAvailable)PlayerTap(tr("Favorites"),Modifier.size(44.dp).testTag("player-favorite"),
+            enabled=favoriteEnabled,selected=favorite,click=like){
             PlayerVector(PlayerGlyph.Star,Modifier.size(24.dp),filled=favorite)
         }
-        PlayerTap(tr("More"),Modifier.size(44.dp).testTag("apple-player-more"),click=more){
-            PlayerVector(PlayerGlyph.More,Modifier.size(23.dp))
+        Box(Modifier.size(44.dp)){
+            PlayerTap(track.title,Modifier.matchParentSize().testTag("apple-player-more"),click=more){
+                PlayerVector(PlayerGlyph.More,Modifier.size(23.dp))
+            }
+            moreMenu()
         }
     }
 }

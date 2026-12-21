@@ -8,8 +8,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -18,6 +17,8 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -29,7 +30,11 @@ import com.google.android.gms.common.api.Scope
 import dev.magictiles.android.library.LibraryStore
 import dev.magictiles.android.sources.online.OnlineMusicPanel
 import dev.magictiles.android.settings.tr
+import dev.magictiles.android.settings.AccountClient
+import dev.magictiles.android.model.Appearance
+import dev.magictiles.android.model.LocalAppearance
 import dev.magictiles.android.model.Track
+import androidx.compose.ui.text.font.FontWeight
 import kotlinx.coroutines.*
 import net.openid.appauth.*
 import org.json.JSONObject
@@ -37,9 +42,13 @@ import org.json.JSONObject
 private tailrec fun Context.activity():Activity?=when(this){is Activity->this;is ContextWrapper->baseContext.activity();else->null}
 
 @Composable
-fun SourcesScreen(onBack:()->Unit,onPlay:(List<Track>,Int)->Unit){
+fun SourcesScreen(onBack:()->Unit,onPlay:(List<Track>,Int)->Unit,
+    onArchiveQueue:((Track,Boolean)->Unit)?=null){
     val ctx=LocalContext.current;val scope=rememberCoroutineScope();val store=remember{CloudStore.get(ctx)}
     var section by rememberSaveable{mutableStateOf("Sources")};var kind by rememberSaveable{mutableStateOf("Files")}
+    var telegramFromOnline by rememberSaveable{mutableStateOf(false)}
+    var showProvider by rememberSaveable{mutableStateOf("")}
+    var restoreSlotId by rememberSaveable{mutableStateOf("")}
     var slotId by rememberSaveable{mutableStateOf("")};var name by rememberSaveable{mutableStateOf("")}
     var slots by remember{mutableStateOf(emptyList<CloudSlot>())};var tracks by remember{mutableStateOf(emptyList<Track>())}
     var pendingProvider by rememberSaveable{mutableStateOf("")}
@@ -54,13 +63,34 @@ fun SourcesScreen(onBack:()->Unit,onPlay:(List<Track>,Int)->Unit){
     }
     var filter by rememberSaveable{mutableStateOf("")};var notice by remember{mutableStateOf("")};var busy by remember{mutableStateOf(false)}
     var job by remember{mutableStateOf<Job?>(null)}
-    fun run(block:suspend ()->Unit){if(busy)return;busy=true;notice="";job=scope.launch{try{block()}catch(t:Throwable){if(t !is CancellationException)notice=t.message?:"Source unavailable"}finally{busy=false}}}
+    fun run(operation:CloudOperation?=null,block:suspend ()->Unit){
+        if(busy)return
+        busy=true;notice="";job=scope.launch{
+            fun log(outcome:CloudOutcome){operation?.let{CloudActivityLog.add(ctx,it,outcome)}}
+            try{block();log(CloudOutcome.Done)}
+            catch(e:CancellationException){log(CloudOutcome.Cancelled);throw e}
+            catch(e:Exception){log(CloudOutcome.Failed);notice=e.message?:"Source unavailable"}
+            finally{busy=false}
+        }
+    }
     suspend fun refresh(){slots=withContext(Dispatchers.IO){store.slots()}}
     suspend fun show(s:CloudSlot){slotId=s.id;tracks=withContext(Dispatchers.IO){store.tracks(s)};filter="";section="Account"}
-    fun back(){job?.cancel();notice="";section=when(section){"Sources"->{onBack();return};"Connect"->"Add a source";"Source folders","Remote backups"->"Account";"Account","Add a source","Telegram"->"Sources";else->"Sources"}}
+    fun back(){
+        job?.cancel();notice=""
+        section=when(section){
+            "Sources"->{onBack();return}
+            "Connect"->if(showProvider.isNotEmpty())"Provider" else "Sources"
+            "Source folders","Remote backups"->"Account"
+            "Restore remote version"->"Cloud restore"
+            "Account"->if(showProvider.isNotEmpty())"Provider" else "Sources"
+            "Telegram"->if(telegramFromOnline)"Online music" else "Sources"
+            else->"Sources"
+        }
+    }
+
     BackHandler(onBack={back()})
     LaunchedEffect(Unit){refresh();if(section=="Account")slots.find{it.id==slotId}?.let{show(it)}}
-    val pick=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()){uri->if(uri!=null)run{
+    val pick=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()){uri->if(uri!=null)run(CloudOperation.Connect){
         val s=withContext(Dispatchers.IO){store.connect(name.ifBlank{"Files"},"Files",uri.toString())}
         refresh();show(s);tracks=store.scan(s){};notice="${tracks.size} tracks indexed"
     }}
@@ -154,40 +184,89 @@ fun SourcesScreen(onBack:()->Unit,onPlay:(List<Track>,Int)->Unit){
     var endpoint by rememberSaveable{mutableStateOf("")};var user by remember{mutableStateOf("")}
     var password by remember{mutableStateOf("")};var otp by remember{mutableStateOf("")};var region by rememberSaveable{mutableStateOf("auto")};var clientId by rememberSaveable{mutableStateOf("")}
     var forget by remember{mutableStateOf<CloudSlot?>(null)};var compact by remember{mutableStateOf<IndexedAudio?>(null)};var bitrate by rememberSaveable{mutableIntStateOf(128)}
-    Column(Modifier.fillMaxSize().padding(horizontal=16.dp)){
-        Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){TextButton(onClick={back()}){Text("Back")}; Text(tr(section),style=MaterialTheme.typography.headlineSmall)}
-        if(notice.isNotEmpty())Text(notice,style=MaterialTheme.typography.bodySmall,modifier=Modifier.padding(8.dp))
-        if(busy){LinearProgressIndicator(Modifier.fillMaxWidth());TextButton(onClick={job?.cancel()}){Text("Cancel")}}
+    fun configure(provider:String){
+        kind=provider;name=provider;endpoint="";user="";password="";clientId="";notice="";section="Connect"
+    }
+    val providers=listOf("Google Drive","Yandex Disk","Dropbox","iCloud Drive","MEGA","Nextcloud","WebDAV","S3 / R2","Files")
+    val outerAccent=sourceAccent(cloud=true)
+    val cloudTitle=when(section){
+        "Sources"->"CLOUD";"Provider"->if(showProvider=="WebDAV")"WebDAV / NAS" else showProvider
+        "Connect"->if(kind=="WebDAV")"WebDAV / NAS" else kind
+        "Account"->slots.firstOrNull{it.id==slotId}?.name?:section
+        "Backups"->"Cloud backups";"Telegram"->"Telegram";else->section
+    }
+    Box(Modifier.fillMaxSize().background(if(section=="Online music")Color(0xff141519) else SourceBase)){
+      Column(Modifier.align(Alignment.TopCenter).widthIn(max=620.dp).fillMaxSize().padding(horizontal=16.dp)){
+        SourceHeader(cloudTitle,onBack=::back,close=section=="Telegram"&&!telegramFromOnline)
+        if(notice.isNotEmpty())SourceLabel(notice,13,Modifier.padding(vertical=8.dp),Color.White.copy(alpha=.7f))
+        if(busy){SourceTransferRail(outerAccent,null);TextButton(onClick={job?.cancel()}){Text(tr("Cancel"),color=outerAccent)}}
         if(section=="Telegram"){TelegramPanel(onPlay);return@Column}
-        if(section=="Online music"){OnlineMusicPanel{items,index->onPlay(items,index);onBack()};return@Column}
+        if(section=="Online music"){
+            OnlineMusicPanel(onTelegram={telegramFromOnline=true;section="Telegram";notice=""},onArchiveQueue=onArchiveQueue){items,index->onPlay(items,index);onBack()}
+            return@Column
+        }
         if(section=="Backups"){BackupPanel();return@Column}
+        if(section=="Cloud activity"){CloudActivityPanel();return@Column}
+        if(section=="Cloud restore"){
+            BackupPanel(restoreOnly=true,sources=slots,onRemote={restoreSlotId=it.id;section="Restore remote version"})
+            return@Column
+        }
+        if(section=="Restore remote version"){
+            val selected=slots.firstOrNull{it.id==restoreSlotId}
+            if(selected!=null)RemoteBackupPanel(store,selected,grant={},restoreOnly=true)
+            else SourceLabel(tr("Cloud no versions"),13,color=SourceOfflineMuted)
+            return@Column
+        }
         if(section=="Source folders"){slots.find{it.id==slotId}?.let{FolderPanel(store,it){section="Account"}};return@Column}
         if(section=="Remote backups"){slots.find{it.id==slotId}?.let{RemoteBackupPanel(store,it,{writeIntent=it})};if(writeIntent==null)return@Column}
         if(section=="Streaming and cache"){CachePanel();return@Column}
-        LazyColumn(verticalArrangement=Arrangement.spacedBy(8.dp),contentPadding=PaddingValues(bottom=32.dp)){
+        LazyColumn(verticalArrangement=Arrangement.spacedBy(10.dp),contentPadding=PaddingValues(top=16.dp,bottom=32.dp)){
             when(section){
                 "Sources"->{
-                    item{Text("Connected music",style=MaterialTheme.typography.headlineMedium);Text("Your audio stays on your device or with its provider.")}
-                    item{Button(onClick={section="Telegram";notice=""},modifier=Modifier.fillMaxWidth()){Text("Telegram Music")}}
-                    item{OutlinedButton(onClick={section="Online music";notice=""},modifier=Modifier.fillMaxWidth()){Text(tr("Online music"))}}
-                    item{OutlinedButton(onClick={section="Add a source";notice=""},modifier=Modifier.fillMaxWidth()){Text("Add a cloud source")}}
-                    item{OutlinedButton(onClick={section="Streaming and cache";notice=""},modifier=Modifier.fillMaxWidth()){Text("Streaming and cache")}}
-                    item{OutlinedButton(onClick={section="Backups";notice=""},modifier=Modifier.fillMaxWidth()){Text("Spectrum backups")}}
-                    itemsIndexed(slots,key={_,s->s.id}){_,s->OutlinedCard(onClick={run{show(s)}},modifier=Modifier.fillMaxWidth()){Column(Modifier.padding(16.dp)){Text(s.name);Text(s.kind,style=MaterialTheme.typography.bodySmall)}}}
+                    item{SourceHeading("Music source")}
+                    item{SourceCloudRow(tr("Online music"),glyph=SourceGlyph.RECORD,onClick={section="Online music";notice=""})}
+                    item{SourceCloudRow("Telegram",glyph=SourceGlyph.PLANE,onClick={telegramFromOnline=false;section="Telegram";notice=""})}
+                    item{SourceHeading("Music storage")}
+                    itemsIndexed(providers,key={_,provider->provider}){_,provider->
+                        val accounts=slots.count{it.kind==provider}
+                        val detail=when{
+                            provider=="iCloud Drive"->"Open an exported folder in Files"
+                            provider=="MEGA"&&!MegaCloud.available->tr("Cloud setup required")
+                            accounts==0->tr("Cloud not connected")
+                            else->tr("Cloud accounts %lld").replace("%lld",accounts.toString())
+                        }
+                        SourceCloudRow(if(provider=="WebDAV")"WebDAV / NAS" else provider,detail,sourceProviderGlyph(provider),sourceProviderLogo(provider),
+                            onClick={showProvider=provider;section="Provider"})
+                    }
+                    item{SourceHeading("Cloud management")}
+                    item{SourceCloudRow(tr("Streaming and cache"),glyph=SourceGlyph.DRIVE,onClick={section="Streaming and cache"})}
+                    item{SourceCloudRow(tr("Cloud backups"),glyph=SourceGlyph.BACKUP,onClick={section="Backups"})}
+                    item{SourceCloudRow(tr("Cloud restore"),glyph=SourceGlyph.RESTORE,onClick={section="Cloud restore"})}
+                    item{SourceCloudRow(tr("Cloud activity"),glyph=SourceGlyph.CACHE,onClick={section="Cloud activity"})}
                 }
-                "Add a source"->{
-                    itemsIndexed(listOf("Files","Google Drive","Dropbox","Yandex Disk","MEGA","Nextcloud","WebDAV","S3 / R2")){_,k->
-                        OutlinedButton(onClick={kind=k;name=k;endpoint="";user="";password="";clientId="";notice="";section="Connect"},modifier=Modifier.fillMaxWidth()){Text(k)}
+                "Provider"->{
+                    if(showProvider=="iCloud Drive"){
+                        item{SourceLabel("Android has no native iCloud Drive sign-in. Use a folder you exported or a document provider you have installed.",13,color=Color.White.copy(alpha=.6f))}
+                        item{SourceCloudRow(tr("Cloud browse Files fallback"),glyph=SourceGlyph.FOLDER,onClick={configure("Files")})}
+                    } else {
+                        if(showProvider=="MEGA"&&!MegaCloud.available)item{SourceLabel("The MEGA SDK is not included in this Android build. Use a folder in Files if a document provider exposes it.",13,color=Color.White.copy(alpha=.6f))}
+                        itemsIndexed(slots.filter{it.kind==showProvider},key={_,s->s.id}){_,s->
+                            SourceCloudRow(s.name,store.problem(s).ifBlank{tr("Cloud configured")},SourceGlyph.PERSON,
+                                onClick={run{show(s)}})
+                        }
+                        item{SourceCloudRow(tr(if(showProvider=="MEGA"&&!MegaCloud.available)"Cloud browse Files fallback" else "Cloud add account"),
+                            glyph=if(showProvider=="MEGA"&&!MegaCloud.available)SourceGlyph.FOLDER else SourceGlyph.PLUS,arrow=false,
+                            onClick={configure(if(showProvider=="MEGA"&&!MegaCloud.available)"Files" else showProvider)})}
                     }
                 }
                 "Connect"->{
-                    item{Text(kind,style=MaterialTheme.typography.headlineMedium);Field("Account name",name){name=it}}
+                    item{SourceHeading("Cloud add account");Field("Account name",name){name=it}}
                     if(kind in setOf("WebDAV","Nextcloud","S3 / R2")){
                         item{Field("HTTPS endpoint"+if(kind=="S3 / R2")" (including bucket)" else "",endpoint){endpoint=it}}
                         item{Field(if(kind=="S3 / R2")"Access key ID" else "Username",user){user=it}}
                         item{Field(if(kind=="S3 / R2")"Secret access key" else "App password",password,true){password=it}}
                         if(kind=="S3 / R2")item{Field("Signing region",region){region=it}}
-                        item{Button(onClick={run{
+                        item{Button(onClick={run(CloudOperation.Connect){
                             val s=withContext(Dispatchers.IO){store.connect(name,kind,endpoint,region,JSONObject().put("user",user).put("password",password))}
                             password="";user="";refresh();show(s)
                         }},enabled=!busy){Text("Save source")}}
@@ -215,10 +294,11 @@ fun SourcesScreen(onBack:()->Unit,onPlay:(List<Track>,Int)->Unit){
                     val s=slots.firstOrNull{it.id==slotId}
                     if(s!=null){
                         item{Text(s.name,style=MaterialTheme.typography.headlineMedium);Text(s.kind);store.problem(s).takeIf{it.isNotBlank()}?.let{Text(it,style=MaterialTheme.typography.bodySmall)}}
-                        item{Row{TextButton(onClick={section="Source folders"}){Text("Select folders")};TextButton(onClick={section="Remote backups"}){Text("Backup & sync")}}}
+                        item{SourceCloudRow(tr("Select folders"),glyph=SourceGlyph.FOLDER,onClick={section="Source folders"})}
+                        item{SourceCloudRow(tr("Backup & sync"),glyph=SourceGlyph.BACKUP,onClick={section="Remote backups"})}
                         item{var auto by remember(s.id){mutableStateOf(store.flag(s,"autoScan"))}
-                            Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){Switch(auto,{auto=it;store.setFlag(s,"autoScan",it)});Text(" Scan automatically while active")}}
-                        item{Row {Button(onClick={run{tracks=store.scan(s){n->scope.launch{notice="Scanning · $n tracks"}};notice="${tracks.size} tracks indexed"}},enabled=!busy){Text("Scan music")};TextButton(onClick={forget=s},enabled=!busy){Text("Disconnect")}}}
+                            SourceSwitch("Scan automatically while active",auto){auto=it;store.setFlag(s,"autoScan",it)}}
+                        item{Row {Button(onClick={run(CloudOperation.Scan){tracks=store.scan(s){n->scope.launch{notice="Scanning · $n tracks"}};notice="${tracks.size} tracks indexed"}},enabled=!busy){Text("Scan music")};TextButton(onClick={forget=s},enabled=!busy){Text("Disconnect")}}}
                         if(s.kind in setOf("Google Drive","Dropbox","Yandex Disk"))item{
                             OutlinedButton(onClick={authorizeExisting(s,OAuthIntent.RECONNECT_READ)},
                                 enabled=!busy&&pendingProvider.isEmpty()){Text("Reconnect read access")}
@@ -234,12 +314,12 @@ fun SourcesScreen(onBack:()->Unit,onPlay:(List<Track>,Int)->Unit){
                         itemsIndexed(filtered,key={_,t->t.id}){i,t->OutlinedCard(Modifier.fillMaxWidth()){
                             Column(Modifier.padding(10.dp)){Text(t.title);Row{
                                 TextButton(onClick={onPlay(filtered,i)}){Text("Play")}
-                                TextButton(enabled=!busy,onClick={run{
+                                TextButton(enabled=!busy,onClick={run(CloudOperation.Pin){
                                     store.keepOffline(s,t.id)
                                     tracks=withContext(Dispatchers.IO){store.tracks(s)}
                                     notice="Saved for offline playback"
                                 }}){Text("Keep offline")}
-                                TextButton(enabled=!busy,onClick={run{
+                                TextButton(enabled=!busy,onClick={run(CloudOperation.Unpin){
                                     store.releaseOffline(s,t.id)
                                     tracks=withContext(Dispatchers.IO){store.tracks(s)}
                                     notice="Offline copy released"
@@ -253,6 +333,7 @@ fun SourcesScreen(onBack:()->Unit,onPlay:(List<Track>,Int)->Unit){
             }
         }
     }
+    }
     writeIntent?.let{s->AlertDialog(onDismissRequest={writeIntent=null},title={Text("Enable backup writes to ${s.name}?")},text={Text("Files are private only if this destination is private. This enables creating Spectrum archives, not deleting or editing your original music. Automatic backup and sync are separate switches.")},
         confirmButton={TextButton(onClick={writeIntent=null;grant(s)}){Text("Allow backup writes")}},dismissButton={TextButton(onClick={writeIntent=null}){Text("Cancel")}})}
     compact?.let{a->AlertDialog(onDismissRequest={compact=null},title={Text("Compact offline audio")},text={Column{
@@ -261,7 +342,7 @@ fun SourcesScreen(onBack:()->Unit,onPlay:(List<Track>,Int)->Unit){
         val saved=CompactAudio.target(ctx,a);if(saved.isFile)Text("Saved: "+saved.length()/1024+" KiB")
     }},confirmButton={TextButton(onClick={compact=null;run{val n=CompactAudio.create(ctx,a,bitrate);notice="Saved compact copy · "+n/1024+" KiB"}}){Text("Save")}},dismissButton={TextButton(onClick={compact=null}){Text("Cancel")}})}
     forget?.let{s->AlertDialog(onDismissRequest={forget=null},title={Text("Disconnect ${s.name}?")},text={Text("The provider keeps its originals. This device will no longer read from this source.")},
-        confirmButton={TextButton(onClick={forget=null;run{withContext(Dispatchers.IO){store.forget(s)};refresh();section="Sources"}}){Text("Disconnect")}},dismissButton={TextButton(onClick={forget=null}){Text("Cancel")}})}
+        confirmButton={TextButton(onClick={forget=null;run(CloudOperation.Disconnect){withContext(Dispatchers.IO){store.forget(s)};refresh();section="Sources"}}){Text("Disconnect")}},dismissButton={TextButton(onClick={forget=null}){Text("Cancel")}})}
 }
 
 @Composable private fun Field(label:String,value:String,hidden:Boolean=false,change:(String)->Unit){
@@ -275,57 +356,115 @@ fun SourcesScreen(onBack:()->Unit,onPlay:(List<Track>,Int)->Unit){
     val scope=rememberCoroutineScope()
     var apiId by remember{mutableStateOf("")};var hash by remember{mutableStateOf("")};var input by remember{mutableStateOf("")}
     var handle by rememberSaveable{mutableStateOf("DeezLoadApp")};var query by rememberSaveable{mutableStateOf("")};var useInline by rememberSaveable{mutableStateOf(true)}
-    var selected by remember{mutableStateOf(emptyList<TgAudio>())};var play by remember{mutableStateOf(false)}
-    var notice by remember{mutableStateOf("")};var progress by remember{mutableStateOf<Pair<Int,Int>?>(null)};var task by remember{mutableStateOf<Job?>(null)};var logout by remember{mutableStateOf(false)};var joining by remember{mutableStateOf<TgGate?>(null)}
-    fun requestImport(tracks:List<TgAudio>,start:Boolean){selected=tracks;play=start}
-    val fraction by animateFloatAsState(targetValue=s.fraction?:0f,label="Telegram download")
+    val account=remember(ctx){AccountClient.get(ctx)}
+    fun owner()=account.profile.value?.optString("id")?.takeIf{it.isNotBlank()}
+    val accountProfile by account.profile.collectAsState()
+    val accountId=accountProfile?.optString("id")?.takeIf{it.isNotBlank()}
+    var pending by remember{mutableStateOf<TelegramBatchPlan?>(null)}
+    var runner by remember{mutableStateOf<TelegramBatch?>(null)}
+    val batch=runner?.state?.collectAsState()?.value
+    val inTransfer=batch?.running==true
+    var notice by remember{mutableStateOf("")};var logout by remember{mutableStateOf(false)};var joining by remember{mutableStateOf<TgGate?>(null)}
+    fun requestImport(tracks:List<TgAudio>,start:Boolean){
+        if(!inTransfer&&!s.busy)pending=TelegramBatchPlan.create(tg.state.value,owner(),tracks,start)
+    }
+    fun clearTransfer(){
+        runner?.cancel()
+        runner=null
+        pending=null
+    }
+    LaunchedEffect(s.phase,s.connectedBot,s.collection,s.card?.message,s.gate,accountId){
+        if(runner?.plan?.origin?.matches(tg.state.value,owner())==false)clearTransfer()
+        if(pending?.origin?.matches(tg.state.value,owner())==false)pending=null
+    }
+    val accent=sourceAccent()
+    val apple=LocalAppearance.current!=Appearance.Spectrum
     LaunchedEffect(s.phase){input=""}
     LazyColumn(verticalArrangement=Arrangement.spacedBy(8.dp),contentPadding=PaddingValues(bottom=30.dp)){
-        item{Text("Telegram Music",style=MaterialTheme.typography.headlineMedium)}
+        if(s.phase!="Ready"){
+            item{Box(Modifier.padding(top=14.dp,bottom=16.dp)){TelegramConnectionArt(s.phase)}}
+            item{Column(Modifier.padding(bottom=18.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
+                SourceLabel(tr("Telegram connection title"),32,weight=FontWeight.Black,italic=!apple)
+                SourceLabel(tr("Telegram connection subtitle"),12,color=SourceOfflineMuted)
+            }}
+        }
         if(notice.isNotBlank())item{Text(notice,style=MaterialTheme.typography.bodySmall)}
         if(s.notice.isNotBlank())item{Text(s.notice,style=MaterialTheme.typography.bodySmall)}
         if(s.phase=="Setup"){
-            item{Text("Connect with credentials from your own Telegram application. Your session is stored only on this device.")}
-            item{Field("API ID",apiId){apiId=it}};item{Field("API hash",hash,true){hash=it}}
-            item{Button(onClick={tg.configure(apiId,hash);hash=""},enabled=!s.busy){Text("Connect Telegram")}}
+            item{SourceLabel(tr("Telegram local session"),12,color=SourceOfflineMuted,modifier=Modifier.padding(bottom=8.dp))}
+            item{TelegramSourceField("API ID",apiId,KeyboardType.Number){apiId=it.filter(Char::isDigit).take(9)}}
+            item{TelegramSourceField("API hash",hash,KeyboardType.Password,secret=true){hash=it.take(128)}}
+            item{TelegramSourceAction(tr("Connect Telegram"),enabled=!s.busy&&apiId.isNotBlank()&&hash.isNotBlank()){
+                tg.configure(apiId,hash);hash=""
+            }}
         }else if(s.phase=="Ready"){
             item{Field("Public music bot",handle){handle=it}}
             item{Field("Song, artist, Spotify album or playlist",query){query=it}}
             item{Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){Switch(useInline,{useInline=it});Text(" Inline search")}}
-            item{Row{Button(onClick={notice="";tg.search(handle,query,useInline)},enabled=!s.busy&&progress==null&&query.isNotBlank()){Text("Search")};TextButton(onClick={logout=true}){Text("Disconnect")}}}
-            s.gate?.let{gate->item{OutlinedButton(onClick={joining=gate}){Text(gate.label)}}}
-            s.card?.let{card->item{OutlinedCard(Modifier.fillMaxWidth().animateContentSize()){Column(Modifier.padding(16.dp)){Text(card.name,style=MaterialTheme.typography.titleLarge);Text(listOf(card.artist,"${card.total} tracks").filter{it.isNotBlank()}.joinToString(" · "))}}}}
-            itemsIndexed(s.inline){_,a->OutlinedCard(onClick={tg.select(a)},modifier=Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){Text(a.label);Text(a.subtitle,style=MaterialTheme.typography.bodySmall)}}}
-            itemsIndexed(s.choices){_,c->OutlinedButton(onClick={tg.choose(c)},enabled=!s.busy){Text(c.label)}}
-            if(s.audios.size>1)item{Button(onClick={requestImport(s.audios,false)},enabled=progress==null&&!s.busy){Text("Import collection · ${s.audios.size} tracks")}}
-            if(progress!=null || s.fraction!=null)item{Column(Modifier.fillMaxWidth().animateContentSize()){progress?.let{Text("Downloading ${it.first} / ${it.second}")};if(s.fraction==null)LinearProgressIndicator(Modifier.fillMaxWidth())else LinearProgressIndicator(progress={fraction},modifier=Modifier.fillMaxWidth());TextButton(onClick={task?.cancel();tg.cancelDownload()}){Text("Cancel download")}}}
-            itemsIndexed(s.audios,key={_,a->a.message}){_,a->OutlinedCard(Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){Text(a.title);Text(a.artist,style=MaterialTheme.typography.bodySmall)
-                Row{TextButton(onClick={requestImport(listOf(a),true)},enabled=!s.busy&&progress==null){Text("Download & play")};TextButton(onClick={requestImport(listOf(a),false)},enabled=!s.busy&&progress==null){Text("Import")}}
-            }}}
+            item{Row{
+                Button(onClick={notice="";clearTransfer();tg.search(handle,query,useInline)},enabled=!s.busy&&!inTransfer&&query.isNotBlank()){Text("Search")}
+                TextButton(onClick={logout=true},enabled=!inTransfer&&!s.busy){Text("Disconnect")}
+            }}
+            s.gate?.let{gate->item{OutlinedButton(onClick={joining=gate},enabled=!inTransfer&&!s.busy){Text(gate.label)}}}
+            s.card?.let{card->item{TelegramCollectionHeader(card,batch?.saved?.takeIf{runner?.plan?.collectionKey!=null})}}
+            itemsIndexed(s.inline){_,a->OutlinedCard(onClick={clearTransfer();tg.select(a)},enabled=!inTransfer&&!s.busy,
+                modifier=Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){Text(a.label);Text(a.subtitle,style=MaterialTheme.typography.bodySmall)}}}
+            itemsIndexed(s.choices){_,c->OutlinedButton(onClick={clearTransfer();tg.choose(c)},enabled=!s.busy&&!inTransfer){Text(c.label)}}
+            if(s.audios.size>1&&batch==null)item{
+                TelegramSourceAction(tr("Get all"),enabled=!s.busy,collection=true){requestImport(s.audios,false)}
+            }
+            if(batch!=null)item{
+                TelegramBatchControls(batch,s.fraction,accent,canRetry=!s.busy,
+                    onCancel={runner?.cancel()},onRetry={runner?.start()})
+            }
+            val transferRows=batch?.rows.orEmpty().associateBy{it.audio.message}
+            itemsIndexed(s.audios,key={_,a->a.message}){_,a->
+                val entered=transferRows[a.message]
+                if(entered!=null)TelegramBatchStatusRow(entered,accent,s.fraction,duringBatch=inTransfer,canRetry=!s.busy,
+                    onRetry={runner?.start(a.message)})
+                else OutlinedCard(Modifier.fillMaxWidth()){
+                    Column(Modifier.padding(12.dp)){
+                        Text(a.title);Text(a.artist,style=MaterialTheme.typography.bodySmall)
+                        Row{
+                            TextButton(onClick={requestImport(listOf(a),true)},enabled=!s.busy&&!inTransfer){Text("Download & play")}
+                            TextButton(onClick={requestImport(listOf(a),false)},enabled=!s.busy&&!inTransfer){Text("Import")}
+                        }
+                    }
+                }
+            }
         }else {
-            item{Text(s.phase,style=MaterialTheme.typography.titleLarge)}
             if(s.phase in listOf("Phone","Code","Email","Email code","Password")){
-                item{Field(if(s.phase=="Phone")"Phone with country code" else s.phase,input,s.phase=="Code"||s.phase=="Password"){input=it}}
-                item{Button(onClick={tg.authenticate(input)},enabled=!s.busy&&input.isNotBlank()){Text("Continue")}}
-            }else item{LinearProgressIndicator(Modifier.fillMaxWidth())}
+                val prompt=when(s.phase){"Phone"->"Phone number";"Code"->"Telegram login code";"Password"->"Telegram two-step password";else->s.phase}
+                val action=when(s.phase){"Phone"->"Telegram request code";"Code"->"Telegram confirm code";"Password"->"Telegram sign in";else->"Continue"}
+                val keyboard=when(s.phase){"Phone"->KeyboardType.Phone;"Code","Email code"->KeyboardType.NumberPassword;"Email"->KeyboardType.Email;else->KeyboardType.Password}
+                item{TelegramSourceField(prompt,input,keyboard,s.phase in setOf("Code","Email code","Password"),
+                    enabled=!s.busy,canReveal=s.phase=="Password"){input=it.take(256)}}
+                item{TelegramSourceAction(tr(action),enabled=!s.busy&&input.isNotBlank()){tg.authenticate(input)}}
+            }else item{SourceTransferRail(accent,null)}
             item{TextButton(onClick={logout=true}){Text("Disconnect")}}
         }
     }
-    if(selected.isNotEmpty())AlertDialog(onDismissRequest={selected=emptyList()},title={Text("Import authorized audio?")},text={Text("Confirm you have permission to save ${selected.size} recording(s). Protected messages are never imported.")},
-        confirmButton={TextButton(onClick={
-            val list=selected;selected=emptyList();val shouldPlay=play;val collection=s.collection;val bot=s.connectedBot;val card=s.card
-            task=scope.launch{
-                val out=ArrayList<Track>()
-                try{for((i,a) in list.withIndex()){
-                    progress=(i+1) to list.size;out+=tg.download(a)
-                    if(list.size>1)LibraryStore.get(ctx).upsertCollection((collection?.let{u->"spotify:"+u.substringAfter("open.spotify.com/").replace('/',':')}?:if(card?.kind=="album")"telegram:album:"+card.artist+":"+card.name+":"+card.total else "telegram:collection:"+bot+":"+list.first().message),card?.name?:collection?.substringAfterLast('/')?.let{"Telegram collection · ${it.take(7)}"}?:"Telegram · "+list.first().title,out.map{it.id})
-                };notice="${out.size} recording(s) saved";if(shouldPlay&&out.isNotEmpty())onPlay(out,0)}
-                catch(t:Throwable){notice=if(t is CancellationException)"Cancelled; ${out.size} already saved" else (t.message?:"Download failed")}
-                finally{progress=null}
-            }
-        }){Text("I have permission")}},dismissButton={TextButton(onClick={selected=emptyList()}){Text("Cancel")}})
+    pending?.let{plan->
+        AlertDialog(onDismissRequest={pending=null},title={Text("Import authorized audio?")},
+            text={Text("Confirm you have permission to save ${plan.rows.size} recording(s). Protected messages are never imported.")},
+            confirmButton={TextButton(onClick={
+                pending=null
+                val latest=tg.state.value
+                if(latest.busy || !plan.origin.matches(latest,owner()) || !latest.audios.containsAll(plan.rows)){
+                    notice="This Telegram result changed. Search again to import."
+                }else {
+                    val store=LibraryStore.get(ctx)
+                    val worker=TelegramBatch(plan,scope,eligible={plan.origin.matches(tg.state.value,owner())},
+                        download={tg.download(it)},persist={ids->
+                            plan.collectionKey?.let{key->store.upsertCollection(key,plan.name,ids)}
+                        },onPlay={onPlay(listOf(it),0)})
+                    runner=worker
+                    worker.start()
+                }
+            }){Text("I have permission")}},dismissButton={TextButton(onClick={pending=null}){Text(tr("Cancel"))}})
+    }
     joining?.let{g->AlertDialog(onDismissRequest={joining=null},title={Text("Join this Telegram channel?")},text={Text(g.url+"\nThe account will join this free channel and ask the selected bot to verify membership.")},
         confirmButton={TextButton(onClick={joining=null;tg.join(g)}){Text("Join & verify")}},dismissButton={TextButton(onClick={joining=null}){Text("Cancel")}})}
     if(logout)AlertDialog(onDismissRequest={logout=false},title={Text("Disconnect Telegram?")},text={Text("This signs out and removes the device session. Imported music stays in your library.")},
-        confirmButton={TextButton(onClick={logout=false;tg.logout()}){Text("Disconnect")}},dismissButton={TextButton(onClick={logout=false}){Text("Cancel")}})
+        confirmButton={TextButton(onClick={logout=false;clearTransfer();tg.logout()}){Text("Disconnect")}},dismissButton={TextButton(onClick={logout=false}){Text("Cancel")}})
 }

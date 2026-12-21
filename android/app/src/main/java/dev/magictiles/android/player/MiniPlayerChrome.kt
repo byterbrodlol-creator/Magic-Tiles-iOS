@@ -3,6 +3,8 @@ package dev.magictiles.android.player
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -33,10 +35,11 @@ import dev.magictiles.android.model.Appearance
 import dev.magictiles.android.settings.tr
 import kotlin.math.*
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable internal fun NativeMiniPlayer(
     controller:PlaybackController,appearance:Appearance,onExpand:()->Unit,
     modifier:Modifier=Modifier,showArtwork:Boolean=true,onArtworkFrame:(Rect)->Unit={},onCardFrame:(Rect)->Unit={},
-    onLift:(Float?)->Unit={}
+    onLift:(Float?)->Unit={},onMore:(()->Unit)?=null,contextMenu:@Composable ()->Unit={}
 ){
     val track=controller.track ?: return
     val isApple=appearance!=Appearance.Spectrum
@@ -54,6 +57,7 @@ import kotlin.math.*
     val expand by rememberUpdatedState(onExpand);val lift by rememberUpdatedState(onLift)
     val frameArt by rememberUpdatedState(onArtworkFrame);val frameMini by rememberUpdatedState(onCardFrame)
     val label=tr("Playing now")+": "+track.title
+    val moreLabel=tr("More")
     val left=if(liquid)15.dp else if(isApple)18.dp else 6.dp
     val right=if(isApple)10.dp else 6.dp
     val artwork=if(liquid)34.dp else if(isApple)42.dp else 37.dp
@@ -67,7 +71,9 @@ import kotlin.math.*
             Row(Modifier.matchParentSize().padding(start=left,end=right),
                 horizontalArrangement=Arrangement.spacedBy(if(isApple)0.dp else 4.dp),
                 verticalAlignment=Alignment.CenterVertically){
-                Row(Modifier.weight(1f).fillMaxHeight().clickable(role=Role.Button,onClickLabel=label){expand()}
+                Row(Modifier.weight(1f).fillMaxHeight().combinedClickable(role=Role.Button,onClickLabel=label,
+                    onLongClickLabel=if(onMore==null)null else moreLabel,onLongClick=onMore,onClick={expand()})
+                    .testTag(if(isApple)"apple-player-open" else "spectrum-player-open")
                     .then(if(isApple)Modifier.pointerInput(controller,liquid){
                         var dx=0f;var dy=0f;var axis=0;val velocity=VelocityTracker()
                         detectDragGestures(onDragStart={dx=0f;dy=0f;axis=0;velocity.resetTracking()},
@@ -122,6 +128,7 @@ import kotlin.math.*
                 NativePlayButton(controller.playing,23,Modifier.size(side),apple=isApple,scalePress=false,onClick=controller::toggle)
                 NativeSkipButton(true,if(isApple)21 else 23,Modifier.size(side),apple=isApple,scalePress=false,click=controller::next)
             }
+            if(isApple)Box(Modifier.align(Alignment.TopEnd)){contextMenu()}
             if(!isApple)Canvas(Modifier.align(Alignment.TopCenter).fillMaxWidth().height(2.dp)){
                 drawRect(accent,size=Size(size.width*progress,size.height))
             }else if(!liquid)HorizontalDivider(Modifier.align(Alignment.TopCenter),thickness=.5.dp,color=Color.White.copy(alpha=.14f))

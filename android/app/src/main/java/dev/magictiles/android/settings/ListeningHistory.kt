@@ -43,6 +43,7 @@ internal class HistoryStore constructor(private val ctx:Context) {
         require(d.version==3);db=d
     }
     val version=MutableStateFlow(0)
+    internal val recentRevision=MutableStateFlow(0)
     val generation=AtomicInteger(0)
     private val backlog=ArrayDeque<()->Unit>()
     fun write(t:ListenTimeline,rows:List<Slice>,generationAtPlay:Int) {
@@ -61,10 +62,27 @@ internal class HistoryStore constructor(private val ctx:Context) {
                         rows.forEach{e->d.execSQL(q,arrayOf(t.session,e.sequence,e.kind,e.stamp/1000.0,e.localDay,e.hour,e.zone,e.offset,e.position,e.seconds,e.heard,e.percent))}
                         d.setTransactionSuccessful()
                     } finally {d.endTransaction()}
+                    if(rows.any{it.kind=="start"||it.kind=="resume"})recentRevision.value++
                 }
             }
             try{while(backlog.isNotEmpty()){backlog.first().invoke();backlog.removeFirst()};version.value++}catch(e:Exception){if(backlog.size>256)backlog.removeFirst();Log.w("ListeningHistory","Checkpoint deferred",e)}
         }
+    }
+    /** Only actual player start/resume events; selection, seeks and skips do not become recent plays. */
+    internal suspend fun recentLibraryFingerprints():List<String> = withContext(dispatcher){
+        val seen=LinkedHashSet<String>()
+        val sql="""SELECT m.payload,MAX(e.stamp) AS played
+            FROM events e JOIN plays p ON e.play=p.id JOIN media m ON p.digest=m.digest
+            WHERE e.kind IN ('start','resume') GROUP BY m.digest
+            ORDER BY played DESC, MAX(e.play) DESC, MAX(e.seq) DESC LIMIT 4096"""
+        open().rawQuery(sql,null).use{c->
+            while(seen.size<512&&c.moveToNext()){
+                ensureActive()
+                val recording=runCatching{snapshot(c.getBlob(0))}.getOrNull()
+                recording?.fingerprint?.takeIf{it.isNotBlank()}?.let(seen::add)
+            }
+        }
+        seen.toList()
     }
     private fun firstLocal():LocalDate?=open().rawQuery("SELECT MIN(day) FROM events",null).use{if(it.moveToFirst()&&!it.isNull(0)) monday(LocalDate.ofEpochDay(it.getLong(0))) else null}
     suspend fun first():LocalDate?=withContext(dispatcher){firstLocal()}
@@ -131,6 +149,7 @@ internal class HistoryStore constructor(private val ctx:Context) {
             } finally {d.execSQL("DETACH DATABASE incoming")}
             if(replace)generation.incrementAndGet()
             version.value++
+            recentRevision.value++
         } finally {temp.delete()}
     }
 }

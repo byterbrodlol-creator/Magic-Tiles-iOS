@@ -4,7 +4,8 @@ import kotlin.math.*
 
 internal enum class Difficulty(val title:String, val speed:Double, val threshold:Double, val pair:Double) {
     EASY("Easy",.43,.63,.95), NORMAL("Normal",.55,.42,.83), HARD("Hard",.83,.23,.68), EXPERT("Expert",1.25,.075,.54);
-    val gap get() = .237/speed
+    // Retain iOS TileRules' operand order. The rounded decimal literal .237 is one ULP lower.
+    val gap get() = (.225+.012)/speed
 }
 
 internal data class Attack(val time:Double,val strength:Double,val bass:Double,val high:Double,val layered:Double,

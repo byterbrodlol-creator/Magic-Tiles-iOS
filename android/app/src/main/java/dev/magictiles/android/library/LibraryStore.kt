@@ -96,17 +96,43 @@ class LibraryStore private constructor(private val context: Context) {
     /** Content validation still uses Android's decoder; saved user edits win on duplicates. */
     internal suspend fun importVerifiedFile(uri:Uri,displayName:String,title:String,artist:String,durationMs:Long):Track =
         importAudio(uri,displayName,VerifiedAudioLabel(title,artist,durationMs))
+    /** Wave commits the owned copy, non-destructive source attribution and first favorite in one transaction. */
+    internal suspend fun importWavePreview(uri:Uri,displayName:String,title:String,artist:String,durationMs:Long,
+        favorite:Boolean,authorized:()->Boolean):Track =
+        importAudio(uri,displayName,VerifiedAudioLabel(title,artist,durationMs),WaveImport(favorite,authorized))
+    private data class WaveImport(val favorite:Boolean,val authorized:()->Boolean)
+    private fun SQLiteDatabase.completeWaveImport(id:String,wave:WaveImport?){
+        if(wave==null)return
+        require(wave.authorized())
+        // Never overwrite an existing origin, especially a rights-restricted Archive/Online copy.
+        execSQL("INSERT OR IGNORE INTO sources(track,origin) VALUES(?,'Telegram')",arrayOf(id))
+        if(wave.favorite)execSQL("UPDATE tracks SET favorite=1 WHERE id=?",arrayOf(id))
+        require(wave.authorized())
+    }
+    internal suspend fun toggleWaveFavorite(id:String,authorized:()->Boolean):Boolean=write{
+        require(authorized())
+        if(existing(id)==null)return@write false
+        execSQL("UPDATE tracks SET favorite=1-favorite WHERE id=?",arrayOf(id))
+        require(authorized());true
+    }
+    /** A Files pin is a locator switch, not a rescan or a metadata replacement. */
+    internal suspend fun rebindCloudLocator(id:String,from:String,to:String):Boolean=write{
+        require(id.startsWith("cloud-")&&Uri.parse(from).scheme=="content"&&Uri.parse(to).scheme=="content")
+        update("tracks",ContentValues().apply{put("uri",to)},"id=? AND uri=?",arrayOf(id,from))>0
+    }
     private data class VerifiedAudioLabel(val title:String,val artist:String,val durationMs:Long)
-    private suspend fun importAudio(uri:Uri,displayName:String?,verified:VerifiedAudioLabel?):Track = withContext(Dispatchers.IO){
+    private suspend fun importAudio(uri:Uri,displayName:String?,verified:VerifiedAudioLabel?,wave:WaveImport?=null):Track = withContext(Dispatchers.IO){
+        if(wave!=null)require(wave.authorized())
         val file = stageAudio(context,uri,displayName)
         try {
             write {
+                if(wave!=null)require(wave.authorized())
                 val prior=existing(file.id)
                 if(prior!=null) {
                     val u=Uri.parse(prior.uri)
                     val path=u.path?.let{File(it).canonicalFile}
                     val repair=u.scheme=="file" && path!=null && path.parentFile==mediaFolder(context).canonicalFile && !path.isFile
-                    if(!repair) return@write prior
+                    if(!repair){completeWaveImport(prior.id,wave);return@write prior}
                 }
                 // Validate and read metadata before moving any file into the managed library.
                 val (decoded, cover, embeddedLyrics) = file.readMetadata()
@@ -120,7 +146,7 @@ class LibraryStore private constructor(private val context: Context) {
                 try {
                     check(file.staged.renameTo(target)) { "Could not save audio on this device" }
                     val art = cover?.let { bytes -> runCatching { file.artwork.writeBytes(bytes); Uri.fromFile(file.artwork).toString() }.getOrNull() }
-                    if(prior==null)track.copy(artworkUri=art).also{
+                    val imported=if(prior==null)track.copy(artworkUri=art).also{
                         save(it,true)
                         if(embeddedLyrics!=null)execSQL("UPDATE tracks SET lyrics=? WHERE id=?",arrayOf(embeddedLyrics,it.id))
                     } else {
@@ -128,6 +154,8 @@ class LibraryStore private constructor(private val context: Context) {
                             arrayOf(track.uri,track.durationMs,art,embeddedLyrics,prior.id))
                         existing(prior.id)!!
                     }
+                    completeWaveImport(imported.id,wave)
+                    imported
                 } catch (e: Throwable) { target.delete(); file.artwork.delete(); throw e }
             }
         } finally { file.staged.delete() }
@@ -274,6 +302,12 @@ class LibraryStore private constructor(private val context: Context) {
     }
     internal suspend fun portableTracks():Map<String,String> = read {
         rawQuery("SELECT track,state FROM spectrum_track",null).rows{getString(0) to getString(1)}.toMap()
+    }
+    internal suspend fun archiveLinks(trackId:String):ArchiveLibraryLinks?=read{
+        val state=rawQuery("SELECT state FROM spectrum_track WHERE track=?",arrayOf(trackId))
+            .use{if(it.moveToFirst())it.getString(0) else null} ?: return@read null
+        val link=runCatching{org.json.JSONObject(state).optJSONObject("archiveCredit")}.getOrNull()?:return@read null
+        archiveLibraryLinks(link.optString("details"),link.optString("license"))
     }
     internal suspend fun setArchiveCreditIfMissing(id:String,credit:String)=write {
         val old=rawQuery("SELECT state FROM spectrum_track WHERE track=?",arrayOf(id)).use{if(it.moveToFirst())it.getString(0) else null}

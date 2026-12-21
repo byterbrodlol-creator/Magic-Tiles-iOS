@@ -17,7 +17,7 @@ import androidx.compose.ui.unit.*
 import org.json.JSONObject
 import kotlin.math.*
 
-@Composable internal fun ProfileIdentity(profile:JSONObject){
+@Composable internal fun ProfileIdentity(profile:JSONObject,avatarModifier:Modifier=Modifier){
     val k=skin();val ctx=LocalContext.current;val appearance=remember(profile){runCatching{JSONObject(profile.getString("appearance"))}.getOrDefault(JSONObject())}
     val palette=listOf(Color(0xff8bcbe7),Color(0xffa98cf2),Color(0xffeca1c6),Color(0xff9ad9af),Color(0xffebc58b),Color(0xffb6c5da))
     val seed=profile.optString("id").hashCode()
@@ -44,7 +44,7 @@ import kotlin.math.*
                 }
             }
         }
-        Row(Modifier.matchParentSize().padding(20.dp),verticalAlignment=Alignment.CenterVertically){Avatar(profile,82);Spacer(Modifier.width(14.dp));Column{Text(profile.optString("nickname"),color=Color.White,fontWeight=FontWeight.Bold,fontSize=26.sp);Hint("@"+profile.optString("username"))}}
+        Row(Modifier.matchParentSize().padding(20.dp),verticalAlignment=Alignment.CenterVertically){Avatar(profile,82,avatarModifier);Spacer(Modifier.width(14.dp));Column{Text(profile.optString("nickname"),color=Color.White,fontWeight=FontWeight.Bold,fontSize=26.sp);Hint("@"+profile.optString("username"))}}
     }
 }
 

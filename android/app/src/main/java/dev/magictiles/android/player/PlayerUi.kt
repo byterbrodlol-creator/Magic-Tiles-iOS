@@ -43,6 +43,8 @@ import dev.magictiles.android.library.ArtistProfile
 import dev.magictiles.android.library.LibraryStore
 import dev.magictiles.android.model.*
 import dev.magictiles.android.settings.tr
+import dev.magictiles.android.wave.WavePreviewSaves
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -112,7 +114,7 @@ internal fun msLabel(ms:Long):String {
 }
 
 @Composable fun PlayerScreen(
-    controller:PlaybackController,onSources:()->Unit={},onLibrary:(()->Unit)?=null,
+    controller:PlaybackController,onSources:()->Unit={},onLibrary:(()->Unit)?=null,onSettings:(()->Unit)?=null,
     drawAppleBackdrop:Boolean=true,drawAppleArtwork:Boolean=true,onAppleArtworkFrame:(Rect)->Unit={},
     onAppleBackdropTint:(Color)->Unit={},onAppleDismissTravel:(Float?)->Unit={},onClose:()->Unit
 ){
@@ -133,6 +135,8 @@ internal fun msLabel(ms:Long):String {
     LaunchedEffect(coverTint){if(coverTint!=null){appleColor=coverTint;onAppleBackdropTint(coverTint)}}
     val accent=LocalMusicAccent.current ?: coverTint?.let(::spectrumPlayerAccent) ?: Color(0xffa4ef4f)
     val playing=controller.playing
+    val tempFavorite=wavePlayerSaveState(track)
+    var favoriteError by remember(track?.id){mutableStateOf<String?>(null)}
     BackHandler { if(artist.isNotEmpty())artist="" else if(pane!=PlayerPane.Cover)pane=PlayerPane.Cover else onClose() }
     Box(Modifier.fillMaxSize().testTag("full-player")){
         if(appearance!=Appearance.Spectrum && drawAppleBackdrop)AppleMusicBackdrop(appleColor,playing,Modifier.matchParentSize())
@@ -145,22 +149,33 @@ internal fun msLabel(ms:Long):String {
                 }
             }
         }else{
-            val toggleFavorite:()->Unit={scope.launch{store.toggleFavorite(track.id)}}
+            val waveAllowed=tempFavorite!=null
+            val favoriteAvailable=!track.id.isEphemeralTrackId() || waveAllowed
+            val favoriteEnabled=!waveAllowed || tempFavorite?.busy==false
+            val toggleFavorite:()->Unit={scope.launch{
+                try{
+                    if(waveAllowed)WavePreviewSaves.get(ctx).save(track,favorite=true)
+                    else if(!track.id.isEphemeralTrackId())store.toggleFavorite(track.id)
+                }catch(e:CancellationException){throw e}catch(e:Exception){favoriteError=e.localizedMessage.orEmpty()}
+            }}
             val changePane:(PlayerPane)->Unit={pane=it}
-            val favorite=track.id in favs
+            val favorite=(tempFavorite?.savedId ?: track.id) in favs
             if(appearance==Appearance.Spectrum){
                 SpectrumPlayerChrome(track,controller,pane,vinyl,artworkVisible,accent,favorite,library,favs,
-                    changePane,{artist=track.artist},toggleFavorite,{menu=true}){
+                    changePane,{artist=track.artist},toggleFavorite,{menu=true},favoriteAvailable,favoriteEnabled){
                     if(pane==PlayerPane.Lyrics)LyricsPane(track,controller)
                     if(pane==PlayerPane.Queue)QueuePane(controller,library,favs)
                 }
             }else{
+                val appleActions=remember{AppleTrackMenu()}
                 ApplePlayerChrome(track,controller,appearance,pane,favorite,changePane,onLibrary ?: onClose,onClose,
-                    {artist=track.artist},toggleFavorite,{menu=true},showHero=drawAppleArtwork,
+                    {artist=track.artist},toggleFavorite,{appleActions.open(track)},
+                    moreMenu={appleActions.Anchor(controller,onLibrary ?: onClose,onSettings)},showHero=drawAppleArtwork,
+                    favoriteAvailable=favoriteAvailable,favoriteEnabled=favoriteEnabled,
                     onArtworkFrame=onAppleArtworkFrame,onDismissTravel=onAppleDismissTravel){
                     Box(Modifier.fillMaxSize().padding(horizontal=24.dp)){
                         if(pane==PlayerPane.Lyrics)LyricsPane(track,controller,apple=true)
-                        if(pane==PlayerPane.Queue)QueuePane(controller,library,favs)
+                        if(pane==PlayerPane.Queue)QueuePane(controller,library,favs,apple=true)
                     }
                 }
             }
@@ -192,6 +207,8 @@ internal fun msLabel(ms:Long):String {
         if(sleep) AlertDialog(onDismissRequest={sleep=false},title={Text(tr("Offline sleep timer"))},text={Column {
             for(n in listOf(0,5,10,15,30,45,60)) TextButton(onClick={controller.setSleep(n);sleep=false}){Text(if(n==0)tr("Off")else tr("Offline minutes %lld").replace("%lld",n.toString()))}
         }},confirmButton={TextButton(onClick={sleep=false}){Text(tr("Cancel"))}})
+        favoriteError?.let{msg->AlertDialog(onDismissRequest={favoriteError=null},title={Text(tr("Audio import failed"))},
+            text={Text(msg)},confirmButton={TextButton(onClick={favoriteError=null}){Text(tr("Close"))}})}
         controller.error?.let{msg->AlertDialog(onDismissRequest=controller::clearError,title={Text(tr("Offline playback failed"))},text={Text(msg)},confirmButton={TextButton(onClick=controller::clearError){Text(tr("Close"))}})}
     }
 }
@@ -245,47 +262,35 @@ internal fun msLabel(ms:Long):String {
         }
     }
 }
-@Composable private fun QueuePane(ctl:PlaybackController,library:List<Track>,favorites:Set<String>){
+@Composable private fun QueuePane(ctl:PlaybackController,library:List<Track>,favorites:Set<String>,apple:Boolean=false){
     var add by rememberSaveable{mutableStateOf(false)}
     val tail=ctl.queue.drop((ctl.index+1).coerceAtLeast(0))
+    var editFade by remember{mutableStateOf<Track?>(null)}
     Column{
         Row(Modifier.fillMaxWidth().padding(top=8.dp),verticalAlignment=Alignment.CenterVertically){
-            Text(tr("Offline queue"),Modifier.weight(1f),fontSize=24.sp,fontWeight=FontWeight.Bold,color=White)
+            Text(tr(if(apple)"Next" else "Offline queue"),Modifier.weight(1f),fontSize=if(apple)17.sp else 24.sp,
+                fontWeight=FontWeight.Bold,color=White)
+            if(!apple&&ctl.track!=null){
+                val current=ctl.track
+                val fade=rememberLocalAnalysisAvailable(current,true)
+                if(fade&&ctl.durationMs>=100)action(Icons.Default.Tune,tr("Smart Crossfade")){editFade=current}
+            }
+            if(apple){
+                action(if(ctl.shuffle==2)Icons.Default.AutoAwesome else Icons.Default.Shuffle,tr(if(ctl.shuffle==2)"Smart Shuffle" else "Offline shuffle"),ctl.shuffle!=0){ctl.cycleShuffle(library,favorites)}
+                action(if(ctl.repeatMode==androidx.media3.common.Player.REPEAT_MODE_ONE)Icons.Default.RepeatOne else Icons.Default.Repeat,tr("Offline repeat"),ctl.repeatMode!=androidx.media3.common.Player.REPEAT_MODE_OFF){ctl.cycleRepeat()}
+            }
             action(Icons.Default.Add,tr("Offline add to queue")){add=true}
-            action(if(ctl.shuffle==2)Icons.Default.AutoAwesome else Icons.Default.Shuffle,tr(if(ctl.shuffle==2)"Smart Shuffle" else "Offline shuffle"),ctl.shuffle!=0){ctl.cycleShuffle(library,favorites)}
-            action(if(ctl.repeatMode==androidx.media3.common.Player.REPEAT_MODE_ONE)Icons.Default.RepeatOne else Icons.Default.Repeat,tr("Offline repeat"),ctl.repeatMode!=androidx.media3.common.Player.REPEAT_MODE_OFF){ctl.cycleRepeat()}
         }
-        if(tail.size>1)TextButton(onClick=ctl::randomizeUpcoming){Text(tr("Offline shuffle queue"))}
-        if(tail.isEmpty())Text(tr("Offline empty queue"),color=Soft,modifier=Modifier.padding(vertical=12.dp))
+        if(!apple)TextButton(onClick=ctl::randomizeUpcoming,enabled=tail.size>1){Text(tr("Offline shuffle queue"))}
+        if(tail.isEmpty())Text(tr(if(apple)"No results" else "Offline empty queue"),color=Soft,modifier=Modifier.padding(vertical=12.dp))
         LazyColumn(Modifier.fillMaxSize()){
             itemsIndexed(tail,key={i,t->t.id+":"+i}){index,t->
-                var edit by remember{mutableStateOf(false)}
                 val at=ctl.index+1+index
-                Row(Modifier.fillMaxWidth().clickable{ctl.select(at)}.heightIn(min=56.dp),verticalAlignment=Alignment.CenterVertically){
-                    Cover(t,Modifier.size(42.dp).clip(RoundedCornerShape(7.dp)))
-                    Column(Modifier.weight(1f).padding(horizontal=8.dp)){
-                        Text(t.title,color=White,maxLines=1,overflow=TextOverflow.Ellipsis)
-                        Text(t.artist,color=Soft,fontSize=12.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
-                    }
-                    if(t.id in ctl.picks)Icon(Icons.Default.AutoAwesome,"Wave",tint=Soft,modifier=Modifier.size(16.dp))
-                    Box {
-                        IconButton(onClick={edit=true},modifier=Modifier.pointerInput(t.id,at,tail.size) {
-                            var dy=0f
-                            detectVerticalDragGestures(onDragStart={dy=0f},onDragEnd={
-                                val step=(dy/56.dp.toPx()).roundToInt()
-                                if(step!=0)ctl.move(at,(at+step).coerceIn(ctl.index+1,ctl.queue.lastIndex))
-                            }){change,delta->dy+=delta;change.consume()}
-                        }){Icon(Icons.Default.DragHandle,tr("More"),tint=Soft)}
-                        DropdownMenu(expanded=edit,onDismissRequest={edit=false}){
-                            DropdownMenuItem(text={Text("↑")},onClick={ctl.move(at,at-1);edit=false},enabled=index>0)
-                            DropdownMenuItem(text={Text("↓")},onClick={ctl.move(at,at+1);edit=false},enabled=index<tail.lastIndex)
-                            DropdownMenuItem(text={Text(tr("Remove"))},onClick={ctl.remove(at);edit=false})
-                        }
-                    }
-                }
+                QueueTrackRow(t,ctl,at,index,tail.size,apple){editFade=t}
             }
         }
     }
+    editFade?.let{pick->FadeEditor(pick,if(ctl.track?.id==pick.id)ctl.durationMs else pick.durationMs){editFade=null}}
     if(add){
         var query by rememberSaveable{mutableStateOf("")}
         AlertDialog(onDismissRequest={add=false},title={Text(tr("Offline add to queue"))},text={Column{
@@ -302,6 +307,60 @@ internal fun msLabel(ms:Long):String {
         }},confirmButton={TextButton(onClick={add=false}){Text(tr("Done"))}})
     }
 }
+@OptIn(ExperimentalFoundationApi::class,ExperimentalMaterial3Api::class)
+@Composable private fun QueueTrackRow(t:Track,ctl:PlaybackController,at:Int,index:Int,count:Int,apple:Boolean,onFade:()->Unit){
+    var edit by remember(t.id){mutableStateOf(false)}
+    val fade=rememberLocalAnalysisAvailable(t,edit)&&t.durationMs>=100
+    val temporary=t.id.isEphemeralTrackId()
+    val more=tr("More")
+    val select:()->Unit={val real=ctl.queue.indexOfFirst{it.id==t.id};if(real>ctl.index)ctl.select(real)}
+    val remove:()->Unit={val real=ctl.queue.indexOfFirst{it.id==t.id};if(real>ctl.index)ctl.remove(real)}
+    val content:@Composable ()->Unit={
+        Row(Modifier.fillMaxWidth().heightIn(min=56.dp),verticalAlignment=Alignment.CenterVertically){
+            Row(Modifier.weight(1f).fillMaxHeight().combinedClickable(role=Role.Button,onClick=select,
+                onLongClick={edit=true},onLongClickLabel=more).heightIn(min=56.dp),verticalAlignment=Alignment.CenterVertically){
+                Cover(t,Modifier.size(if(apple)42.dp else 37.dp).clip(if(apple)RoundedCornerShape(7.dp)else RectangleShape))
+                Column(Modifier.weight(1f).padding(horizontal=8.dp)){
+                    Text(t.title,color=White,fontSize=if(apple)16.sp else 14.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
+                    Text(t.artist,color=Soft,fontSize=12.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
+                }
+                if(t.id in ctl.picks)WavePickMark()
+            }
+            Box{
+                IconButton(onClick={edit=true},modifier=Modifier.testTag("queue-row-actions-${t.id}").pointerInput(t.id,at,count) {
+                    var dy=0f
+                    detectVerticalDragGestures(onDragStart={dy=0f},onDragEnd={
+                        val step=(dy/56.dp.toPx()).roundToInt()
+                        if(step!=0&&ctl.queue.getOrNull(at)?.id==t.id&&at>ctl.index)
+                            ctl.move(at,(at+step).coerceIn(ctl.index+1,ctl.queue.lastIndex))
+                    }){change,delta->dy+=delta;change.consume()}
+                }){Icon(if(apple)Icons.Default.MoreHoriz else Icons.Default.DragHandle,more,tint=Soft)}
+                DropdownMenu(expanded=edit,onDismissRequest={edit=false}){
+                    if(fade)DropdownMenuItem(text={Text(tr("Smart Crossfade"))},onClick={edit=false;onFade()})
+                    if(!temporary)DropdownMenuItem(text={Text(tr("Offline play next"))},modifier=Modifier.testTag("queue-play-next"),onClick={edit=false;ctl.enqueue(t,true)})
+                    if(!apple){
+                        DropdownMenuItem(text={Text("↑")},onClick={if(ctl.queue.getOrNull(at)?.id==t.id)ctl.move(at,at-1);edit=false},enabled=index>0)
+                        DropdownMenuItem(text={Text("↓")},onClick={if(ctl.queue.getOrNull(at)?.id==t.id)ctl.move(at,at+1);edit=false},enabled=index<count-1)
+                    }
+                    DropdownMenuItem(text={Text(tr("Remove"),color=MaterialTheme.colorScheme.error)},onClick={edit=false;remove()})
+                }
+            }
+        }
+    }
+    if(apple){
+        val currentRemove by rememberUpdatedState(remove)
+        val swipe=rememberSwipeToDismissBoxState(confirmValueChange={value->
+            if(value==SwipeToDismissBoxValue.EndToStart)currentRemove()
+            // Queue identity drives removal; never keep a recycled row dismissed.
+            false
+        })
+        SwipeToDismissBox(state=swipe,enableDismissFromStartToEnd=false,backgroundContent={
+            if(swipe.targetValue==SwipeToDismissBoxValue.EndToStart)Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.error),
+                contentAlignment=Alignment.CenterEnd){Text(tr("Remove"),Modifier.padding(end=16.dp),color=MaterialTheme.colorScheme.onError)}
+        }){content()}
+    }else content()
+}
+
 @Composable private fun PlaylistDialog(trackId:String,store:LibraryStore,onClose:()->Unit){
     val lists by remember(store){store.observePlaylists()}.collectAsState(initial=emptyList())
     val scope=rememberCoroutineScope()

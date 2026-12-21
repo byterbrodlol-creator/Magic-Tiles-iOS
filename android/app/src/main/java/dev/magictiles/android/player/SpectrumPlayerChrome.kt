@@ -39,7 +39,8 @@ import kotlin.math.*
 @Composable internal fun SpectrumPlayerChrome(
     track:Track,ctl:PlaybackController,pane:PlayerPane,vinyl:Boolean,visible:Boolean,tint:Color,favorite:Boolean,
     library:List<Track>,favorites:Set<String>,onPane:(PlayerPane)->Unit,
-    onArtist:()->Unit,onFavorite:()->Unit,onMore:()->Unit,paneContent:@Composable BoxScope.()->Unit
+    onArtist:()->Unit,onFavorite:()->Unit,onMore:()->Unit,
+    favoriteAvailable:Boolean=!track.id.isEphemeralTrackId(),favoriteEnabled:Boolean=true,paneContent:@Composable BoxScope.()->Unit
 ){
     val base=if(vinyl)vinylPlayerBase else spectrumPlayerBase
     val accent by animateColorAsState(tint,tween(500,easing=FastOutSlowInEasing),label="Spectrum artwork accent")
@@ -51,7 +52,7 @@ import kotlin.math.*
             if(pane==PlayerPane.Cover){
                 SpectrumTrackStrip(ctl.index,ctl.queue.size,accent)
                 SpectrumSleeves(track,ctl,vinyl,accent,base,visible,reduced)
-                SpectrumCaption(track,ctl,accent,vinyl,favorite,reduced,visible,onArtist,onFavorite,onMore)
+                SpectrumCaption(track,ctl,accent,vinyl,favorite,reduced,visible,onArtist,onFavorite,onMore,favoriteAvailable,favoriteEnabled)
                 SpectrumTimeline(ctl,accent,vinyl,Modifier.fillMaxWidth().padding(horizontal=16.dp))
                 SpectrumControls(ctl,accent,vinyl,library,favorites)
                 SpectrumQueueLink(ctl){onPane(PlayerPane.Queue)}
@@ -174,7 +175,7 @@ import kotlin.math.*
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable private fun SpectrumCaption(track:Track,ctl:PlaybackController,accent:Color,vinyl:Boolean,favorite:Boolean,reduced:Boolean,
-    visible:Boolean,onArtist:()->Unit,onFavorite:()->Unit,onMore:()->Unit){
+    visible:Boolean,onArtist:()->Unit,onFavorite:()->Unit,onMore:()->Unit,favoriteAvailable:Boolean,favoriteEnabled:Boolean){
     val menu=tr("More")
     Row(Modifier.fillMaxWidth().padding(horizontal=16.dp).height(87.dp),verticalAlignment=Alignment.CenterVertically){
         Column(Modifier.weight(1f)){
@@ -191,7 +192,8 @@ import kotlin.math.*
                 if(track.artist.isNotBlank())PlayerVector(PlayerGlyph.Chevron,Modifier.size(12.dp),accent)
             }
         }
-        if(!track.id.isEphemeralTrackId())PlayerTap(tr("Favorites"),Modifier.size(42.dp,48.dp),selected=favorite,click=onFavorite){
+        if(favoriteAvailable)PlayerTap(tr("Favorites"),Modifier.size(42.dp,48.dp).testTag("player-favorite"),
+            enabled=favoriteEnabled,selected=favorite,click=onFavorite){
             PlayerVector(PlayerGlyph.Heart,Modifier.size(24.dp),if(favorite)accent else Color.White,filled=favorite)
         }
     }

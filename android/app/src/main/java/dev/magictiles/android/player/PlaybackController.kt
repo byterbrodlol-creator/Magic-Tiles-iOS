@@ -153,8 +153,15 @@ class PlaybackController internal constructor(context:Context) {
             naturalOrder=naturalOrder.toMutableList().apply{remove(a);add(indexOf(b)+(if(from<to)1 else 0),a)};persistMix()
         }
     }}}
-    fun enqueue(track:Track,next:Boolean=false){cmd{p->
-        if(p.mediaItemCount==0){play(listOf(track),0);return@cmd}
+    fun enqueue(track:Track,next:Boolean=false)=enqueueInternal(track,next,startOnEmpty=true)
+    // A provider import can add a recording to the queue without starting playback.
+    internal fun queueImported(track:Track,next:Boolean)=enqueueInternal(track,next,startOnEmpty=false)
+    private fun enqueueInternal(track:Track,next:Boolean,startOnEmpty:Boolean){cmd{p->
+        if(p.mediaItemCount==0){
+            if(startOnEmpty)play(listOf(track),0)
+            else if(track.uri.isNotBlank()){p.pause();p.addMediaItem(track.toMediaItem())}
+            return@cmd
+        }
         if(p.currentMediaItem?.mediaId==track.id)return@cmd
         val existing=(p.currentMediaItemIndex+1 until p.mediaItemCount).firstOrNull{p.getMediaItemAt(it).mediaId==track.id}
         val at=if(next)p.currentMediaItemIndex+1 else p.mediaItemCount

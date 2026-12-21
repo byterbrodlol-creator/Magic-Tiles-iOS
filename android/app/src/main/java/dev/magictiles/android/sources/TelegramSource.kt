@@ -72,6 +72,11 @@ internal class TelegramSource private constructor(private val ctx:Context) {
     private val media=File(root,"files")
     private val _state=MutableStateFlow(TgState()); val state=_state.asStateFlow()
     @Volatile private var client:Client?=null
+    // Bind cached account identity to this authorization epoch; it is never read from another TDLib session.
+    @Volatile private var waveOwner:String?=null
+    private var waveAuthEpoch=0L
+    @Synchronized private fun resetWaveOwner(){waveAuthEpoch++;waveOwner=null}
+    fun verifiedWaveOwner():String?=waveOwner
     private var chat=0L; private var bot=0L; private var baseline=Long.MAX_VALUE
     private var selectedSent=0L
     private var pendingSend=0L
@@ -89,6 +94,7 @@ internal class TelegramSource private constructor(private val ctx:Context) {
     }
     @Synchronized private fun start() {
         if(client!=null) return
+        resetWaveOwner()
         _state.update{it.copy(phase="Starting")}
         Client.execute(T.SetLogVerbosityLevel(0))
         client=Client.create({ obj -> scope.launch { handle(obj) } },null,null)
@@ -129,6 +135,7 @@ internal class TelegramSource private constructor(private val ctx:Context) {
     }
     @Volatile private var parametersSent=false
     private suspend fun auth(s:T.AuthorizationState) {
+        if(s !is T.AuthorizationStateReady)resetWaveOwner()
         when(s) {
             is T.AuthorizationStateWaitTdlibParameters->{
                 synchronized(this){if(parametersSent)return;parametersSent=true}
@@ -161,7 +168,7 @@ internal class TelegramSource private constructor(private val ctx:Context) {
         }
     }
     fun logout()=action{
-        resetQuery();if(client==null){vault.remove("telegram");root.deleteRecursively();_state.value=TgState()}
+        resetWaveOwner();resetQuery();if(client==null){vault.remove("telegram");root.deleteRecursively();_state.value=TgState()}
         else {loggingOut=true;try{call(T.LogOut())}catch(e:Throwable){loggingOut=false;throw e}}
     }
     private fun action(block:suspend ()->Unit):Job=scope.launch {
@@ -289,7 +296,13 @@ internal class TelegramSource private constructor(private val ctx:Context) {
     }
     suspend fun waveAccountIdentity():String=withContext(Dispatchers.IO){
         require(state.value.phase=="Ready"){"Connect Telegram first"}
-        call(T.GetMe()).id.takeIf{it>0}?.toString()?:error("Telegram account unavailable")
+        val epoch=synchronized(this@TelegramSource){waveAuthEpoch}
+        val owner=call(T.GetMe()).id.takeIf{it>0}?.toString()?:error("Telegram account unavailable")
+        synchronized(this@TelegramSource){
+            require(waveAuthEpoch==epoch&&state.value.phase=="Ready"){"Telegram account changed"}
+            waveOwner=owner
+        }
+        owner
     }
     /** Result token belongs to this verified private bot, not the manual browser's result set. */
     data class WaveOption(val room:Long,val sender:Long,val query:Long,val result:String,val title:String,val artist:String,val seconds:Int)
@@ -357,6 +370,42 @@ internal class TelegramSource private constructor(private val ctx:Context) {
             val (room,sender)=resolveBot(handle)
             require(room==a.chatId){"Source account changed"}
             transfer(a,false,room,sender,0)
+        }
+    }
+    /** Explicit Wave Save/Heart: revalidate permission and identity, export only the ready cached file. */
+    suspend fun waveFileForSave(handle:String,account:String,a:TgAudio,verifiedUri:String,checkAccess:()->Unit):Uri=withContext(Dispatchers.IO){
+        mutex.withLock{
+            // A transfer can wait behind another operation. Test the live grant again inside the lock and before each read.
+            checkAccess()
+            require(lastBot()==handle&&waveAccountIdentity()==account){"Telegram account or bot changed"}
+            checkAccess()
+            val room=call(T.GetChat(a.chatId))
+            val sender=(room.type as? T.ChatTypePrivate)?.userId?:error("Choose a private bot chat")
+            require(room.id==a.chatId){"Source account changed"}
+            checkAccess()
+            val bot=call(T.GetUser(sender))
+            require(bot.type is T.UserTypeBot&&bot.usernames?.activeUsernames.orEmpty().any{it.equals(handle.removePrefix("@"),true)}){
+                "Telegram account or bot changed"
+            }
+            checkAccess()
+            val message=call(T.GetMessage(room.id,a.message))
+            val fresh=TgRules.audio(message)?:error("This audio cannot be saved")
+            require(TgRules.accepts(room.id,sender,0,message)&&message.id==a.message&&fresh.file==a.file&&fresh.key==a.key&&
+                fresh.title==a.title&&fresh.artist==a.artist&&fresh.duration==a.duration){"Source audio changed"}
+            checkAccess()
+            val props=call(T.GetMessageProperties(room.id,a.message))
+            require(props.canBeSaved&&!props.hasProtectedContentByCurrentUser&&!props.hasProtectedContentByOtherUser){"Protected audio cannot be imported"}
+            checkAccess()
+            val cached=call(T.GetFile(a.file))
+            require(cached.local.isDownloadingCompleted){"Preview is no longer available"}
+            val path=File(cached.local.path).canonicalFile
+            val uri=Uri.fromFile(path)
+            require(path.path.startsWith(media.canonicalPath+File.separator)&&path.isFile&&path.length() in 1..TgRules.maxAudio&&
+                (cached.size==0L||path.length()==cached.size)&&uri.toString()==verifiedUri){"Preview is no longer available"}
+            checkAccess()
+            require(lastBot()==handle&&waveAccountIdentity()==account){"Telegram account or bot changed"}
+            checkAccess()
+            uri
         }
     }
     /** Re-check source, account, permission and the selected audio before importing to private storage. */

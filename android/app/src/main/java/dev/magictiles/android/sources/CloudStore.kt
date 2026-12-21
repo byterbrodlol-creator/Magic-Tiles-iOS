@@ -20,6 +20,7 @@ import java.util.UUID
 internal data class CloudSlot(val id:String,val name:String,val kind:String,val endpoint:String,val region:String="")
 internal data class CloudEntry(val key:String,val name:String,val size:Long,val folder:Boolean=false,val rev:String="")
 internal data class IndexedAudio(val id:String,val slot:String,val entry:CloudEntry,val uri:String)
+internal data class CloudPinTarget(val slot:CloudSlot,val audio:IndexedAudio,val pinned:Boolean,val canKeep:Boolean)
 internal val audioExtensions=setOf("mp3","mp4","m4a","aac","flac","alac","wav","aiff","aif","caf","m4b","ogg","opus","amr")
 internal fun stableId(slot:String,key:String)="cloud-"+UUID.nameUUIDFromBytes((slot+"|"+key).toByteArray(Charsets.UTF_8)).toString()
 internal fun audioName(s:String)=s.substringAfterLast('.', "").lowercase() in audioExtensions
@@ -27,6 +28,7 @@ internal fun audioName(s:String)=s.substringAfterLast('.', "").lowercase() in au
 internal class CloudStore private constructor(private val ctx:Context):SQLiteOpenHelper(ctx,"cloud-index-v1.db",null,1) {
     val appContext:Context get()=ctx
     val vault=DeviceVault(ctx);private val res=ctx.contentResolver;private val scanMutex=Mutex();private val credentialLock=Any()
+    private val pinMutex=Mutex()
     override fun onCreate(db:SQLiteDatabase){db.execSQL("CREATE TABLE slots(id TEXT PRIMARY KEY,name TEXT NOT NULL,kind TEXT NOT NULL,endpoint TEXT NOT NULL,region TEXT NOT NULL)")
         db.execSQL("CREATE TABLE audio(id TEXT PRIMARY KEY,slot TEXT NOT NULL,locator TEXT NOT NULL,name TEXT NOT NULL,size INTEGER,revision TEXT,scan TEXT NOT NULL)")
         db.execSQL("CREATE INDEX audio_slot ON audio(slot)")}
@@ -141,9 +143,25 @@ internal class CloudStore private constructor(private val ctx:Context):SQLiteOpe
         return java.io.File(java.io.File(ctx.noBackupFilesDir,"cloud-pins"),key.toString())
     }
     fun pinned(a:IndexedAudio):java.io.File? = pinPath(a).takeIf{it.isFile&&it.length()>0&&(a.entry.size<=0||it.length()==a.entry.size)}
-    suspend fun keepOffline(s:CloudSlot,id:String)=withContext(Dispatchers.IO){
-        val a=byId(id)?:error("Track not found");require(s.id==a.slot)
-        if(pinned(a)!=null)return@withContext
+    /** Metadata-only capability discovery. Never touch the provider to build a row menu. */
+    suspend fun libraryPinTarget(track:Track):CloudPinTarget?=withContext(Dispatchers.IO){
+        val a=byId(track.id)?:return@withContext null
+        val owner=slot(a.slot)?:return@withContext null
+        if(owner.kind=="MEGA"&&!MegaCloud.available)return@withContext null
+        if(track.uri!=a.uri&&!(owner.kind=="Files"&&track.uri==a.entry.key))return@withContext null
+        CloudPinTarget(owner,a,pinned(a)!=null,a.entry.size in 1..(8L shl 30))
+    }
+    private suspend fun rebindPin(s:CloudSlot,a:IndexedAudio,kept:Boolean) {
+        if(s.kind!="Files")return
+        val library=LibraryStore.get(ctx)
+        if(kept)library.rebindCloudLocator(a.id,a.entry.key,a.uri)
+        else library.rebindCloudLocator(a.id,a.uri,a.entry.key)
+    }
+
+    suspend fun keepOffline(s:CloudSlot,id:String)=withContext(Dispatchers.IO){pinMutex.withLock{
+        val a=byId(id)?:error("Track not found")
+        require(s.id==a.slot&&slot(s.id)==s){"This cloud source changed"}
+        if(pinned(a)!=null){rebindPin(s,a,true);return@withLock}
         val target=pinPath(a);target.parentFile!!.mkdirs()
         require(a.entry.size in 1..(8L shl 30) && a.entry.size+64L*1024*1024<target.parentFile!!.usableSpace){"File is too large or storage is full"}
         val stage=java.io.File.createTempFile("pin-",".part",target.parentFile)
@@ -160,18 +178,19 @@ internal class CloudStore private constructor(private val ctx:Context):SQLiteOpe
             };ensureActive()
             require(stage.length()==a.entry.size && byId(id)==a && slot(s.id)==s){"Source changed; scan again"}
             require(stage.renameTo(target)){"Could not save offline copy"}
-            if(s.kind=="Files")LibraryStore.get(ctx).upsert(listOf(asTrack(a,s)))
+            rebindPin(s,a,true)
         }finally{stage.delete()}
-    }
-    suspend fun releaseOffline(s:CloudSlot,id:String)=withContext(Dispatchers.IO){
-        val a=byId(id)?:error("Track unavailable");require(a.slot==s.id)
-        if(pinned(a)==null)return@withContext
+    }}
+    suspend fun releaseOffline(s:CloudSlot,id:String)=withContext(Dispatchers.IO){pinMutex.withLock{
+        val a=byId(id)?:error("Track unavailable")
+        require(a.slot==s.id&&slot(s.id)==s){"This cloud source changed"}
+        if(pinned(a)==null)return@withLock
         if(s.kind=="Files"){res.openInputStream(Uri.parse(a.entry.key))?.use{require(it.read()>=0)}?:error("Folder unavailable; copy retained")}
         else CloudTransport(this@CloudStore,s).use{require(it.read(a.entry,0,1).isNotEmpty()){"Cloud unavailable; copy retained"}}
         ensureActive()
         require(byId(id)==a && slot(s.id)==s){"Source changed; offline copy retained"}
         require(pinPath(a).delete()){"Offline copy could not be released"}
-        if(s.kind=="Files")LibraryStore.get(ctx).upsert(listOf(asTrack(a,s)))
-    }
+        rebindPin(s,a,false)
+    }}
     companion object {@Volatile private var instance:CloudStore?=null;fun get(c:Context)=instance?:synchronized(this){instance?:CloudStore(c.applicationContext).also{instance=it}}}
 }

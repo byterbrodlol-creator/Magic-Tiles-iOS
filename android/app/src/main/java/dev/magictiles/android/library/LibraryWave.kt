@@ -3,7 +3,6 @@ package dev.magictiles.android.library
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
-import android.net.Uri
 import android.os.SystemClock
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
@@ -36,7 +35,9 @@ import dev.magictiles.android.sources.TelegramSource
 import dev.magictiles.android.wave.*
 import kotlinx.coroutines.*
 
-@Composable internal fun LibraryWave(tracks:List<Track>,favorites:Set<String>,play:(List<Track>,Int)->Unit,online:()->Unit){
+@Composable internal fun LibraryWave(
+    tracks:List<Track>,favorites:Set<String>,play:(List<Track>,Int)->Unit,online:()->Unit,paneActive:Boolean=true
+){
     val ctx=LocalContext.current
     val accounts=remember(ctx){AccountClient.get(ctx)}
     var restored by remember(accounts){mutableStateOf(false)}
@@ -45,7 +46,7 @@ import kotlinx.coroutines.*
     if(!restored){if(failed)Text(if(LocalConfiguration.current.locales[0].language=="ru")"Не удалось открыть локальный профиль" else "Cannot read local profile") else LinearProgressIndicator();return}
     val owner by accounts.profile.collectAsState()
     key(owner?.optString("id")?:"guest"){
-        WavePanel(tracks,favorites,owner?.optString("id").orEmpty(),online)
+        WavePanel(tracks,favorites,owner?.optString("id").orEmpty(),online,paneActive)
     }
 }
 
@@ -58,7 +59,7 @@ private fun networkPermits(c:Context):Boolean=runCatching{
         (!m.isActiveNetworkMetered||m.restrictBackgroundStatus!=ConnectivityManager.RESTRICT_BACKGROUND_STATUS_ENABLED)
 }.getOrDefault(false)
 
-@Composable private fun WavePanel(tracks:List<Track>,favorites:Set<String>,account:String,online:()->Unit){
+@Composable private fun WavePanel(tracks:List<Track>,favorites:Set<String>,account:String,online:()->Unit,paneActive:Boolean){
     val ctx=LocalContext.current
     val ru=LocalConfiguration.current.locales[0].language=="ru"
     fun t(en:String,rus:String)=if(ru)rus else en
@@ -66,7 +67,8 @@ private fun networkPermits(c:Context):Boolean=runCatching{
     val source=remember{TelegramSource.get(ctx)}
     val tg by source.state.collectAsState()
     val engine=remember(profile){WaveDiscovery(ctx,profile)}
-    val library=remember{LibraryStore.get(ctx)}
+    val saves=remember(ctx){WavePreviewSaves.get(ctx)}
+    val saveSession=remember(account){Any()}
     val player=rememberPlayback()
     val owner=LocalLifecycleOwner.current
     val scope=rememberCoroutineScope()
@@ -80,7 +82,8 @@ private fun networkPermits(c:Context):Boolean=runCatching{
     var search by rememberSaveable{mutableStateOf("")}
     var controls by rememberSaveable{mutableStateOf(!history)}
     var verifiedOwner by remember{mutableStateOf("")}
-    var active by remember{mutableStateOf(owner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))}
+    var foreground by remember{mutableStateOf(owner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))}
+    val active=foreground&&paneActive
     var phase by remember{mutableStateOf("")};var notice by remember{mutableStateOf("")}
     var operation by remember{mutableStateOf<Job?>(null)};var saving by remember{mutableStateOf<Job?>(null)}
     val entries=remember{mutableStateListOf<ReadyWave>()}
@@ -92,19 +95,23 @@ private fun networkPermits(c:Context):Boolean=runCatching{
     fun invalidate(stop:Boolean){
         operation?.cancel();operation=null;saving?.cancel();saving=null;phase=""
         if(stop){
+            saves.forget(saveSession)
             if(player.track?.id?.startsWith("wave-temp:")==true)player.stop()
             entries.clear();exposures.clear();engine.resetSession();shownId="";evidence.pause();notice=""
         }
     }
     DisposableEffect(owner.lifecycle){
         val obs=LifecycleEventObserver{_,event->when(event){
-            Lifecycle.Event.ON_START->active=true
-            Lifecycle.Event.ON_STOP->{active=false;invalidate(false);evidence.pause()}
+            Lifecycle.Event.ON_START->foreground=true
+            Lifecycle.Event.ON_STOP->{foreground=false;invalidate(false);evidence.pause()}
             else->Unit}}
         owner.lifecycle.addObserver(obs)
         onDispose{owner.lifecycle.removeObserver(obs);invalidate(true)}
     }
+    LaunchedEffect(paneActive){if(!paneActive)invalidate(true)}
     val bot=source.lastBot()
+    val offeredIds=entries.map{it.track.id}.toSet()
+    LaunchedEffect(offeredIds){saves.retain(saveSession,offeredIds)}
     fun fill(q:String=""){
         if(!active||!history||tg.phase!="Ready"||profile.text("bot")!=bot||verifiedOwner.isEmpty()||profile.text("tgOwner")!=verifiedOwner)return
         if(!networkPermits(ctx)){notice=t("No eligible network. Already prepared tracks are still available.","Нет подходящего соединения. Подготовленные треки доступны.");return}
@@ -116,10 +123,12 @@ private fun networkPermits(c:Context):Boolean=runCatching{
         val slots=3-reserved.size
         if(slots<=0){notice=t("Three tracks are already prepared.","Три трека уже готовы.");return}
         notice=""
+        val authority=WaveSaveAuthority(account,verifiedOwner,bot)
         val job=scope.launch{
             try{
                 engine.fill(bot,selected,tracks,if(account.isBlank())favorites else emptySet(),q,entries.firstOrNull{it.track.id==player.track?.id}?.song?.artist.orEmpty(),reserved,slots,{phase=it}){ready->
                     if(entries.none{it.song.identity==ready.song.identity}){
+                        saves.offer(saveSession,authority,ready)
                         entries+=ready
                         if(player.track?.id?.startsWith("wave-temp:")==true&&player.queue.none{it.id==ready.track.id})player.enqueue(ready.track)
                     }
@@ -145,7 +154,8 @@ private fun networkPermits(c:Context):Boolean=runCatching{
             "musicbrainz"->{metadata=value;if(!value){neighbors=false;profile.set("listenbrainz",false)}}
             "listenbrainz"->neighbors=value
         }}
-    LaunchedEffect(tg.phase,bot,history){
+    LaunchedEffect(paneActive,tg.phase,bot,history){
+        if(!paneActive){verifiedOwner="";return@LaunchedEffect}
         if(tg.phase!="Ready"){verifiedOwner="";invalidate(true);if(history&&tg.phase in setOf("Closing","Phone","Code"))setAccess("history",false)}
         else if(history){
             if(profile.text("bot")!=bot){setAccess("history",false);return@LaunchedEffect}
@@ -156,8 +166,11 @@ private fun networkPermits(c:Context):Boolean=runCatching{
     LaunchedEffect(active,selected,automatic,history,tg.phase,verifiedOwner){if(active&&automatic&&history&&entries.isEmpty()&&tg.phase=="Ready")fill()}
     val current=entries.firstOrNull{it.track.id==player.track?.id}
     val display=current?:entries.firstOrNull()
+    val saveRevision by saves.changes.collectAsState()
+    val saveState=remember(display?.track,saveRevision){display?.track?.let(saves::state)}
     val now=player.positionMs;val duration=player.durationMs
-    LaunchedEffect(player.track?.id){
+    LaunchedEffect(paneActive,player.track?.id){
+        if(!paneActive)return@LaunchedEffect
         val row=current
         if(shownId.isNotBlank()&&shownId!=row?.track?.id&&!explicit){
             val old=entries.firstOrNull{it.track.id==shownId};if(old!=null)evidence.outcome(old.song.seconds.toDouble(),false)?.let{learn(old,it)}
@@ -214,11 +227,9 @@ private fun networkPermits(c:Context):Boolean=runCatching{
             Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
                 TextButton(onClick={learn(display,5.0);explicit=true;notice=t("Liked","Добавлено в понравившиеся")}){Text(t("Like","Нравится"))}
                 TextButton(onClick={learn(display,-5.0);explicit=true;val idx=entries.indexOf(display);entries.remove(display);if(current!=null){if(entries.isNotEmpty())player.play(entries.map{it.track},idx.coerceIn(entries.indices))else player.stop()}}){Text(t("Never play","Не играть"))}
-                TextButton(enabled=saving?.isActive!=true,onClick={saving=scope.launch{try{
-                    val fresh=source.wavePreview(bot,display.audio)
-                    val saved=library.importFile(Uri.parse(fresh.uri),display.audio.filename.ifBlank{display.song.title+".mp3"})
-                    library.setOrigin(saved.id,"Telegram")
-                    notice=t("Saved to library","Сохранено в библиотеку")
+                TextButton(enabled=active&&saving?.isActive!=true,onClick={if(active)saving=scope.launch{try{
+                    val saved=saves.save(display.track,favorite=false)
+                    notice=if(saved!=null)t("Saved to library","Сохранено в библиотеку")else t("This preview is not ready to save","Это превью пока нельзя сохранить")
                 }catch(e:CancellationException){throw e}catch(e:Exception){notice=e.localizedMessage.orEmpty()}}}){Text(t("Save to library","В библиотеку"))}
             }
         }
