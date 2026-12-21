@@ -1,0 +1,8 @@
+# RHYTHM and VION visual implementation
+
+Reference: iOS 0.45.12 Swift in `Native/ContentView.swift`, `Native/SpectrumVisuals.swift`, `Native/TileBoard.swift`, `Native/RhythmPolish.swift`, `Native/GameplayScreen.swift`, `Native/GoldenHUD.swift` and `Native/VionStudio.swift`.
+
+- The default RHYTHM Spectrum menu uses the 16-point outer inset, 150-point fixed song hero, 108-point framed artwork, beveled metrics, 56-point sliding difficulty selector and 52-point play area with real library/analysis state. The play sweep uses 270 ms layers staggered by 30 ms; hero paint uses six 220 ms stripes staggered by 26 ms. Artwork travels from its measured source bounds; open/close are 380/180 ms. Legacy remains a separate game layout.
+- The board paints the soft 64-point highlight at 52% of height, pixel-aligned lane edges, hold rings, slide arrows, and physics-independent Spectrum medal motion. These render values do not change the original 72% hit center or any audio/rating timing.
+- VION places the 44-point transport, decoded 44-point waveform, snap/time controls, 48-point ruler, chart tools, and slanted Save into the Swift screen order. Original input/playback clocks, chart bounds, private draft persistence and import/export validation still apply.
+- Match is source-derived, not yet proven pixel-perfect: genuine paired emulator/simulator captures for game and VION are still needed. SF Symbols and Apple system fonts are not Android assets. Exact iOS social/profile artwork, legacy RHYTHM layout, game full particle and released-tile effects, VION floating drag geometry and sheet transitions are not measured or claimed identical.

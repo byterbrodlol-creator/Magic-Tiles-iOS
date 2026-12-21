@@ -31,7 +31,7 @@ import dev.magictiles.android.settings.tr
 internal data class SocialRoomEntry(val code:String?=null,val notice:String?=null,val target:String?=null)
 
 @Composable
-internal fun MatchScreen(tracks:List<Track>,difficulty:Difficulty,haptics:Boolean,latency:Double,socialEntry:SocialRoomEntry?=null,onBack:()->Unit) {
+internal fun MatchScreen(tracks:List<Track>,difficulty:Difficulty,haptics:Boolean,latency:Double,socialEntry:SocialRoomEntry?=null,onGameplayActive:(Boolean)->Unit={},onBack:()->Unit) {
     val context=LocalContext.current
     val shareTitle=tr("Share room code")
     val scope=rememberCoroutineScope()
@@ -96,6 +96,8 @@ internal fun MatchScreen(tracks:List<Track>,difficulty:Difficulty,haptics:Boolea
             key(match.round) {
                 val m=match.material
                 val song=remember(m){GameSelection(m.track,TrackAnalysis(m.offer.duration,emptyList(),null),m.notes)}
+                val notify by rememberUpdatedState(onGameplayActive)
+                DisposableEffect(Unit){notify(true);onDispose{notify(false)}}
                 PlayingGame(song,m.notes,m.offer.difficulty,haptics,latency,false,0,{},onExit={confirmLeave=true},
                     match=match,onMatchStats=rooms::submitStats,matchHud={MatchHud(rooms.members,m.offer,rooms.player,rooms.connected)})
             }

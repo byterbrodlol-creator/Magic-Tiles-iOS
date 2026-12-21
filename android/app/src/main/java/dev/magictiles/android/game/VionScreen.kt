@@ -10,11 +10,21 @@ import androidx.compose.foundation.gestures.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.core.tween
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -29,6 +39,8 @@ import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.*
@@ -41,9 +53,9 @@ import kotlin.math.*
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicInteger
 
-@Composable internal fun VionScreen(tracks:List<Track>, onClose:()->Unit, onPlay:(Track,List<Tile>)->Unit) {
+@Composable internal fun VionScreen(tracks:List<Track>, onClose:()->Unit, onPlay:(Track,List<Tile>)->Unit, initialTrackId:String?=null, initialDifficulty:Difficulty=Difficulty.NORMAL, initialChart:GameSelection?=null) {
     val context=LocalContext.current;val scope=rememberCoroutineScope()
-    var chosen by rememberSaveable{mutableStateOf<String?>(null)}
+    var chosen by rememberSaveable{mutableStateOf(initialTrackId)}
     val track=tracks.firstOrNull{it.id==chosen}
     var inspected by remember{mutableStateOf<VionImport?>(null)}
     var status by remember{mutableStateOf("")};var busy by remember{mutableStateOf(false)}
@@ -52,7 +64,7 @@ import java.util.concurrent.atomic.AtomicInteger
     }
     DisposableEffect(inspected){val p=inspected;onDispose{p?.clean()}}
     BackHandler { if(inspected!=null)inspected=null else if(chosen!=null)chosen=null else onClose() }
-    if(track!=null){Studio(track,{chosen=null},onPlay);return}
+    if(track!=null){Studio(track,{if(initialTrackId==null)chosen=null else onClose()},onPlay,initialDifficulty,initialChart);return}
     Column(Modifier.fillMaxSize().padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
         Row(verticalAlignment=Alignment.CenterVertically){Text("VION STUDIO",Modifier.weight(1f),fontSize=24.sp,fontWeight=FontWeight.Black);TextButton(onClose){Text(tr("Close"))}}
         OutlinedButton({open.launch(arrayOf("*/*"))},enabled=!busy,modifier=Modifier.fillMaxWidth()){Text(tr("Import Vion file"))}
@@ -91,13 +103,14 @@ private data class EditState(val map:StudioMap,val lyrics:String)
 /** Full-track scrub strip, independent of the zoomed chart. Draws only decoded PCM. */
 @Composable internal fun VionWaveform(
     peaks:FloatArray, duration:Double, playhead:Double, loading:Boolean,
-    enabled:Boolean, onScrub:(seconds:Double, committed:Boolean)->Unit
+    enabled:Boolean, accentColor:Color?=null, face:Color?=null, legacy:Boolean=false,
+    onScrub:(seconds:Double, committed:Boolean)->Unit
 ) {
     val latest by rememberUpdatedState(onScrub)
     val waveLabel=tr("Song waveform");val timeLabel=vionClock(playhead)
-    val accent=MaterialTheme.colorScheme.primary;val secondary=MaterialTheme.colorScheme.onSurfaceVariant
+    val accent=accentColor?:MaterialTheme.colorScheme.primary;val secondary=Color.White.copy(alpha=.68f)
     val bars=remember(peaks,duration){VionWaveGeometry.bars(peaks,duration,0.0,duration,200)}
-    Box(Modifier.fillMaxWidth().height(40.dp).background(MaterialTheme.colorScheme.surfaceVariant)) {
+    Box(Modifier.fillMaxWidth().height(44.dp).clip(RoundedCornerShape(if(legacy)8.dp else 0.dp)).background(face?:RhythmSpectrum.Surface)) {
         Canvas(Modifier.matchParentSize().testTag("vion-waveform").semantics{
             contentDescription=waveLabel;stateDescription=timeLabel
             progressBarRangeInfo=ProgressBarRangeInfo(playhead.toFloat().coerceIn(0f,duration.toFloat()),0f..duration.toFloat())
@@ -121,12 +134,12 @@ private data class EditState(val map:StudioMap,val lyrics:String)
         }){
             val step=size.width/bars.size.coerceAtLeast(1)
             for(b in bars){
-                val half=max(1.dp.toPx(),b.level*size.height*.45f);val at=(b.fraction*size.width).toFloat()
+                val half=max(1.dp.toPx(),b.level*size.height*.5f);val at=(b.fraction*size.width).toFloat()
                 drawRect(if(b.fraction*duration<=playhead)accent else secondary.copy(alpha=.55f),
-                    Offset(at-step*.38f,size.height/2-half),Size(max(1f,step*.76f),half*2))
+                    Offset(at-step*.38f,size.height/2-half),Size(max(1.dp.toPx(),step-.5.dp.toPx()),half*2))
             }
             val x=(playhead/duration).coerceIn(0.0,1.0).toFloat()*size.width
-            drawLine(accent,Offset(x,0f),Offset(x,size.height),2.dp.toPx())
+            drawRect(Color.White,Offset(x,0f),Size(2.dp.toPx(),size.height))
         }
         if(bars.isEmpty()){
             if(loading) LinearProgressIndicator(Modifier.fillMaxWidth().align(Alignment.BottomCenter))
@@ -137,10 +150,18 @@ private data class EditState(val map:StudioMap,val lyrics:String)
 private val emptyWaveform=FloatArray(0)
 private fun vionClock(t:Double)=String.format(Locale.ROOT,"%d:%05.2f",t.toInt()/60,t%60)
 
-@Composable private fun Studio(t:Track,onBack:()->Unit,onPlay:(Track,List<Tile>)->Unit) {
+@Composable private fun Studio(t:Track,onBack:()->Unit,onPlay:(Track,List<Tile>)->Unit, initialDifficulty:Difficulty, initialChart:GameSelection?) {
     val context=LocalContext.current;val scope=rememberCoroutineScope();val store=remember{LibraryStore.get(context)}
+    val prefs=remember(context){context.getSharedPreferences("interface",0)}
+    val spectrum=remember(prefs){prefs.getString("style","Spectrum")!="Legacy"}
+    val palette=remember(prefs){GameLooks.resolve(prefs.getString("theme","Classic")?:"Classic",GameLooks.all(context))}
+    val tint=if(spectrum)RhythmSpectrum.accent(palette.accent) else palette.accent
+    val face=if(spectrum)RhythmSpectrum.Surface else palette.panel
+    val reduced=rhythmReduced()
+    var snapOpen by remember{mutableStateOf(false)};var actionsOpen by remember{mutableStateOf(false)}
+    var overflowOpen by remember{mutableStateOf(false)}
     val slot=remember(t.id){if(context.getSharedPreferences("interface",0).getString("engine","Adaptive") in setOf("Phonon","Phonon 3"))"Phonon" else "Adaptive"}
-    var difficulty by rememberSaveable(t.id){mutableStateOf(Difficulty.NORMAL)}
+    var difficulty by rememberSaveable(t.id){mutableStateOf(initialDifficulty)}
     var page by rememberSaveable{mutableIntStateOf(0)}
     var tool by rememberSaveable{mutableStateOf("Tap")};var chosen by remember{mutableStateOf<Set<Int>>(emptySet())}
     var multi by rememberSaveable{mutableStateOf(false)};var clip by remember{mutableStateOf(emptyList<Tile>())}
@@ -235,7 +256,13 @@ private fun vionClock(t:Double)=String.format(Locale.ROOT,"%d:%05.2f",t.toInt()/
             val lyrics=store.lyrics(t.id).orEmpty()
             saved=written?.let{EditState(it.first,lyrics)}
             val restored=backup.getOrNull()?.let{EditState(it.first,it.second)}
-            state=restored?:saved?:baseline(lyrics)
+            val initial=if(restored==null&&saved==null&&initialChart?.track?.id==t.id){
+                withContext(Dispatchers.Default){
+                    val notes=initialChart.phonon?.chart(difficulty)?:AdaptiveChart.generate(initialChart.analysis.attacks,initialChart.analysis.duration,difficulty)
+                    EditState(StudioMap(difficulty,notes,origin="generated",engine=initialChart.engine),lyrics)
+                }
+            }else null
+            state=restored?:saved?:initial?:baseline(lyrics)
             dirty=restored!=null && restored!=saved
             if(backup.isFailure)message="The draft could not be recovered; the saved chart is unchanged."
         } catch(e:CancellationException){throw e}
@@ -317,48 +344,101 @@ private fun vionClock(t:Double)=String.format(Locale.ROOT,"%d:%05.2f",t.toInt()/
         }catch(e:Exception){message=e.localizedMessage?:"Lyrics import failed"}}
     }
     val issue=remember(state.map,duration){state.map.issue(duration)}
-    BackHandler { if(!busy)onBack() }
-    Column(Modifier.fillMaxSize().padding(horizontal=12.dp),verticalArrangement=Arrangement.spacedBy(5.dp)) {
-        Row(verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){Text("VION STUDIO",fontWeight=FontWeight.Black,fontSize=20.sp);Text(t.title,maxLines=1,fontSize=12.sp)}
-            TextButton(onBack,enabled=!busy){Text(tr("Close"))}}
-        Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(4.dp)){
-            listOf("Chart","Lyrics","Export").forEachIndexed{i,label->FilterChip(page==i,{page=i},label={Text(tr(label))})}
-            Difficulty.entries.forEach{d->FilterChip(difficulty==d,{difficulty=d},enabled=!busy,label={Text(tr(d.title))})}
+    fun saveChart(){if(issue!=null||!ready||busy)return;scope.launch{busy=true;stop();val snapshot=state;draftVersion.incrementAndGet()
+        try{withContext(Dispatchers.IO){VionDocuments.save(context,t,snapshot.map,snapshot.lyrics,false,slot=slot)}
+            store.setLyrics(t.id,snapshot.lyrics)
+            withContext(Dispatchers.IO){VionDocuments.clear(context,t,difficulty,true)}
+            saved=snapshot;dirty=false;message="Chart saved."
+        }catch(e:CancellationException){throw e}catch(e:Exception){message=e.localizedMessage?:"Could not save chart"}finally{busy=false}}}
+    fun togglePreview(){if(previewing)stop() else try {
+        val p=MediaPlayer();preview=p;p.setDataSource(context,Uri.parse(t.uri))
+        p.setOnPreparedListener{it.seekTo((center*1000).toLong(),MediaPlayer.SEEK_CLOSEST);applyRate(it,previewRate);it.start();previewing=true}
+        p.setOnCompletionListener{stop()};p.setOnErrorListener{_,_,_->stop();message="Audio preview failed";true};p.prepareAsync()
+    }catch(e:Exception){stop();message=e.localizedMessage?:"Audio preview failed"}}
+    fun undoChange(){if(undo.isNotEmpty()){redo.addLast(state);state=undo.removeLast();setSelection(emptySet());changed()}}
+    fun redoChange(){if(redo.isNotEmpty()){undo.addLast(state);state=redo.removeLast();setSelection(emptySet());changed()}}
+    fun pasteSelection(){
+        val at=state.map.snap(center.toDouble(),snap,bpmText.toDoubleOrNull()?:120.0)
+        val next=VionEdits.paste(state.map.notes,clip,at,duration)
+        if(next==null)message="Selection would exceed the song or the chart limit."
+        else{patch(next,"");setSelection(next.takeLast(clip.size).map{it.id}.toSet())}
+    }
+    fun deleteSelection(){edit(state.map.copy(notes=state.map.notes.filterNot{it.id in chosen}));setSelection(emptySet())}
+    fun closeStudio(){if(!busy){stop();onBack()}}
+    BackHandler(onBack=::closeStudio)
+    Column(Modifier.fillMaxSize().background(if(spectrum)RhythmSpectrum.Base else palette.screen).padding(horizontal=12.dp,vertical=8.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
+        Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+            VionIcon(Icons.Default.ChevronLeft,"Close Studio",!busy,::closeStudio)
+            Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)){
+                Text(tr(if(spectrum)"VION STUDIO" else "Studio"),color=Color.White,fontWeight=FontWeight.W800,fontStyle=if(spectrum)FontStyle.Italic else FontStyle.Normal,fontSize=24.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
+                Text(t.title+" · "+tr(difficulty.title),color=RhythmSpectrum.Quiet,maxLines=1,overflow=TextOverflow.Ellipsis,fontSize=12.sp)
+            }
+            val valid=dirty&&ready&&issue==null&&!busy
+            val shape=if(spectrum)RhythmSlant(0f,.20f) else RoundedCornerShape(8.dp)
+            Box(Modifier.width(66.dp).height(44.dp).graphicsLayer{alpha=if(valid)1f else .4f}.rhythmTap(valid,tr("Save"),onClick=::saveChart).background(tint,shape),contentAlignment=Alignment.Center){
+                Text(tr(if(spectrum)"SAVE" else "Save"),fontStyle=if(spectrum)FontStyle.Italic else FontStyle.Normal,fontWeight=FontWeight.W800,fontSize=15.sp,color=RhythmSpectrum.ink(tint))
+            }
         }
-        if(busy || !ready)LinearProgressIndicator(Modifier.fillMaxWidth())
-        if(message.isNotBlank())Text(message,color=MaterialTheme.colorScheme.primary,maxLines=3)
+        RhythmSegments(listOf("Chart","Lyrics","Vion"),page,tint,height=48.dp,legacy=!spectrum,enabled=!busy){i->if(page!=i){stop();page=i;showRates=false;snapOpen=false}}
+        if(busy || !ready)LinearProgressIndicator(Modifier.fillMaxWidth(),color=tint)
         if(page!=2){
-            Row(verticalAlignment=Alignment.CenterVertically){
-                TextButton({if(previewing)stop() else try {
-                    val p=MediaPlayer();preview=p;p.setDataSource(context,Uri.parse(t.uri))
-                    p.setOnPreparedListener{it.seekTo((center*1000).toLong(),MediaPlayer.SEEK_CLOSEST);applyRate(it,previewRate);it.start();previewing=true}
-                    p.setOnCompletionListener{stop()};p.setOnErrorListener{_,_,_->stop();message="Audio preview failed";true};p.prepareAsync()
-                }catch(e:Exception){stop();message=e.localizedMessage?:"Audio preview failed"}},enabled=!busy && (preview==null || previewing),
-                    modifier=Modifier.semantics{contentDescription=if(previewing)"Pause audio" else "Play audio"}){Text(if(previewing)"Ⅱ" else "▶")}
-                Column(Modifier.weight(1f)){
-                    Text(vionClock(center.toDouble()),fontSize=13.sp,fontFamily=FontFamily.Monospace)
-                    Text(vionClock(duration),fontSize=10.sp)
+            Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                val playShape=if(spectrum)RhythmSlant(0f,.18f) else RoundedCornerShape(8.dp)
+                VionIcon(if(previewing)Icons.Default.Pause else Icons.Default.PlayArrow,if(previewing)"Pause audio" else "Play audio",
+                    !busy&&(preview==null||previewing),::togglePreview,Modifier.background(if(spectrum)tint else tint.copy(alpha=.20f),playShape),if(spectrum)RhythmSpectrum.ink(tint) else tint)
+                Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(2.dp)){
+                    Text(vionClock(center.toDouble()),color=Color.White,fontWeight=FontWeight.Bold,fontSize=17.sp,fontFamily=FontFamily.Monospace)
+                    Text(vionClock(duration),color=RhythmSpectrum.Quiet,fontSize=11.sp)
                 }
                 Box{
-                    TextButton({showRates=true}){Text("${previewRate}×")}
-                    DropdownMenu(showRates,{showRates=false}){
-                        listOf(.5f,.75f,1f).forEach{r->DropdownMenuItem(text={Text("${r}×")},onClick={previewRate=r
+                    Row(Modifier.height(44.dp).background(if(spectrum)face else Color.Transparent).rhythmTap(!busy,tr("Playback speed")){showRates=!showRates;snapOpen=false}.padding(horizontal=6.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(3.dp)){
+                        Text(vionRate(previewRate),color=Color.White,fontSize=12.sp,fontWeight=FontWeight.Bold)
+                        Icon(Icons.Default.KeyboardArrowDown,null,Modifier.size(12.dp),tint=Color.White)
+                    }
+                    if(!spectrum)DropdownMenu(showRates,{showRates=false}){
+                        listOf(.5f,.75f,1f).forEach{r->DropdownMenuItem(text={Text(vionRate(r))},onClick={previewRate=r
                             if(previewing&&!scrubbing)preview?.let{applyRate(it,r)};showRates=false})}
                     }
                 }
-                TextButton({seek(center-.05)},enabled=!busy,modifier=Modifier.semantics{contentDescription="Back 50 milliseconds"}){Text("−50")}
-                TextButton({seek(center+.05)},enabled=!busy,modifier=Modifier.semantics{contentDescription="Forward 50 milliseconds"}){Text("+50")}
+                VionIcon(Icons.Default.SkipPrevious,"Back 50 milliseconds",!busy,{seek(center-.05)})
+                VionIcon(Icons.Default.SkipNext,"Forward 50 milliseconds",!busy,{seek(center+.05)})
             }
-            VionWaveform(waveform?:emptyWaveform,duration,center.toDouble(),waveformLoading,!busy,::waveScrub)
+            if(spectrum)AnimatedVisibility(showRates,enter=fadeIn(tween(if(reduced)0 else 180)),exit=fadeOut(tween(if(reduced)0 else 180))){
+                VionChoices(listOf(.5f,.75f,1f).map(::vionRate),listOf(.5f,.75f,1f).indexOf(previewRate),tint){i->
+                    previewRate=listOf(.5f,.75f,1f)[i];if(previewing&&!scrubbing)preview?.let{applyRate(it,previewRate)};showRates=false
+                }
+            }
+            VionWaveform(waveform?:emptyWaveform,duration,center.toDouble(),waveformLoading,!busy,tint,face,!spectrum,::waveScrub)
         }
         if(page==0){
-            Row(Modifier.horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(4.dp)){
-                toolNames.forEach{label->FilterChip(tool==label,{tool=label},label={Text(tr(label))})}
+            val snapOptions=listOf(4,8,16,32,0);val snapNames=snapOptions.map{if(it==0)tr("Free") else "1/$it"}
+            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(4.dp)){
+                Box {
+                    Row(Modifier.height(44.dp).background(if(spectrum)face else Color.Transparent).rhythmTap(!busy,tr("Snap")){snapOpen=!snapOpen;showRates=false}.padding(horizontal=8.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(4.dp)){
+                        Icon(Icons.Default.GridOn,null,Modifier.size(16.dp),tint=Color.White)
+                        Text(snapNames[snapOptions.indexOf(snap).coerceAtLeast(0)],color=Color.White,fontSize=12.sp,fontWeight=FontWeight.Bold)
+                        Icon(Icons.Default.KeyboardArrowDown,null,Modifier.size(12.dp),tint=Color.White)
+                    }
+                    if(!spectrum)DropdownMenu(snapOpen,{snapOpen=false}){snapNames.forEachIndexed{i,label->DropdownMenuItem(text={Text(label)},onClick={snap=snapOptions[i];snapOpen=false})}}
+                }
+                Text("${bpmText.toDoubleOrNull()?.roundToInt()?:120} BPM",Modifier.heightIn(min=44.dp).rhythmTap(!busy,tr("Tempo")){stop();page=2}.wrapContentHeight(Alignment.CenterVertically),color=Color.White,fontSize=12.sp,fontWeight=FontWeight.Bold)
+                Spacer(Modifier.weight(1f))
+                VionIcon(Icons.Default.Undo,"Undo",undo.isNotEmpty()&&!busy,::undoChange)
+                VionIcon(Icons.Default.Redo,"Redo",redo.isNotEmpty()&&!busy,::redoChange)
+                Box{
+                    VionIcon(Icons.Default.MoreHoriz,"More chart actions",!busy,{actionsOpen=true})
+                    DropdownMenu(actionsOpen,{actionsOpen=false}){
+                        listOf<Pair<String,()->Unit>>("Zoom in" to {changeZoom(1.5,VionViewport.hitY)},"Zoom out" to {changeZoom(1/1.5,VionViewport.hitY)},"Reset zoom" to {stop();span=4f},"Import legacy chart" to {importSidecar.launch(arrayOf("application/json","text/plain","application/octet-stream"))},"Export legacy chart" to {exportSidecar.launch("Vion-"+difficulty.title+".json")},"Vion" to {stop();page=2}).forEach{(label,action)->DropdownMenuItem(text={Text(tr(label))},onClick={actionsOpen=false;action()})}
+                    }
+                }
+            }
+            if(spectrum)AnimatedVisibility(snapOpen,enter=fadeIn(tween(if(reduced)0 else 180)),exit=fadeOut(tween(if(reduced)0 else 180))){
+                VionChoices(snapNames,snapOptions.indexOf(snap),tint){i->snap=snapOptions[i];snapOpen=false}
             }
             val model=state.map
-            val accent=MaterialTheme.colorScheme.primary;val grid=MaterialTheme.colorScheme.onSurfaceVariant
+            val accent=tint;val grid=Color.White.copy(alpha=.68f)
             val board=VionViewport(center.toDouble(),span.toDouble().coerceIn(1.0,8.0),duration)
-            val timelineWidth=46.dp
+            val timelineWidth=48.dp
             val ruler=rememberTextMeasurer(cacheSize=32)
             val latestBoard by rememberUpdatedState(board)
             val latestPlace by rememberUpdatedState(::place)
@@ -385,9 +465,14 @@ private fun vionClock(t:Double)=String.format(Locale.ROOT,"%d:%05.2f",t.toInt()/
             val tempoLines=remember(board,model.tempo,snap,bpmText){vionBeats(board,model.tempo,snap,bpmText.toDoubleOrNull()?:120.0)}
             val eye=waveform?:emptyWaveform
             val rulerBars=remember(eye,board){VionWaveGeometry.bars(eye,duration,board.time(1.0),board.time(0.0),200)}
-            Canvas(Modifier.weight(1f).fillMaxWidth().background(MaterialTheme.colorScheme.surfaceVariant)
+            Canvas(Modifier.weight(1f).heightIn(min=160.dp).fillMaxWidth().clip(RoundedCornerShape(if(spectrum)0.dp else 8.dp)).background(face)
                 .testTag("vion-board").semantics{
                     contentDescription="Four-lane chart editor";stateDescription=vionClock(center.toDouble())
+                    customActions=listOf(
+                        CustomAccessibilityAction("Select next tile") {model.notes.firstOrNull{it.time>center+.0001}?.let{seek(it.time);setSelection(setOf(it.id))}!=null},
+                        CustomAccessibilityAction("Add tile at playhead") {if(ready&&!busy){if(tool in listOf("Select","Erase"))tool="Tap";place(0,center.toDouble());true}else false},
+                        CustomAccessibilityAction("Delete selected tiles") {if(chosen.isEmpty()||busy)false else{deleteSelection();true}}
+                    )
                 }
                 .pointerInput(ready,busy){
                     if(!ready||busy)return@pointerInput
@@ -443,32 +528,37 @@ private fun vionClock(t:Double)=String.format(Locale.ROOT,"%d:%05.2f",t.toInt()/
                             style=TextStyle(color=grid,fontSize=9.sp,fontFamily=FontFamily.Monospace))
                     }
                     model.notes.forEach{n->if(n.time<=board.time(0.0) && n.time+n.hold>=board.time(1.0)-board.span*.04){
-                        val a=y(n.time);val b=minOf(a-8.dp.toPx(),y(n.time+n.hold))
-                        val path=Path();val offsets=n.bends.ifEmpty{listOf(0.0,0.0)}
-                        offsets.forEachIndexed{i,v->val x=(left+(n.lane+.5+v)*laneW).toFloat();val py=a+(b-a)*i/(offsets.size-1)
-                            if(i==0)path.moveTo(x,py)else path.lineTo(x,py)}
-                        drawPath(path,if(n.id in chosen)Color.White else accent,style=Stroke(laneW*.72f))
+                        val base=max(10.dp.toPx(),(.225/n.speed.coerceAtLeast(.01)/board.span*size.height).toFloat())
+                        val a=y(n.time)+base/2;val b=y(n.time+n.hold)-base/2
+                        val x0=left+n.lane*laneW+1.dp.toPx();val w=(laneW-2.dp.toPx()).coerceAtLeast(1f)
+                        if(n.bends.size<2){
+                            drawRect(androidx.compose.ui.graphics.Brush.verticalGradient(if(n.hold>0)palette.longTile else palette.tile,b,a),Offset(x0,b),Size(w,(a-b).coerceAtLeast(1f)))
+                            drawRect(Color.White.copy(alpha=.16f),Offset(x0,b),Size(w,1.5.dp.toPx()))
+                            if(n.chord)drawRect(accent.copy(alpha=.85f),Offset(x0+1.dp.toPx(),a-4.dp.toPx()),Size((w-2.dp.toPx()).coerceAtLeast(1f),3.dp.toPx()))
+                            if(n.id in chosen)drawRect(accent,Offset(x0+1.dp.toPx(),b+1.dp.toPx()),Size((w-2.dp.toPx()).coerceAtLeast(1f),(a-b-2.dp.toPx()).coerceAtLeast(1f)),style=Stroke(3.dp.toPx()))
+                        }
+                        else {
+                            val points=n.bends.mapIndexed{i,v->Offset((x0+w/2+v*laneW).toFloat(),a+(b-a)*i/n.bends.lastIndex)}
+                            val shape=Path().apply{
+                                points.forEachIndexed{i,p->if(i==0)moveTo(p.x-w/2,p.y) else lineTo(p.x-w/2,p.y)}
+                                points.asReversed().forEach{lineTo(it.x+w/2,it.y)};close()
+                            }
+                            val pink=palette.slide.first();val purple=palette.slide.last()
+                            drawPath(shape,androidx.compose.ui.graphics.Brush.verticalGradient(listOf(pink,purple,pink,purple),b,a))
+                            val trace=Path().apply{points.forEachIndexed{i,p->if(i==0)moveTo(p.x,p.y) else lineTo(p.x,p.y)}}
+                            drawPath(trace,if(n.id in chosen)accent else Color.White.copy(alpha=.7f),style=Stroke(if(n.id in chosen)3.dp.toPx() else 1.6.dp.toPx()))
+                            if(n.id in chosen)points.forEach{p->drawCircle(Color.White,4.dp.toPx(),p)}
+                        }
+                        if(n.id in chosen&&n.hold>0){
+                            val handle=(x0+w/2+(n.bends.lastOrNull()?:0.0)*laneW).toFloat()
+                            drawRoundRect(Color.White,Offset(handle-14.dp.toPx(),b-4.dp.toPx()),Size(28.dp.toPx(),8.dp.toPx()),androidx.compose.ui.geometry.CornerRadius(4.dp.toPx()))
+                        }
                     }}
                     val playheadY=y(center.toDouble())
-                    drawLine(accent,Offset(0f,playheadY),Offset(size.width,playheadY),2.dp.toPx())
+                    drawRect(accent,Offset(left,playheadY),Size((size.width-left).coerceAtLeast(1f),2.dp.toPx()))
+                    drawText(ruler,vionClock(center.toDouble()),Offset(3.dp.toPx(),playheadY-13.dp.toPx()),
+                        style=TextStyle(color=accent,fontSize=8.sp,fontFamily=FontFamily.Monospace,fontWeight=FontWeight.SemiBold))
                 }
-            }
-            Row(Modifier.horizontalScroll(rememberScrollState()),verticalAlignment=Alignment.CenterVertically){
-                TextButton({if(undo.isNotEmpty()){redo.addLast(state);state=undo.removeLast();setSelection(emptySet());changed()}},enabled=undo.isNotEmpty()&&!busy){Text(tr("Undo"))}
-                TextButton({if(redo.isNotEmpty()){undo.addLast(state);state=redo.removeLast();setSelection(emptySet());changed()}},enabled=redo.isNotEmpty()&&!busy){Text(tr("Redo"))}
-                FilterChip(multi,{multi=!multi},label={Text(tr("Multi-select"))})
-                TextButton({clip=state.map.notes.filter{it.id in chosen}},enabled=chosen.isNotEmpty()){Text(tr("Copy"))}
-                TextButton({
-                    val at=state.map.snap(center.toDouble(),snap,bpmText.toDoubleOrNull()?:120.0)
-                    val next=VionEdits.paste(state.map.notes,clip,at,duration)
-                    if(next==null)message="Selection would exceed the song or the chart limit."
-                    else{patch(next,"");setSelection(next.takeLast(clip.size).map{it.id}.toSet())}
-                },enabled=clip.isNotEmpty()&&!busy){Text(tr("Paste"))}
-                TextButton({edit(state.map.copy(notes=state.map.notes.filterNot{it.id in chosen}));setSelection(emptySet())},enabled=chosen.isNotEmpty()&&!busy){Text(tr("Delete"))}
-                TextButton({changeZoom(1.4,VionViewport.hitY)}){Text("＋")}
-                TextButton({changeZoom(1/1.4,VionViewport.hitY)}){Text("−")}
-                TextButton({snap=listOf(0,4,8,16,32).let{it[(it.indexOf(snap)+1)%it.size]}}){Text("Snap: $snap")}
-                TextButton({length=if(length>=2f).4f else length+.2f}){Text("Hold: %.1f".format(length))}
             }
             val selection=model.notes.filter{it.id in chosen}
             if(selection.isNotEmpty()){
@@ -499,6 +589,30 @@ private fun vionClock(t:Double)=String.format(Locale.ROOT,"%d:%05.2f",t.toInt()/
                     }
                 }
             }
+            Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                Icon(if(issue==null)Icons.Default.CheckCircle else Icons.Default.Warning,null,Modifier.size(14.dp),tint=if(issue==null)Color(0xFF63DB84) else Color(0xFFFFA763))
+                Text(tr(if(!ready)"Checking chart" else issue?:"Playable"),Modifier.weight(1f),color=Color.White,fontSize=12.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
+                Text(tr("%lld tiles").replace("%lld",model.notes.size.toString()),color=RhythmSpectrum.Quiet,fontSize=12.sp,maxLines=1)
+                Text(tr(if(dirty)"Unsaved draft" else "Saved"),color=RhythmSpectrum.Quiet,fontSize=12.sp,maxLines=1)
+            }
+            Row(Modifier.fillMaxWidth().padding(top=4.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(4.dp)){
+                val main=listOf("Select","Tap","Hold","Double tap","Slide","Zigzag","Erase")
+                Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(4.dp)){
+                    main.forEach{item->VionTool(item,tool==item,tint,spectrum){tool=item}}
+                }
+                Box{
+                    val alternate=tool.takeUnless{it in main}?:"More"
+                    VionTool(alternate,alternate!="More",tint,spectrum,48){overflowOpen=true}
+                    DropdownMenu(overflowOpen,{overflowOpen=false}){
+                        toolNames.filterNot{it in main}.forEach{item->DropdownMenuItem(text={Text(tr(item))},onClick={tool=item;overflowOpen=false})}
+                        DropdownMenuItem(text={Text(tr(if(multi)"Single selection" else "Multiple selection"))},onClick={multi=!multi;tool="Select";overflowOpen=false})
+                        DropdownMenuItem(text={Text(tr("Copy"))},enabled=chosen.isNotEmpty(),onClick={clip=model.notes.filter{it.id in chosen};overflowOpen=false})
+                        DropdownMenuItem(text={Text(tr("Paste at playhead"))},enabled=clip.isNotEmpty()&&!busy,onClick={pasteSelection();overflowOpen=false})
+                        DropdownMenuItem(text={Text(tr("Delete"))},enabled=chosen.isNotEmpty()&&!busy,onClick={deleteSelection();overflowOpen=false})
+                        DropdownMenuItem(text={Text(tr("Hold")+" · "+"%.1f s".format(length))},onClick={length=if(length>=2f).4f else length+.2f;overflowOpen=false})
+                    }
+                }
+            }
         } else if(page==1){
             OutlinedTextField(state.lyrics,{if(it.length<=1000000)edit(lyrics=it,notesChanged=false)},Modifier.fillMaxWidth().weight(1f),label={Text(tr("Lyrics"))})
             Row(horizontalArrangement=Arrangement.spacedBy(6.dp)){TextButton({importLrc.launch(arrayOf("text/*","application/octet-stream"))}){Text(tr("Import LRC"))}
@@ -525,13 +639,7 @@ private fun vionClock(t:Double)=String.format(Locale.ROOT,"%d:%05.2f",t.toInt()/
                 enabled=issue==null && !busy){Text(tr("Compare with local chart"))}
             if(comparison.isNotEmpty())Text(tr(comparison),fontSize=12.sp)
             TextButton({confirmGenerate=true},enabled=ready&&!busy){Text(tr("Generate chart"))}
-            Button({scope.launch{busy=true;stop();val snapshot=state;draftVersion.incrementAndGet()
-                try{withContext(Dispatchers.IO){VionDocuments.save(context,t,snapshot.map,snapshot.lyrics,false,slot=slot)}
-                    store.setLyrics(t.id,snapshot.lyrics)
-                    withContext(Dispatchers.IO){VionDocuments.clear(context,t,difficulty,true)}
-                    saved=snapshot;dirty=false;message="Chart saved."
-                }catch(e:CancellationException){throw e}catch(e:Exception){message=e.localizedMessage?:"Could not save chart"}finally{busy=false}}},
-                enabled=issue==null && ready && !busy){Text(tr("Save chart"))}
+            RhythmSegments(Difficulty.entries.map{it.title},difficulty.ordinal,tint,height=48.dp,legacy=!spectrum,enabled=!busy){if(it!=difficulty.ordinal){stop();difficulty=Difficulty.entries[it]}}
             if(dirty)TextButton({confirmClear=1},enabled=!busy){Text(tr("Discard draft"))}
             if(saved!=null)TextButton({confirmClear=2},enabled=!busy){Text(tr("Clear saved custom chart"))}
             OutlinedButton({stop();onPlay(t,state.map.normalized())},enabled=issue==null && !busy){Text(tr("Play custom chart"))}
@@ -541,6 +649,7 @@ private fun vionClock(t:Double)=String.format(Locale.ROOT,"%d:%05.2f",t.toInt()/
             Text(tr("Chart JSON contains no audio and is unsigned. It needs the matching local song and difficulty."),fontSize=12.sp)
             Text(tr("Only share music you have permission to distribute."),fontSize=12.sp)
         }
+        if(message.isNotBlank())Text(tr(message),color=RhythmSpectrum.Quiet,fontSize=12.sp,maxLines=3,overflow=TextOverflow.Ellipsis)
     }
     proposedImport?.let{ incoming->
         AlertDialog(onDismissRequest={proposedImport=null},title={Text(tr("Import chart JSON"))},
@@ -573,4 +682,27 @@ private fun vionClock(t:Double)=String.format(Locale.ROOT,"%d:%05.2f",t.toInt()/
                 setSelection(emptySet())
             }catch(e:CancellationException){throw e}catch(e:Exception){message=e.localizedMessage?:"Analysis failed"}finally{busy=false}
         }}){Text(tr("Generate"))}},dismissButton={TextButton({confirmGenerate=false}){Text(tr("Cancel"))}})
+}
+
+private fun vionRate(rate:Float)=when(rate){.5f->"0.5×";.75f->"0.75×";else->"1×"}
+@Composable private fun VionIcon(icon:ImageVector,label:String,enabled:Boolean,onClick:()->Unit,modifier:Modifier=Modifier,color:Color=Color.White){
+    Box(modifier.size(44.dp).rhythmTap(enabled,tr(label),onClick=onClick),contentAlignment=Alignment.Center){Icon(icon,null,Modifier.size(18.dp),tint=color.copy(alpha=if(enabled)1f else .4f))}
+}
+@Composable private fun VionChoices(names:List<String>,selected:Int,accent:Color,onChoice:(Int)->Unit){
+    Column(Modifier.fillMaxWidth().background(RhythmSpectrum.Surface)){
+        names.forEachIndexed{i,value->Row(Modifier.fillMaxWidth().height(44.dp).rhythmTap{onChoice(i)}.padding(horizontal=10.dp),verticalAlignment=Alignment.CenterVertically){
+            Text(value,Modifier.weight(1f),color=if(i==selected)accent else Color.White,fontWeight=FontWeight.Bold,fontSize=12.sp)
+            if(i==selected)Icon(Icons.Default.Check,null,Modifier.size(16.dp),tint=accent)
+        }}
+    }
+}
+@Composable private fun VionTool(item:String,selected:Boolean,accent:Color,spectrum:Boolean,width:Int=56,onClick:()->Unit){
+    val glyph=when(item){"Select"->Icons.Default.CropFree;"Tap"->Icons.Default.TouchApp;"Hold","Double hold"->Icons.Default.DragHandle;
+        "Double tap"->Icons.Default.ViewWeek;"Slide","Double slide"->Icons.Default.TrendingUp;"Zigzag","Double zigzag"->Icons.Default.Timeline;"Erase"->Icons.Default.Backspace;"Burst"->Icons.Default.Bolt;"Stream"->Icons.Default.Stream;else->Icons.Default.MoreHoriz}
+    Box(Modifier.widthIn(min=width.dp).height(52.dp).rhythmTap(label=tr(item),onClick=onClick).background(if(selected)accent.copy(alpha=.23f) else Color.Transparent,RoundedCornerShape(if(spectrum)0.dp else 8.dp)),contentAlignment=Alignment.Center){
+        Column(horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(4.dp)){
+            Icon(glyph,null,Modifier.size(20.dp),tint=Color.White);Text(tr(item),Modifier.padding(horizontal=4.dp),color=Color.White,fontSize=11.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
+        }
+        if(selected)Box(Modifier.align(Alignment.BottomCenter).width(24.dp).height(2.dp).background(accent,RoundedCornerShape(1.dp)))
+    }
 }

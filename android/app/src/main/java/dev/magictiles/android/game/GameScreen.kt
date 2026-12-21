@@ -24,6 +24,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.BlurredEdgeTreatment
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -66,7 +68,10 @@ private val panel=RoundedCornerShape(24.dp)
 internal data class GameSelection(val track:Track,val analysis:TrackAnalysis,val custom:List<Tile>?=null,val phonon:PhononResult?=null) { val engine get()=if(phonon!=null) "Phonon" else "Adaptive" }
 internal data class Result(val track:String,val difficulty:String,val score:Int,val combo:Int,val misses:Int,val lap:Int)
 @Composable
-fun GameScreen(onMusic:()->Unit) {
+fun GameScreen(
+    onMusic:()->Unit,dockTab:Int=1,onDockVisibility:(Boolean)->Unit={},externalDock:Boolean=false,
+    onGameplayActive:(Boolean)->Unit={}
+) {
     val context=LocalContext.current
     val store=remember{LibraryStore.get(context)}
     val stream=remember{store.observeTracks()}
@@ -85,6 +90,12 @@ fun GameScreen(onMusic:()->Unit) {
     var running by remember{mutableStateOf(false)}
     var showSongs by remember{mutableStateOf(false)}
     var showProgress by remember{mutableStateOf(false)}
+    var resultTrack by remember{mutableStateOf<String?>(null)}
+    var showAnalysis by remember{mutableStateOf(false)}
+    var showProfile by remember{mutableStateOf(false)}
+    var artworkOpen by remember{mutableStateOf(false)}
+    var matchGame by remember{mutableStateOf(false)}
+    var spectrumMenu by remember{mutableStateOf(stylePrefs.getString("style","Spectrum")!="Legacy")}
     var showOptions by remember{mutableStateOf(false)}
     var showTiming by remember{mutableStateOf(false)}
     var showMatch by remember{mutableStateOf(false)}
@@ -156,6 +167,16 @@ fun GameScreen(onMusic:()->Unit) {
         artTone=bitmap?.let(GameLooks::artwork)
     }
     val palette=remember(look,customLooks,artTone){GameLooks.resolve(look,customLooks,artTone)}
+    val gameplayActive=(running&&song!=null)||matchGame
+    val dockVisible=!gameplayActive&&!showMatch&&!showProgress&&!showAnalysis&&!showProfile&&!showVion&&!artworkOpen
+    LaunchedEffect(dockVisible){onDockVisibility(dockVisible)}
+    LaunchedEffect(gameplayActive){onGameplayActive(gameplayActive)}
+    val dockCallback by rememberUpdatedState(onDockVisibility)
+    val gameplayCallback by rememberUpdatedState(onGameplayActive)
+    DisposableEffect(Unit){onDispose{dockCallback(true);gameplayCallback(false)}}
+    fun openResults(track:String?){resultTrack=track;showProgress=true}
+    fun importAudio(){import.launch(arrayOf("audio/*"))}
+    fun setDifficulty(d:Difficulty){if(difficulty!=d){difficulty=d;prefs.edit().putString("difficulty",d.name).apply();song?.let{choose(it.track)}}}
     if(running && song!=null) {
         val notes=remember(song,difficulty){song.custom ?: song.phonon?.chart(difficulty) ?: AdaptiveChart.generate(song.analysis.attacks,song.analysis.duration,difficulty)}
         if(notes.isNotEmpty()){
@@ -165,20 +186,62 @@ fun GameScreen(onMusic:()->Unit) {
         }
         SideEffect {running=false;status="No tiles for this song"}
     }
-    if(showProgress){GameProgressScreen{showProgress=false};return}
-    if(showMatch){MatchScreen(tracks,difficulty,haptics,latency/1000.0){showMatch=false};return}
+    if(showProgress){GameProgressScreen(resultTrack){showProgress=false};return}
+    if(showProfile){dev.magictiles.android.settings.AccountPage{showProfile=false};return}
+    if(showAnalysis&&song!=null){RhythmAnalysisPage(song,difficulty){showAnalysis=false};return}
+    if(showMatch){MatchScreen(tracks,difficulty,haptics,latency/1000.0,onGameplayActive={matchGame=it}){showMatch=false};return}
     if(showVion) {
-        VionScreen(tracks,onClose={showVion=false},onPlay={track,tiles->showVion=false;choose(track,tiles)})
+        VionScreen(tracks,onClose={showVion=false},onPlay={track,tiles->showVion=false;choose(track,tiles)},initialTrackId=song?.track?.id,initialDifficulty=difficulty,initialChart=song)
         return
     }
-    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(palette.menu))) {
+    val gamePreferences: @Composable (Boolean) -> Unit = {embedded->
+            Column(Modifier.then(if(embedded)Modifier.fillMaxWidth() else Modifier.heightIn(max=450.dp).verticalScroll(rememberScrollState()))){
+                if(embedded){
+                    Text(tr("Interface"),fontWeight=FontWeight.Bold,color=Color.White)
+                    RhythmSegments(listOf("Spectrum","Legacy"),if(spectrumMenu)0 else 1,RhythmSpectrum.accent(palette.accent),Modifier.padding(vertical=8.dp),height=48.dp,legacy=!spectrumMenu){index->
+                        spectrumMenu=index==0;stylePrefs.edit().putString("style",if(spectrumMenu)"Spectrum" else "Legacy").apply()
+                    }
+                }
+                TextButton(onClick={showOptions=false;showTiming=true}){Text(tr("Audio timing"))}
+                TextButton(onClick={showOptions=false;lookDialog=true}){Text("Game theme")}
+                Text("Chart engine")
+                Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                    PhononChoice { selected?.let { choose(it.track) } }
+                }
+                ListItem(headlineContent={Text("Beat pulse")},trailingContent={Switch(beatPulse,{beatPulse=it;prefs.edit().putBoolean("beatPulse",it).apply()})})
+                ListItem(headlineContent={Text("Background lyrics")},trailingContent={Switch(lyricsWave,{lyricsWave=it;prefs.edit().putBoolean("lyricsWave",it).apply()})})
+                ListItem(headlineContent={Text("Vibration")},trailingContent={Switch(haptics,{haptics=it;prefs.edit().putBoolean("haptics",it).apply()})})
+                GameFxSettings()
+                ListItem(headlineContent={Text(tr("Pause before Crown Mode"))},trailingContent={Switch(pauseBeforeCrowns,{
+                    pauseBeforeCrowns=it;prefs.edit().putBoolean("pauseBeforeCrowns",it).apply()
+                })})
+                ListItem(headlineContent={Text(tr("Pause before Endless Mode"))},trailingContent={Switch(pauseBeforeEndless,{
+                    pauseBeforeEndless=it;prefs.edit().putBoolean("pauseBeforeEndless",it).apply()
+                })})
+            }
+    }
+    if(externalDock && dockTab==0){
+        RhythmProfile(tracks,palette,spectrumMenu,{showProfile=true},{openResults(null)})
+    }else if(externalDock && dockTab==2){
+        Column(Modifier.fillMaxSize().background(if(spectrumMenu)RhythmSpectrum.Base else palette.screen).verticalScroll(rememberScrollState()).padding(16.dp)){
+            RhythmHeading("SETTINGS",if(spectrumMenu)"MAGIC TILES / SPECTRUM" else "MAGIC TILES")
+            Spacer(Modifier.height(16.dp))
+            gamePreferences(true)
+        }
+    }else if(spectrumMenu){
+        Box(Modifier.then(if(externalDock)Modifier else Modifier.safeDrawingPadding())){
+            SpectrumRhythmMenu(tracks,song,loading,progress,difficulty,palette,status,onMusic.takeUnless{externalDock},::importAudio,
+                {choose(it)},::setDifficulty,{running=true},{job?.cancel();loading=null},{showMatch=true},
+                {showAnalysis=true},{showVion=true},::openResults,{artworkOpen=it})
+        }
+    }else Box(Modifier.fillMaxSize().background(Brush.verticalGradient(palette.menu))) {
         Canvas(Modifier.fillMaxSize()) {
             drawCircle(palette.accent.copy(alpha=.20f), size.width*.7f, Offset(size.width*.85f,size.height*.12f))
             drawCircle(palette.deep.copy(alpha=.14f), size.width*.58f, Offset(0f,size.height*.7f))
         }
-        Column(Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(horizontal=20.dp).padding(top=8.dp,bottom=10.dp),
+        Column(Modifier.fillMaxSize().then(if(externalDock)Modifier else Modifier.safeDrawingPadding()).verticalScroll(rememberScrollState()).padding(horizontal=20.dp).padding(top=8.dp,bottom=10.dp),
             verticalArrangement=Arrangement.spacedBy(14.dp)) {
-            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
+            if(!externalDock)Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
                 TextButton(onClick=onMusic,modifier=Modifier.semantics{contentDescription="Open music"}) {
                     Icon(Icons.Default.MusicNote,null,tint=Gold)
                     Spacer(Modifier.width(6.dp));Text("Music",color=Color.White)
@@ -202,7 +265,7 @@ fun GameScreen(onMusic:()->Unit) {
             }
             Row(horizontalArrangement=Arrangement.spacedBy(5.dp)) {
                 Difficulty.entries.forEach{d->
-                    FilterChip(selected=difficulty==d,enabled=loading==null,onClick={if(difficulty!=d){difficulty=d;prefs.edit().putString("difficulty",d.name).apply();song?.let{choose(it.track)}}},
+                    FilterChip(selected=difficulty==d,enabled=loading==null,onClick={setDifficulty(d)},
                         label={Text(d.title,maxLines=1)},modifier=Modifier.weight(1f))
                 }
             }
@@ -219,7 +282,7 @@ fun GameScreen(onMusic:()->Unit) {
             if(status!=null) Text(status.orEmpty(),color=Color(0xFFFFABA3))
             Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
                 OutlinedButton(onClick={showVion=true},modifier=Modifier.weight(1f)){Text("VION Studio",color=Color.White)}
-                OutlinedButton(onClick={showProgress=true},modifier=Modifier.weight(1f)){Text("Progress",color=Color.White)}
+                OutlinedButton(onClick={openResults(null)},modifier=Modifier.weight(1f)){Text("Progress",color=Color.White)}
             }
             OutlinedButton(onClick={showMatch=true},modifier=Modifier.fillMaxWidth()){Text("Multiplayer",color=Color.White)}
         }
@@ -241,24 +304,7 @@ fun GameScreen(onMusic:()->Unit) {
     },close={lookDialog=false})
     if(showOptions){
         AlertDialog(onDismissRequest={showOptions=false},title={Text("Game settings")},text={
-            Column(Modifier.heightIn(max=450.dp).verticalScroll(rememberScrollState())){
-                TextButton(onClick={showOptions=false;showTiming=true}){Text(tr("Audio timing"))}
-                TextButton(onClick={showOptions=false;lookDialog=true}){Text("Game theme")}
-                Text("Chart engine")
-                Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                    PhononChoice { selected?.let { choose(it.track) } }
-                }
-                ListItem(headlineContent={Text("Beat pulse")},trailingContent={Switch(beatPulse,{beatPulse=it;prefs.edit().putBoolean("beatPulse",it).apply()})})
-                ListItem(headlineContent={Text("Background lyrics")},trailingContent={Switch(lyricsWave,{lyricsWave=it;prefs.edit().putBoolean("lyricsWave",it).apply()})})
-                ListItem(headlineContent={Text("Vibration")},trailingContent={Switch(haptics,{haptics=it;prefs.edit().putBoolean("haptics",it).apply()})})
-                GameFxSettings()
-                ListItem(headlineContent={Text(tr("Pause before Crown Mode"))},trailingContent={Switch(pauseBeforeCrowns,{
-                    pauseBeforeCrowns=it;prefs.edit().putBoolean("pauseBeforeCrowns",it).apply()
-                })})
-                ListItem(headlineContent={Text(tr("Pause before Endless Mode"))},trailingContent={Switch(pauseBeforeEndless,{
-                    pauseBeforeEndless=it;prefs.edit().putBoolean("pauseBeforeEndless",it).apply()
-                })})
-            }
+            gamePreferences(false)
         },confirmButton={TextButton(onClick={showOptions=false}){Text("Done")}})
     }
     if(showTiming)RouteTimingDialog{showTiming=false}
@@ -539,7 +585,9 @@ internal fun PlayingGame(song:GameSelection,tiles:List<Tile>,difficulty:Difficul
             tick++
         }
     }
-    Box(Modifier.fillMaxSize().background(Ink)) {
+    BoxWithConstraints(Modifier.fillMaxSize().background(Ink)) {
+        val fieldWidth=maxWidth;val fieldHeight=maxHeight
+        Box(Modifier.fillMaxSize().then(if(mode=="paused"||mode=="failed")Modifier.blur(9.dp,edgeTreatment=BlurredEdgeTreatment.Rectangle) else Modifier)){
         GameVisualBackdrop(song.analysis,palette,look,lyrics,{run.clock},{run.rate},{tick},mode=="playing",beatPulse,Modifier.fillMaxSize())
         Canvas(Modifier.fillMaxSize().pointerInput(run){
             awaitPointerEventScope {
@@ -565,54 +613,18 @@ internal fun PlayingGame(song:GameSelection,tiles:List<Tile>,difficulty:Difficul
             }
         }) {
             @Suppress("UNUSED_VARIABLE") val frame=tick
-            val width=size.width;val height=size.height
-            for(i in 1..3) drawLine(Color.White.copy(alpha=.17f),Offset(width*i/4,0f),Offset(width*i/4,height),1.dp.toPx())
-            drawLine(Gold.copy(alpha=.35f),Offset(0f,height*.72f),Offset(width,height*.72f),1.dp.toPx())
-            if(mode!="ready"&&countdown==0) for(tile in run.visible()) {
-                val top=tile.top(run.clock).toFloat()*height
-                val bottom=tile.bottom(run.clock).toFloat()*height
-                val points=max(2,tile.bends.size)
-                val p=Path().apply{
-                    for(i in 0 until points){
-                        val f=i.toDouble()/(points-1);val x=width*tile.x(f).toFloat()-width/8+1
-                        val y=bottom+(top-bottom)*f.toFloat()
-                        if(i==0) moveTo(x,y) else lineTo(x,y)
-                    }
-                    for(i in points-1 downTo 0){
-                        val f=i.toDouble()/(points-1);lineTo(width*tile.x(f).toFloat()+width/8-1,bottom+(top-bottom)*f.toFloat())
-                    }
-                    close()
-                }
-                val stops=when{tile.id==run.failedNote->listOf(Color(0xFFCB4057),Color(0xFF7E1233));tile.bends.isNotEmpty()->palette.slide
-                    tile.hold>0->palette.longTile;else->palette.tile}
-                drawPath(p,Brush.verticalGradient(stops,startY=top,endY=bottom))
-                val fill=run.held(tile.id)
-                if(fill!=null)clipPath(p){
-                    val f=(bottom+(top-bottom)*fill.toFloat()).coerceIn(0f,height)
-                    drawRect(Brush.verticalGradient(if(tile.bends.isEmpty())palette.hold else palette.slideFill),
-                        topLeft=Offset(0f,f),size=androidx.compose.ui.geometry.Size(width,(bottom.coerceAtMost(height)-f).coerceAtLeast(0f)))
-                }
-                drawPath(p,Color.White.copy(alpha=.35f),style=androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx()))
-                if(tile.hold>0) {
-                    val f=run.held(tile.id)?.toFloat()?:.15f
-                    drawCircle(Gold.copy(alpha=.8f),4.dp.toPx(),Offset(width*tile.x(f.toDouble()).toFloat(),bottom+(top-bottom)*f))
-                }
-            }
+            drawRhythmBoard(run,palette,look,mode!="ready"&&countdown==0&&stageRemaining<=0)
+        }
         }
         val refresh=tick
-        if(refresh>=0) Column(Modifier.align(Alignment.TopCenter).safeDrawingPadding().padding(14.dp),horizontalAlignment=Alignment.CenterHorizontally){
-            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){
-                if(match==null && (mode=="playing" || mode=="ready"))IconButton(onClick={pause()}){Icon(Icons.Default.Pause,"Pause",tint=Color.White)}
-                else Spacer(Modifier.size(48.dp))
-                Text(match?.material?.offer?.mode?.label?:run.stage,color=Gold,letterSpacing=3.sp,fontWeight=FontWeight.Black)
-                IconButton(onClick={leave()}){Icon(Icons.Default.Close,"Exit game",tint=Color.White)}
-            }
-            if(spectrum) Row(horizontalArrangement=Arrangement.spacedBy(10.dp)) {
-                repeat(6){index->
-                    val active=((run.progress*6+1e-8).toInt()>index)
-                    Text(if(index<3)"★" else "♛",color=if(active)Gold else Color.White.copy(alpha=.35f),fontSize=22.sp)
-                }
-            } else LinearProgressIndicator(progress={run.progress.toFloat()},color=palette.accent,modifier=Modifier.fillMaxWidth(.65f))
+        val top=WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+        val controlsY=fieldHeight*.025f+9.dp-22.dp
+        if(match==null&&(mode=="playing"||mode=="ready"))RhythmBoardControl(true,spectrum,Modifier.offset(x=8.dp,y=controlsY)){pause()}
+        RhythmBoardControl(false,spectrum,Modifier.offset(x=fieldWidth-52.dp,y=controlsY)){leave()}
+        if(refresh>=0&&mode!="failed") Column(Modifier.align(Alignment.TopCenter).padding(horizontal=15.dp)
+            .padding(top=maxOf(fieldHeight*.055f+6.dp,top+4.dp)),horizontalAlignment=Alignment.CenterHorizontally){
+            if(spectrum) RhythmGoldenRail(run.progress)
+            else LinearProgressIndicator(progress={run.progress.toFloat()},color=palette.accent,modifier=Modifier.fillMaxWidth(.65f))
             Text(run.score.toString(),fontSize=54.sp,fontWeight=FontWeight.Black,color=Color.White)
             Text(if(run.combo>1) "${run.combo} COMBO" else "BEST ${max(shownBest,run.score)}",color=Gold)
             matchHud?.invoke()
@@ -620,9 +632,7 @@ internal fun PlayingGame(song:GameSelection,tiles:List<Tile>,difficulty:Difficul
             if(run.clock-run.feedbackTime in 0.0..0.55) Text(run.feedback,color=Gold,fontWeight=FontWeight.Bold)
         }
         when {
-            mode=="ready" -> Box(Modifier.align(Alignment.Center)){
-                Button(onClick={begin()},enabled=chartKey.isNotEmpty(),colors=ButtonDefaults.buttonColors(containerColor=Gold,contentColor=Ink)){Text("Start",fontWeight=FontWeight.Black)}
-            }
+            mode=="ready" -> RhythmReadyTile(song.track.title,chartKey.isNotEmpty()){begin()}
             match==null && mode=="paused" && resumeRemaining>0.0 && error==null -> Box(
                 Modifier.fillMaxSize().background(Color.Black.copy(alpha=.62f)),contentAlignment=Alignment.Center
             ){

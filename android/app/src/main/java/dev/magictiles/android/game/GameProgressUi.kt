@@ -40,9 +40,9 @@ import kotlin.math.*
         Text("${tr("Songs cleared")}: ${ranked.filter{it.completed}.distinctBy{it.fingerprint}.size}   •   ${tr("Best combo")}: ${ranked.maxOfOrNull{it.combo}?:0}")
     }}
 }
-@Composable internal fun GameProgressScreen(close:()->Unit){
-    val all=rows();var selected by remember{mutableStateOf<AttemptRow?>(null)};var filter by remember{mutableStateOf<String?>(null)}
-    fun back(){if(selected!=null)selected=null else if(filter!=null)filter=null else close()}
+@Composable internal fun GameProgressScreen(initialTrack:String?=null,close:()->Unit){
+    val all=rows();var selected by remember{mutableStateOf<AttemptRow?>(null)};var filter by remember{mutableStateOf(initialTrack)}
+    fun back(){if(selected!=null)selected=null else if(filter!=initialTrack)filter=initialTrack else close()}
     BackHandler(onBack=::back)
     val rows=remember(all,filter){if(filter==null)all else all.filter{it.fingerprint==filter}}
     val date=remember{DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(ZoneId.systemDefault())}
