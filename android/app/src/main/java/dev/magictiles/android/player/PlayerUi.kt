@@ -3,11 +3,12 @@ package dev.magictiles.android.player
 import android.content.Context
 import android.content.SharedPreferences
 import android.graphics.drawable.BitmapDrawable
+import android.graphics.Bitmap
+import coil.imageLoader
+import coil.request.SuccessResult
+import androidx.compose.ui.geometry.Rect
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.*
-import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
-import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
@@ -24,7 +25,6 @@ import androidx.compose.ui.MotionDurationScale
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.draw.*
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
@@ -40,7 +40,6 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import dev.magictiles.android.library.MetadataLookup
 import dev.magictiles.android.library.ArtistProfile
-import dev.magictiles.android.library.MotionArtwork
 import dev.magictiles.android.library.LibraryStore
 import dev.magictiles.android.model.*
 import dev.magictiles.android.settings.tr
@@ -54,13 +53,11 @@ import kotlin.math.*
 
 private val White=Color.White
 private val Soft=White.copy(alpha=.65f)
-private val panel=Color(0xff24232b)
-private enum class Pane { Cover, Lyrics, Queue }
 internal fun msLabel(ms:Long):String {
     val s=(ms/1000).coerceAtLeast(0)
     return if(s>=3600) "%d:%02d:%02d".format(s/3600,s/60%60,s%60) else "%d:%02d".format(s/60,s%60)
 }
-@Composable private fun setting(key:String,default:Boolean):Boolean{
+@Composable internal fun setting(key:String,default:Boolean):Boolean{
     val c=LocalContext.current
     val p=remember(c){c.getSharedPreferences("magic.settings",Context.MODE_PRIVATE)}
     var v by remember(p,key){mutableStateOf(p.getBoolean(key,default))}
@@ -73,131 +70,99 @@ internal fun msLabel(ms:Long):String {
         Icon(icon,desc,tint=if(!enabled)Soft.copy(alpha=.25f) else if(active)MaterialTheme.colorScheme.primary else White,modifier=Modifier.size(size.dp))
     }
 }
-@Composable private fun Cover(track:Track?,modifier:Modifier=Modifier,onColor:((Color)->Unit)?=null) {
+@Composable internal fun Cover(track:Track?,modifier:Modifier=Modifier) {
     val uri=track?.artworkUri
+    val context=LocalContext.current
     Box(modifier.background(Brush.linearGradient(listOf(Color(0xff40384a),Color(0xff292534)))),contentAlignment=Alignment.Center){
         Icon(Icons.Default.MusicNote,null,tint=Soft,modifier=Modifier.fillMaxSize(.36f))
         if(uri!=null){
-            val context=LocalContext.current
-            val req=remember(uri,onColor!=null){ImageRequest.Builder(context).data(uri).allowHardware(onColor==null).crossfade(170).build()}
-            AsyncImage(req,null,Modifier.fillMaxSize(),contentScale=ContentScale.Crop,onSuccess={s->
-                if(onColor!=null){
-                    val bm=(s.result.drawable as? BitmapDrawable)?.bitmap
-                    if(bm!=null && bm.width>0 && bm.height>0){
-                        var r=0f;var g=0f;var b=0f;var weight=0f
-                        for(y in 1..5)for(x in 1..5){
-                            val col=bm.getPixel((bm.width*x/6).coerceIn(0,bm.width-1),(bm.height*y/6).coerceIn(0,bm.height-1))
-                            val cr=android.graphics.Color.red(col)/255f;val cg=android.graphics.Color.green(col)/255f;val cb=android.graphics.Color.blue(col)/255f
-                            val w=.2f+maxOf(cr,cg,cb)-minOf(cr,cg,cb)
-                            r+=cr*w;g+=cg*w;b+=cb*w;weight+=w
-                        }
-                        onColor(Color(r/weight,g/weight,b/weight))
-                    }
-                }
-            })
+            val req=remember(context,uri){ImageRequest.Builder(context).data(uri).crossfade(170).build()}
+            AsyncImage(req,null,Modifier.fillMaxSize(),contentScale=ContentScale.Crop)
         }
     }
 }
 
-@Composable fun MiniPlayer(controller:PlaybackController,onExpand:()->Unit){
-    val track=controller.track ?: return
-    val appearance=LocalAppearance.current
-    val radius=if(appearance==Appearance.Spectrum)17 else 36
-    Surface(color=if(appearance==Appearance.IOS18)Color(0xff28272b) else panel.copy(alpha=.96f),
-        contentColor=White,shape=RoundedCornerShape(radius.dp),
-        modifier=Modifier.fillMaxWidth().padding(horizontal=10.dp,vertical=4.dp).testTag("mini-player")){
-        Column {
-            Row(Modifier.fillMaxWidth().heightIn(min=56.dp).clickable(onClick=onExpand).padding(horizontal=10.dp),verticalAlignment=Alignment.CenterVertically){
-                Cover(track,Modifier.size(42.dp).clip(RoundedCornerShape(8.dp)))
-                Column(Modifier.weight(1f).padding(horizontal=10.dp)){
-                    Text(track.title,color=White,maxLines=1,overflow=TextOverflow.Ellipsis,fontWeight=FontWeight.SemiBold)
-                    if(appearance==Appearance.Spectrum && track.artist.isNotBlank())Text(track.artist,color=Soft,fontSize=11.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
+@Composable internal fun musicArtworkTint(track:Track?):Color? {
+    val context=LocalContext.current.applicationContext
+    val uri=track?.artworkUri
+    var tint by remember(uri){mutableStateOf<Color?>(null)}
+    LaunchedEffect(context,uri){
+        if(uri!=null){
+            val image=context.imageLoader.execute(ImageRequest.Builder(context).data(uri).size(64).allowHardware(false).build()) as? SuccessResult
+            val bitmap=(image?.drawable as? BitmapDrawable)?.bitmap
+            if(bitmap!=null){
+                tint=withContext(Dispatchers.Default){
+                    val w=bitmap.width.coerceAtMost(64);val h=bitmap.height.coerceAtMost(64)
+                    val swatch=Bitmap.createScaledBitmap(bitmap,w,h,true)
+                    try{
+                        val pixels=IntArray(w*h)
+                        swatch.getPixels(pixels,0,w,0,0,w,h)
+                        val rgb=PlayerCoverColor.accent(pixels)
+                        Color(rgb.r.toFloat(),rgb.g.toFloat(),rgb.b.toFloat())
+                    }finally{if(swatch!==bitmap)swatch.recycle()}
                 }
-                if(track.id in controller.picks)Icon(Icons.Default.AutoAwesome,"Wave",tint=MaterialTheme.colorScheme.primary,modifier=Modifier.size(14.dp))
-                action(if(controller.playing)Icons.Default.Pause else Icons.Default.PlayArrow,tr(if(controller.playing)"Pause" else "Play"),size=30){controller.toggle()}
-                action(Icons.Default.SkipNext,tr("Next"),size=29){controller.next()}
             }
-            if(setting("miniProgress",false)&&controller.durationMs>0)LinearProgressIndicator(progress={controller.positionMs.toFloat()/controller.durationMs},modifier=Modifier.fillMaxWidth().height(2.dp))
         }
     }
+    return tint
 }
 
-@Composable fun PlayerScreen(controller:PlaybackController,onSources:()->Unit={},onClose:()->Unit){
+@Composable fun MiniPlayer(controller:PlaybackController,onExpand:()->Unit,modifier:Modifier=Modifier){
+    NativeMiniPlayer(controller,LocalAppearance.current,onExpand,modifier)
+}
+
+@Composable fun PlayerScreen(
+    controller:PlaybackController,onSources:()->Unit={},onLibrary:(()->Unit)?=null,
+    drawAppleBackdrop:Boolean=true,drawAppleArtwork:Boolean=true,onAppleArtworkFrame:(Rect)->Unit={},
+    onAppleBackdropTint:(Color)->Unit={},onAppleDismissTravel:(Float?)->Unit={},onClose:()->Unit
+){
     val track=controller.track
     val ctx=LocalContext.current
     val store=remember(ctx){LibraryStore.get(ctx)}
     val favs by remember(store){store.observeFavorites()}.collectAsState(initial=emptySet())
     val library by remember(store){store.observeTracks()}.collectAsState(initial=emptyList())
     val appearance=LocalAppearance.current;val scope=rememberCoroutineScope()
-    var pane by rememberSaveable {mutableStateOf(Pane.Cover)}
+    var pane by rememberSaveable {mutableStateOf(PlayerPane.Cover)}
     var menu by remember{mutableStateOf(false)};var sleep by remember{mutableStateOf(false)}
     var playlist by remember{mutableStateOf(false)};var fade by remember{mutableStateOf(false)};var artist by rememberSaveable{mutableStateOf("")}
     val vinyl=setting("vinylStyle",true)&&appearance==Appearance.Spectrum
     val artworkVisible=artist.isEmpty() && !menu && !fade && !sleep && !playlist
     val fadeAvailable=rememberLocalAnalysisAvailable(track,menu)
-    var artColor by remember(track?.artworkUri){mutableStateOf(Color(0xff54444c))}
-    val upper by animateColorAsState(if(appearance==Appearance.Spectrum) Color(0xff131418) else lerp(Color(0xff292428),artColor,.78f),label="art background")
-    BackHandler { if(artist.isNotEmpty())artist="" else if(pane!=Pane.Cover)pane=Pane.Cover else onClose() }
-    BoxWithConstraints(Modifier.fillMaxSize().testTag("full-player").background(Brush.verticalGradient(listOf(upper,lerp(upper,Color.Black,.55f))))){
-        val compact=maxHeight<530.dp
-        Column(Modifier.fillMaxSize().systemBarsPadding().padding(horizontal=if(compact)12.dp else 22.dp).padding(bottom=6.dp),horizontalAlignment=Alignment.CenterHorizontally){
-            Box(Modifier.fillMaxWidth().height(if(compact)32.dp else 44.dp).clickable(role=Role.Button,onClickLabel=tr("Close"),onClick=onClose),contentAlignment=Alignment.Center){
-                Box(Modifier.width(38.dp).height(5.dp).clip(CircleShape).background(White.copy(alpha=.5f)))
-            }
-            if(track==null){
-                Box(Modifier.weight(1f),contentAlignment=Alignment.Center){Column(horizontalAlignment=Alignment.CenterHorizontally){Icon(Icons.Default.Album,null,modifier=Modifier.size(88.dp),tint=Soft);Text(tr("Offline empty library"),color=White);TextButton(onClick=onClose){Text(tr("Library"))}}}
-                return@Column
-            }
-            if(appearance==Appearance.Spectrum && pane==Pane.Cover)TrackIndicator(controller.index,controller.queue.size)
-            if(pane!=Pane.Cover){
-                Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-                    val coverDesc=tr("Offline back to player")
-                    Cover(track,Modifier.size(58.dp).clip(RoundedCornerShape(9.dp)).clickable(onClickLabel=coverDesc){pane=Pane.Cover})
-                    Column(Modifier.weight(1f).padding(horizontal=10.dp)){
-                        Text(track.title,color=White,fontWeight=FontWeight.Bold,maxLines=1,overflow=TextOverflow.Ellipsis)
-                        Text(track.artist,color=Soft,maxLines=1,overflow=TextOverflow.Ellipsis)
-                    }
-                    action(Icons.Default.MoreHoriz,tr("More")){menu=true}
+    val coverTint=musicArtworkTint(track)
+    var appleColor by remember{mutableStateOf(Color(.30f,.30f,.30f))}
+    LaunchedEffect(coverTint){if(coverTint!=null){appleColor=coverTint;onAppleBackdropTint(coverTint)}}
+    val accent=LocalMusicAccent.current ?: coverTint?.let(::spectrumPlayerAccent) ?: Color(0xffa4ef4f)
+    val playing=controller.playing
+    BackHandler { if(artist.isNotEmpty())artist="" else if(pane!=PlayerPane.Cover)pane=PlayerPane.Cover else onClose() }
+    Box(Modifier.fillMaxSize().testTag("full-player")){
+        if(appearance!=Appearance.Spectrum && drawAppleBackdrop)AppleMusicBackdrop(appleColor,playing,Modifier.matchParentSize())
+        if(track==null){
+            Box(Modifier.matchParentSize().background(if(vinyl)vinylPlayerBase else spectrumPlayerBase),contentAlignment=Alignment.Center){
+                Column(horizontalAlignment=Alignment.CenterHorizontally){
+                    Icon(Icons.Default.Album,null,Modifier.size(88.dp),tint=Soft)
+                    Text(tr("Offline empty library"),color=White)
+                    TextButton(onClick=onLibrary ?: onClose){Text(tr("Library"))}
                 }
             }
-            when(pane){
-                Pane.Cover->{
-                    if(compact){
-                        Row(Modifier.weight(1f).fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(16.dp)){
-                            ArtworkStage(track,controller,vinyl,artworkVisible,Modifier.fillMaxHeight().weight(.7f),onClose){artColor=it}
-                            Column(Modifier.weight(1f)){
-                                TrackTitle(track,track.id in favs,{scope.launch{store.toggleFavorite(track.id)}},{menu=true},{artist=track.artist})
-                                SeekRow(controller,appearance==Appearance.Spectrum);Transport(controller,library,favs)
-                                if(appearance!=Appearance.Spectrum)VolumeRow(controller)
-                            }
-                        }
-                    } else {
-                        ArtworkStage(track,controller,vinyl,artworkVisible,Modifier.fillMaxWidth().weight(1f),onClose){artColor=it}
-                        TrackTitle(track,track.id in favs,{scope.launch{store.toggleFavorite(track.id)}},{menu=true},{artist=track.artist})
-                        SeekRow(controller,appearance==Appearance.Spectrum)
-                        Transport(controller,library,favs)
-                                if(appearance!=Appearance.Spectrum)VolumeRow(controller)
+        }else{
+            val toggleFavorite:()->Unit={scope.launch{store.toggleFavorite(track.id)}}
+            val changePane:(PlayerPane)->Unit={pane=it}
+            val favorite=track.id in favs
+            if(appearance==Appearance.Spectrum){
+                SpectrumPlayerChrome(track,controller,pane,vinyl,artworkVisible,accent,favorite,library,favs,
+                    changePane,{artist=track.artist},toggleFavorite,{menu=true}){
+                    if(pane==PlayerPane.Lyrics)LyricsPane(track,controller)
+                    if(pane==PlayerPane.Queue)QueuePane(controller,library,favs)
+                }
+            }else{
+                ApplePlayerChrome(track,controller,appearance,pane,favorite,changePane,onLibrary ?: onClose,onClose,
+                    {artist=track.artist},toggleFavorite,{menu=true},showHero=drawAppleArtwork,
+                    onArtworkFrame=onAppleArtworkFrame,onDismissTravel=onAppleDismissTravel){
+                    Box(Modifier.fillMaxSize().padding(horizontal=24.dp)){
+                        if(pane==PlayerPane.Lyrics)LyricsPane(track,controller,apple=true)
+                        if(pane==PlayerPane.Queue)QueuePane(controller,library,favs)
                     }
                 }
-                Pane.Lyrics->{Box(Modifier.weight(1f).fillMaxWidth()){LyricsPane(track,controller)};Transport(controller)}
-                Pane.Queue->{Box(Modifier.weight(1f).fillMaxWidth()){QueuePane(controller,library,favs)};Transport(controller)}
-            }
-            if(appearance==Appearance.Spectrum && pane==Pane.Cover) {
-                val next=controller.queue.getOrNull(controller.index+1)
-                HorizontalDivider(color=White.copy(alpha=.14f))
-                Row(Modifier.fillMaxWidth().heightIn(min=52.dp).clickable{pane=Pane.Queue},verticalAlignment=Alignment.CenterVertically){
-                    Cover(next,Modifier.size(35.dp))
-                    Column(Modifier.weight(1f).padding(horizontal=10.dp)){Text(tr("Offline queue"),color=White,fontWeight=FontWeight.Bold);Text(tr("Next track"),color=Soft,fontSize=11.sp)}
-                    Text(((controller.queue.size-controller.index-1).coerceAtLeast(0)).toString(),color=Soft)
-                    Icon(Icons.Default.ChevronRight,null,tint=Soft)
-                }
-                HorizontalDivider(color=White.copy(alpha=.14f))
-                TextButton(onClick={pane=Pane.Lyrics},modifier=Modifier.fillMaxWidth().testTag("open-player-lyrics")){Text(tr("Lyrics"))}
-            } else Row(Modifier.padding(vertical=4.dp).clip(CircleShape).background(White.copy(alpha=.09f)).padding(horizontal=20.dp),
-                horizontalArrangement=Arrangement.spacedBy(16.dp),verticalAlignment=Alignment.CenterVertically){
-                action(Icons.Default.Lyrics,tr("Lyrics"),pane==Pane.Lyrics){pane=if(pane==Pane.Lyrics)Pane.Cover else Pane.Lyrics}
-                action(Icons.Default.Album,tr("Playing now"),pane==Pane.Cover){pane=Pane.Cover}
-                action(Icons.Default.QueueMusic,tr("Offline queue"),pane==Pane.Queue){pane=if(pane==Pane.Queue)Pane.Cover else Pane.Queue}
             }
         }
         if(artist.isNotEmpty())Surface(Modifier.fillMaxSize(),color=MaterialTheme.colorScheme.background){
@@ -205,7 +170,7 @@ internal fun msLabel(ms:Long):String {
                 Row(verticalAlignment=Alignment.CenterVertically){IconButton(onClick={artist=""}){Icon(Icons.Default.Close,tr("Close"))};Text(artist,style=MaterialTheme.typography.titleLarge)}
                 key(artist){
                     val artistTracks=library.filter{it.artist.equals(artist,true)}
-                    ArtistProfile(artist,artistTracks,controller::play,{artist=it},onSources={artist="";onSources()}){song,index->
+                    ArtistProfile(artist,artistTracks,controller::play,{artist=it},onSources={artist="";onSources()},onBack={artist=""}){song,index->
                         ListItem(
                             headlineContent={Text(song.title)},
                             supportingContent={Text(song.album.ifBlank{song.artist})},
@@ -231,45 +196,11 @@ internal fun msLabel(ms:Long):String {
     }
 }
 
-@Composable private fun ArtworkStage(track:Track,ctl:PlaybackController,vinyl:Boolean,visible:Boolean,modifier:Modifier,onClose:()->Unit,onColor:(Color)->Unit){
-    val motion=setting("vinylMotion",true)
-    val pct by animateFloatAsState(if(vinyl&&motion&&ctl.playing).19f else 0f,label="record offset")
-    var dx by remember(track.id){mutableFloatStateOf(0f)};var dy by remember(track.id){mutableFloatStateOf(0f)}
-    val ox by animateFloatAsState(dx,animationSpec=if(dx==0f)spring(stiffness=550f)else snap(),label="cover gesture")
-    val oy by animateFloatAsState(dy,animationSpec=if(dy==0f)spring(stiffness=550f)else snap(),label="dismiss gesture")
-    BoxWithConstraints(modifier.padding(vertical=8.dp).pointerInput(track.id) {
-        var axis=0;var x=0f;var y=0f
-        detectDragGestures(onDragStart={axis=0;x=0f;y=0f},onDragCancel={dx=0f;dy=0f},onDragEnd={
-            if(axis==1 && abs(x)>42.dp.toPx()){if(x<0)ctl.next()else ctl.previous()}
-            if(axis==2 && y>70.dp.toPx())onClose()
-            dx=0f;dy=0f
-        }){change,delta->
-            x+=delta.x;y+=delta.y
-            if(axis==0 && max(abs(x),abs(y))>5.dp.toPx())axis=if(abs(x)>abs(y))1 else 2
-            if(axis==1)dx=(x*.48f).coerceIn(-size.width*.25f,size.width*.25f)
-            if(axis==2)dy=(y*.4f).coerceIn(0f,size.height*.28f)
-            if(axis!=0)change.consume()
-        }
-    }.graphicsLayer{translationX=ox;translationY=oy},contentAlignment=Alignment.Center){
-        val side=minOf(maxHeight,maxWidth/(if(vinyl)1.25f else 1f),500.dp).coerceAtLeast(1.dp)
-        if(vinyl){
-            Box(Modifier.offset(x=side*pct).size(side*.94f).clip(CircleShape).background(Color(0xff15151b)),contentAlignment=Alignment.Center){
-                Canvas(Modifier.fillMaxSize()){ for(i in 4..23)drawCircle(White.copy(alpha=if(i%3==0).15f else .07f),size.minDimension*.0205f*i,style=androidx.compose.ui.graphics.drawscope.Stroke(.7.dp.toPx())) }
-                VinylRotor(track,ctl.playing,motion,visible)
-            }
-        }
-        Box(Modifier.offset(x=-side*pct*.55f).size(side).shadow(10.dp,RoundedCornerShape(if(vinyl)4.dp else 12.dp)).clip(RoundedCornerShape(if(vinyl)4.dp else 12.dp))){
-            Cover(track,Modifier.fillMaxSize(),onColor)
-            if(ctl.playing)MotionArtwork(track,Modifier.fillMaxSize())
-        }
-        if(ctl.buffering)CircularProgressIndicator(modifier=Modifier.size(34.dp),color=White)
-    }
-}
 /**
  * Only the label layer observes the frame clock. Grooves, artwork and controls aren't
  * recomposed for the rotor. Suspension keeps its last phase and discards elapsed idle time.
  */
-@Composable private fun VinylRotor(track:Track,playing:Boolean,motion:Boolean,visible:Boolean){
+@Composable internal fun VinylRotor(playing:Boolean,motion:Boolean,visible:Boolean,accent:Color){
     val lifecycle=LocalLifecycleOwner.current.lifecycle
     val context=LocalContext.current
     val resolver=context.contentResolver
@@ -304,105 +235,16 @@ internal fun msLabel(ms:Long):String {
             }
         }
     }
-    Cover(track,Modifier.fillMaxSize(.33f).graphicsLayer{rotationZ=rotation.floatValue}.clip(CircleShape))
-}
-@Composable private fun TrackTitle(t:Track,favorite:Boolean,toggle:()->Unit,more:()->Unit,openArtist:()->Unit){
-    Row(Modifier.fillMaxWidth().padding(vertical=4.dp),verticalAlignment=Alignment.CenterVertically){
-        Column(Modifier.weight(1f)){
-            Text(t.title,color=White,fontSize=22.sp,fontWeight=FontWeight.Bold,maxLines=2,overflow=TextOverflow.Ellipsis)
-            if(t.artist.isNotBlank())Text(t.artist,modifier=Modifier.clickable(onClick=openArtist).padding(vertical=4.dp),color=Soft,fontSize=17.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
-        }
-        action(if(favorite)Icons.Default.Star else Icons.Default.StarBorder,tr("Add to favorites"),favorite,24){toggle()}
-        action(Icons.Default.MoreHoriz,tr("More"),size=22){more()}
-    }
-}
-@Composable private fun TrackIndicator(index:Int,count:Int){
-    val active=MaterialTheme.colorScheme.primary
-    Row(Modifier.fillMaxWidth().padding(vertical=4.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
-        Canvas(Modifier.weight(1f).height(4.dp)){
-            val n=count.coerceIn(1,100);val gap=minOf(3.dp.toPx(),size.width/n*.2f)
-            val extra=if(n==1)0f else minOf(26.dp.toPx(),size.width*.21f)
-            val item=(size.width-(n-1)*gap-extra)/n
-            val selectedIndex=((index.coerceAtLeast(0).toFloat()/count.coerceAtLeast(1))*n).toInt().coerceIn(0,n-1)
-            var x=0f
-            repeat(n){i->val w=if(i==selectedIndex)item+extra else item;drawRect(if(i==selectedIndex)active else White.copy(alpha=.16f),Offset(x,0f),androidx.compose.ui.geometry.Size(w,size.height));x+=w+gap}
-        }
-        Text((if(count==0)0 else index+1).toString()+"/"+count,color=Soft,fontSize=11.sp)
-    }
-}
-@Composable private fun Transport(c:PlaybackController,library:List<Track>?=null,favorites:Set<String> =emptySet()){
-    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceEvenly,verticalAlignment=Alignment.CenterVertically){
-        val spectrum=LocalAppearance.current==Appearance.Spectrum && library!=null
-        if(spectrum)action(if(c.shuffle==2)Icons.Default.AutoAwesome else Icons.Default.Shuffle,tr(if(c.shuffle==2)"Smart Shuffle" else "Offline shuffle"),c.shuffle!=0){c.cycleShuffle(library.orEmpty(),favorites)}
-        SkipAction(false,if(spectrum)28 else 38,c::previous)
-        if(spectrum)Surface(onClick=c::toggle,color=MaterialTheme.colorScheme.primary,shape=RectangleShape,modifier=Modifier.size(76.dp,52.dp)){
-            Box(contentAlignment=Alignment.Center){Icon(if(c.playing)Icons.Default.Pause else Icons.Default.PlayArrow,tr(if(c.playing)"Pause" else "Play"),modifier=Modifier.size(32.dp),tint=MaterialTheme.colorScheme.onPrimary)}
-        } else action(if(c.playing)Icons.Default.Pause else Icons.Default.PlayArrow,tr(if(c.playing)"Pause" else "Play"),size=46){c.toggle()}
-        SkipAction(true,if(spectrum)28 else 38,c::next)
-        if(spectrum)action(if(c.repeatMode==androidx.media3.common.Player.REPEAT_MODE_ONE)Icons.Default.RepeatOne else Icons.Default.Repeat,tr("Offline repeat"),c.repeatMode!=androidx.media3.common.Player.REPEAT_MODE_OFF){c.cycleRepeat()}
-    }
-}
-@Composable private fun SkipAction(forward:Boolean,side:Int,click:()->Unit){
-    var tap by remember{mutableIntStateOf(0)}
-    val anim=remember{Animatable(0f)}
-    LaunchedEffect(tap){if(tap>0){anim.snapTo(0f);anim.animateTo(1f,tween(75));anim.animateTo(0f,tween(145))}}
-    IconButton(onClick={tap++;click()},modifier=Modifier.size(48.dp)) {
-        Icon(if(forward)Icons.Default.SkipNext else Icons.Default.SkipPrevious,tr(if(forward)"Next" else "Previous"),tint=White,
-            modifier=Modifier.size(side.dp).graphicsLayer{
-                translationX=(if(forward)1 else -1)*3.dp.toPx()*anim.value
-                scaleX=1f-anim.value*.1f;scaleY=scaleX
-            })
-    }
-}
-@Composable private fun VolumeRow(c:PlaybackController){
-    val volume=tr("Volume")
-    Row(Modifier.fillMaxWidth().padding(vertical=2.dp),horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.CenterVertically){
-        Icon(Icons.Default.VolumeDown,null,tint=Soft,modifier=Modifier.size(18.dp))
-        Slider(c.volume,c::adjustSystemVolume,modifier=Modifier.weight(1f).heightIn(min=42.dp).semantics{contentDescription=volume},
-            colors=SliderDefaults.colors(thumbColor=White,activeTrackColor=Soft,inactiveTrackColor=White.copy(alpha=.2f)))
-        Icon(Icons.Default.VolumeUp,null,tint=Soft,modifier=Modifier.size(18.dp))
-    }
-}
-@Composable private fun SeekRow(c:PlaybackController,canReveal:Boolean){
-    var draft by remember(c.track?.id){mutableStateOf<Float?>(null)}
-    var wave by rememberSaveable(canReveal){mutableStateOf(false)}
-    val ctx=LocalContext.current.applicationContext;val track=c.track
-    val uri=track?.uri;val id=track?.id
-    var peaks by remember(uri,id,wave,canReveal){mutableStateOf<FloatArray?>(null)}
-    LaunchedEffect(ctx,uri,id,wave,canReveal){
-        if(uri!=null && id!=null && canReveal && wave){
-            val local=LocalAnalysisInput.resolve(ctx,uri,id)
-            if(local!=null)peaks=LocalWaveform.load(ctx,local.toString())
-        }
-    }
-    val dur=c.durationMs
-    val frac=draft ?: if(dur<=0)0f else (c.positionMs.toFloat()/dur).coerceIn(0f,1f)
-    val seek=tr("Offline seek");val toggleWave=tr("Offline waveform")
-    val gestures=if(canReveal)Modifier.pointerInput(Unit) {
-        var dy=0f
-        detectVerticalDragGestures(onDragStart={dy=0f},onDragEnd={if(abs(dy)>18.dp.toPx())wave=dy<0f}){change,delta->dy+=delta;change.consume()}
-    }.semantics { customActions=listOf(CustomAccessibilityAction(toggleWave){wave=!wave;true}) } else Modifier
-    Column(Modifier.fillMaxWidth().then(gestures)){
-        Box(Modifier.fillMaxWidth().height(38.dp),contentAlignment=Alignment.Center){
-            val bars=peaks
-            if(bars!=null && wave && canReveal)Canvas(Modifier.fillMaxSize().padding(horizontal=8.dp,vertical=3.dp)){
-                val step=size.width/bars.size;bars.forEachIndexed{i,p->val x=(i+.5f)*step
-                    drawLine(if(i.toFloat()/bars.size<=frac)White else Soft.copy(alpha=.35f),Offset(x,size.height),Offset(x,size.height*(1f-p.coerceIn(.035f,1f))),strokeWidth=step*.65f)
-                }
-            }
-            val hidden=wave && canReveal && bars!=null
-            Slider(value=frac,onValueChange={draft=it},onValueChangeFinished={draft?.let{c.seek((it*dur).toLong())};draft=null},enabled=dur>0,
-                modifier=Modifier.fillMaxWidth().testTag("player-seek").semantics{contentDescription=seek},
-                colors=SliderDefaults.colors(thumbColor=if(hidden)Color.Transparent else White,activeTrackColor=if(hidden)Color.Transparent else Soft,inactiveTrackColor=if(hidden)Color.Transparent else White.copy(alpha=.22f)))
-        }
-        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
-            Text(msLabel(if(draft!=null)(frac*dur).toLong() else c.positionMs),color=Soft,fontSize=11.sp)
-            if(canReveal)android.net.Uri.parse(c.track?.uri.orEmpty()).lastPathSegment?.substringAfterLast('.', "")?.uppercase()?.takeIf{it.length in 2..6 && it.all(Char::isLetterOrDigit)}?.let {Text(it,color=Soft,fontSize=10.sp,fontWeight=FontWeight.Bold)}
-            Text("−"+msLabel((dur-if(draft!=null)(frac*dur).toLong() else c.positionMs).coerceAtLeast(0)),color=Soft,fontSize=11.sp)
+    val ink=spectrumInk(accent)
+    Box(Modifier.fillMaxSize(.37f).graphicsLayer{rotationZ=rotation.floatValue}.clip(CircleShape).background(accent),
+        contentAlignment=Alignment.Center){
+        Column(horizontalAlignment=Alignment.CenterHorizontally){
+            Text("SPECTRUM",color=ink,fontSize=8.sp,lineHeight=10.sp,fontWeight=FontWeight.Bold,maxLines=1)
+            Spacer(Modifier.size(6.dp).background(Color(0xff19191c),CircleShape))
+            Text("33⅓ RPM",color=ink,fontSize=6.sp,lineHeight=8.sp,fontWeight=FontWeight.Medium,maxLines=1)
         }
     }
 }
-
 @Composable private fun QueuePane(ctl:PlaybackController,library:List<Track>,favorites:Set<String>){
     var add by rememberSaveable{mutableStateOf(false)}
     val tail=ctl.queue.drop((ctl.index+1).coerceAtLeast(0))
@@ -471,7 +313,7 @@ internal fun msLabel(ms:Long):String {
         OutlinedTextField(name,{name=it},label={Text(tr("Playlist name"))},singleLine=true)
     }},confirmButton={TextButton(enabled=name.isNotBlank(),onClick={scope.launch{store.savePlaylist(name,listOf(trackId));onClose()}}){Text(tr("Save"))}},dismissButton={TextButton(onClick=onClose){Text(tr("Cancel"))}})
 }
-@Composable private fun LyricsPane(track:Track,ctl:PlaybackController){
+@Composable private fun LyricsPane(track:Track,ctl:PlaybackController,apple:Boolean=false){
     val ctx=LocalContext.current.applicationContext;val store=remember(ctx){LibraryStore.get(ctx)}
     var raw by remember(track.id,track.uri){mutableStateOf<String?>(null)}
     LaunchedEffect(track.id,track.uri){
@@ -547,8 +389,9 @@ internal fun msLabel(ms:Long):String {
                     val tap=if(time!=null && line.text.isNotBlank())Modifier.clickable{
                         dragging=false;manualUntil=0;ctl.seek(time)
                     }else Modifier
-                    Text(label,fontSize=if(time!=null)26.sp else 20.sp,fontWeight=if(time!=null)FontWeight.Bold else FontWeight.Medium,
-                        color=if(time==null || chosen)White else Soft,
+                    Text(label,fontSize=if(time!=null){if(apple)29.sp else 26.sp}else 20.sp,
+                        lineHeight=if(apple)35.sp else 31.sp,fontWeight=if(time!=null)FontWeight.Bold else FontWeight.Medium,
+                        color=if(time==null || chosen)White else if(apple)White.copy(alpha=.45f) else Soft,
                         modifier=Modifier.fillMaxWidth().testTag("lyric-line-$i").then(tap)
                             .semantics{if(time!=null)selected=chosen}.heightIn(min=44.dp).padding(vertical=9.dp))
                 }

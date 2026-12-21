@@ -37,6 +37,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import dev.magictiles.android.model.Appearance
 import dev.magictiles.android.model.LocalAppearance
+import dev.magictiles.android.player.LocalMusicAccent
 import kotlinx.coroutines.currentCoroutineContext
 import kotlin.math.*
 
@@ -93,7 +94,9 @@ internal fun libraryInk(color:Color)=if(color.luminance()>=.179f)Color.Black els
 @Composable internal fun libraryPaper()=if(LocalAppearance.current!=Appearance.Spectrum)Color.Black
     else if(LocalLibraryVinyl.current)libraryVinylPaper else librarySpectrumBase
 @Composable internal fun librarySurface()=if(LocalLibraryVinyl.current)libraryVinylSurface else librarySpectrumSurface
-@Composable internal fun libraryAccent()=if(LocalAppearance.current==Appearance.Spectrum)MaterialTheme.colorScheme.primary else libraryAppleAccent
+@Composable internal fun libraryAccent()=if(LocalAppearance.current==Appearance.Spectrum)
+    LocalMusicAccent.current?:MaterialTheme.colorScheme.primary
+else libraryAppleAccent
 
 internal class LibrarySlant(private val left:Float,private val right:Float):Shape {
     override fun createOutline(size:androidx.compose.ui.geometry.Size,layoutDirection:androidx.compose.ui.unit.LayoutDirection,density:androidx.compose.ui.unit.Density):Outline =

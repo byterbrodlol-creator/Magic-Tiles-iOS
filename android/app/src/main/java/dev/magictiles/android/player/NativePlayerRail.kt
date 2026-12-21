@@ -1,0 +1,216 @@
+package dev.magictiles.android.player
+
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.*
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.VolumeDown
+import androidx.compose.material.icons.filled.VolumeUp
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.*
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import dev.magictiles.android.settings.tr
+import kotlin.math.*
+
+@Composable private fun RailInput(
+    fraction:Float,padding:Float,enabled:Boolean,apple:Boolean,horizontalOnly:Boolean,modifier:Modifier=Modifier,
+    onPreview:(Float?)->Unit,onCommit:(Float)->Unit,onVertical:((Float)->Unit)?=null
+){
+    val position by rememberUpdatedState(fraction)
+    val railPadding by rememberUpdatedState(padding)
+    val preview by rememberUpdatedState(onPreview)
+    val commit by rememberUpdatedState(onCommit)
+    val vertical by rememberUpdatedState(onVertical)
+    Box(modifier.then(if(enabled)Modifier.pointerInput(apple,horizontalOnly){
+        awaitEachGesture {
+            val down=awaitFirstDown(requireUnconsumed=false)
+            val density=1.dp.toPx()
+            val width=size.width
+            if(width<=0 || down.isConsumed)return@awaitEachGesture
+            val start=down.position/density
+            val g=PlayerRailGesture(start.x,start.y,width/density,railPadding,position,apple,horizontalOnly)
+            if(apple){
+                down.consume();preview(g.preview(start.x))
+            }
+            try{
+                while(true){
+                    val event=awaitPointerEvent()
+                    val point=event.changes.firstOrNull{it.id==down.id} ?: break
+                    if(point.isConsumed || size.width!=width || event.changes.any{it.id!=down.id&&it.pressed})break
+                    val p=point.position/density
+                    val axis=g.update(p.x,p.y)
+                    if(!point.pressed){
+                        point.consume()
+                        if(axis==RailAxis.Vertical)vertical?.invoke(p.y-start.y) else g.commit(p.x)?.let(commit)
+                        break
+                    }
+                    if(axis!=RailAxis.Pending || apple){
+                        point.consume();preview(g.preview(p.x))
+                    }
+                }
+            }finally{preview(null)}
+        }
+    }else Modifier))
+}
+
+@Composable private fun ApplePaintedRail(fraction:Float,editing:Boolean,interpolate:Boolean,modifier:Modifier=Modifier){
+    val thickness=animateFloatAsState(if(editing)12f else 7f,spring(dampingRatio=.96f,stiffness=500f),label="rail height")
+    val fill=animateFloatAsState(fraction,if(interpolate&&!editing)tween(100,easing=LinearEasing)else snap(),label="rail playhead")
+    Canvas(modifier){
+        val h=thickness.value.dp.toPx()
+        val y=(size.height-h)*.5f
+        val clip=Path().apply{addRoundRect(RoundRect(Rect(0f,y,size.width,y+h),CornerRadius(h*.5f)))}
+        clipPath(clip){
+            drawRect(Color.White.copy(alpha=if(editing).32f else .22f),Offset(0f,y),Size(size.width,h))
+            drawRect(Color.White.copy(alpha=if(editing)1f else .68f),Offset(0f,y),Size(size.width*fill.value,h))
+        }
+    }
+}
+
+@Composable internal fun AppleTimeline(ctl:PlaybackController,modifier:Modifier=Modifier){
+    val duration=ctl.durationMs.coerceAtLeast(0)
+    var draft by remember(ctl.track?.id){mutableStateOf<Float?>(null)}
+    val real=ctl.positionMs.coerceIn(0,duration)
+    val p=draft ?: if(duration>0)(real.toDouble()/duration).toFloat() else 0f
+    val current=if(draft==null)real else (p*duration).roundToLong().coerceIn(0,duration)
+    val seek=tr("Offline seek")
+    val positionLabel=applePlayerStamp(current)
+    Column(modifier.testTag("apple-player-timeline")){
+        Box(Modifier.fillMaxWidth().height(44.dp).testTag("player-seek").semantics{
+            contentDescription=seek
+            stateDescription=positionLabel
+            progressBarRangeInfo=ProgressBarRangeInfo(p,0f..1f)
+            if(duration>0)setProgress{v->ctl.seek((v.coerceIn(0f,1f)*duration).roundToLong());true}
+        }){
+            ApplePaintedRail(p,draft!=null,ctl.playing,Modifier.matchParentSize())
+            RailInput(p,0f,duration>0,true,true,Modifier.matchParentSize(),{draft=it},{ctl.seek((it*duration).roundToLong())})
+        }
+        Row(Modifier.fillMaxWidth().offset(y=(-5).dp),horizontalArrangement=Arrangement.SpaceBetween){
+            val color=Color.White.copy(alpha=if(draft==null).62f else 1f)
+            Text(positionLabel,color=color,fontSize=12.sp,lineHeight=14.sp,fontWeight=FontWeight.SemiBold,fontFamily=FontFamily.Monospace)
+            Text("−"+applePlayerStamp(duration-current),color=color,fontSize=12.sp,lineHeight=14.sp,fontWeight=FontWeight.SemiBold,fontFamily=FontFamily.Monospace)
+        }
+    }
+}
+@Composable internal fun AppleVolume(ctl:PlaybackController,modifier:Modifier=Modifier){
+    var draft by remember{mutableStateOf<Float?>(null)}
+    var before by remember{mutableStateOf<Float?>(null)}
+    val volume=tr("Volume")
+    val p=(draft ?: ctl.volume).coerceIn(0f,1f)
+    val quiet=Color.White.copy(alpha=.72f)
+    Row(modifier,verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
+        Icon(Icons.Default.VolumeDown,null,Modifier.size(13.dp),tint=quiet)
+        Box(Modifier.weight(1f).height(44.dp).testTag("apple-player-volume").semantics{
+            contentDescription=volume
+            progressBarRangeInfo=ProgressBarRangeInfo(p,0f..1f)
+            setProgress{ctl.adjustSystemVolume(it.coerceIn(0f,1f));true}
+        }){
+            ApplePaintedRail(p,draft!=null,false,Modifier.matchParentSize())
+            RailInput(p,0f,true,true,false,Modifier.matchParentSize(),{preview->
+                if(preview==null){
+                    before?.let(ctl::adjustSystemVolume);before=null;draft=null
+                }else {
+                    if(before==null)before=ctl.volume
+                    draft=preview;ctl.adjustSystemVolume(preview)
+                }
+            },{value->before=null;ctl.adjustSystemVolume(value)})
+        }
+        Icon(Icons.Default.VolumeUp,null,Modifier.size(15.dp),tint=quiet)
+    }
+}
+private fun applePlayerStamp(ms:Long):String {
+    val seconds=ms.coerceAtLeast(0)/1000L
+    return "${seconds/60}:${(seconds%60).toString().padStart(2,'0')}"
+}
+
+@Composable internal fun SpectrumTimeline(ctl:PlaybackController,accent:Color,vinyl:Boolean,modifier:Modifier=Modifier){
+    val context=LocalContext.current.applicationContext
+    val track=ctl.track
+    val source=track?.uri
+    val mediaId=track?.id
+    var wave by rememberSaveable{mutableStateOf(false)}
+    var draft by remember(mediaId){mutableStateOf<Float?>(null)}
+    var peaks by remember(mediaId,source){mutableStateOf<FloatArray?>(null)}
+    var local by remember(mediaId,source){mutableStateOf<String?>(null)}
+    LaunchedEffect(mediaId,source){
+        local=if(mediaId!=null&&source!=null)LocalAnalysisInput.resolve(context,source,mediaId)?.toString() else null
+    }
+    LaunchedEffect(local,wave){
+        if(wave)peaks=local?.let{u->LocalWaveform.load(context,u,PlayerVisualGeometry.SPECTRUM_WAVE_BINS)}
+            ?.let{bins->FloatArray(bins.size){i->bins[i].pow(2.45f)}}
+    }
+    val expanded=wave && local!=null
+    val reveal=animateFloatAsState(if(expanded)1f else 0f,tween(320,easing=CubicBezierEasing(.16f,1f,.3f,1f)),label="waveform morph")
+    val duration=ctl.durationMs.coerceAtLeast(0)
+    val elapsed=(draft?.let{(it*duration).roundToLong()} ?: ctl.positionMs).coerceIn(0,duration)
+    val p=if(duration>0)elapsed.toFloat()/duration else 0f
+    val seek=tr("Offline seek");val waveform=tr("Offline waveform")
+    val codec=source?.let{android.net.Uri.parse(it).lastPathSegment}?.substringAfterLast('.', "")
+        ?.uppercase(java.util.Locale.ROOT)?.takeIf{it.length in 2..6 && it.all(Char::isLetterOrDigit)}
+    Column(modifier){
+        Row(Modifier.fillMaxWidth().height(24.dp),verticalAlignment=Alignment.CenterVertically){
+            if(codec!=null)Box(Modifier.size(58.dp,24.dp).background(accent),contentAlignment=Alignment.Center){
+                Text(codec,color=spectrumInk(accent),fontFamily=FontFamily.Monospace,fontWeight=FontWeight.Black,fontSize=11.sp,maxLines=1)
+            }
+            Spacer(Modifier.weight(1f))
+            Text(spectrumStamp(elapsed),color=accent,fontFamily=FontFamily.Monospace,fontWeight=FontWeight.SemiBold,fontSize=12.sp)
+            Text(" / "+spectrumStamp(duration),color=Color(0xffa6a8ad),fontFamily=FontFamily.Monospace,fontWeight=FontWeight.SemiBold,fontSize=12.sp)
+        }
+        Box(Modifier.fillMaxWidth().height((40f+24f*reveal.value).dp).testTag("player-seek").semantics{
+            contentDescription=seek
+            stateDescription=spectrumStamp(elapsed)
+            progressBarRangeInfo=ProgressBarRangeInfo(p,0f..1f)
+            if(duration>0)setProgress{v->ctl.seek((v.coerceIn(0f,1f)*duration).roundToLong());true}
+            if(local!=null)customActions=listOf(CustomAccessibilityAction(waveform){wave=!wave;true})
+        }){
+            Canvas(Modifier.matchParentSize()){
+                val m=if(peaks==null)0f else reveal.value
+                val unit=1.dp.toPx()
+                val pad=6f*unit*(1-m);val width=(size.width-pad*2).coerceAtLeast(1f)
+                val playhead=pad+width*p
+                val path=Path()
+                val bins=peaks
+                if(m<=0 || bins==null || bins.isEmpty()){
+                    path.addRect(Rect(pad,(size.height-3*unit)/2,pad+width,(size.height+3*unit)/2))
+                }else{
+                    val step=width/bins.size
+                    val gap=min(1.4f*unit,step*.55f)*m
+                    bins.forEachIndexed{i,v->
+                        val bar=PlayerVisualGeometry.spectrumBar(v,size.height/unit,m,vinyl)
+                        path.addRect(Rect(pad+i*step,bar.first*unit,pad+(i+1)*step-gap,(bar.first+bar.second)*unit))
+                    }
+                }
+                drawPath(path,Color.White.copy(alpha=.24f))
+                if(playhead>0)clipRect(right=playhead){drawPath(path,accent)}
+                if(m<1f)drawCircle(Color.White.copy(alpha=1-m),6f*unit,Offset(playhead,size.height*.5f))
+                if(vinyl && m>0 && p>0)drawLine(accent.copy(alpha=m),Offset(playhead,0f),Offset(playhead,size.height),1.dp.toPx())
+            }
+            RailInput(p,if(expanded&&peaks!=null)0f else PlayerVisualGeometry.SPECTRUM_PAD,duration>0,false,true,
+                Modifier.matchParentSize(),{draft=it},{ctl.seek((it*duration).roundToLong())},{
+                    if(local!=null)PlayerVisualGeometry.disclosure(it)?.let{next->wave=next}
+                })
+        }
+    }
+}
+private fun spectrumStamp(ms:Long):String{
+    val n=ms.coerceAtLeast(0)/1000L
+    return (n/60).toString().padStart(2,'0')+":"+(n%60).toString().padStart(2,'0')
+}
+internal fun spectrumInk(color:Color):Color=if(color.luminance()>=.179f)Color.Black else Color.White
