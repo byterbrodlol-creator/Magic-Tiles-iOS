@@ -5,6 +5,10 @@ import android.content.Intent
 import android.media.*
 import android.net.Uri
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
@@ -14,6 +18,12 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -24,7 +34,8 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import dev.magictiles.android.R
 import dev.magictiles.android.model.Track
-import dev.magictiles.android.settings.WeeklyArt
+import dev.magictiles.android.model.Appearance
+import dev.magictiles.android.model.LocalAppearance
 import dev.magictiles.android.settings.WeeklyArtworkCache
 import dev.magictiles.android.settings.artistArtKey
 import dev.magictiles.android.settings.rememberWeeklyArtwork
@@ -35,7 +46,7 @@ import kotlinx.coroutines.launch
 
 @Composable internal fun ArtistProfile(
     name:String,local:List<Track>,onPlay:(List<Track>,Int)->Unit,
-    related:(String)->Unit,onSources:()->Unit,localRow:@Composable (Track,Int)->Unit
+    related:(String)->Unit,onSources:()->Unit,onBack:()->Unit,localRow:@Composable (Track,Int)->Unit
 ){
     val l=libraryLabels(); val ctx=LocalContext.current;val lang=LocalConfiguration.current.locales[0].language
     var loading by rememberSaveable(name){mutableStateOf(false)}
@@ -49,6 +60,19 @@ import kotlinx.coroutines.launch
     var importSong by remember(name){mutableStateOf<ArtistSong?>(null)}
     var importAlbum by remember(name){mutableStateOf<ArtistRelease?>(null)}
     var error by remember(name){mutableStateOf("")}
+    var about by rememberSaveable(name){mutableStateOf(false)}
+    var albumRetry by remember(name){mutableIntStateOf(0)}
+    val spectrum=LocalAppearance.current==Appearance.Spectrum
+    val papers=if(spectrum)librarySpectrumBase else Color.Black
+    val accent=libraryAccent()
+    val followed=remember(ctx){ctx.getSharedPreferences("library-artist-ui",0)}
+    val artistKey=name.trim().lowercase(java.util.Locale.ROOT)
+    var following by remember(artistKey){mutableStateOf(artistKey in followed.getStringSet("following",emptySet()).orEmpty())}
+    fun follow(){
+        val revised=followed.getStringSet("following",emptySet()).orEmpty().toMutableSet()
+        following=if(artistKey in revised){revised.remove(artistKey);false}else{revised.add(artistKey);true}
+        followed.edit().putStringSet("following",revised).apply()
+    }
     LaunchedEffect(name,attempt,optIn){if(optIn){
         loading=true;error=""
         try{fetched=ArtistCatalog.load(name,local.firstOrNull()?.title.orEmpty(),lang)}catch(e:CancellationException){throw e}
@@ -62,7 +86,7 @@ import kotlinx.coroutines.launch
             if(!cache.hasPortrait(name))ArtistCatalog.portrait(link)?.let{cache.retainPortrait(name,it)}
         }
     }
-    LaunchedEffect(release){val id=release?.id ?:return@LaunchedEffect;album=null;error=""
+    LaunchedEffect(release,albumRetry){val id=release?.id ?:return@LaunchedEffect;album=null;error=""
         try{album=ArtistCatalog.album(id)}catch(e:CancellationException){throw e}catch(e:Exception){error=l("Could not load catalog");album=emptyList()}
     }
     fun store(url:String){runCatching{ctx.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(url)))}.onFailure{error=l("Could not open link")}}
@@ -70,49 +94,108 @@ import kotlinx.coroutines.launch
         val idx=local.indexOfFirst{artistAudioMatches(song,it.title,it.artist,it.durationMs)}
         if(idx>=0)onPlay(local,idx)else preview=song
     }
-    LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(bottom=32.dp)){
-        if(cachedPortrait!=null)item("portrait"){
-            Row(Modifier.fillMaxWidth().padding(vertical=12.dp),horizontalArrangement=Arrangement.Center){
-                WeeklyArt(cachedPortrait,112.dp,true)
+    val scroll=rememberLazyListState()
+    val info=fetched
+    Box(Modifier.fillMaxSize().background(papers)){
+        LazyColumn(Modifier.fillMaxSize(),state=scroll,contentPadding=PaddingValues(bottom=20.dp),
+            verticalArrangement=Arrangement.spacedBy(16.dp)){
+            item("hero"){
+                Box {
+                    ArtistLibraryHero(name,cachedPortrait?:local.firstOrNull()?.artworkUri,local.firstOrNull()?.genre.orEmpty(),
+                        offset={if(scroll.firstVisibleItemIndex==0)scroll.firstVisibleItemScrollOffset else 0},
+                        onPlay=if(local.isEmpty())null else {{onPlay(local,0)}})
+                    if(!spectrum) Row(Modifier.align(Alignment.TopEnd).padding(14.dp).clip(CircleShape)
+                        .background(Color.Black.copy(alpha=.45f)).clickable(onClick=::follow,role=androidx.compose.ui.semantics.Role.Button)
+                        .heightIn(min=40.dp).padding(horizontal=16.dp),verticalAlignment=Alignment.CenterVertically,
+                        horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                        Icon(if(following)Icons.Default.Check else Icons.Default.Add,null,Modifier.size(18.dp),tint=Color.White)
+                        Text(l(if(following)"Artist following" else "Artist follow"),color=Color.White,fontSize=15.sp,fontWeight=FontWeight.SemiBold)
+                    }
+                }
+            }
+            if(spectrum)item("follow"){
+                TextButton(onClick=::follow,modifier=Modifier.padding(horizontal=16.dp).heightIn(min=44.dp)){
+                    Text(l(if(following)"Artist following" else "Artist follow"),color=accent,fontWeight=FontWeight.Bold)
+                }
+            }
+            if(loading)item{LibraryTransferRail(modifier=Modifier.padding(horizontal=16.dp))}
+            if(info!=null&&info.songs.isNotEmpty()){
+                item {Text(l("Artist popular"),Modifier.padding(horizontal=16.dp).semantics{heading()},
+                    color=Color.White,fontSize=22.sp,fontWeight=FontWeight.Bold)}
+                items(if(showAll)info.songs else info.songs.take(5),key={"apple:"+it.id}){song->
+                    Box(Modifier.padding(horizontal=16.dp)){ LibRow(song.title,song.album,Icons.Filled.MusicNote,onClick={choose(song)}) }
+                }
+                if(info.songs.size>5)item{
+                    TextButton(onClick={showAll=!showAll},modifier=Modifier.padding(horizontal=16.dp)){
+                        Text(l(if(showAll)"Show less" else "Artist all"),color=accent)
+                    }
+                }
+            }
+            if(info!=null&&info.releases.isNotEmpty()){
+                item {Text(l("Artist releases"),Modifier.padding(horizontal=16.dp).semantics{heading()},
+                    color=Color.White,fontSize=22.sp,fontWeight=FontWeight.Bold)}
+                items(info.releases,key={"album:"+it.id}){a->
+                    Box(Modifier.padding(horizontal=16.dp)){LibRow(a.title,a.year,Icons.Filled.Album,onClick={release=a})}
+                }
+            }
+            item("local-heading"){Text(l("Artist in library"),Modifier.padding(horizontal=16.dp).semantics{heading()},
+                color=Color(.96f,.96f,.93f),fontSize=22.sp,fontWeight=FontWeight.Bold)}
+            if(local.isEmpty())item { Text(l("Artist empty"),Modifier.padding(horizontal=16.dp),color=Color.White.copy(alpha=.6f),fontSize=13.sp) }
+            itemsIndexed(local,key={_,t->t.id}){i,t-> Box(Modifier.padding(horizontal=16.dp)){localRow(t,i)} }
+            item("about"){Column(Modifier.padding(horizontal=16.dp)){
+                val shape=RoundedCornerShape(if(spectrum)0.dp else 16.dp)
+                Row(Modifier.fillMaxWidth().clip(shape).background(if(spectrum)librarySpectrumSurface else Color(0xFF151515))
+                    .border(1.dp,Color.White.copy(alpha=.09f),shape).clickable{about=!about}
+                    .heightIn(min=48.dp).padding(horizontal=14.dp),verticalAlignment=Alignment.CenterVertically){
+                    Text(l("Artist about"),Modifier.weight(1f),fontSize=15.sp,fontWeight=FontWeight.Bold,color=Color.White)
+                    Icon(if(about)Icons.Default.Remove else Icons.Default.Add,null,Modifier.size(18.dp),tint=accent)
+                }
+                if(about)Column(Modifier.padding(vertical=12.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+                    if(!optIn || error.isNotEmpty() || info?.failed==true){
+                        Text(l("The online artist profile looks up this artist on iTunes, Wikipedia and Deezer."),fontSize=13.sp,color=Color.White.copy(alpha=.6f))
+                        if(error.isNotEmpty())Text(error,color=MaterialTheme.colorScheme.error,fontSize=13.sp)
+                        TextButton(onClick={optIn=true;attempt++},enabled=!loading){Text(l(if(optIn)"Retry" else "View artist profile"),color=accent)}
+                    }
+                    info?.bio?.let{bio->Text(bio,color=Color.White,fontSize=15.sp)}
+                    info?.wiki?.let{link->TextButton(onClick={store(link)}){Text("Wikipedia ↗",color=accent)}}
+                    if(!loading&&info!=null&&!info.failed&&info.songs.isEmpty()&&info.releases.isEmpty()&&info.bio.isNullOrEmpty()){
+                        Text(l("No results"),fontSize=13.sp,color=Color.White)
+                    }
+                }
+            }}
+            if(info!=null&&info.related.isNotEmpty()){
+                item{Text(l("Similar artists"),Modifier.padding(horizontal=16.dp),fontSize=22.sp,fontWeight=FontWeight.Bold,color=Color.White)}
+                items(info.related,key={"related:"+it}){artist->
+                    Box(Modifier.padding(horizontal=16.dp)){LibRow(artist,icon=Icons.Filled.Mic,onClick={related(artist)})}
+                }
             }
         }
-        if(local.isNotEmpty()){
-            item{Text(l("In your library"),Modifier.padding(vertical=8.dp),fontWeight=FontWeight.Bold)}
-            itemsIndexed(local,key={_,t->t.id}){i,t->localRow(t,i)}
-        }
-        if(!optIn || error.isNotEmpty() || fetched?.failed==true)item{Column(Modifier.padding(vertical=12.dp)){
-            Text(l("The online artist profile looks up this artist on iTunes, Wikipedia and Deezer."),style=MaterialTheme.typography.bodySmall)
-            if(error.isNotEmpty())Text(error,color=MaterialTheme.colorScheme.error)
-            Button(onClick={optIn=true;attempt++},enabled=!loading){Text(l(if(optIn)"Retry" else "View artist profile"))}
-        }}
-        if(loading)item{LinearProgressIndicator(Modifier.fillMaxWidth())}
-        val info=fetched
-        if(info!=null){
-            info.bio?.let{bio->item{Column(Modifier.fillMaxWidth().padding(vertical=10.dp)){Text(bio);info.wiki?.let{link->TextButton(onClick={store(link)}){Text("Wikipedia ↗")}}}}}
-            if(info.songs.isNotEmpty()){
-                item{Text(l("Top songs"),Modifier.padding(vertical=10.dp),style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold)}
-                items(if(showAll)info.songs else info.songs.take(5),key={"apple:"+it.id}){song->LibRow(song.title,song.album,Icons.Filled.MusicNote,onClick={choose(song)})}
-                if(info.songs.size>5)item{TextButton(onClick={showAll=!showAll}){Text(l(if(showAll)"Show less" else "Show all"))}}
-            }
-            if(info.releases.isNotEmpty()){
-                item{Text(l("Artist releases"),Modifier.padding(vertical=10.dp),style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold)}
-                items(info.releases,key={"album:"+it.id}){a->LibRow(a.title,a.year,Icons.Filled.Album,onClick={release=a})}
-            }
-            if(info.related.isNotEmpty()){
-                item{Text(l("Similar artists"),Modifier.padding(vertical=10.dp),style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold)}
-                items(info.related,key={"artist:"+it}){artist->LibRow(artist,icon=Icons.Filled.Mic,onClick={related(artist)})}
-            }
-            if(!loading&&!info.failed&&info.songs.isEmpty()&&info.releases.isEmpty()&&info.bio.isNullOrEmpty())item {Text(l("No results"),Modifier.padding(vertical=12.dp))}
-        }
+        ArtistBack(onBack,Modifier.align(Alignment.TopStart).padding(12.dp))
     }
-    release?.let{selected->if(preview==null&&importSong==null&&importAlbum==null)AlertDialog(onDismissRequest={release=null},title={Text(selected.title)},text={
-        if(album==null)LinearProgressIndicator(Modifier.fillMaxWidth())else LazyColumn(Modifier.heightIn(max=450.dp)){
-            if(album.orEmpty().isEmpty())item{Text(error.ifEmpty{l("No results")})}
-            items(album.orEmpty(),key={it.id}){s->LibRow(s.title,s.artist,Icons.Filled.MusicNote,onClick={choose(s)})}
+    release?.let{selected->if(preview==null&&importSong==null&&importAlbum==null)ArtistAlbumPage(close={release=null}){
+        LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(horizontal=16.dp,vertical=22.dp),
+            verticalArrangement=Arrangement.spacedBy(14.dp)){
+            item("album-header"){
+                ArtistAlbumVisualTitle(selected.title,name)
+            }
+            if(selected.count in 1..50)item("album-get-all"){
+                ArtistGetAll(enabled=true,onClick={importAlbum=selected})
+            }
+            item("album-conditions"){
+                Column(verticalArrangement=Arrangement.spacedBy(14.dp)){
+                    Text(l("Artist album playlist detail"),color=Color.White.copy(alpha=.60f),fontSize=12.sp,lineHeight=16.sp)
+                    Text(l("Save only audio you have permission to use."),color=Color.White,fontSize=12.sp,lineHeight=16.sp)
+                }
+            }
+            val songs=album
+            if(songs==null)item("album-catalog-loading"){LibraryTransferRail()}
+            else if(songs.isEmpty())item("album-catalog-retry"){
+                TextButton(onClick={albumRetry++}){Text(l("Artist retry"),color=accent,fontSize=17.sp)}
+            }else items(songs,key={"release:"+it.id}){s->
+                LibRow(s.title,s.artist,Icons.Filled.MusicNote,onClick={choose(s)})
+            }
         }
-    },confirmButton={
-        if(selected.count in 1..50)TextButton(onClick={importAlbum=selected}){Text(l("Artist album download"))}
-    },dismissButton={TextButton(onClick={release=null}){Text(l("Close"))}})}
+    }}
     preview?.let{song->ArtistPreview(song,close={preview=null},visit={song.store?.let(::store)},download={preview=null;importSong=song})}
     importSong?.let{song->ArtistImportDialog(song,close={importSong=null},onSources={importSong=null;onSources()})}
     importAlbum?.let{selected->ArtistAlbumImportDialog(name,selected,close={importAlbum=null},onSources={importAlbum=null;onSources()})}

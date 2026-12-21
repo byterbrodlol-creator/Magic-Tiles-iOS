@@ -33,13 +33,17 @@ internal val LibraryGripWidth=44.dp
     state:LazyListState,
     eligible:Set<String>,
     drag:LibraryOrderDrag,
+    inset:androidx.compose.ui.unit.Dp=0.dp,
+    trailing:Boolean=false,
     onMove:(String,String)->Unit
 ):Modifier {
     val allowed by rememberUpdatedState(eligible)
     val commit by rememberUpdatedState(onMove)
     val direction=LocalLayoutDirection.current
     val density=LocalDensity.current
-    val gutter=with(density){LibraryGripWidth.toPx()}
+    val gutter=with(density){if(trailing)LibraryGripWidth.toPx() else 26.dp.toPx()}
+    val margin=with(density){inset.toPx()}
+    val options=with(density){44.dp.toPx()}
     val edge=with(density){48.dp.toPx()}
     fun itemId(key:Any)=(key as? String)?.takeIf{it.startsWith("track:")}?.removePrefix("track:")?.takeIf{it in allowed}
     fun closest(position:Float):String? = state.layoutInfo.visibleItemsInfo.asSequence()
@@ -62,12 +66,13 @@ internal val LibraryGripWidth=44.dp
         }
     }
     if(eligible.size<2)return Modifier
-    return Modifier.pointerInput(state,drag,direction,gutter,eligible) {
+    return Modifier.pointerInput(state,drag,direction,gutter,margin,options,trailing,eligible) {
         try {
             awaitEachGesture {
                 val down=awaitFirstDown(requireUnconsumed=false)
                 val x=if(direction==LayoutDirection.Ltr)down.position.x else size.width-down.position.x
-                if(x !in 0f..gutter)return@awaitEachGesture
+                val origin=if(trailing)size.width-margin-options-gutter else margin
+                if(x !in origin..(origin+gutter))return@awaitEachGesture
                 val id=state.layoutInfo.visibleItemsInfo.firstOrNull{
                     down.position.y>=it.offset&&down.position.y<it.offset+it.size
                 }?.let{itemId(it.key)}?:return@awaitEachGesture

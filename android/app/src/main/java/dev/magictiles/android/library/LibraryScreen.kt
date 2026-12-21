@@ -1,6 +1,11 @@
 package dev.magictiles.android.library
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
@@ -19,12 +24,21 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalViewConfiguration
+import androidx.compose.ui.platform.ViewConfiguration
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -32,6 +46,7 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import dev.magictiles.android.model.*
@@ -39,6 +54,7 @@ import dev.magictiles.android.player.rememberLocalAnalysisAvailable
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
 @Composable internal fun Art(track:Track?,modifier:Modifier=Modifier,shape:Shape=RoundedCornerShape(9.dp)) {
@@ -164,62 +180,135 @@ private val categories=listOf("Playlists" to Icons.AutoMirrored.Filled.QueueMusi
     }
     val isDirectory=section=="Playlists" || section=="Folder" || spectrum&&section=="Home"&&filter=="Playlists"
     val parentId=if(section=="Folder")arg(page).toLongOrNull() else null
-    Column(Modifier.fillMaxSize().padding(horizontal=16.dp)){
-        Row(verticalAlignment=Alignment.CenterVertically,modifier=Modifier.fillMaxWidth().padding(top=8.dp)){
-            if(stack.isNotEmpty())IconButton(onClick=::closePage){Icon(Icons.AutoMirrored.Filled.ArrowBack,l("Back"))}
-            Text(if(spectrum)title.uppercase() else title,modifier=Modifier.weight(1f),maxLines=2,overflow=TextOverflow.Ellipsis,
-                style=MaterialTheme.typography.headlineMedium,fontWeight=if(spectrum)FontWeight.Black else FontWeight.Bold,fontStyle=if(spectrum)FontStyle.Italic else FontStyle.Normal)
-            if(page=="Home")IconButton(onClick={open("Search")}){Icon(Icons.Filled.Search,l("Search"))}
-            if(trackPage && page!="Home")Box{
-                IconButton(onClick={chooseSource=true}){Icon(Icons.Filled.FilterList,l("Filter by source"),tint=if(source=="All sources")MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.primary)}
+    val musicPrefs=remember(context){context.getSharedPreferences("magic.settings",0)}
+    var vinyl by remember(musicPrefs){mutableStateOf(musicPrefs.getBoolean("vinylStyle",true))}
+    DisposableEffect(musicPrefs){
+        val watch=android.content.SharedPreferences.OnSharedPreferenceChangeListener{_,key->
+            if(key=="vinylStyle")vinyl=musicPrefs.getBoolean(key,true)
+        }
+        musicPrefs.registerOnSharedPreferenceChangeListener(watch)
+        onDispose{musicPrefs.unregisterOnSharedPreferenceChangeListener(watch)}
+    }
+    CompositionLocalProvider(LocalLibraryVinyl provides (spectrum&&vinyl&&section!="Artist")) {
+    val paper=libraryPaper()
+    val accent=libraryAccent()
+    val look=LocalAppearance.current
+    val reduced=libraryReducedMotion()
+    val spectrumSource=spectrum&&(page=="Home"||section=="Wave")
+    val wavePage=spectrumSource&&section=="Wave"
+    val collectionPage=section=="Album"||section=="List"
+    BoxWithConstraints(Modifier.fillMaxSize().background(paper)) {
+    val libraryWidth=maxWidth
+    Column(Modifier.fillMaxSize()){
+        if(page=="Home"&&!spectrum) AppleLibraryHomeHeader(
+            title,showImport=tracks.isEmpty(),search={open("Search")},importAudio={picker.launch(arrayOf("audio/*","application/ogg","audio/flac"))}
+        ) else if(section!="Artist")Row(verticalAlignment=Alignment.CenterVertically,
+            modifier=Modifier.fillMaxWidth().heightIn(min=if(spectrum)55.dp else if(page=="Home")58.dp else 44.dp)
+                .padding(horizontal=if(spectrum)12.dp else 20.dp)){
+            if(stack.isNotEmpty()&&!wavePage)IconButton(onClick=::closePage,modifier=Modifier.size(44.dp)){
+                Icon(Icons.AutoMirrored.Filled.ArrowBack,l("Back"),tint=Color.White,modifier=Modifier.size(20.dp))
+            }
+            val large=!spectrum&&page=="Home"
+            val label=if(spectrumSource)l("MUSIC LIBRARY") else title
+            Text(if(!spectrum&&collectionPage&&visible.isNotEmpty())"" else label,
+                modifier=Modifier.weight(1f).semantics{heading()}.graphicsLayer{
+                    if(wavePage){scaleX=.82f;scaleY=.82f;transformOrigin=TransformOrigin(0f,.5f)}
+                },maxLines=1,overflow=TextOverflow.Ellipsis,color=Color.White,letterSpacing=0.sp,
+                fontSize=if(spectrum)32.sp else if(large)34.sp else 17.sp,
+                lineHeight=if(spectrum||large)40.sp else 22.sp,
+                fontWeight=if(spectrum)FontWeight.Black else FontWeight.Bold,fontStyle=if(spectrum)FontStyle.Italic else FontStyle.Normal)
+            if(page=="Home"&&!spectrum)IconButton(onClick={open("Search")},modifier=Modifier.size(44.dp)){
+                Icon(Icons.Filled.Search,l("Search"),tint=Color.White,modifier=Modifier.size(21.dp))
+            }
+            if(trackPage&&!wavePage&&(page!="Home"||spectrum))Box{
+                IconButton(onClick={chooseSource=true},modifier=Modifier.size(44.dp)){Icon(Icons.Filled.FilterList,l("Filter by source"),modifier=Modifier.size(22.dp),tint=if(spectrum||source!="All sources")accent else Color.White)}
                 DropdownMenu(chooseSource,{chooseSource=false}){listOf("All sources","Local","Telegram","Archive","Online","Cloud").forEach{opt->
                     DropdownMenuItem(text={Text(l(opt))},trailingIcon={if(source==opt)Icon(Icons.Filled.Check,null)},onClick={source=opt;chooseSource=false})
-                }}
+                }
+                    if(spectrum&&page=="Home"){
+                        HorizontalDivider()
+                        listOf("Albums","Artists").forEach{item->
+                            DropdownMenuItem(text={Text(l(item))},onClick={chooseSource=false;open(item)})
+                        }
+                        DropdownMenuItem(text={Text(l("Import audio"))},enabled=importing.isEmpty(),onClick={
+                            chooseSource=false;picker.launch(arrayOf("audio/*","application/ogg","audio/flac"))
+                        })
+                    }
+                }
             }
-            if(trackPage)Box{IconButton(onClick={sorting=true}){Icon(Icons.Filled.Sort,l("Sort"))}
+            if(trackPage&&!wavePage)Box{IconButton(onClick={sorting=true},modifier=Modifier.size(44.dp)){
+                Icon(Icons.Filled.Sort,l("Sort"),modifier=Modifier.size(20.dp),tint=if(spectrum)accent else Color.White)
+            }
                 DropdownMenu(expanded=sorting,onDismissRequest={sorting=false}){
                     TrackSort.entries.forEach{item->DropdownMenuItem(text={Text(l(if(item==TrackSort.Queue&&section=="List")"Playlist order" else item.label))},trailingIcon={if(item==sort)Icon(Icons.Filled.Check,null)},onClick={sort=item;prefs.edit().putString("sort",item.name).apply();sorting=false})}
                     if(sort!=TrackSort.Queue){HorizontalDivider();DropdownMenuItem(text={Text(l("Reverse order"))},trailingIcon={if(reverse)Icon(Icons.Filled.Check,null)},onClick={reverse=!reverse;prefs.edit().putBoolean("reverse",reverse).apply();sorting=false})}
                 }}
-            if(page=="Home"||page=="Songs")IconButton(enabled=importing.isEmpty(),onClick={picker.launch(arrayOf("audio/*","application/ogg","audio/flac"))}){Icon(Icons.Filled.FileOpen,l("Import audio"))}
+            if(page=="Home"&&tracks.isEmpty()||page=="Songs")IconButton(enabled=importing.isEmpty(),modifier=Modifier.size(44.dp),
+                onClick={picker.launch(arrayOf("audio/*","application/ogg","audio/flac"))}){
+                Icon(Icons.Filled.FileOpen,l("Import audio"),modifier=Modifier.size(20.dp),tint=if(spectrum)accent else Color.White)
+            }
             if(isDirectory)Box{var add by remember{mutableStateOf(false)};IconButton(onClick={add=true}){Icon(Icons.Filled.Add,l("Add"))}
                 DropdownMenu(expanded=add,onDismissRequest={add=false}){listOf("New playlist","New folder").forEach{key->DropdownMenuItem(text={Text(l(key))},onClick={add=false;dialog=key to parentId?.toString().orEmpty()})}}}
         }
-        if(importing.isNotBlank()){Text(importing,style=MaterialTheme.typography.labelSmall);LinearProgressIndicator(Modifier.fillMaxWidth())}
-        if(notice.isNotEmpty()){LibRow(notice,icon=Icons.Filled.Info,onClick={notice=""},trailing={IconButton(onClick={notice=""}){Icon(Icons.Filled.Close,l("Close"))}})}
-        if(spectrum&&page=="Home"){
-            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
-                listOf("Music library","Wave","Online").forEach{label->FilterChip(selected=label=="Music library",onClick={if(label!="Music library")open(label)},label={Text(l(label))})}
-            }
-            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),horizontalArrangement=Arrangement.spacedBy(6.dp)){
-                listOf("Songs","Favorites","Playlists","FLAC","Albums","Artists").forEach{label->
-                    FilterChip(selected=label==filter,onClick={if(label=="Albums"||label=="Artists")open(label) else filter=label},label={Text(l(if(label=="Songs")"All" else label))})
-                }
-            }
+        if(spectrumSource)SpectrumLibrarySources(if(wavePage)1 else 0,onSelect={index->when(index){
+            0->if(wavePage)closePage()
+            1->if(!wavePage)open("Wave")
+            2->onSources()
+        }})
+        if(importing.isNotBlank()){
+            Text(importing,Modifier.padding(horizontal=16.dp,vertical=4.dp),fontSize=12.sp,color=Color.White)
+            LibraryTransferRail(modifier=Modifier.padding(horizontal=16.dp))
         }
-        if(section=="Search" || section=="Home"&&spectrum && trackPage)
-            OutlinedTextField(value=query,onValueChange={query=it},modifier=Modifier.fillMaxWidth().padding(vertical=6.dp),placeholder={Text(l("Search track, artist or album"))},
+        if(section=="Search"&&!spectrum)
+            OutlinedTextField(value=query,onValueChange={query=it},modifier=Modifier.fillMaxWidth().padding(horizontal=20.dp,vertical=6.dp),
+                placeholder={Text(l("Search track, artist or album"))},
                 leadingIcon={Icon(Icons.Filled.Search,null)},singleLine=true)
         stateHolder.SaveableStateProvider(page){
             when{
-                section=="Artist" -> ArtistProfile(arg(page),visible,onPlay,related={other->open("Artist:"+other)},onSources=onSources){track,index->
-                    TrackRow(track,track.id in favorites,currentTrackId==track.id,play={onPlay(visible,index)},showArtist=false,spectrum=spectrum){key->action(track,key)}
+                section=="Artist" -> ArtistProfile(arg(page),visible,onPlay,related={other->open("Artist:"+other)},onSources=onSources,onBack=::closePage){track,index->
+                    TrackRow(track,track.id in favorites,currentTrackId==track.id,play={onPlay(visible,index)},
+                        number=index+1,showArtist=false,spectrum=spectrum){key->action(track,key)}
                 }
-                section=="Wave" -> LibraryWave(tracks,favorites,onPlay,onSources)
+                section=="Wave" -> {
+                    val reveal=remember { Animatable(if(wavePage&&!reduced)0f else 1f) }
+                    LaunchedEffect(wavePage,reduced){
+                        if(wavePage&&!reduced)reveal.animateTo(1f,tween(LibraryGeometry.openMs,easing=libraryCurve))
+                        else reveal.snapTo(1f)
+                    }
+                    Box(Modifier.fillMaxSize().then(if(wavePage)Modifier.libraryWaveClip(reveal.asState()) else Modifier)
+                        .padding(horizontal=if(spectrum)0.dp else 16.dp)){
+                        LibraryWave(tracks,favorites,onPlay,onSources)
+                    }
+                }
                 else -> {
                     val lazyState=rememberLazyListState()
                     val drag=remember(page,sort,source,query){LibraryOrderDrag()}
-                    val dragModifier=libraryOrderGesture(lazyState,reorderSet,drag,::move)
-                    LazyColumn(Modifier.fillMaxSize().then(dragModifier),state=lazyState,contentPadding=PaddingValues(bottom=32.dp)){
+                    val inset=if(spectrum)16.dp else 20.dp
+                    val dragModifier=libraryOrderGesture(lazyState,reorderSet,drag,inset,trailing=!spectrum,onMove=::move)
+                    LazyColumn(Modifier.fillMaxSize().then(dragModifier),state=lazyState,
+                        contentPadding=PaddingValues(start=inset,end=inset,top=if(spectrum&&page=="Home")18.dp else 0.dp,bottom=20.dp)){
+                    if(spectrum&&page=="Home"){
+                        item("library-search"){
+                            SpectrumSearch(query){query=it}
+                            Spacer(Modifier.height(12.dp))
+                        }
+                        item("library-filters"){
+                            SpectrumLibraryFilters(filter){filter=it}
+                            Spacer(Modifier.height(12.dp))
+                        }
+                    }
                     if(page=="Home"&&!spectrum) {
-                        items(categories,key={it.first}){(label,icon)->LibRow(l(label),icon=icon,onClick={open(label)})}
-                        if(albums.isNotEmpty()){item {Text(l("Recently Added"),Modifier.padding(top=22.dp,bottom=12.dp),style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold)}
-                            albumGrid(albums){row->open(row.playlistId?.let{"List:$it"}?:"Album:"+row.key)}}
+                        items(categories,key={it.first}){(label,icon)->AppleLibraryCategory(l(label),icon){open(label)}}
+                        if(albums.isNotEmpty()){item {
+                            Text(l("Recently Added"),Modifier.padding(top=24.dp,bottom=14.dp),fontSize=22.sp,letterSpacing=0.sp,fontWeight=FontWeight.Bold,color=Color.White)
+                        }
+                            albumGrid(albums,libraryWidth-inset*2,look){row->open(row.playlistId?.let{"List:$it"}?:"Album:"+row.key)}}
                     } else if(section=="Albums"){
-                        albumGrid(albums.sortedBy{it.title.lowercase()}){row->open(row.playlistId?.let{"List:$it"}?:"Album:"+row.key)}
+                        item("album-grid-inset"){Spacer(Modifier.height(20.dp))}
+                        albumGrid(albums.sortedBy{it.title.lowercase()},libraryWidth-inset*2,look){row->open(row.playlistId?.let{"List:$it"}?:"Album:"+row.key)}
                         if(albums.isEmpty())item {EmptyLibrary(l("No albums"),l("Albums appear when you import music."))}
                     } else if(section=="Artists"){
-                        items(artistGroups.keys.sortedBy{it.lowercase()},key={it}){name->LibRow(name,art=artistGroups[name]?.firstOrNull(),onClick={open("Artist:$name")})}
+                        items(artistGroups.keys.sortedBy{it.lowercase()},key={it}){name->AppleLibraryArtist(name,artistGroups[name]?.firstOrNull()){open("Artist:$name")}}
                         if(artistGroups.isEmpty())item{EmptyLibrary(l("No artists"),l("Artists appear when you import music."))}
                     } else if(isDirectory) {
                         val dirs=folders.filter{it.parentId==parentId};val entries=lists.filter{it.folderId==parentId}
@@ -228,27 +317,26 @@ private val categories=listOf("Playlists" to Icons.AutoMirrored.Filled.QueueMusi
                         if(entries.isEmpty()&&dirs.isEmpty())item{EmptyLibrary(l("No playlists"),l("Use + to create a playlist or folder."))}
                     } else if(trackPage){
                         if(section in listOf("Album","List") && visible.isNotEmpty()) item{
-                            Column(Modifier.fillMaxWidth().padding(12.dp),horizontalAlignment=Alignment.CenterHorizontally){
-                                Art(visible.firstOrNull(),Modifier.size(160.dp));Text(title,style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold,modifier=Modifier.padding(10.dp))
-                                Button(onClick={onPlay(visible,0)},modifier=Modifier.fillMaxWidth()){Icon(Icons.Filled.PlayArrow,null);Text(l("Play"))}
-                            }
+                            LibraryCollectionHeader(title,visible.firstOrNull(),look){onPlay(visible,0)}
                         }
                         if(visible.isEmpty())item{EmptyLibrary(l(if(query.isEmpty())"No tracks" else "No results"),l(if(query.isEmpty())"Import audio or find music online." else "Try another title, artist or album."))}
-                        items(songRows,key={it.key}){row->
+                        itemsIndexed(songRows,key={_,row->row.key}){index,row->
                             val t=row.track
                             val collection=row.collection
                             if(collection!=null){
-                                LibRow(collection.name,l("Album")+" · "+collection.trackIds.size+" "+l("tracks"),art=t,
-                                    onClick={open("List:"+collection.id)})
+                                DownloadedLibraryAlbum(collection.name,l("Album")+" · "+collection.trackIds.size+" "+l("tracks"),t,look){
+                                    open("List:"+collection.id)
+                                }
                             }else{
                                 val position=reorderIndex[t.id]
                                 TrackRow(t,t.id in favorites,currentTrackId==t.id,
                                     play={queueIndex[t.id]?.let{onPlay(visible,it)}},
-                                    insidePlaylist=section=="List",grip=position!=null&&reorderable.size>1,
+                                    number=index+1,insidePlaylist=section=="List",grip=position!=null&&reorderable.size>1,
                                     canMoveUp=position!=null&&position>0,
                                     canMoveDown=position!=null&&position<reorderable.lastIndex,
                                     spectrum=spectrum,dragging=t.id==drag.from,dropTarget=t.id==drag.to,
-                                    modifier=Modifier.animateItem(fadeInSpec=null,fadeOutSpec=null)
+                                    modifier=Modifier.animateItem(fadeInSpec=null,fadeOutSpec=null,
+                                        placementSpec=tween(180,easing=libraryEaseOut))
                                 ){key->action(t,key)}
                             }
                         }
@@ -258,27 +346,112 @@ private val categories=listOf("Playlists" to Icons.AutoMirrored.Filled.QueueMusi
             }
         }
     }
+    if(notice.isNotEmpty()) Surface(
+        color=if(spectrum)librarySpectrumSurface else Color(0xFF1C1C1E),
+        shape=RoundedCornerShape(if(spectrum)0.dp else 12.dp),
+        modifier=Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(16.dp)
+    ){
+        Row(verticalAlignment=Alignment.CenterVertically,modifier=Modifier.padding(start=12.dp)){
+            Text(notice,Modifier.weight(1f).padding(vertical=6.dp),color=Color.White,fontSize=13.sp,maxLines=2,overflow=TextOverflow.Ellipsis)
+            IconButton(onClick={notice=""},modifier=Modifier.size(44.dp)){Icon(Icons.Filled.Close,l("Close"),tint=Color.White,modifier=Modifier.size(18.dp))}
+        }
+    }
+    }
     dialog?.let{(action,id)->LibraryDialog(action,id,store,byId,lists,folders,selectedList,perform={block->perform(block)},close={dialog=null})}
+    }
 }
 
 @Composable private fun EmptyLibrary(title:String,detail:String) {
-    Column(Modifier.fillMaxWidth().padding(horizontal=18.dp,vertical=30.dp),horizontalAlignment=Alignment.CenterHorizontally){
-        Icon(Icons.Filled.LibraryMusic,null,Modifier.size(38.dp),tint=MaterialTheme.colorScheme.primary)
-        Text(title,Modifier.padding(top=9.dp),style=MaterialTheme.typography.titleMedium)
-        Text(detail,Modifier.padding(top=3.dp),color=MaterialTheme.colorScheme.onSurfaceVariant,style=MaterialTheme.typography.bodyMedium)
-    }
+    // The pinned OfflinePlayerLibrary renders a leading caption, not an illustrated empty state.
+    Text(if(title==libraryLabels()("No tracks"))libraryLabels()("No results") else title,
+        Modifier.fillMaxWidth().padding(vertical=16.dp),color=Color.White.copy(alpha=.6f),fontSize=15.sp)
 }
-private fun LazyListScope.albumGrid(rows:List<AlbumCard>,tap:(AlbumCard)->Unit){
-    items(rows.chunked(2),key={it.first().key}){pair->
-        Row(Modifier.fillMaxWidth().padding(vertical=6.dp),horizontalArrangement=Arrangement.spacedBy(14.dp)){
-            for(row in pair) Column(Modifier.weight(1f).clickable{tap(row)}){
-                Art(row.representative,Modifier.fillMaxWidth().aspectRatio(1f))
-                Text(row.title,Modifier.padding(top=4.dp),maxLines=1,overflow=TextOverflow.Ellipsis,fontWeight=FontWeight.Medium)
-                Text(row.representative.artist,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant,maxLines=1,overflow=TextOverflow.Ellipsis)
+
+private fun LazyListScope.albumGrid(rows:List<AlbumCard>,width:Dp,look:Appearance,tap:(AlbumCard)->Unit){
+    val cols=LibraryGeometry.appleColumns(width.value)
+    val cover=LibraryGeometry.appleColumnWidth(width.value,cols).dp
+    val radius=if(look==Appearance.IOS26)13.dp else if(look==Appearance.Spectrum)0.dp else 7.dp
+    items(rows.chunked(cols),key={it.first().key}){row->
+        Row(Modifier.fillMaxWidth().padding(bottom=LibraryGeometry.appleGridRowGap.dp),
+            horizontalArrangement=Arrangement.spacedBy(LibraryGeometry.appleGridGap.dp)){
+            for(album in row)Column(Modifier.width(cover).clickable{tap(album)},verticalArrangement=Arrangement.spacedBy(3.dp)){
+                Art(album.representative,Modifier.fillMaxWidth().aspectRatio(1f),RoundedCornerShape(radius))
+                Spacer(Modifier.height(1.dp))
+                Text(album.title,maxLines=1,overflow=TextOverflow.Ellipsis,color=Color.White,fontSize=15.sp,letterSpacing=0.sp)
+                Text(album.representative.artist,fontSize=15.sp,letterSpacing=0.sp,color=Color.White.copy(alpha=.6f),maxLines=1,overflow=TextOverflow.Ellipsis)
             }
-            if(pair.size==1)Spacer(Modifier.weight(1f))
         }
     }
+}
+@Composable private fun AppleLibraryHomeHeader(title:String,showImport:Boolean,search:()->Unit,importAudio:()->Unit){
+    val l=libraryLabels()
+    Column(Modifier.fillMaxWidth()){
+        Row(Modifier.fillMaxWidth().height(44.dp).padding(horizontal=16.dp),
+            horizontalArrangement=Arrangement.spacedBy(8.dp,Alignment.End),verticalAlignment=Alignment.CenterVertically){
+            if(showImport)IconButton(onClick=importAudio,modifier=Modifier.size(44.dp)){
+                Icon(Icons.Default.FileOpen,l("Import audio"),Modifier.size(20.dp),tint=Color.White)
+            }
+            IconButton(onClick=search,modifier=Modifier.size(44.dp).clip(CircleShape)
+                .background(Color(0xFF191919)).border(1.dp,Color.White.copy(alpha=.12f),CircleShape)){
+                Icon(Icons.Default.Search,l("Search"),Modifier.size(23.dp),tint=Color.White)
+            }
+        }
+        Box(Modifier.fillMaxWidth().heightIn(min=62.dp).padding(horizontal=16.dp),contentAlignment=Alignment.CenterStart){
+            Text(title,color=Color.White,fontSize=34.sp,lineHeight=41.sp,fontWeight=FontWeight.Bold,
+                maxLines=1,overflow=TextOverflow.Ellipsis,letterSpacing=0.sp,modifier=Modifier.semantics{heading()})
+        }
+    }
+}
+@Composable private fun AppleLibraryCategory(label:String,icon:ImageVector,open:()->Unit){
+    Box(Modifier.fillMaxWidth().heightIn(min=LibraryGeometry.appleCategory.dp).clickable(onClick=open)){
+        Row(Modifier.fillMaxWidth().align(Alignment.Center),verticalAlignment=Alignment.CenterVertically,
+            horizontalArrangement=Arrangement.spacedBy(14.dp)){
+            Box(Modifier.width(28.dp),contentAlignment=Alignment.Center){Icon(icon,null,Modifier.size(21.dp),tint=libraryAppleAccent)}
+            Text(label,Modifier.weight(1f),fontSize=20.sp,lineHeight=25.sp,letterSpacing=0.sp,color=Color.White,maxLines=1,overflow=TextOverflow.Ellipsis)
+            Icon(Icons.Filled.ChevronRight,null,Modifier.size(13.dp),tint=Color.White.copy(alpha=.32f))
+        }
+        HorizontalDivider(Modifier.align(Alignment.BottomCenter).padding(start=42.dp),color=Color.White.copy(alpha=.16f))
+    }
+}
+@Composable private fun AppleLibraryArtist(name:String,track:Track?,open:()->Unit){
+    Row(Modifier.fillMaxWidth().heightIn(min=54.dp).clickable(onClick=open),
+        verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(14.dp)){
+        Art(track,Modifier.size(48.dp),CircleShape)
+        Text(name,Modifier.weight(1f),fontSize=17.sp,color=Color.White,maxLines=2,overflow=TextOverflow.Ellipsis)
+        Icon(Icons.Filled.ChevronRight,null,Modifier.size(13.dp),tint=Color.White.copy(alpha=.32f))
+    }
+    HorizontalDivider(Modifier.padding(start=62.dp),color=Color.White.copy(alpha=.16f))
+}
+@Composable private fun LibraryCollectionHeader(title:String,track:Track?,look:Appearance,play:()->Unit){
+    val spectrum=look==Appearance.Spectrum;val accent=libraryAccent()
+    val shape=if(spectrum)RoundedCornerShape(0.dp)else RoundedCornerShape(12.dp)
+    Column(Modifier.fillMaxWidth().padding(vertical=20.dp),horizontalAlignment=Alignment.CenterHorizontally,
+        verticalArrangement=Arrangement.spacedBy(12.dp)){
+        Art(track,Modifier.size(188.dp).shadow(16.dp,shape,clip=false),shape)
+        Text(title,fontSize=22.sp,lineHeight=27.sp,fontWeight=FontWeight.Bold,color=Color.White,letterSpacing=0.sp,
+            textAlign=androidx.compose.ui.text.style.TextAlign.Center)
+        Row(Modifier.fillMaxWidth().heightIn(min=44.dp).clip(shape)
+            .background(if(spectrum)librarySpectrumSurface else if(look==Appearance.IOS26)Color.White.copy(alpha=.20f) else Color(0xFF1C1C1E))
+            .clickable(onClick=play,role=Role.Button),horizontalArrangement=Arrangement.spacedBy(8.dp,Alignment.CenterHorizontally),
+            verticalAlignment=Alignment.CenterVertically){
+            Icon(Icons.Filled.PlayArrow,null,Modifier.size(18.dp),tint=accent)
+            Text(libraryLabels()("Play"),fontSize=17.sp,fontWeight=FontWeight.SemiBold,color=accent)
+        }
+    }
+}
+@Composable private fun DownloadedLibraryAlbum(name:String,detail:String,track:Track,look:Appearance,open:()->Unit){
+    val spectrum=look==Appearance.Spectrum
+    Row(Modifier.fillMaxWidth().heightIn(min=64.dp).clickable(onClick=open),
+        verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
+        Art(track,Modifier.size(46.dp),RoundedCornerShape(if(spectrum)0.dp else 7.dp))
+        Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)){
+            Text(name,fontSize=if(spectrum)15.sp else 17.sp,fontWeight=if(spectrum)FontWeight.Bold else FontWeight.Normal,
+                color=Color.White,maxLines=1,overflow=TextOverflow.Ellipsis)
+            Text(detail,fontSize=12.sp,color=Color.White.copy(alpha=.6f),maxLines=1,overflow=TextOverflow.Ellipsis)
+        }
+        Icon(Icons.Filled.ChevronRight,null,Modifier.size(13.dp),tint=Color.White.copy(alpha=.6f))
+    }
+    HorizontalDivider(color=Color.White.copy(alpha=.16f))
 }
 @Composable private fun DirectoryRow(label:String,detail:String?,icon:ImageVector,open:()->Unit,action:(String)->Unit){
     val l=libraryLabels();var menu by remember{mutableStateOf(false)}
@@ -288,12 +461,31 @@ private fun LazyListScope.albumGrid(rows:List<AlbumCard>,tap:(AlbumCard)->Unit){
 }
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable private fun TrackRow(
-    t:Track,favorite:Boolean,current:Boolean,play:()->Unit,insidePlaylist:Boolean=false,
+    t:Track,favorite:Boolean,current:Boolean,play:()->Unit,number:Int,insidePlaylist:Boolean=false,
     showArtist:Boolean=true,grip:Boolean=false,canMoveUp:Boolean=false,canMoveDown:Boolean=false,
     spectrum:Boolean=false,dragging:Boolean=false,dropTarget:Boolean=false,modifier:Modifier=Modifier,
     action:(String)->Unit
 ){
     val l=libraryLabels()
+    if(!showArtist){
+        val accent=libraryAccent()
+        Row(Modifier.fillMaxWidth().heightIn(min=52.dp).combinedClickable(onClick=play,onLongClick={action("Edit metadata")},
+            onClickLabel=l("Play"),onLongClickLabel=l("Edit metadata")).semantics{
+                selected=current
+                customActions=listOf("Favorite","Offline play next","Offline add to queue","Add to playlist","Edit metadata").map{key->
+                    CustomAccessibilityAction(l(key)){action(key);true}
+                }
+            },verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+            Art(t,Modifier.padding(3.dp).size(46.dp)
+                .then(if(current&&spectrum)Modifier.border(2.dp,accent) else Modifier),
+                RoundedCornerShape(if(spectrum)0.dp else 7.dp))
+            Text(t.title,Modifier.weight(1f),fontSize=17.sp,lineHeight=22.sp,fontWeight=FontWeight.SemiBold,
+                color=Color(.96f,.96f,.93f),maxLines=3,overflow=TextOverflow.Ellipsis)
+            Text("%d:%02d".format(t.durationMs/60000,t.durationMs/1000%60),fontSize=12.sp,
+                color=Color(.96f,.96f,.93f),fontFamily=androidx.compose.ui.text.font.FontFamily.Monospace)
+        }
+        return
+    }
     val colors=MaterialTheme.colorScheme
     val currentAction by rememberUpdatedState(action)
     var menu by remember(t.id){mutableStateOf(false)}
@@ -313,37 +505,83 @@ private fun LazyListScope.albumGrid(rows:List<AlbumCard>,tap:(AlbumCard)->Unit){
         if(canMoveUp)add("Move up")
         if(canMoveDown)add("Move down")
     }
+    val paper=libraryPaper()
+    val accent=libraryAccent()
+    val reduced=libraryReducedMotion()
+    val height=if(spectrum)LibraryGeometry.spectrumRow.dp else LibraryGeometry.appleRow.dp
+    val interaction=remember{MutableInteractionSource()}
+    val pressed by interaction.collectIsPressedAsState()
+    val hold=remember{Animatable(0f)}
+    LaunchedEffect(pressed,spectrum,reduced){
+        if(!spectrum||reduced){hold.snapTo(0f);return@LaunchedEffect}
+        if(pressed){delay(450);hold.animateTo(1f,tween(2550,easing=LinearEasing))}
+        else hold.animateTo(0f,tween(100,easing=libraryEaseOut))
+    }
+    val view=LocalViewConfiguration.current
+    val songHold=remember(view,spectrum){object:ViewConfiguration by view{
+        override val longPressTimeoutMillis=if(spectrum)3000L else view.longPressTimeoutMillis
+    }}
     val body:@Composable ()->Unit={
-        Row(Modifier.fillMaxWidth().background(if(dropTarget) colors.primaryContainer else colors.surface)
-            .heightIn(min=64.dp),verticalAlignment=Alignment.CenterVertically){
-            if(grip)Box(Modifier.size(LibraryGripWidth),contentAlignment=Alignment.Center){
-                // TalkBack reorders through the equivalent named actions or the visible menu.
-                Icon(Icons.Default.DragHandle,null,tint=if(dragging)colors.primary else colors.onSurfaceVariant)
-            }
-            Row(Modifier.weight(1f).heightIn(min=64.dp).combinedClickable(onClick=play,
-                onClickLabel=l("Play"),onLongClickLabel=l("Edit metadata"),
-                onLongClick={currentAction("Edit metadata")}).semantics{
-                    selected=current
-                    customActions=textOps.map{key->CustomAccessibilityAction(l(key)){currentAction(key);true}}
-                },horizontalArrangement=Arrangement.spacedBy(10.dp),verticalAlignment=Alignment.CenterVertically){
-                Art(t,Modifier.size(48.dp),RoundedCornerShape(if(spectrum)0.dp else 9.dp))
-                Column(Modifier.weight(1f)){
-                    Text(t.title,maxLines=1,overflow=TextOverflow.Ellipsis,fontWeight=FontWeight.SemiBold,
-                        color=if(current)colors.primary else colors.onSurface)
-                    Text(t.artist,style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant,
-                        maxLines=1,overflow=TextOverflow.Ellipsis)
-                }
-                if(favorite)Icon(Icons.Default.Star,l("Favorites"),Modifier.size(15.dp),tint=colors.primary)
-                Text("%d:%02d".format(t.durationMs/60000,t.durationMs/1000%60),style=MaterialTheme.typography.labelSmall)
-            }
-            Box {
-                IconButton(onClick={menu=true}){Icon(Icons.Default.MoreHoriz,l("Options"))}
-                DropdownMenu(expanded=menu,onDismissRequest={menu=false}){
-                    choices.forEach{item->
-                        DropdownMenuItem(text={Text(l(if(item=="Favorite"&&favorite)"Unfavorite" else item))},
-                            onClick={menu=false;currentAction(item)})
+        Box{
+            Row(Modifier.fillMaxWidth().background(
+                if(dropTarget) accent.copy(alpha=.22f) else if(spectrum)libraryOverlay(paper,accent,if(current).14f else .035f) else paper)
+                .heightIn(min=height).padding(horizontal=if(spectrum)4.dp else 0.dp),
+                verticalAlignment=Alignment.CenterVertically){
+                CompositionLocalProvider(LocalViewConfiguration provides songHold) {
+                    Row(Modifier.weight(1f).heightIn(min=height).combinedClickable(
+                        interactionSource=interaction,indication=null,onClick=play,onClickLabel=l("Play"),
+                        onLongClickLabel=l("Edit metadata"),onLongClick={currentAction("Edit metadata")}
+                    ).semantics{
+                        selected=current
+                        customActions=textOps.map{key->CustomAccessibilityAction(l(key)){currentAction(key);true}}
+                    },horizontalArrangement=Arrangement.spacedBy(if(spectrum)10.dp else 12.dp),
+                        verticalAlignment=Alignment.CenterVertically){
+                        if(spectrum)Text(number.toString().padStart(2,'0'),Modifier.width(22.dp),
+                            color=Color.White.copy(alpha=.6f),fontSize=11.sp,fontWeight=FontWeight.Black,fontStyle=FontStyle.Italic,maxLines=1)
+                        Box(Modifier.size(if(spectrum)49.dp else 46.dp),contentAlignment=Alignment.Center){
+                            val shape=RoundedCornerShape(if(spectrum)0.dp else 6.dp)
+                            if(spectrum&&current)Box(Modifier.matchParentSize().background(accent).padding(2.dp).background(Color.White))
+                            Art(t,Modifier.size(if(spectrum)43.dp else 46.dp),shape)
+                            if(!spectrum&&current)Box(Modifier.matchParentSize().clip(shape).background(Color.Black.copy(alpha=.46f)),
+                                contentAlignment=Alignment.Center){
+                                Icon(Icons.Default.GraphicEq,null,Modifier.size(19.dp),tint=Color.White)
+                            }
+                        }
+                        Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(if(spectrum)4.dp else 2.dp)){
+                            Text(t.title,maxLines=1,overflow=TextOverflow.Ellipsis,fontSize=if(spectrum)14.sp else 17.sp,
+                                letterSpacing=0.sp,fontWeight=if(spectrum)FontWeight.SemiBold else FontWeight.Normal,
+                                color=if(spectrum&&current)accent else Color.White)
+                            val elapsed="%d:%02d".format(t.durationMs/60000,t.durationMs/1000%60)
+                            Text(if(spectrum)t.artist+" · "+elapsed else t.artist,maxLines=1,overflow=TextOverflow.Ellipsis,
+                                color=Color.White.copy(alpha=.60f),fontSize=if(spectrum)12.sp else 15.sp,letterSpacing=0.sp)
+                        }
+                        if(!spectrum&&favorite)Icon(Icons.Default.Star,l("Favorites"),Modifier.size(12.dp),tint=accent)
                     }
                 }
+                if(!spectrum&&grip)Box(Modifier.size(44.dp),contentAlignment=Alignment.Center){
+                    Icon(Icons.Default.DragHandle,null,Modifier.size(19.dp),tint=Color.White.copy(alpha=.6f))
+                }
+                Box {
+                    if(spectrum){
+                        val label=l(if(favorite)"Unfavorite" else "Favorite")
+                        Box(Modifier.size(44.dp).combinedClickable(indication=null,interactionSource=remember{MutableInteractionSource()},
+                            onClickLabel=label,onClick={currentAction("Favorite")},onLongClickLabel=l("Options"),onLongClick={menu=true})
+                            .semantics{contentDescription=label},contentAlignment=Alignment.Center){
+                            SpectrumLibraryHeart(favorite,if(favorite)accent else Color.White.copy(alpha=.55f))
+                        }
+                    }else IconButton(onClick={menu=true},modifier=Modifier.size(44.dp)){
+                        Icon(Icons.Default.MoreHoriz,l("Options"),Modifier.size(18.dp),tint=Color.White)
+                    }
+                    DropdownMenu(expanded=menu,onDismissRequest={menu=false}){
+                        choices.forEach{item->
+                            DropdownMenuItem(text={Text(l(if(item=="Favorite"&&favorite)"Unfavorite" else item))},
+                                onClick={menu=false;currentAction(item)})
+                        }
+                    }
+                }
+            }
+            if(spectrum)Canvas(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(2.dp)){
+                drawRect(accent,size=androidx.compose.ui.geometry.Size(size.width*hold.value,size.height))
             }
         }
     }
@@ -367,6 +605,6 @@ private fun LazyListScope.albumGrid(rows:List<AlbumCard>,tap:(AlbumCard)->Unit){
                 }
             }){body()}
     } else body()
-    HorizontalDivider(color=colors.outlineVariant.copy(alpha=.4f))
+    HorizontalDivider(Modifier.padding(start=if(spectrum)0.dp else 58.dp),color=Color.White.copy(alpha=if(spectrum).08f else .16f))
     }
 }
