@@ -1,0 +1,64 @@
+name: Native iOS exact chart reference QA
+
+on:
+  push:
+    branches: ['android/chart-reference-qa']
+    paths: ['android/qa/charts-ios/**', '.github/workflows/chart-reference-qa.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: native-ios-chart-reference-qa
+  cancel-in-progress: false
+
+jobs:
+  native-chart-reference:
+    runs-on: macos-26
+    timeout-minutes: 45
+    env:
+      IOS_DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      IOS_RUNTIME_VERSION: '26.5'
+    steps:
+      - name: Check out isolated QA harness
+        uses: actions/checkout@v4
+        with:
+          path: qa
+          persist-credentials: false
+      - name: Check out exact iOS 0.45.12 source
+        uses: actions/checkout@v4
+        with:
+          path: baseline
+          ref: e07a2c285e634eeea2bf9cfe3c03776a412dbaa0
+          persist-credentials: false
+      - name: Fetch and verify the exact published input audio and model artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/chart-reference" "$RUNNER_TEMP/pinned-demucs"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17433207338/zip" > "$RUNNER_TEMP/ios-inputs.zip"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17363331017/zip" > "$RUNNER_TEMP/demucs.zip"
+          echo "084384b54153c86091fce88d37b3200e9a5cbc553597e762686984dea5e3a7fb  ios-inputs.zip" > "$RUNNER_TEMP/expected-sha.txt"
+          echo "88e20dde88a1b8d6ddb09402be3f104fe4ed1d01d71e90816494bb0e2410b543  demucs.zip" >> "$RUNNER_TEMP/expected-sha.txt"
+          (cd "$RUNNER_TEMP" && shasum -a 256 -c expected-sha.txt)
+          unzip -q "$RUNNER_TEMP/demucs.zip" -d "$RUNNER_TEMP/pinned-demucs"
+          python3 qa/android/qa/charts-ios/prepare_chart_inputs.py "$RUNNER_TEMP/ios-inputs.zip" "$RUNNER_TEMP/chart-inputs"
+      - name: Record actual native iOS chart outputs and signed interchange fixture
+        shell: bash
+        run: |
+          set -euo pipefail
+          IOS_PINNED_DEMUCS_DIR="$RUNNER_TEMP/pinned-demucs"           bash qa/android/qa/charts-ios/capture_ios_charts.sh baseline "$RUNNER_TEMP/chart-inputs" "$RUNNER_TEMP/chart-reference"             2>&1 | tee "$RUNNER_TEMP/chart-reference/capture.log"
+      - name: Publish read-only chart evidence (not a release)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: exact-ios-04512-charts-and-vion
+          path: |
+            ${{ runner.temp }}/chart-reference/
+            ${{ runner.temp }}/chart-inputs/inputs.json
+          if-no-files-found: warn
+          retention-days: 7
