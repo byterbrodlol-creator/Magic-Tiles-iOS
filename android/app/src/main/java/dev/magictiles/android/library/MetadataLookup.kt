@@ -62,7 +62,7 @@ internal object MetadataLookup {
         require(uri.scheme=="content")
         context.contentResolver.openInputStream(uri)?.use{ip->val out=ByteArrayOutputStream()
             val b=ByteArray(8192);while(true){ensureActive();val n=ip.read(b);if(n<0)break;require(out.size()+n<=1024*1024){"Text file exceeds 1 MiB"};out.write(b,0,n)}
-            out.toString("UTF-8").removePrefix("\uFEFF").also{require(it.isNotBlank()&&!it.contains('\u0000')){"Choose a text or LRC file"}}
+            decodeLyricDocument(out.toByteArray())
         }?:error("Cannot read the selected lyrics")
     }
 }

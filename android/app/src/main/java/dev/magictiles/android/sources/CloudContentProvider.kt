@@ -48,15 +48,23 @@ class CloudContentProvider:ContentProvider() {
             override fun onRead(pos:Long,count:Int,dest:ByteArray):Int{
                 if(pos !in 0 until size || count<=0)return 0
                 try{
-                    val aligned=pos/524288*524288
+                    val block=CloudBlockDisk.BLOCK_BYTES
+                    val aligned=pos/block*block
                     if(aligned!=offset){
-                        val r=reader?:CloudTransport(store,slot).also{reader=it}
-                        data=cache.block(a,aligned){r.read(entry,aligned,minOf(524288L,size-aligned).toInt())};offset=aligned
+                        require(store.byId(a.id)==a && store.slot(slot.id)==slot){"Cloud recording changed"}
+                        // Cached data can be read offline without creating an authenticated transport.
+                        data=cache.block(a,aligned){
+                            val r=reader?:CloudTransport(store,slot).also{reader=it}
+                            fillCloudBlock(aligned,minOf(block.toLong(),size-aligned).toInt()){start,length->r.read(entry,start,length)}
+                        };offset=aligned
                     }
                     val begin=(pos-offset).toInt();val n=minOf(count,dest.size,data.size-begin)
                     if(n<=0)throw ErrnoException("read",OsConstants.EIO)
                     data.copyInto(dest,0,begin,begin+n);return n
-                }catch(e:Exception){throw ErrnoException("read",OsConstants.EIO)}
+                }catch(e:Exception){
+                    runCatching{reader?.close()};reader=null;offset=-1L;data=ByteArray(0)
+                    throw ErrnoException("read",OsConstants.EIO)
+                }
             }
             override fun onRelease(){reader?.close();data=ByteArray(0);worker.quitSafely()}
         }

@@ -63,38 +63,61 @@ internal class Skin(a:Appearance){
     Box(modifier.fillMaxWidth().height(168.dp).clip(shape).background(Brush.linearGradient(listOf(Color(0xff393939),Color(0xff101010),Color.Black))).border(1.dp,Color.White.copy(alpha=.2f),shape).clickable(onClick=onClick)){
         if(!k.apple||k.glass)Canvas(Modifier.matchParentSize()){val rnd=java.util.Random(305);repeat(36){drawCircle(Color.White.copy(alpha=(.15f+.55f*rnd.nextFloat())),.5.dp.toPx()+rnd.nextFloat(),Offset(rnd.nextFloat()*size.width,rnd.nextFloat()*size.height))};repeat(10){i->val path=Path().apply{moveTo(size.width*.12f,size.height*(1.1f+i*.006f));cubicTo(size.width*.35f,size.height*.52f,size.width*.72f,size.height*.87f,size.width,size.height*(.16f+i*.025f))};drawPath(path,Color.LightGray.copy(alpha=.1f),style=androidx.compose.ui.graphics.drawscope.Stroke(.7.dp.toPx()))}}
         Row(Modifier.matchParentSize().padding(16.dp),verticalAlignment=Alignment.CenterVertically){
-            if(k.apple&&!k.glass){Box(Modifier.onGloballyPositioned{avatarBounds(it.positionInRoot(),it.size.width.toFloat())}.graphicsLayer{alpha=if(avatarHidden)0f else 1f}){Avatar(profile,82)};Spacer(Modifier.width(14.dp))}
+            if(k.apple&&!k.glass){Box(Modifier.onGloballyPositioned{avatarBounds(it.positionInRoot(),it.size.width.toFloat())}
+                .graphicsLayer{alpha=if(avatarHidden)0f else 1f}.testTag("weekly.reveal.avatar.banner")){Avatar(profile,82)};Spacer(Modifier.width(14.dp))}
             Column(Modifier.weight(1f)){if(!k.apple)Hint("Player profile");Text(profile?.optString("nickname")?:tr("Profile"),color=Color.White,fontWeight=FontWeight.Bold,fontSize=29.sp,maxLines=1);profile?.let{Hint("@"+it.optString("username"))};Spacer(Modifier.height(10.dp));Text(tr("My profile")+" ↗",color=if(k.apple&&!k.glass)k.accent else Color.White,fontWeight=FontWeight.SemiBold)}
-            if(!k.apple||k.glass)Box(Modifier.onGloballyPositioned{avatarBounds(it.positionInRoot(),it.size.width.toFloat())}.graphicsLayer{alpha=if(avatarHidden)0f else 1f}){Avatar(profile,88)}
+            if(!k.apple||k.glass)Box(Modifier.onGloballyPositioned{avatarBounds(it.positionInRoot(),it.size.width.toFloat())}
+                .graphicsLayer{alpha=if(avatarHidden)0f else 1f}.testTag("weekly.reveal.avatar.banner")){Avatar(profile,88)}
         }
     }
 }
 @Composable fun SettingsScreen(onAppearance:(Appearance)->Unit,onSources:()->Unit,onRecapVisibility:(Boolean)->Unit={},onGuide:()->Unit={},onLanguage:(String)->Unit={},contentBottomPadding:Dp=0.dp){
-    val ctx=LocalContext.current;val k=skin();val ap=LocalAppearance.current
-    val p=remember{ctx.getSharedPreferences("magic.settings",Context.MODE_PRIVATE)}
-    val a=remember{AccountClient.get(ctx)};val profile by a.profile.collectAsState()
-    LaunchedEffect(Unit){runCatching{a.initialize()}}
-    var page by rememberSaveable{mutableStateOf("Settings")};var open by rememberSaveable{mutableStateOf(false)}
-    val anim by prefBool(p,"weeklyMotion",true)
+    val ctx=LocalContext.current
+    val p=remember(ctx){ctx.getSharedPreferences("magic.settings",Context.MODE_PRIVATE)}
+    val a=remember(ctx){AccountClient.get(ctx)};val profile by a.profile.collectAsState()
+    LaunchedEffect(a){runCatching{a.initialize()}}
     val reduced=Settings.Global.getFloat(ctx.contentResolver,Settings.Global.ANIMATOR_DURATION_SCALE,1f)==0f
+    SettingsContent(profile,p,reduced,onAppearance,onSources,onRecapVisibility,onGuide,onLanguage,contentBottomPadding)
+}
+
+/** The actual Settings UI; profile lookup is kept outside so device checks can use a fictional profile. */
+@Composable internal fun SettingsContent(profile:JSONObject?,p:SharedPreferences,reduced:Boolean,onAppearance:(Appearance)->Unit,
+    onSources:()->Unit,onRecapVisibility:(Boolean)->Unit={},onGuide:()->Unit={},onLanguage:(String)->Unit={},
+    contentBottomPadding:Dp=0.dp,weeklyReader:WeeklyReportReader?=null){
+    val k=skin();val ap=LocalAppearance.current
+    var page by rememberSaveable{mutableStateOf("Settings")}
+    var savedOpen by rememberSaveable{mutableStateOf(false)}
+    val anim by prefBool(p,"weeklyMotion",true)
     val motion=anim&&!reduced
-    val progress=remember{Animatable(if(open)1f else 0f)}
-    var dragFraction by remember{mutableStateOf<Float?>(null)}
-    var pullDistance by remember{mutableFloatStateOf(0f)}
-    var pullWasOpen by remember{mutableStateOf(false)}
-    val dragging=dragFraction!=null
-    LaunchedEffect(open,motion,dragging){
-        if(!dragging)progress.animateTo(if(open)1f else 0f,if(!motion)snap() else
-            spring(dampingRatio=1f,stiffness=if(open&&k.glass)260f else if(open)330f else 590f,visibilityThreshold=.001f))
+    val progress=remember{Animatable(if(savedOpen)1f else 0f)}
+    var reveal by remember{mutableStateOf(WeeklyRevealState(savedOpen))}
+    var appliedEpoch by remember{mutableLongStateOf(reveal.command.epoch)}
+    val command=reveal.command
+    val dragging=reveal.drag!=null
+    fun currentFrame()=reveal.presentation(progress.value,appliedEpoch)
+    fun update(next:WeeklyRevealState){reveal=next;savedOpen=next.command.open}
+    fun closeRecap(){update(reveal.settle(false,currentFrame()))}
+    LaunchedEffect(command,motion,dragging){
+        if(!dragging){
+            if(appliedEpoch!=command.epoch){
+                command.start?.let{progress.snapTo(it)}
+                appliedEpoch=command.epoch
+            }
+            progress.animateTo(if(command.open)1f else 0f,if(!motion)snap() else
+                spring(dampingRatio=1f,stiffness=if(command.open&&k.glass)260f else if(command.open)330f else 590f,visibilityThreshold=.001f))
+        }
     }
-    val u=dragFraction?:progress.value
-    val hideDock=page=="Profile"||open||u>0f
+    val u=currentFrame()
+    val open=command.open
+    val revealOwnsBack=page=="Settings"&&reveal.ownsBack(u)
     val visibility by rememberUpdatedState(onRecapVisibility)
-    SideEffect{visibility(hideDock)}
+    SideEffect{visibility(page=="Profile"||open||u>0f)}
     DisposableEffect(Unit){onDispose{visibility(false)}}
     if(page=="Profile"){AccountPage{page="Settings"};return}
     val density=LocalDensity.current
-    BackHandler(enabled=open||page!="Settings"){if(open)open=false else page="Settings"}
+    BackHandler(enabled=revealOwnsBack||page!="Settings"){
+        if(revealOwnsBack)closeRecap() else page="Settings"
+    }
     var rawEdge by remember{mutableStateOf<Dp?>(null)}
     var rootOffset by remember{mutableStateOf(Offset.Zero)}
     var face by remember{mutableStateOf<Offset?>(null)}
@@ -110,17 +133,9 @@ internal class Skin(a:Appearance){
         val span=(end-edge).value.coerceAtLeast(1f)
         val drag=Modifier.draggable(
             orientation=Orientation.Vertical,
-            state=rememberDraggableState{px->
-                val dy=with(density){px.toDp().value};pullDistance+=dy
-                dragFraction=((dragFraction?:progress.value)+dy/span).coerceIn(0f,1f)
-            },
-            onDragStarted={pullDistance=0f;pullWasOpen=open;dragFraction=progress.value;progress.stop()},
-            onDragStopped={pxPerSecond->
-                val fraction=dragFraction?:progress.value
-                val speed=with(density){pxPerSecond.toDp().value}
-                val target=weeklyPullTarget(pullWasOpen,pullDistance,speed,span,fraction)
-                progress.snapTo(fraction);open=target;dragFraction=null
-            },
+            state=rememberDraggableState{px->update(reveal.move(with(density){px.toDp().value}))},
+            onDragStarted={update(reveal.begin(currentFrame(),span))},
+            onDragStopped={pxPerSecond->update(reveal.release(with(density){pxPerSecond.toDp().value}))},
         )
         val rootScroll=rememberScrollState()
         key(page){
@@ -156,7 +171,7 @@ internal class Skin(a:Appearance){
                 .clip(RoundedCornerShape(corner)).background(k.base)
                 .graphicsLayer{alpha=fade}
                 .then(if(!reportReady)Modifier.clearAndSetSemantics{}else Modifier)){
-                WeeklyPanel(profile,p,{open=false},systemMotionAllowed=!reduced,headerDrag=drag)
+                WeeklyPanel(profile,p,::closeRecap,systemMotionAllowed=!reduced,headerDrag=drag,reader=weeklyReader)
             }
             face?.let{original->
                 val originalSize=(with(density){faceSize.toDp()}).value.coerceAtLeast(1f)
@@ -169,7 +184,7 @@ internal class Skin(a:Appearance){
                 val y=yCentre+(endY-yCentre)*fade-originalSize/2
                 val factor=(originalSize+(35f-originalSize)*fade)/originalSize
                 Box(Modifier.offset(x=x.dp,y=y.dp).graphicsLayer{scaleX=factor;scaleY=factor}
-                    .clearAndSetSemantics{}){Avatar(profile,originalSize.roundToInt())}
+                    .clearAndSetSemantics{testTag="weekly.reveal.avatar.moving"}){Avatar(profile,originalSize.roundToInt())}
             }
             if(!reportReady)Box(shield)
         }
@@ -179,8 +194,9 @@ internal class Skin(a:Appearance){
             val shape=RoundedCornerShape(topStart=(18*fade).dp,topEnd=(18*fade).dp,
                 bottomStart=if(k.apple)21.dp else (18*fade).dp,bottomEnd=if(k.apple)21.dp else (18*fade).dp)
             Box(Modifier.align(Alignment.TopCenter).offset(y=startAt).size(width=148.dp,height=48.dp)
+                .testTag("weekly.reveal.handle")
                 .semantics{contentDescription=if(open)"Close recap handle" else "Open recap"}
-                .clickable{open=!open}.then(drag),
+                .clickable{update(reveal.settle(!reveal.command.open,currentFrame()))}.then(drag),
                 contentAlignment=Alignment.TopCenter){
                 val height=(44-24*fade).dp
                 Box(Modifier.offset(y=(12*fade).dp).size(w,height).clip(shape).background(Color.White)){

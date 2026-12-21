@@ -58,7 +58,7 @@ internal object CatalogMedia {
     }
     suspend fun play(c:Context,row:CatalogTrack):Track=withContext(Dispatchers.IO){
         val audio=catalog.activate(row,false);ensureActive()
-        val first=catalog.range(audio,0,CATALOG_BLOCK);ensureActive()
+        val first=catalog.initialRange(audio);ensureActive()
         val key=UUID.randomUUID().toString()
         register(key,Session(audio,first,SystemClock.elapsedRealtime()+ttlMs))
         val uri=Uri.Builder().scheme("content").authority(c.packageName+".catalog").appendPath("track").appendPath(key).build().toString()

@@ -42,7 +42,7 @@ internal class GameRun(val tiles: List<Tile>, val duration:Double,private val ma
         private set
     private var next=0
     private val judged=HashSet<Int>()
-    private data class Contact(val note:Tile,var start:Double,val end:Double,val rating:Int,var x:Double,var y:Double,var tracked:Double)
+    private data class Contact(val note:Tile,var start:Double,val end:Double,val rating:Int,val timingMs:Double,var x:Double,var y:Double,var tracked:Double)
     private val holds=HashMap<Long,Contact>()
     private data class SuspendedHold(val hold:Contact,val at:Double)
     private val suspended=HashMap<Int,SuspendedHold>()
@@ -50,11 +50,17 @@ internal class GameRun(val tiles: List<Tile>, val duration:Double,private val ma
     val rate get() = when(lap){0->1.0;1->1.25;else->min(2.0,1.40+(lap-2)*.15+(clock/duration).coerceIn(0.0,1.0)*.15)}
     val progress get() = ((lap+(clock/duration).coerceIn(0.0,1.0))/2).coerceIn(0.0,1.0)
     val stage get() = when(lap){0->"STARS";1->"CROWNS";else->"ENDLESS · ${lap-1}"}
-    fun visible():List<Tile> {
-        val start=tiles.binarySearchBy(clock-8){it.time}.let{if(it<0) -it-1 else it}
-        return tiles.asSequence().drop(start).takeWhile{it.time<=clock+8}
-            .filter{(it.id !in judged || it.id==failedNote) && it.bottom(clock)>=0 && it.top(clock)<=1}.toList()
+    private fun nearby():Sequence<Tile> {
+        var start=0
+        var end=tiles.size
+        while(start<end){
+            val midpoint=start+(end-start)/2
+            if(tiles[midpoint].time<clock-8)start=midpoint+1 else end=midpoint
+        }
+        return tiles.subList(start,tiles.size).asSequence().takeWhile{it.time<clock+8}
     }
+    fun visible():List<Tile> = nearby()
+        .filter{(it.id !in judged || it.id==failedNote) && it.bottom(clock)>=0 && it.top(clock)<=1}.toList()
     fun held(id:Int) = holds.values.firstOrNull{it.note.id==id}?.let{it.note.fraction(clock,it.y)}
         ?:suspended[id]?.let{it.hold.note.fraction(it.at,it.hold.y)}
     private fun label(s:String){feedback=s;feedbackTime=clock}
@@ -65,10 +71,11 @@ internal class GameRun(val tiles: List<Tile>, val duration:Double,private val ma
         if(matchMode!=null){id?.let(judged::add);holds.values.forEach{judged.add(it.note.id)}}
         holds.clear();suspended.clear();label("MISS")
     }
-    private fun award(tile:Tile,rating:Int,bonus:Int=0) {
+    private fun award(tile:Tile,rating:Int,timingMs:Double,bonus:Int=0) {
         if(!judged.add(tile.id)) return
         suspended.remove(tile.id)
         score+=rating+bonus;combo++;maxCombo=max(maxCombo,combo)
+        timingSum+=timingMs;timingCount++
         when(rating){3->perfect++;2->great++;else->cool++}
         chain=if(rating==3) chain+1 else 0
         label(when(rating){3->"PERFECT";2->"GREAT";else->"COOL"})
@@ -96,8 +103,10 @@ internal class GameRun(val tiles: List<Tile>, val duration:Double,private val ma
     }
     fun down(finger:Long,x:Double,y:Double,delay:Double) {
         if(failed) return
-        val hit=visible().filter{it.contains(clock,x,y)}
-        val tile=hit.firstOrNull{t->holds.values.none{it.note.id==t.id}}
+        // Preserve the iOS distinction between open board and the footprint of an
+        // already resolved/held note: double taps on the latter don't count as misses.
+        val hit=nearby().filter{it.contains(clock,x,y)}.toList()
+        val tile=hit.firstOrNull{t->t.id !in judged && holds.values.none{it.note.id==t.id}}
         if(tile==null) {if(hit.isEmpty()&&shield<=0) fail(null);return}
         val eventClock=clock-delay.coerceIn(0.0,.05)*rate
         val offset=abs(eventClock-tile.time)
@@ -110,11 +119,11 @@ internal class GameRun(val tiles: List<Tile>, val duration:Double,private val ma
             label(if(tile.bends.isEmpty())"HOLD" else "SLIDE")
             return
         }
-        timingSum+=(eventClock-tile.time)*1000;timingCount++
+        val timingMs=(eventClock-tile.time)/rate.coerceAtLeast(.01)*1000
         val points=if(offset<.11) 3 else if(offset<.26) 2 else 1
-        if(tile.hold<=0) award(tile,points) else {
+        if(tile.hold<=0) award(tile,points,timingMs) else {
             val tail=clock+max(.10,(y-tile.top(clock))/tile.speed)
-            holds[finger]=Contact(tile,clock,min(duration,tail),points,x,y,tile.fraction(clock,y))
+            holds[finger]=Contact(tile,clock,min(duration,tail),points,timingMs,x,y,tile.fraction(clock,y))
             label(if(tile.bends.isEmpty()) "HOLD" else "SLIDE")
         }
     }
@@ -155,7 +164,7 @@ internal class GameRun(val tiles: List<Tile>, val duration:Double,private val ma
         if(min(held,accuracy)<.75) {
             if(matchMode==MatchMode.ENSEMBLE){fail(h.note.id);return}
             if(judged.add(h.note.id)){score+=bonus;misses++;resetCombo();label("MISS")}
-        } else award(h.note,h.rating,bonus)
+        } else award(h.note,h.rating,h.timingMs,bonus)
     }
     fun continueRun() {
         if(!failed) return

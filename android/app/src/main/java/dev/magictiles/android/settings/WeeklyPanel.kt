@@ -24,6 +24,7 @@ import coil.compose.AsyncImage
 import dev.magictiles.android.library.LibraryStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.StateFlow
 import org.json.JSONObject
 import java.time.*
 import java.time.format.DateTimeFormatter
@@ -66,8 +67,20 @@ internal fun coverKey(id:String):String = runCatching { UUID.fromString(id) }
         else Text("♫",color=k.muted,fontWeight=FontWeight.Bold)
     }
 }
-@Composable internal fun WeeklyPanel(profile:JSONObject?,prefs:SharedPreferences,close:()->Unit,systemMotionAllowed:Boolean=true,headerDrag:Modifier=Modifier) {
-    val k=skin();val ctx=LocalContext.current;val store=remember{HistoryStore.get(ctx)}
+internal interface WeeklyReportReader {
+    val version:StateFlow<Int>
+    suspend fun page(requested:LocalDate,today:LocalDate):WeekPage
+    suspend fun report(date:LocalDate):WeekReport
+}
+private class StoredWeeklyReportReader(private val store:HistoryStore):WeeklyReportReader {
+    override val version=store.version
+    override suspend fun page(requested:LocalDate,today:LocalDate)=store.page(requested,today)
+    override suspend fun report(date:LocalDate)=store.report(date)
+}
+
+@Composable internal fun WeeklyPanel(profile:JSONObject?,prefs:SharedPreferences,close:()->Unit,systemMotionAllowed:Boolean=true,headerDrag:Modifier=Modifier,reader:WeeklyReportReader?=null) {
+    val k=skin();val ctx=LocalContext.current
+    val store=remember(ctx,reader){reader?:StoredWeeklyReportReader(HistoryStore.get(ctx))}
     var now by remember{mutableStateOf(monday())}
     LaunchedEffect(Unit){while(true){delay(30_000);now=monday()}}
     var requested by rememberSaveable{mutableStateOf<Long?>(null)}
@@ -83,8 +96,10 @@ internal fun coverKey(id:String):String = runCatching { UUID.fromString(id) }
     val hours by prefBool(prefs,"weeklyHours",false)
     val animate by prefBool(prefs,"weeklyMotion",true)
     val motion=animate&&systemMotionAllowed
-    val library by LibraryStore.get(ctx).observeTracks().collectAsState(initial=emptyList())
-    val art=rememberWeeklyArtwork(library)
+    val art=if(reader==null){
+        val library by LibraryStore.get(ctx).observeTracks().collectAsState(initial=emptyList())
+        rememberWeeklyArtwork(library)
+    }else emptyMap()
     LaunchedEffect(desired,now,revision,retry){
         try {
             val result=store.page(desired,now)
@@ -162,7 +177,7 @@ internal fun coverKey(id:String):String = runCatching { UUID.fromString(id) }
     }
 }
 
-@Composable private fun WeeklyPicker(store:HistoryStore,first:LocalDate,now:LocalDate,selected:LocalDate,art:Map<String,String>,close:()->Unit,select:(LocalDate)->Unit){
+@Composable private fun WeeklyPicker(store:WeeklyReportReader,first:LocalDate,now:LocalDate,selected:LocalDate,art:Map<String,String>,close:()->Unit,select:(LocalDate)->Unit){
     val k=skin()
     AlertDialog(
         onDismissRequest=close,title={Text(tr("Choose week"))},text={

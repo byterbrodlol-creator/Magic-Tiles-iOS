@@ -8,6 +8,10 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
 import dev.magictiles.android.model.Track
+import dev.magictiles.android.player.EmbeddedLyricTags
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.IOException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import java.io.ByteArrayOutputStream
@@ -15,10 +19,24 @@ import java.io.File
 import java.security.MessageDigest
 
 internal fun mediaFolder(context: Context): File = File(context.filesDir,"LibraryMedia").also { check(it.isDirectory || it.mkdirs()) }
+internal data class ImportedAudioMetadata(val track:Track,val cover:ByteArray?,val lyrics:String?)
+internal fun embeddedLyricsFrom(file:File):String?=try{
+    file.inputStream().use{EmbeddedLyricTags.read(it,localSeek=true)}.takeIf{it.isNotBlank()}
+}catch(_:IOException){null}catch(_:SecurityException){null}
+
+/** Don't request cloud content from the editor merely to find old embedded tags. */
+internal suspend fun localLyricFallback(context:Context,track:Track):String?=withContext(Dispatchers.IO){
+    val uri=Uri.parse(track.uri)
+    if(uri.scheme!="file")return@withContext null
+    val file=uri.path?.let{path->try{File(path).canonicalFile}catch(_:IOException){null}}?:return@withContext null
+    if(file.parentFile!=mediaFolder(context).canonicalFile||!file.isFile)return@withContext null
+    embeddedLyricsFrom(file)
+}
+
 internal data class StagedAudio(val staged:File,val id:String,val name:String,val extension:String) {
     val target = File(staged.parentFile,"$id.$extension")
     val artwork = File(staged.parentFile,"$id.cover.jpg")
-    fun readMetadata():Pair<Track,ByteArray?> {
+    fun readMetadata():ImportedAudioMetadata {
         val retriever=MediaMetadataRetriever()
         try {
             retriever.setDataSource(staged.absolutePath)
@@ -26,10 +44,13 @@ internal data class StagedAudio(val staged:File,val id:String,val name:String,va
             require(value(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO) == "yes") { "This file has no readable audio track" }
             val title=value(MediaMetadataRetriever.METADATA_KEY_TITLE).ifBlank {name.substringBeforeLast('.',name).ifBlank{"Untitled"}}
             val art=runCatching {retriever.embeddedPicture?.takeIf{it.size<=16*1024*1024}?.let(::thumbnail)}.getOrNull()
-            return Track(id=id,title=title,artist=value(MediaMetadataRetriever.METADATA_KEY_ARTIST).ifBlank{"Unknown artist"},
+            val duration=value(MediaMetadataRetriever.METADATA_KEY_DURATION).toLongOrNull()?:0
+            require(duration>0){"This file has no playable duration"}
+            val track=Track(id=id,title=title,artist=value(MediaMetadataRetriever.METADATA_KEY_ARTIST).ifBlank{"Unknown artist"},
                 album=value(MediaMetadataRetriever.METADATA_KEY_ALBUM),uri=Uri.fromFile(target).toString(),
-                durationMs=value(MediaMetadataRetriever.METADATA_KEY_DURATION).toLongOrNull()?.coerceAtLeast(0) ?: 0,
-                genre=value(MediaMetadataRetriever.METADATA_KEY_GENRE),year=value(MediaMetadataRetriever.METADATA_KEY_YEAR).take(4).toIntOrNull() ?: 0) to art
+                durationMs=duration,genre=value(MediaMetadataRetriever.METADATA_KEY_GENRE),
+                year=value(MediaMetadataRetriever.METADATA_KEY_YEAR).take(4).toIntOrNull() ?: 0)
+            return ImportedAudioMetadata(track,art,embeddedLyricsFrom(staged))
         } finally {retriever.release()}
     }
 }

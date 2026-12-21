@@ -187,6 +187,10 @@ internal class OnlineCatalog(
         }
     suspend fun poster(provider:PublicCatalog,url:HttpUrl):ByteArray =
         http.poster(url,if(provider==PublicCatalog.ARCHIVE)archiveApi else { u->domain(u,"audius.co") })
+    suspend fun initialRange(audio:CatalogAudio,length:Int=CATALOG_BLOCK):CatalogPart {
+        require(!audio.forImport&&audio.item.rights.playback)
+        return http.initialRange(audio.endpoint,length,audio.within)
+    }
     fun range(audio:CatalogAudio,start:Long,length:Int):CatalogPart{
         require(!audio.forImport&&audio.item.rights.playback)
         return http.range(audio.endpoint,start,length,audio.within)

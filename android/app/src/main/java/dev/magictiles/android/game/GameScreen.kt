@@ -320,8 +320,13 @@ internal fun PlayingGame(song:GameSelection,tiles:List<Tile>,difficulty:Difficul
     } else ""}
     var attempt by remember(song){mutableStateOf<GameAttempt?>(null)}
     var savedWall by remember(song){mutableDoubleStateOf(0.0)}
-    val localBest by remember(progressStore,song.track.id,chartKey,attempt?.owner){progressStore.best(attempt?.owner,song.track.id,chartKey)}.collectAsState(0)
-    val shownBest=if(match!=null||song.custom!=null)0 else localBest
+    val progressProfile by accountClient.profile.collectAsState()
+    val shownBestOwner=ProgressRules.displayedBestOwner(attempt,progressProfile?.optString("id")?.takeIf{it.isNotBlank()})
+    val shownBest=if(match!=null||song.custom!=null||chartKey.isEmpty()) 0 else
+        key(song.track.id,chartKey,shownBestOwner){
+            val best by remember(progressStore){progressStore.best(shownBestOwner,song.track.id,chartKey)}.collectAsState(0)
+            best
+        }
     var lastHost=remember{0.0}
     fun host()=SystemClock.elapsedRealtimeNanos()/1e9
     fun sendMatch(state:String,event:Boolean=false){

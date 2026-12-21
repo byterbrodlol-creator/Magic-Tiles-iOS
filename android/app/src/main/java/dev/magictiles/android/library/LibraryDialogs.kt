@@ -71,7 +71,11 @@ import dev.magictiles.android.model.Track
             val coverPicker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->
                 if(uri!=null)perform{if(ctx.contentResolver.getType(uri)?.startsWith("video/")==true)store.setMotionCover(id,uri) else store.setCover(id,uri)}
             }
-            LaunchedEffect(id){lyrics=store.lyrics(id).orEmpty();credit=store.origin(id)?.credit.orEmpty();loaded=true}
+            LaunchedEffect(id){
+                lyrics=(store.lyrics(id) ?: localLyricFallback(ctx,t)).orEmpty()
+                credit=store.origin(id)?.credit.orEmpty()
+                loaded=true
+            }
             AlertDialog(onDismissRequest=close,title={Text(l(action),fontWeight=FontWeight.Bold)},text={
                 Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(7.dp)){
                     if(credit.isNotEmpty())Text(credit,style=MaterialTheme.typography.bodySmall)
@@ -87,15 +91,15 @@ import dev.magictiles.android.model.Track
                         val result=MetadataLookup.cover(ctx,title,artist,album,t.durationMs)
                         try{store.setCover(t.id,android.net.Uri.fromFile(result))}finally{result.delete()}
                     }}){Text(l("iTunes cover"))}
-                        TextButton(enabled=!busy,onClick={lookup{lyrics=MetadataLookup.lyrics(title,artist,album,t.durationMs)}}){Text(l("LRCLIB lyrics"))} }
-                    TextButton(onClick={textPicker.launch(arrayOf("text/*","application/octet-stream"))}){Text(l("Import text or LRC"))}
+                        TextButton(enabled=loaded&&!busy,onClick={lookup{lyrics=MetadataLookup.lyrics(title,artist,album,t.durationMs)}}){Text(l("LRCLIB lyrics"))} }
+                    TextButton(enabled=loaded&&!busy,onClick={textPicker.launch(arrayOf("text/*","application/octet-stream"))}){Text(l("Import text or LRC"))}
                     if(android.os.Build.VERSION.SDK_INT>=34 && android.net.Uri.parse(t.uri).scheme=="file"){
                         Text(l("On-device transcription uses a locally installed speech model. No audio is uploaded."),style=MaterialTheme.typography.bodySmall)
                         Box{TextButton(onClick={languages=true}){Text(l("Recognition language")+": "+language)}
                             DropdownMenu(languages,{languages=false}){(listOf(java.util.Locale.getDefault().toLanguageTag(),"en-US","ru-RU","es-ES","fr-FR","de-DE","ja-JP","ko-KR")).distinct().forEach{lang->
                                 DropdownMenuItem(text={Text(lang)},onClick={language=lang;languages=false})
                             }}}
-                        if(recognJob?.isActive!=true)TextButton(enabled=!busy,onClick={
+                        if(recognJob?.isActive!=true)TextButton(enabled=loaded&&!busy,onClick={
                             recognJob=editScope.launch{busy=true;status="";try{
                                 val draft=LocalLyrics.draft(ctx,android.net.Uri.parse(t.uri),language,lyrics){n,total->status=l("Recognizing lyrics locally")+": $n/$total"}
                                 lyrics=draft;status=l("Review the draft before saving.")

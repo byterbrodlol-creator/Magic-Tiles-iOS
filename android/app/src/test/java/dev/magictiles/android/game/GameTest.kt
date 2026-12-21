@@ -18,6 +18,39 @@ class GameTest {
         assertEquals(0,g.score)
         assertEquals(2.0,g.shield,0.0001)
     }
+    @Test fun chordAndRepeatedTouchUseTheSameGeometryAsIos(){
+        val g=GameRun(listOf(Tile(0,1.0,0,0.0,.55,chord=true),Tile(1,1.0,2,0.0,.55,chord=true)),4.0)
+        g.step(1.0,0.0)
+        g.down(1,.125,.72,0.0)
+        g.down(2,.125,.72,0.0)
+        g.down(3,.625,.72,0.0)
+        assertFalse(g.failed)
+        assertEquals(6,g.score)
+        assertEquals(2,g.combo)
+        assertEquals(2,g.timingCount)
+        g.down(4,.875,.72,0.0)
+        assertTrue(g.failed)
+        assertEquals(1,g.misses)
+    }
+    @Test fun timingUsesWallMillisecondsAtFasterRates(){
+        val g=GameRun(listOf(Tile(0,1.0,0,0.0,.55)),4.0)
+        g.nextLap()
+        g.step(1.1,0.0)
+        g.down(1,.125,.72,.02)
+        assertEquals(1,g.timingCount)
+        assertEquals(60.0,g.timingSum,.000001)
+        assertEquals(3,g.score)
+    }
+    @Test fun onlySuccessfulHoldsContributeTiming(){
+        val g=GameRun(listOf(Tile(0,1.0,0,1.0,.55)),4.0)
+        g.step(1.025,0.0)
+        g.down(1,.125,.72,0.0)
+        assertEquals(0,g.timingCount)
+        g.step(2.25,1.225)
+        assertEquals(1,g.timingCount)
+        assertEquals(25.0,g.timingSum,.000001)
+        assertEquals(7,g.score)
+    }
     @Test fun stationaryFingerLeavesMovingSlideAndJudgesAPartialHold(){
         val tile=Tile(0,1.0,0,1.0,.55,listOf(0.0,1.0))
         val g=GameRun(listOf(tile),4.0)
@@ -28,6 +61,7 @@ class GameTest {
         g.move(1,.99,.72)
         assertNull(g.held(0))
         assertEquals(1,g.misses)
+        assertEquals(0,g.timingCount)
         assertFalse(g.failed)
     }
     @Test fun adaptiveUsesRealAttacksNeverInventedBeats(){

@@ -39,15 +39,40 @@ internal object OAuthCloud {
             val auth=AuthState(response,null);auth.update(tokens.get(45,TimeUnit.SECONDS),null)
             val kind=response.request.redirectUri.lastPathSegment
             val access=auth.accessToken?:error("No access token")
+            val requested=response.request.scope.orEmpty().split(" ").toSet()
+            val granted=auth.scope?.split(" ")?.toSet()?:requested
+            val readScopes=if(kind=="dropbox")setOf("files.metadata.read","files.content.read") else setOf("cloud_api:disk.read")
+            require(granted.containsAll(readScopes)){"Read access was not granted."}
             val who=if(kind=="dropbox")auth.lastTokenResponse?.additionalParameters?.get("account_id") else
                 json(auth("Yandex Disk",access,"https://cloud-api.yandex.net/v1/disk",mapOf("fields" to "user.uid"))).optJSONObject("user")?.optString("uid")
-            val requested=response.request.scope.orEmpty().split(" ");val granted=auth.scope.orEmpty().split(" ")
+            require(!who.isNullOrBlank()){"The cloud account identity could not be verified."}
             val writeScope=if(kind=="dropbox")"files.content.write" else "cloud_api:disk.write"
-            return JSONObject().put("auth",auth.jsonSerializeString()).put("principal",who.orEmpty()).put("write",writeScope in requested && (auth.scope==null||writeScope in granted))
+            return JSONObject().put("auth",auth.jsonSerializeString()).put("principal",who).put("write",writeScope in requested && writeScope in granted)
         }finally{service.dispose()}
     }
+    private fun clientIdFrom(secret:JSONObject?):String?=secret?.optString("auth")
+        ?.takeIf{it.isNotBlank()}?.let{AuthState.jsonDeserialize(it).lastAuthorizationResponse?.request?.clientId}
+    fun savedClientId(store:CloudStore,s:CloudSlot):String =
+        clientIdFrom(store.vault.get(s.id)?.let(::JSONObject))?:error("The registered client for this source could not be verified.")
+
+    /** Applies a completed provider exchange. This function never starts OAuth or contacts a provider. */
+    fun acceptRenewal(store:CloudStore,id:String,provider:String,grant:JSONObject,clientId:String?,
+                      intent:OAuthIntent):CloudSlot=synchronized(this){
+        val s=store.slot(id)?:error("Source disconnected")
+        require(s.kind==provider && provider in setOf("Google Drive","Dropbox","Yandex Disk")){"Sign in with the provider for this source"}
+        val raw=store.vault.get(id)
+        val previous=raw?.let(::JSONObject)
+        val isDrive=s.kind=="Google Drive"
+        val known=if(isDrive)s.endpoint else previous?.optString("principal").orEmpty()
+        val writing=CloudRenewal.confirm(s,provider,known,grant.optString("principal"),
+            if(isDrive)null else clientIdFrom(previous),clientId,intent,grant.optBoolean("write"))
+        val approved=JSONObject(grant.toString()).put("write",writing)
+        store.replaceOAuthSecret(s,raw,approved.toString(),writing)
+        s
+    }
     private fun token(store:CloudStore,s:CloudSlot):String=synchronized(this){
-        val data=JSONObject(store.vault.get(s.id)?:error("Reconnect this account"))
+        val raw=store.vault.get(s.id)?:error("Reconnect this account")
+        val data=JSONObject(raw)
         if(s.kind=="Google Drive"){
             if(data.optLong("expires",0)>System.currentTimeMillis())return@synchronized data.getString("token")
             val scopes=listOf(com.google.android.gms.common.api.Scope(GDRIVE_SCOPE))+if(data.optBoolean("write"))listOf(com.google.android.gms.common.api.Scope("https://www.googleapis.com/auth/drive.file"))else emptyList()
@@ -56,7 +81,8 @@ internal object OAuthCloud {
             val res=com.google.android.gms.tasks.Tasks.await(task,30,TimeUnit.SECONDS)
             require(!res.hasResolution()){"Reconnect this Google account in Sources"};val fresh=res.accessToken?:error("Reconnect this Google account")
             require(identity(s.kind,fresh)==s.endpoint){"The Google account has changed; reconnect this source"}
-            store.vault.put(s.id,data.put("token",fresh).put("expires",System.currentTimeMillis()+45*60*1000L).toString());return@synchronized fresh
+            store.replaceOAuthSecret(s,raw,data.put("token",fresh).put("expires",System.currentTimeMillis()+45*60*1000L).toString())
+            return@synchronized fresh
         }
         val auth=AuthState.jsonDeserialize(data.getString("auth"))
         if(!auth.needsTokenRefresh)return@synchronized auth.accessToken?:error("Reconnect this account")
@@ -64,7 +90,9 @@ internal object OAuthCloud {
         try{
             val fresh=CompletableFuture<String>()
             auth.performActionWithFreshTokens(service){token,_,_->if(token!=null)fresh.complete(token) else fresh.completeExceptionally(IllegalStateException("Reconnect this account"))}
-            val value=fresh.get(45,TimeUnit.SECONDS);store.vault.put(s.id,data.put("auth",auth.jsonSerializeString()).toString());value
+            val value=fresh.get(45,TimeUnit.SECONDS)
+            store.replaceOAuthSecret(s,raw,data.put("auth",auth.jsonSerializeString()).toString())
+            value
         }finally{service.dispose()}
     }
     private fun auth(kind:String,t:String,raw:String,args:Map<String,String> = emptyMap(),post:JSONObject?=null):Request{

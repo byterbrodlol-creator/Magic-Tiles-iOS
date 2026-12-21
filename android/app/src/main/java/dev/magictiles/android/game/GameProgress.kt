@@ -32,6 +32,10 @@ internal data class AttemptRow(val id:String,val owner:String?,val title:String,
     }
 }
 internal object ProgressRules {
+    /** A run belongs to the identity that started it, including a guest (null) run. */
+    fun displayedBestOwner(running:GameAttempt?, signedInOwner:String?):String? =
+        if(running == null) signedInOwner else running.owner
+
     private val milestones=listOf(1 to 0,2 to 100,5 to 700,10 to 2700,20 to 11200,50 to 73500,100 to 297000)
     fun threshold(level:Int):Int{
         val n=level.coerceIn(1,100);for(i in 1 until milestones.size){val a=milestones[i-1];val b=milestones[i];if(n<=b.first)return a.second+(b.second-a.second)*(n-a.first)/(b.first-a.first)};return 297000

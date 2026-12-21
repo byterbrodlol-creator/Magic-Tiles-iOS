@@ -105,9 +105,11 @@ class SoloRoundTimeTest {
         g.up(1) // old finger no longer owns the contact
         g.step(1.05,0.0)
         g.down(2,.125,.72,0.0)
-        assertTrue(g.hasValidHold);assertEquals(1,g.timingCount)
+        assertTrue(g.hasValidHold);assertEquals(0,g.timingCount)
         g.step(1.9,.05);g.up(2)
         assertTrue(g.score>0);assertEquals(0,g.misses)
+        // The successful regrab contributes only its original onset, after judgment.
+        assertEquals(1,g.timingCount);assertEquals(0.0,g.timingSum,tolerance)
     }
 
     @Test fun soloAudioEndCountsUnresolvedNotesOnceAndContinueCanAdvance(){

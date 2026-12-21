@@ -1,6 +1,6 @@
 # Public online catalogs on Android
 
-Open **Sources → Online music**. Audius and Internet Archive have separate native search pages, pagination, retry and playback/download controls. A result can have permission to play but not to save. The app checks published permissions again when you select an action. Play uses Media3 and a private in-process, seekable stream handle; it doesn't save a library track, media URL, cookie or account token. The audio provider may still deny access at request time. Reopen expired streams from Online music.
+Open **Sources → Online music**. Audius and Internet Archive have separate native search pages, pagination, retry and playback/download controls. Searches and release lookups can be canceled independently; canceling a transfer also closes its in-flight connection. A result can have permission to play but not to save. The app checks published permissions again when you select an action. Play uses Media3 and a private in-process, seekable stream handle; it doesn't save a library track, media URL, cookie or account token. The audio provider may still deny access at request time. Reopen expired streams from Online music.
 
 ## Providers and boundaries
 
@@ -12,4 +12,4 @@ Open **Sources → Online music**. Audius and Internet Archive have separate nat
 
 ## Offline validation
 
-The JVM catalog test starts its own loopback HTTP server. It uses synthetic JSON and a synthetic WAV, not provider accounts or recordings. It verifies independent errors and paging, rights revocation between listing and action, item/derivative restrictions, license and host rules, allowed Archive import, exact seekable audio ranges, and malformed/non-audio/redirect rejection. It does not certify live availability, account access or playback on a physical device.
+The JVM catalog test starts its own loopback HTTP server. It uses synthetic JSON and a synthetic WAV, not provider accounts or recordings. It verifies independent errors and paging, rights revocation between listing and action, item/derivative restrictions, license and host rules, allowed Archive import, exact seekable audio ranges, stalled-request cancellation, pagination stop conditions, and malformed/non-audio/redirect rejection. It does not certify live availability, account access or playback on a physical device.

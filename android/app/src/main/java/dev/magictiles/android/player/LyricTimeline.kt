@@ -10,7 +10,7 @@ internal object LyricTimeline {
     private fun time(match:MatchResult):Long {val (m,s,f)=match.destructured
         return m.toLong()*60_000+s.toLong()*1000+f.padEnd(3,'0').take(3).toLong()}
     fun parse(source:String):List<LyricLine>{
-        val shift=offset.find(source)?.groupValues?.get(1)?.toLongOrNull() ?: 0
+        val shift=offset.find(source)?.groupValues?.get(1)?.toLongOrNull()?.takeIf{it in -86_400_000L..86_400_000L} ?: 0L
         val lines=source.trimStart('\uFEFF').lineSequence().map{it.trim()}.filter{it.isNotBlank()}.toList()
         val timed=lines.flatMap { line ->
             val tags=tag.findAll(line).filter{it.groupValues[2].toInt()<60}.toList();if(tags.isEmpty())return@flatMap emptyList()

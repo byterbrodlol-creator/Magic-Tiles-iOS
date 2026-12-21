@@ -26,13 +26,15 @@ internal fun audioName(s:String)=s.substringAfterLast('.', "").lowercase() in au
 
 internal class CloudStore private constructor(private val ctx:Context):SQLiteOpenHelper(ctx,"cloud-index-v1.db",null,1) {
     val appContext:Context get()=ctx
-    val vault=DeviceVault(ctx);private val res=ctx.contentResolver;private val scanMutex=Mutex()
+    val vault=DeviceVault(ctx);private val res=ctx.contentResolver;private val scanMutex=Mutex();private val credentialLock=Any()
     override fun onCreate(db:SQLiteDatabase){db.execSQL("CREATE TABLE slots(id TEXT PRIMARY KEY,name TEXT NOT NULL,kind TEXT NOT NULL,endpoint TEXT NOT NULL,region TEXT NOT NULL)")
         db.execSQL("CREATE TABLE audio(id TEXT PRIMARY KEY,slot TEXT NOT NULL,locator TEXT NOT NULL,name TEXT NOT NULL,size INTEGER,revision TEXT,scan TEXT NOT NULL)")
         db.execSQL("CREATE INDEX audio_slot ON audio(slot)")}
     override fun onUpgrade(db:SQLiteDatabase, oldVersion:Int,newVersion:Int)=Unit
     fun slots():List<CloudSlot> = readableDatabase.rawQuery("SELECT id,name,kind,endpoint,region FROM slots ORDER BY name",null).use{c->buildList{while(c.moveToNext())add(CloudSlot(c.getString(0),c.getString(1),c.getString(2),c.getString(3),c.getString(4)))}}
-    fun slot(id:String)=slots().firstOrNull{it.id==id}
+    fun slot(id:String):CloudSlot?=readableDatabase.rawQuery("SELECT id,name,kind,endpoint,region FROM slots WHERE id=?",arrayOf(id)).use{c->
+        if(c.moveToNext())CloudSlot(c.getString(0),c.getString(1),c.getString(2),c.getString(3),c.getString(4)) else null
+    }
     fun connect(name:String,kind:String,endpoint:String,region:String="",secret:JSONObject?=null):CloudSlot{
         require(name.isNotBlank()&&name.length<=120){"Enter a short account name"}
         val s=CloudSlot(UUID.randomUUID().toString(),name.trim(),kind,endpoint,region)
@@ -50,15 +52,25 @@ internal class CloudStore private constructor(private val ctx:Context):SQLiteOpe
         return s
     }
     fun forget(s:CloudSlot){
-        writableDatabase.beginTransaction()
-        try{writableDatabase.delete("audio","slot=?",arrayOf(s.id));writableDatabase.delete("slots","id=?",arrayOf(s.id));writableDatabase.setTransactionSuccessful()}finally{writableDatabase.endTransaction()}
+        synchronized(credentialLock){
+            writableDatabase.beginTransaction()
+            try{writableDatabase.delete("audio","slot=?",arrayOf(s.id));writableDatabase.delete("slots","id=?",arrayOf(s.id));writableDatabase.setTransactionSuccessful()}finally{writableDatabase.endTransaction()}
+            vault.remove(s.id)
+        }
         if(s.kind=="MEGA")runCatching{MegaCloud.forget(this,s)}
-        vault.remove(s.id)
         if(s.kind=="Files"&&slots().none{it.kind=="Files"&&it.endpoint==s.endpoint}) {
             val current=res.persistedUriPermissions.firstOrNull{it.uri==Uri.parse(s.endpoint)}
             val flags=(if(current?.isReadPermission==true)Intent.FLAG_GRANT_READ_URI_PERMISSION else 0) or (if(current?.isWritePermission==true)Intent.FLAG_GRANT_WRITE_URI_PERMISSION else 0)
             if(flags!=0)runCatching{res.releasePersistableUriPermission(Uri.parse(s.endpoint),flags)}
         }
+    }
+    /** A slow token exchange or refresh cannot resurrect a removed slot or overwrite newer credentials. */
+    fun replaceOAuthSecret(slot:CloudSlot,previous:String?,replacement:String,allowWrite:Boolean?=null)=synchronized(credentialLock){
+        require(this.slot(slot.id)==slot && vault.get(slot.id)==previous){"The cloud source changed. Check this account and try again."}
+        if(allowWrite==false)disableWrite(slot)
+        vault.put(slot.id,replacement)
+        if(allowWrite==true)enableWrite(slot)
+        if(allowWrite!=null)setProblem(slot,"")
     }
     private val prefs=ctx.getSharedPreferences("cloud-options",Context.MODE_PRIVATE)
     fun roots(s:CloudSlot):Set<String> = prefs.getStringSet(s.id+".folders",emptySet()).orEmpty().toSet()
@@ -124,7 +136,7 @@ internal class CloudStore private constructor(private val ctx:Context):SQLiteOpe
         val lib=LibraryStore.get(ctx);val old=lib.observeTracks().first().associateBy{it.id}
         val out=tracks(s).map{fresh->old[fresh.id]?.copy(uri=fresh.uri)?:fresh};lib.upsert(out);lib.setOrigins(out.map{it.id},"Cloud");out
     }}
-    private fun pinPath(a:IndexedAudio):java.io.File {
+    internal fun pinPath(a:IndexedAudio):java.io.File {
         val key=UUID.nameUUIDFromBytes((a.id+"|"+a.entry.rev+"|"+a.entry.size).toByteArray(Charsets.UTF_8))
         return java.io.File(java.io.File(ctx.noBackupFilesDir,"cloud-pins"),key.toString())
     }
@@ -145,7 +157,8 @@ internal class CloudStore private constructor(private val ctx:Context):SQLiteOpe
                 } else CloudTransport(this@CloudStore,s).use{remote->
                     var pos=0L;while(pos<a.entry.size){ensureActive();val bytes=remote.read(a.entry,pos,minOf(524288L,a.entry.size-pos).toInt());require(bytes.isNotEmpty());out.write(bytes);pos+=bytes.size}
                 }
-            };require(stage.length()==a.entry.size && byId(id)?.entry==a.entry){"Source changed; scan again"}
+            };ensureActive()
+            require(stage.length()==a.entry.size && byId(id)==a && slot(s.id)==s){"Source changed; scan again"}
             require(stage.renameTo(target)){"Could not save offline copy"}
             if(s.kind=="Files")LibraryStore.get(ctx).upsert(listOf(asTrack(a,s)))
         }finally{stage.delete()}
@@ -155,7 +168,10 @@ internal class CloudStore private constructor(private val ctx:Context):SQLiteOpe
         if(pinned(a)==null)return@withContext
         if(s.kind=="Files"){res.openInputStream(Uri.parse(a.entry.key))?.use{require(it.read()>=0)}?:error("Folder unavailable; copy retained")}
         else CloudTransport(this@CloudStore,s).use{require(it.read(a.entry,0,1).isNotEmpty()){"Cloud unavailable; copy retained"}}
-        pinPath(a).delete();if(s.kind=="Files")LibraryStore.get(ctx).upsert(listOf(asTrack(a,s)))
+        ensureActive()
+        require(byId(id)==a && slot(s.id)==s){"Source changed; offline copy retained"}
+        require(pinPath(a).delete()){"Offline copy could not be released"}
+        if(s.kind=="Files")LibraryStore.get(ctx).upsert(listOf(asTrack(a,s)))
     }
     companion object {@Volatile private var instance:CloudStore?=null;fun get(c:Context)=instance?:synchronized(this){instance?:CloudStore(c.applicationContext).also{instance=it}}}
 }

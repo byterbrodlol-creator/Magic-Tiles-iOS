@@ -109,7 +109,7 @@ class LibraryStore private constructor(private val context: Context) {
                     if(!repair) return@write prior
                 }
                 // Validate and read metadata before moving any file into the managed library.
-                val (decoded, cover) = file.readMetadata()
+                val (decoded, cover, embeddedLyrics) = file.readMetadata()
                 val track=if(verified==null)decoded else {
                     require(verified.title.isNotBlank()&&verified.artist.isNotBlank()&&
                         verified.durationMs in 1..3_600_000L&&decoded.durationMs>0&&
@@ -120,9 +120,12 @@ class LibraryStore private constructor(private val context: Context) {
                 try {
                     check(file.staged.renameTo(target)) { "Could not save audio on this device" }
                     val art = cover?.let { bytes -> runCatching { file.artwork.writeBytes(bytes); Uri.fromFile(file.artwork).toString() }.getOrNull() }
-                    if(prior==null)track.copy(artworkUri=art).also{save(it,true)}
-                    else {
-                        execSQL("UPDATE tracks SET managed=1,uri=?,duration=?,art=COALESCE(art,?) WHERE id=?",arrayOf(track.uri,track.durationMs,art,prior.id))
+                    if(prior==null)track.copy(artworkUri=art).also{
+                        save(it,true)
+                        if(embeddedLyrics!=null)execSQL("UPDATE tracks SET lyrics=? WHERE id=?",arrayOf(embeddedLyrics,it.id))
+                    } else {
+                        execSQL("UPDATE tracks SET managed=1,uri=?,duration=?,art=COALESCE(art,?),lyrics=COALESCE(lyrics,?) WHERE id=?",
+                            arrayOf(track.uri,track.durationMs,art,embeddedLyrics,prior.id))
                         existing(prior.id)!!
                     }
                 } catch (e: Throwable) { target.delete(); file.artwork.delete(); throw e }
@@ -152,6 +155,7 @@ class LibraryStore private constructor(private val context: Context) {
     suspend fun setFavorite(id:String,value:Boolean)=write { execSQL("UPDATE tracks SET favorite=? WHERE id=?",arrayOf(if(value)1 else 0,id)) }
     suspend fun toggleFavorite(trackId: String) = write { execSQL("UPDATE tracks SET favorite=1-favorite WHERE id=?",arrayOf(trackId)) }
     suspend fun lyrics(trackId: String): String? = read { rawQuery("SELECT lyrics FROM tracks WHERE id=?",arrayOf(trackId)).use { if(it.moveToFirst()) it.stringAt(0) else null } }
+    internal fun observeLyrics(trackId:String):Flow<String?> = revision.map{lyrics(trackId)}.distinctUntilChanged()
     suspend fun setLyrics(trackId: String,text: String?) = write { execSQL("UPDATE tracks SET lyrics=? WHERE id=?",arrayOf(text,trackId)) }
     fun observeMotionCover(trackId:String):Flow<String?> = revision.map{read{
         rawQuery("SELECT motion FROM tracks WHERE id=?",arrayOf(trackId)).use{if(it.moveToFirst())it.stringAt(0) else null}

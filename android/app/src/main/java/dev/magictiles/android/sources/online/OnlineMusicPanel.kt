@@ -41,6 +41,7 @@ private fun Context.visitCatalog(url:String):Boolean = runCatching{
     var loaded by mutableStateOf(false)
     var generation=0L
     var job:Job?=null
+    fun cancel(){generation++;job?.cancel();job=null;loading=false}
     fun load(scope:CoroutineScope,query:String,page:Int,key:(T)->String,fetch:suspend(String,Int)->SearchPage<T>){
         val id=++generation
         job?.cancel();loading=true;error=null
@@ -49,10 +50,9 @@ private fun Context.visitCatalog(url:String):Boolean = runCatching{
             try {
                 val result=fetch(query,page)
                 if(generation==id){
-                    val old=rows
-                    rows=(old+result.items).distinctBy(key)
-                    // Some endpoints ignore paging. Never send more requests after a fully repeated page.
-                    next=result.next.takeIf{page==1||result.items.isEmpty()||old.size!=rows.size}
+                    val update=CatalogPaging.merge(rows,result,page,key)
+                    rows=update.items
+                    next=update.next
                     loaded=true
                 }
             }catch(e:CancellationException){throw e}
@@ -78,6 +78,8 @@ internal fun OnlineMusicPanel(onPlay:(List<Track>,Int)->Unit) {
     var releaseLoading by remember{mutableStateOf(false)}
     var releaseFailure by remember{mutableStateOf<String?>(null)}
     var detailJob by remember{mutableStateOf<Job?>(null)}
+    var detailGeneration by remember{mutableLongStateOf(0L)}
+    var detailCancelled by remember{mutableStateOf(false)}
     var transfer by remember{mutableStateOf<Job?>(null)}
     var active by remember{mutableStateOf(false)}
     var progress by remember{mutableStateOf<Float?>(null)}
@@ -95,15 +97,19 @@ internal fun OnlineMusicPanel(onPlay:(List<Track>,Int)->Unit) {
         }
     }
     fun display(row:ArchiveRelease){
-        detailJob?.cancel();release=row;releaseFailure=null;releaseLoading=true;recordings=emptyList()
+        val selected=++detailGeneration
+        detailJob?.cancel();release=row;releaseFailure=null;releaseLoading=true;detailCancelled=false;recordings=emptyList()
         detailJob=scope.launch{
-            try {recordings=catalog.archiveTracks(row.id)}
-            catch(e:CancellationException){throw e}
-            catch(e:Exception){releaseFailure=(e as? CatalogFailure)?.message?:lang(ru,"Could not open this release.","Не удалось открыть релиз.")}
-            finally{releaseLoading=false}
+            try {
+                val result=catalog.archiveTracks(row.id)
+                if(detailGeneration==selected)recordings=result
+            } catch(e:CancellationException){throw e}
+            catch(e:Exception){if(detailGeneration==selected)releaseFailure=(e as? CatalogFailure)?.message?:lang(ru,"Could not open this release.","Не удалось открыть релиз.")}
+            finally{if(detailGeneration==selected)releaseLoading=false}
         }
     }
-    fun closeRelease(){detailJob?.cancel();release=null;recordings=emptyList()}
+    fun cancelRelease(){detailGeneration++;detailJob?.cancel();detailJob=null;releaseLoading=false;detailCancelled=true}
+    fun closeRelease(){cancelRelease();release=null;recordings=emptyList();releaseFailure=null;detailCancelled=false}
     fun open(url:HttpUrl?){
         if(url!=null&&!ctx.visitCatalog(url.toString()))status=lang(ru,"No browser available.","Не удалось открыть браузер.")
     }
@@ -142,7 +148,10 @@ internal fun OnlineMusicPanel(onPlay:(List<Track>,Int)->Unit) {
         LazyColumn(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(8.dp),contentPadding=PaddingValues(bottom=32.dp)){
             when {
                 tab==0->{
-                    if(audius.loading)item{LinearProgressIndicator(Modifier.fillMaxWidth())}
+                    if(audius.loading)item {
+                        LinearProgressIndicator(Modifier.fillMaxWidth())
+                        TextButton(onClick=audius::cancel){Text(lang(ru,"Cancel Audius search","Отменить поиск Audius"))}
+                    }
                     audius.error?.let{failure->item{Text(failure);TextButton(onClick={audius.load(scope,audius.loadedQuery,audius.next?:1,CatalogTrack::id,catalog::audiusSearch)}){
                         Text(lang(ru,"Retry Audius","Повторить поиск Audius"))
                     }}}
@@ -153,7 +162,10 @@ internal fun OnlineMusicPanel(onPlay:(List<Track>,Int)->Unit) {
                     }}}
                 }
                 current==null->{
-                    if(archive.loading)item{LinearProgressIndicator(Modifier.fillMaxWidth())}
+                    if(archive.loading)item {
+                        LinearProgressIndicator(Modifier.fillMaxWidth())
+                        TextButton(onClick=archive::cancel){Text(lang(ru,"Cancel Internet Archive search","Отменить поиск Internet Archive"))}
+                    }
                     archive.error?.let{failure->item{Text(failure);TextButton(onClick={archive.load(scope,archive.loadedQuery,archive.next?:1,ArchiveRelease::id,catalog::archiveSearch)}){
                         Text(lang(ru,"Retry Internet Archive","Повторить поиск Internet Archive"))
                     }}}
@@ -181,9 +193,13 @@ internal fun OnlineMusicPanel(onPlay:(List<Track>,Int)->Unit) {
                             Text(lang(ru,"Save $count permitted recordings","Сохранить разрешённые записи ($count)"))
                         }
                     }
-                    if(releaseLoading)item{LinearProgressIndicator(Modifier.fillMaxWidth())}
+                    if(releaseLoading)item {
+                        LinearProgressIndicator(Modifier.fillMaxWidth())
+                        TextButton(onClick=::cancelRelease){Text(lang(ru,"Cancel release lookup","Отменить загрузку релиза"))}
+                    }
+                    if(detailCancelled)item{TextButton(onClick={display(current)}){Text(lang(ru,"Load release","Загрузить релиз"))}}
                     releaseFailure?.let{failure->item{Text(failure);TextButton(onClick={display(current)}){Text(lang(ru,"Retry release","Повторить загрузку релиза"))}}}
-                    if(!releaseLoading&&releaseFailure==null&&recordings.isEmpty())item{Text(lang(ru,"No public audio was listed; use the official release page.",
+                    if(!releaseLoading&&!detailCancelled&&releaseFailure==null&&recordings.isEmpty())item{Text(lang(ru,"No public audio was listed; use the official release page.",
                         "Открытых аудиофайлов не найдено. Проверьте страницу релиза."))}
                     items(recordings,key={it.file?:it.id}){row->TrackCard(row,ru,active,{act{onPlay(listOf(CatalogMedia.play(ctx,row)),0)}},{importTrack=row},{open(it)})}
                 }

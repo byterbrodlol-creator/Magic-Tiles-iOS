@@ -4,6 +4,14 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class GameProgressRulesTest{
+    @Test fun bestUsesTheSelectedAccountBeforeStartAndTheCapturedOwnerDuringPlay(){
+        fun run(owner:String?)=GameAttempt("Song","id",Difficulty.EASY,"Adaptive","key",false,owner){0L}
+        assertNull(ProgressRules.displayedBestOwner(null,null))
+        assertEquals("alice",ProgressRules.displayedBestOwner(null,"alice"))
+        assertNull(ProgressRules.displayedBestOwner(run(null),"alice"))
+        assertEquals("alice",ProgressRules.displayedBestOwner(run("alice"),"bob"))
+        assertEquals("alice",ProgressRules.displayedBestOwner(run("alice"),null))
+    }
     @Test fun exactLevelMilestonesAndTransitions(){
         assertEquals(0,ProgressRules.threshold(1));assertEquals(100,ProgressRules.threshold(2))
         assertEquals(700,ProgressRules.threshold(5));assertEquals(11200,ProgressRules.threshold(20))

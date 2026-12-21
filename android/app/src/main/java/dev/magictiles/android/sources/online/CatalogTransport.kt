@@ -1,9 +1,14 @@
 package dev.magictiles.android.sources.online
 
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import okhttp3.Call
 import okhttp3.Dns
 import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
@@ -18,6 +23,8 @@ import java.net.InetAddress
 import java.net.Proxy
 import java.net.UnknownHostException
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 
 internal const val AUDIO_IMPORT_MAX=100L*1024*1024
 internal const val CATALOG_BLOCK=512*1024
@@ -48,14 +55,41 @@ internal class CatalogTransport(client:OkHttpClient,private val approved:(HttpUr
                     Dns.SYSTEM.lookup(hostname).filter(::publicCatalogAddress).ifEmpty{throw UnknownHostException("Provider returned no public address")}
             }).connectTimeout(12,TimeUnit.SECONDS).readTimeout(20,TimeUnit.SECONDS).build(),::approvedCatalogHttps)
     }
-    private fun request(url:HttpUrl,accept:String,within:(HttpUrl)->Boolean,range:String?=null):Response {
+    /** Own the socket until the body is closed; cancellation works while reading headers or audio. */
+    private class Exchange {
+        private val cancelled=AtomicBoolean(false)
+        private val inFlight=AtomicReference<Call?>()
+        fun attach(call:Call){
+            inFlight.set(call)
+            if(cancelled.get())call.cancel()
+        }
+        fun cancel(){cancelled.set(true);inFlight.getAndSet(null)?.cancel()}
+    }
+    private suspend fun <T> cancellable(body:suspend(Exchange)->T):T=coroutineScope {
+        val exchange=Exchange()
+        // The IO child may be blocked in a socket read. A sibling remains free to close that socket.
+        val observer=launch(start=CoroutineStart.UNDISPATCHED){
+            try {awaitCancellation()} finally {exchange.cancel()}
+        }
+        try {withContext(Dispatchers.IO){body(exchange)}}
+        catch(e:IOException){
+            // OkHttp reports a socket close as an ordinary IOException. Preserve coroutine
+            // cancellation semantics instead of turning a tap on Cancel into a provider error.
+            currentCoroutineContext().ensureActive()
+            throw e
+        } finally {observer.cancel()}
+    }
+    private fun request(url:HttpUrl,accept:String,within:(HttpUrl)->Boolean,range:String?=null,exchange:Exchange?=null,timeoutSeconds:Long=25):Response {
         var next=url
         repeat(5){
             if(!approved(next)||!within(next))throw CatalogFailure("The provider redirected outside its supported public service.")
             val r=Request.Builder().url(next).header("Accept",accept).header("Accept-Encoding","identity")
                 .header("Cache-Control","no-store").header("User-Agent","MagicTiles-Android/MusicCatalog")
                 .apply{if(range!=null)header("Range",range)}.get().build()
-            val out=client.newCall(r).execute()
+            val call=client.newCall(r)
+            call.timeout().timeout(timeoutSeconds,TimeUnit.SECONDS)
+            exchange?.attach(call)
+            val out=call.execute()
             if(out.code !in listOf(301,302,303,307,308))return out
             out.use{next=out.header("Location")?.let(next::resolve)?:throw CatalogFailure("Invalid provider redirect.")}
         }
@@ -67,8 +101,8 @@ internal class CatalogTransport(client:OkHttpClient,private val approved:(HttpUr
         if(code==429)throw CatalogFailure("The provider is busy. Wait before trying again.")
         if(code !in 200..299)throw CatalogFailure("The provider could not complete this request.")
     }
-    suspend fun json(url:HttpUrl,within:(HttpUrl)->Boolean):JSONObject = withContext(Dispatchers.IO){
-        request(url,"application/json",within).use { r->
+    suspend fun json(url:HttpUrl,within:(HttpUrl)->Boolean):JSONObject = cancellable{exchange->
+        request(url,"application/json",within,exchange=exchange).use { r->
             check(r.code)
             val limit=8L*1024*1024
             val b=r.body?:throw CatalogFailure("No catalog response.")
@@ -77,8 +111,8 @@ internal class CatalogTransport(client:OkHttpClient,private val approved:(HttpUr
             try{JSONObject(bytes.toString("UTF-8"))}catch(_:Exception){throw CatalogFailure("The provider returned an unsupported catalog response.")}
         }
     }
-    suspend fun poster(url:HttpUrl,within:(HttpUrl)->Boolean):ByteArray = withContext(Dispatchers.IO){
-        request(url,"image/webp, image/jpeg, image/png",within).use { r->
+    suspend fun poster(url:HttpUrl,within:(HttpUrl)->Boolean):ByteArray = cancellable{exchange->
+        request(url,"image/webp, image/jpeg, image/png",within,exchange=exchange,timeoutSeconds=15).use { r->
             check(r.code)
             val mime=r.header("Content-Type").orEmpty().substringBefore(';').trim().lowercase(java.util.Locale.ROOT)
             if(mime !in setOf("image/jpeg","image/png","image/webp"))throw CatalogFailure("No supported catalog artwork.")
@@ -92,9 +126,13 @@ internal class CatalogTransport(client:OkHttpClient,private val approved:(HttpUr
         val type=r.header("Content-Type").orEmpty().substringBefore(';').trim().lowercase(java.util.Locale.ROOT)
         return type.startsWith("audio/")||type in setOf("application/octet-stream","application/x-flac")
     }
-    fun range(url:HttpUrl,start:Long,length:Int,within:(HttpUrl)->Boolean):CatalogPart {
+    fun range(url:HttpUrl,start:Long,length:Int,within:(HttpUrl)->Boolean):CatalogPart =
+        readRange(url,start,length,within,null)
+    suspend fun initialRange(url:HttpUrl,length:Int,within:(HttpUrl)->Boolean):CatalogPart =
+        cancellable{exchange->readRange(url,0,length,within,exchange)}
+    private fun readRange(url:HttpUrl,start:Long,length:Int,within:(HttpUrl)->Boolean,exchange:Exchange?):CatalogPart {
         require(start>=0&&start<8L*1024*1024*1024&&length in 1..CATALOG_BLOCK)
-        request(url,"audio/*, application/octet-stream",within,"bytes=$start-${start+length-1}").use { r->
+        request(url,"audio/*, application/octet-stream",within,"bytes=$start-${start+length-1}",exchange).use { r->
             check(r.code)
             if(!audioMime(r))throw CatalogFailure("The provider did not return audio.")
             val b=r.body?:throw CatalogFailure("The provider returned no audio.")
@@ -117,8 +155,8 @@ internal class CatalogTransport(client:OkHttpClient,private val approved:(HttpUr
             return CatalogPart(buffer,full)
         }
     }
-    suspend fun download(url:HttpUrl,out:File,expected:Long?,within:(HttpUrl)->Boolean,progress:(Float?)->Unit)=withContext(Dispatchers.IO){
-        request(url,"audio/*, application/octet-stream",within).use { r->
+    suspend fun download(url:HttpUrl,out:File,expected:Long?,within:(HttpUrl)->Boolean,progress:(Float?)->Unit)=cancellable{exchange->
+        request(url,"audio/*, application/octet-stream",within,exchange=exchange,timeoutSeconds=300).use { r->
             check(r.code)
             if(r.code!=200||!audioMime(r))throw CatalogFailure("The provider did not return a downloadable audio file.")
             val b=r.body?:throw CatalogFailure("The provider returned no audio.")

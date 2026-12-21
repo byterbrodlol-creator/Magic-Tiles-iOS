@@ -42,7 +42,16 @@ fun SourcesScreen(onBack:()->Unit,onPlay:(List<Track>,Int)->Unit){
     var section by rememberSaveable{mutableStateOf("Sources")};var kind by rememberSaveable{mutableStateOf("Files")}
     var slotId by rememberSaveable{mutableStateOf("")};var name by rememberSaveable{mutableStateOf("")}
     var slots by remember{mutableStateOf(emptyList<CloudSlot>())};var tracks by remember{mutableStateOf(emptyList<Track>())}
-    var writeAccount by rememberSaveable{mutableStateOf("")};var writeIntent by remember{mutableStateOf<CloudSlot?>(null)}
+    var pendingProvider by rememberSaveable{mutableStateOf("")}
+    var pendingMode by rememberSaveable{mutableStateOf(OAuthIntent.NEW_SOURCE.name)}
+    var pendingSlot by rememberSaveable{mutableStateOf("")}
+    var pendingState by rememberSaveable{mutableStateOf("")}
+    var pendingClient by rememberSaveable{mutableStateOf("")}
+    var pendingName by rememberSaveable{mutableStateOf("")}
+    var writeIntent by remember{mutableStateOf<CloudSlot?>(null)}
+    fun clearPending(){
+        pendingProvider="";pendingMode=OAuthIntent.NEW_SOURCE.name;pendingSlot="";pendingState="";pendingClient="";pendingName=""
+    }
     var filter by rememberSaveable{mutableStateOf("")};var notice by remember{mutableStateOf("")};var busy by remember{mutableStateOf(false)}
     var job by remember{mutableStateOf<Job?>(null)}
     fun run(block:suspend ()->Unit){if(busy)return;busy=true;notice="";job=scope.launch{try{block()}catch(t:Throwable){if(t !is CancellationException)notice=t.message?:"Source unavailable"}finally{busy=false}}}
@@ -58,53 +67,89 @@ fun SourcesScreen(onBack:()->Unit,onPlay:(List<Track>,Int)->Unit){
     val auth=remember(ctx){AuthorizationService(ctx)};DisposableEffect(auth){onDispose{auth.dispose()}}
     val oauth=rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()){result->
         val r=result.data?.let{AuthorizationResponse.fromIntent(it)}
-        if(r!=null)run{
-            val s=withContext(Dispatchers.IO){
-                val expected=when(r.request.redirectUri.lastPathSegment){"dropbox"->"Dropbox";"yandex"->"Yandex Disk";else->error("Invalid provider callback")}
-                val secret=OAuthCloud.exchange(ctx,r);val id=writeAccount
-                if(id.isNotBlank()){
-                    val existing=store.slot(id)?:error("Source disconnected");require(existing.kind==expected)
-                    val old=JSONObject(store.vault.get(id)?:error("Reconnect this account"));val uid=old.optString("principal")
-                    require(uid.isNotBlank()&&uid==secret.optString("principal")){"Use the same cloud account; access was not changed"}
-                    require(secret.optBoolean("write")){"Write access was not granted"}
-                    store.vault.put(id,secret.toString());store.enableWrite(existing);existing
-                } else store.connect(name.ifBlank{expected},expected,"",secret=secret)
-            };writeAccount="";refresh();show(s)
-        }else {writeAccount="";notice="Sign-in cancelled or unavailable"}
+        val provider=pendingProvider;val intended=pendingState;val client=pendingClient;val target=pendingSlot;val label=pendingName
+        val intent=OAuthIntent.entries.firstOrNull{it.name==pendingMode}
+        val actual=when(r?.request?.redirectUri?.lastPathSegment){"dropbox"->"Dropbox";"yandex"->"Yandex Disk";else->""}
+        if(provider in setOf("Dropbox","Yandex Disk")){
+            clearPending()
+            if(r==null || intent==null || intended.isBlank() || provider!=actual || r.request.state!=intended || r.state!=intended || r.request.clientId!=client)
+                notice="The sign-in was cancelled or did not match this source."
+            else run{
+                val s=withContext(Dispatchers.IO){
+                    val secret=OAuthCloud.exchange(ctx,r)
+                    if(intent==OAuthIntent.NEW_SOURCE)store.connect(label.ifBlank{provider},provider,"",secret=secret)
+                    else OAuthCloud.acceptRenewal(store,target,provider,secret,client,intent)
+                }
+                refresh();show(s)
+                if(intent==OAuthIntent.RECONNECT_READ)notice="Read access restored. To resume backup writes, approve them separately."
+            }
+        }
     }
-    fun acceptGoogle(token:String?,grants:List<String>){if(token==null){notice="Google Drive did not grant access";return};run{
+    fun beginBrowser(provider:String,client:String,intent:OAuthIntent,slot:String=""){
+        check(pendingProvider.isEmpty()){"Finish the current cloud sign-in first."}
+        val request=OAuthCloud.request(provider,client,intent==OAuthIntent.ALLOW_WRITE)
+        val state=request.state?.takeIf{it.isNotBlank()}?:error("The authorization request was incomplete.")
+        pendingProvider=provider;pendingMode=intent.name;pendingSlot=slot;pendingState=state;pendingClient=client;pendingName=name
+        try{oauth.launch(auth.getAuthorizationRequestIntent(request))}
+        catch(e:Exception){clearPending();throw e}
+    }
+    suspend fun acceptGoogle(token:String?,grants:List<String>,intent:OAuthIntent,target:String,label:String){
+        require(!token.isNullOrBlank() && OAuthCloud.GDRIVE_SCOPE in grants){"Google Drive did not grant read access."}
+        var reconnected=intent==OAuthIntent.RECONNECT_READ
         val s=withContext(Dispatchers.IO){
             val account=OAuthCloud.identity("Google Drive",token)
-            val prev=store.slots().firstOrNull{it.kind=="Google Drive"&&it.endpoint==account}
+            require(account.isNotBlank()){"The Google account identity could not be verified."}
             val allowed="https://www.googleapis.com/auth/drive.file" in grants
-            if(writeAccount.isNotBlank())require(prev!=null&&prev.id==writeAccount&&allowed){"Use the same Google account and approve file creation"}
-            val data=JSONObject().put("token",token).put("write",allowed).put("expires",System.currentTimeMillis()+45*60*1000L)
-            if(prev!=null){store.vault.put(prev.id,data.toString());if(writeAccount.isNotBlank())store.enableWrite(prev);prev}else store.connect(name.ifBlank{"Google Drive"},"Google Drive",account,secret=data)
-        };writeAccount="";refresh();show(s)
-    }}
-    val google=rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()){result->
-        if(result.resultCode==Activity.RESULT_OK && result.data!=null)
-            try{Identity.getAuthorizationClient(ctx).getAuthorizationResultFromIntent(result.data).let{acceptGoogle(it.accessToken,it.grantedScopes)}}catch(_:Exception){notice="Google Drive sign-in failed"}
-        else {writeAccount="";notice="Google sign-in cancelled"}
+            val data=JSONObject().put("principal",account).put("token",token).put("write",allowed)
+                .put("expires",System.currentTimeMillis()+45*60*1000L)
+            if(intent!=OAuthIntent.NEW_SOURCE)OAuthCloud.acceptRenewal(store,target,"Google Drive",data,null,intent)
+            else{
+                val existing=store.slots().firstOrNull{it.kind=="Google Drive"&&it.endpoint==account}
+                if(existing!=null){
+                    reconnected=true
+                    OAuthCloud.acceptRenewal(store,existing.id,"Google Drive",data,null,OAuthIntent.RECONNECT_READ)
+                }else store.connect(label.ifBlank{"Google Drive"},"Google Drive",account,secret=data.put("write",false))
+            }
+        }
+        refresh();show(s)
+        if(reconnected)notice="Read access restored. To resume backup writes, approve them separately."
     }
-    fun beginGoogle(write:Boolean){
-        val activity=ctx.activity()
-        if(activity==null){notice="Google authorization unavailable";return}
-        val scopes=listOf(Scope(OAuthCloud.GDRIVE_SCOPE))+if(write)listOf(Scope("https://www.googleapis.com/auth/drive.file"))else emptyList()
-        Identity.getAuthorizationClient(activity).authorize(GoogleRequest.builder().setRequestedScopes(scopes).build())
-            .addOnSuccessListener{r->if(r.hasResolution()){r.pendingIntent?.let{google.launch(IntentSenderRequest.Builder(it.intentSender).build())}}else acceptGoogle(r.accessToken,r.grantedScopes)}
-            .addOnFailureListener{writeAccount="";notice="Google sign-in unavailable. Register this app and SHA, or choose a Files folder."}
+    val google=rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()){result->
+        val mode=OAuthIntent.entries.firstOrNull{it.name==pendingMode};val target=pendingSlot;val label=pendingName
+        if(pendingProvider=="Google Drive"){
+            clearPending()
+            if(mode!=null && result.resultCode==Activity.RESULT_OK && result.data!=null)
+                run{
+                    val grant=Identity.getAuthorizationClient(ctx).getAuthorizationResultFromIntent(result.data)
+                    acceptGoogle(grant.accessToken,grant.grantedScopes,mode,target,label)
+                }
+            else notice="Google sign-in cancelled"
+        }
+    }
+    fun beginGoogle(intent:OAuthIntent,slot:String="")=run{
+        check(pendingProvider.isEmpty()){"Finish the current cloud sign-in first."}
+        val activity=ctx.activity()?:error("Google authorization unavailable")
+        val label=name
+        val scopes=listOf(Scope(OAuthCloud.GDRIVE_SCOPE))+if(intent==OAuthIntent.ALLOW_WRITE)listOf(Scope("https://www.googleapis.com/auth/drive.file"))else emptyList()
+        val req=GoogleRequest.builder().setRequestedScopes(scopes).build()
+        val task=Identity.getAuthorizationClient(activity).authorize(req)
+        val result=withContext(Dispatchers.IO){com.google.android.gms.tasks.Tasks.await(task,45,java.util.concurrent.TimeUnit.SECONDS)}
+        if(result.hasResolution()){
+            val launch=IntentSenderRequest.Builder(requireNotNull(result.pendingIntent).intentSender).build()
+            pendingProvider="Google Drive";pendingMode=intent.name;pendingSlot=slot;pendingName=label
+            try{google.launch(launch)}catch(e:Exception){clearPending();throw e}
+        }else acceptGoogle(result.accessToken,result.grantedScopes,intent,slot,label)
+    }
+    fun authorizeExisting(s:CloudSlot,intent:OAuthIntent){
+        if(s.kind=="Google Drive")beginGoogle(intent,s.id)
+        else run{
+            val client=withContext(Dispatchers.IO){OAuthCloud.savedClientId(store,s)}
+            beginBrowser(s.kind,client,intent,s.id)
+        }
     }
     fun grant(s:CloudSlot){
-        if(s.kind=="Google Drive"){writeAccount=s.id;beginGoogle(true)}
-        else if(s.kind in setOf("Dropbox","Yandex Disk")){
-            writeAccount=s.id;run{
-                try{val id=withContext(Dispatchers.IO){val data=JSONObject(store.vault.get(s.id)?:error("Reconnect this account"))
-                    AuthState.jsonDeserialize(data.getString("auth")).lastAuthorizationResponse?.request?.clientId?:error("Reconnect this account")}
-                    oauth.launch(auth.getAuthorizationRequestIntent(OAuthCloud.request(s.kind,id,true)))
-                }catch(e:Exception){writeAccount="";throw e}
-            }
-        }else run{withContext(Dispatchers.IO){store.enableWrite(s)};notice="This source can now store your backups";show(s)}
+        if(s.kind in setOf("Google Drive","Dropbox","Yandex Disk"))authorizeExisting(s,OAuthIntent.ALLOW_WRITE)
+        else run{withContext(Dispatchers.IO){store.enableWrite(s)};notice="This source can now store your backups";show(s)}
     }
     var endpoint by rememberSaveable{mutableStateOf("")};var user by remember{mutableStateOf("")}
     var password by remember{mutableStateOf("")};var otp by remember{mutableStateOf("")};var region by rememberSaveable{mutableStateOf("auto")};var clientId by rememberSaveable{mutableStateOf("")}
@@ -132,7 +177,7 @@ fun SourcesScreen(onBack:()->Unit,onPlay:(List<Track>,Int)->Unit){
                 }
                 "Add a source"->{
                     itemsIndexed(listOf("Files","Google Drive","Dropbox","Yandex Disk","MEGA","Nextcloud","WebDAV","S3 / R2")){_,k->
-                        OutlinedButton(onClick={kind=k;name=k;writeAccount="";endpoint="";user="";password="";clientId="";notice="";section="Connect"},modifier=Modifier.fillMaxWidth()){Text(k)}
+                        OutlinedButton(onClick={kind=k;name=k;endpoint="";user="";password="";clientId="";notice="";section="Connect"},modifier=Modifier.fillMaxWidth()){Text(k)}
                     }
                 }
                 "Connect"->{
@@ -150,9 +195,11 @@ fun SourcesScreen(onBack:()->Unit,onPlay:(List<Track>,Int)->Unit){
                         if(kind in listOf("Dropbox","Yandex Disk")){
                             item{Text("Use your registered public app ID. No client secret. Register this callback:");Text("dev.magictiles.android.oauth://callback/"+if(kind=="Dropbox")"dropbox" else "yandex")}
                             item{Field("Public client ID",clientId){clientId=it}}
-                            item{Button(onClick={try{oauth.launch(auth.getAuthorizationRequestIntent(OAuthCloud.request(kind,clientId)))}catch(_:Exception){notice="Check the public client ID and browser"}},enabled=clientId.isNotBlank()){Text("Authorize read access")}}
+                            item{Button(onClick={run{beginBrowser(kind,clientId,OAuthIntent.NEW_SOURCE)}},
+                                enabled=clientId.isNotBlank()&&!busy&&pendingProvider.isEmpty()){Text("Authorize read access")}}
                         }
-                        if(kind=="Google Drive")item{Button(onClick={writeAccount="";beginGoogle(false)}){Text("Sign in with Google")}}
+                        if(kind=="Google Drive")item{Button(onClick={beginGoogle(OAuthIntent.NEW_SOURCE)},
+                            enabled=!busy&&pendingProvider.isEmpty()){Text("Sign in with Google")}}
                         item{Text(if(kind=="Files")"Choose a folder to index audio and subfolders. Android has no native iCloud Drive sign-in; use a locally exported folder or an installed document provider." else "Android Files can also use folders exposed by an installed provider. This is folder access, not direct account sign-in.")}
                         item{OutlinedButton(onClick={pick.launch(null)}){Text("Browse folders in Files")}}
                         if(kind=="MEGA")item{
@@ -172,6 +219,12 @@ fun SourcesScreen(onBack:()->Unit,onPlay:(List<Track>,Int)->Unit){
                         item{var auto by remember(s.id){mutableStateOf(store.flag(s,"autoScan"))}
                             Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){Switch(auto,{auto=it;store.setFlag(s,"autoScan",it)});Text(" Scan automatically while active")}}
                         item{Row {Button(onClick={run{tracks=store.scan(s){n->scope.launch{notice="Scanning · $n tracks"}};notice="${tracks.size} tracks indexed"}},enabled=!busy){Text("Scan music")};TextButton(onClick={forget=s},enabled=!busy){Text("Disconnect")}}}
+                        if(s.kind in setOf("Google Drive","Dropbox","Yandex Disk"))item{
+                            OutlinedButton(onClick={authorizeExisting(s,OAuthIntent.RECONNECT_READ)},
+                                enabled=!busy&&pendingProvider.isEmpty()){Text("Reconnect read access")}
+                            Text("Use the same account to keep your folders and offline copies. Backup writes need renewed approval.",
+                                style=MaterialTheme.typography.bodySmall)
+                        }
                         if(s.kind!="Files")item{
                             val cache=remember{CloudCache(ctx)};var only by remember(s.id){mutableStateOf(cache.onlyStream(s.id))}
                             Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){Switch(only,{only=it;cache.setOnlyStream(s.id,it)});Text(" Cloud only (no block cache)")}
@@ -182,10 +235,14 @@ fun SourcesScreen(onBack:()->Unit,onPlay:(List<Track>,Int)->Unit){
                             Column(Modifier.padding(10.dp)){Text(t.title);Row{
                                 TextButton(onClick={onPlay(filtered,i)}){Text("Play")}
                                 TextButton(enabled=!busy,onClick={run{
-                                    store.keepOffline(s,t.id);notice="Saved for offline playback"
+                                    store.keepOffline(s,t.id)
+                                    tracks=withContext(Dispatchers.IO){store.tracks(s)}
+                                    notice="Saved for offline playback"
                                 }}){Text("Keep offline")}
                                 TextButton(enabled=!busy,onClick={run{
-                                    store.releaseOffline(s,t.id);notice="Offline copy released"
+                                    store.releaseOffline(s,t.id)
+                                    tracks=withContext(Dispatchers.IO){store.tracks(s)}
+                                    notice="Offline copy released"
                                 }}){Text("Release")}
                             }
                             if(s.kind!="Files")TextButton(enabled=!busy,onClick={run{compact=withContext(Dispatchers.IO){store.byId(t.id)}}}){Text("Save compact copy")}

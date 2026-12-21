@@ -3,6 +3,20 @@ plugins {
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
 }
+val libraryFixtureScript = rootProject.file("qa/make_library_fixture.py")
+val libraryFixtureAssets = layout.buildDirectory.dir("generated/acceptanceAssets")
+val generateLibraryFixture = tasks.register<Exec>("generateLibraryFixture") {
+    inputs.file(libraryFixtureScript)
+    outputs.dir(libraryFixtureAssets)
+    commandLine("python3", libraryFixtureScript.absolutePath, libraryFixtureAssets.get().dir("library").asFile.absolutePath)
+}
+tasks.matching { it.name.startsWith("merge") && it.name.endsWith("AndroidTestAssets") }.configureEach {
+    dependsOn(generateLibraryFixture)
+}
+tasks.withType<Test>().configureEach {
+    dependsOn(generateLibraryFixture)
+    systemProperty("magictiles.fixture.library", libraryFixtureAssets.get().dir("library").asFile.absolutePath)
+}
 android {
     namespace = "dev.magictiles.android"
     compileSdk = 35
@@ -28,6 +42,9 @@ android {
         // Do not ingest a staged MEGA SDK into an app build until native trust is reviewed.
         // Old local .mega-sdk trees must not make account sign-in reachable.
         assets.srcDir(rootProject.file(".phonon-models/assets"))
+    }
+    sourceSets.getByName("androidTest") {
+        assets.srcDir(generateLibraryFixture.map { it.outputs.files.singleFile })
     }
     kotlinOptions { jvmTarget = "17" }
     buildFeatures { compose = true; buildConfig = true }

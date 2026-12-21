@@ -107,3 +107,19 @@ skip is not a Phonon 3 pass. Standard tests still verify the Phonon 2 fallback.
   offline launcher/Android fixtures and the mixed WebRTC test are necessary but not a
   substitute. Use synthetic media for public screenshots and never upload actual account,
   library or listening-history data to the repository.
+
+### Offline library acceptance fixture
+
+Gradle runs `android/qa/make_library_fixture.py` to generate an original
+1.2-second sine recording (ID3 title/artist/album, Unicode timed text and embedded
+24×24 artwork) and a UTF-16 LRC document. Build hosts need Python 3 and FFmpeg
+with libmp3lame for these test-only assets; media is not checked in or bundled
+in the app APK. CI runs `LocalAudioAcceptanceTest` on its offline Android APK. The test passes the documents via a
+private FileProvider content URI, exercising the same ContentResolver boundary
+as SAF. It checks metadata and artwork extraction, embedded and separately
+selected LRC timing, unchanged originals, idempotent byte-identical import,
+reacquisition after a missing private copy, retention of edits/favorites and
+playlist membership, and no committed rows or staged bytes for missing, empty,
+or corrupt documents. `LyricDocumentTest` covers the deterministic text parsing
+independently. These fixtures do not certify every codec, document provider,
+or external media service.

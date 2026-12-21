@@ -45,6 +45,9 @@ import dev.magictiles.android.library.LibraryStore
 import dev.magictiles.android.model.*
 import dev.magictiles.android.settings.tr
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.currentCoroutineContext
 import kotlin.math.*
@@ -189,7 +192,7 @@ internal fun msLabel(ms:Long):String {
                     Icon(Icons.Default.ChevronRight,null,tint=Soft)
                 }
                 HorizontalDivider(color=White.copy(alpha=.14f))
-                TextButton(onClick={pane=Pane.Lyrics},modifier=Modifier.fillMaxWidth()){Text(tr("Lyrics"))}
+                TextButton(onClick={pane=Pane.Lyrics},modifier=Modifier.fillMaxWidth().testTag("open-player-lyrics")){Text(tr("Lyrics"))}
             } else Row(Modifier.padding(vertical=4.dp).clip(CircleShape).background(White.copy(alpha=.09f)).padding(horizontal=20.dp),
                 horizontalArrangement=Arrangement.spacedBy(16.dp),verticalAlignment=Alignment.CenterVertically){
                 action(Icons.Default.Lyrics,tr("Lyrics"),pane==Pane.Lyrics){pane=if(pane==Pane.Lyrics)Pane.Cover else Pane.Lyrics}
@@ -470,25 +473,44 @@ internal fun msLabel(ms:Long):String {
 }
 @Composable private fun LyricsPane(track:Track,ctl:PlaybackController){
     val ctx=LocalContext.current.applicationContext;val store=remember(ctx){LibraryStore.get(ctx)}
-    var raw by remember(track.id){mutableStateOf<String?>(null)}
-    LaunchedEffect(track.id){raw=readLyrics(ctx,track)}
-    val lines=remember(raw){LyricTimeline.parse(raw.orEmpty())}
+    var raw by remember(track.id,track.uri){mutableStateOf<String?>(null)}
+    LaunchedEffect(track.id,track.uri){
+        store.observeLyrics(track.id).collectLatest{saved->raw=saved ?: readLyrics(ctx,track)}
+    }
+    var document by remember(raw){mutableStateOf<PlaybackLyrics?>(null)}
+    LaunchedEffect(raw){raw?.let{original->document=withContext(Dispatchers.Default){PlaybackLyrics.parse(original)}}}
     val state=rememberLazyListState();val scope=rememberCoroutineScope();val wordMode=setting("wordMode",false)
-    val active by remember(lines,ctl){derivedStateOf{LyricTimeline.active(lines,ctl.positionMs)}}
+    val active by remember(document,ctl){derivedStateOf{document?.visibleAt(ctl.positionMs) ?: -1}}
     var manualUntil by remember(track.id){mutableLongStateOf(0)}
-    var edit by remember{mutableStateOf(false)};var loadingLyrics by remember(track.id){mutableStateOf(false)};var lyricError by remember(track.id){mutableStateOf<String?>(null)}
+    var dragging by remember(track.id){mutableStateOf(false)}
+    var edit by remember(track.id){mutableStateOf(false)};var loadingLyrics by remember(track.id){mutableStateOf(false)};var lyricError by remember(track.id){mutableStateOf<String?>(null)}
     val drag=state.interactionSource
-    LaunchedEffect(drag,track.id){drag.interactions.collect {if(it is androidx.compose.foundation.interaction.DragInteraction.Start || it is androidx.compose.foundation.interaction.DragInteraction.Stop)manualUntil=android.os.SystemClock.elapsedRealtime()+4500}}
-    LaunchedEffect(active,manualUntil){
-        if(active>=0){val wait=manualUntil-android.os.SystemClock.elapsedRealtime();if(wait>0)delay(wait);state.animateScrollToItem((active-1).coerceAtLeast(0))}
+    LaunchedEffect(drag,track.id){
+        drag.interactions.collect{event->
+            when(event){
+                is androidx.compose.foundation.interaction.DragInteraction.Start->dragging=true
+                is androidx.compose.foundation.interaction.DragInteraction.Stop,is androidx.compose.foundation.interaction.DragInteraction.Cancel->{
+                    dragging=false;manualUntil=android.os.SystemClock.elapsedRealtime()+3500
+                }
+                else->Unit
+            }
+        }
+    }
+    LaunchedEffect(active,manualUntil,dragging){
+        if(active>=0 && !dragging){
+            val wait=manualUntil-android.os.SystemClock.elapsedRealtime();if(wait>0)delay(wait)
+            val index=(active-1).coerceAtLeast(0)
+            if(abs(index-state.firstVisibleItemIndex)>3)state.scrollToItem(index) else state.animateScrollToItem(index)
+        }
     }
     Column{
         Row(Modifier.fillMaxWidth().padding(top=8.dp),verticalAlignment=Alignment.CenterVertically){
             Text(tr("Lyrics"),Modifier.weight(1f),fontSize=24.sp,fontWeight=FontWeight.Bold,color=White)
             action(Icons.Default.Edit,tr("Edit song")){edit=true}
         }
-        if(raw==null)CircularProgressIndicator(modifier=Modifier.padding(16.dp))
-        else if(lines.isEmpty())Column(Modifier.padding(vertical=16.dp)){
+        val timed=document
+        if(timed==null)CircularProgressIndicator(modifier=Modifier.padding(16.dp))
+        else if(timed.lines.isEmpty())Column(Modifier.padding(vertical=16.dp)){
             Text(tr("No lyrics available"),color=Soft)
             if(track.title.isNotBlank() && track.artist.isNotBlank())TextButton(enabled=!loadingLyrics,onClick={
                 loadingLyrics=true;lyricError=null
@@ -504,15 +526,32 @@ internal fun msLabel(ms:Long):String {
             if(loadingLyrics)LinearProgressIndicator(Modifier.fillMaxWidth())
             lyricError?.let{Text(it,color=Soft,fontSize=12.sp)}
         }
-        else LazyColumn(state=state,contentPadding=PaddingValues(vertical=14.dp)){
-            itemsIndexed(lines){i,line->
-                val timed=line.at!=null
-                val label=if(timed && i==active && wordMode && line.cues.isNotEmpty()){
-                    val current by remember(line,ctl){derivedStateOf{line.cues.indexOfLast{it.at<=ctl.positionMs}}}
-                    buildAnnotatedString { append(line.text);for((w,cue) in line.cues.withIndex())addStyle(SpanStyle(color=if(w<=current)White else Soft),cue.start,cue.end) }
-                } else AnnotatedString(line.text.ifBlank{"♪"})
-                Text(label,fontSize=if(timed)26.sp else 20.sp,fontWeight=if(timed)FontWeight.Bold else FontWeight.Medium,
-                    color=if(!timed || i==active)White else Soft,modifier=Modifier.fillMaxWidth().then(if(timed)Modifier.clickable{manualUntil=0;ctl.seek(line.at!!)}else Modifier).padding(vertical=9.dp))
+        else {
+            if(wordMode){
+                if(timed.hasVisualWords)Text(tr("Offline visual word animation"),fontSize=12.sp,color=Soft)
+                else if(timed.lines.none{it.at!=null})Text(tr("Offline no word times"),fontSize=12.sp,color=Soft)
+            }
+            LazyColumn(state=state,contentPadding=PaddingValues(vertical=14.dp)){
+                itemsIndexed(timed.lines){i,line->
+                    val time=line.at
+                    val chosen=i==active
+                    val words=timed.words[i]
+                    val label=if(chosen && wordMode && words.isNotEmpty()){
+                        val current by remember(timed,i,ctl){derivedStateOf{timed.highlightedEnd(i,ctl.positionMs)}}
+                        remember(line.text,current){buildAnnotatedString{
+                            append(line.text)
+                            if(current>0)addStyle(SpanStyle(color=White),0,current)
+                            if(current<line.text.length)addStyle(SpanStyle(color=Soft),current,line.text.length)
+                        }}
+                    }else AnnotatedString(line.text.ifBlank{"♪"})
+                    val tap=if(time!=null && line.text.isNotBlank())Modifier.clickable{
+                        dragging=false;manualUntil=0;ctl.seek(time)
+                    }else Modifier
+                    Text(label,fontSize=if(time!=null)26.sp else 20.sp,fontWeight=if(time!=null)FontWeight.Bold else FontWeight.Medium,
+                        color=if(time==null || chosen)White else Soft,
+                        modifier=Modifier.fillMaxWidth().testTag("lyric-line-$i").then(tap)
+                            .semantics{if(time!=null)selected=chosen}.heightIn(min=44.dp).padding(vertical=9.dp))
+                }
             }
         }
     }

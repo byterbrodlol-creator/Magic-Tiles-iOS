@@ -19,6 +19,8 @@ Production build dependency: Maven Central `io.github.tdlib-android:core:0.1.6` 
 
 Multiple slots, explicit folder selection, foreground-only automatic scans, aligned streaming ranges, configurable block cache and independent offline pins are supported. A 64–320 kbps AAC compact copy is retained only after verification and only if smaller; the player may use it while chart preparation still sees the original. No live provider calls are required to build or run fixture tests.
 
+For an expired Drive, Dropbox or Yandex session, use **Reconnect read access** on the existing source. The provider account must match the one already stored for that slot; reconnecting never creates a new slot or carries forward backup-write approval. Existing offline copies are retained, and already-cached blocks can be read without opening an authenticated connection. To guarantee offline playback, save an explicit offline copy rather than relying on the disposable block cache.
+
 ## Backups and device sync
 
 Spectrum v2 local-music export uses the iOS magic bytes, big-endian header length, SHA-256 header digest, JSON and ordered checked resources. Backups preserve local music, imported album identity, playlists, artwork, lyric layers, supported game themes/maps and opt-in owner-independent attempts; Weekly listening history uses its own ZIP/SQLite file. Use private destinations and only restore trusted files; these are not encrypted archives. The Android importer checks the backup before applying and makes a safety copy. A mixed media/settings restore is not a single all-storage transaction. Read [Spectrum migration limits and recovery](SPECTRUM_MIGRATION.md) for what transfers.

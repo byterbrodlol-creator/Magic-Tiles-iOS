@@ -4,13 +4,15 @@ Swift reference: release `0.45.12` (`e07a2c2`), particularly `Native/Weekly/Week
 
 - JVM `WeeklyHistoryTest`: real rounding and session aggregation, late metadata percentage, midnight/DST, no paused/seek time, weighted skip timing, ascending/descending tie handling and interruptible reveal thresholds.
 - Android `WeeklyReportUiTest`: compiled production report composables with two invented tracks and two fixed weeks. Verifies movement/+100% compare and its absence when disabled (Spectrum); simultaneous ranking columns, detail-day bars, busiest hour, skip-time/completion values and sorting (iOS 18); common day selection across graphs, explicit accessible hourly navigation (iOS 26). Verifies five different PNGs from the actual story renderer, each 1080×1920, without any real cover, profile or export destination.
+- JVM `WeeklyRevealStateTest`: rapid reopen, presentation continuity of interrupted commands, Back ownership until fully closed, and stale pointer release after Back.
+- Android `WeeklyRevealUiTest`: actual Settings composables with an invented profile; tap and real drag, Back during open and close for all three appearances, re-open while closing, no missing avatar/dock reset, and system Reduce Motion. No account network calls.
 - Android `HistoryInteropTest`: runtime generation of an empty canonical iOS SQLite history archive, fabricated in-memory music, export/merge and rejection of corruption.
 
 From `android/`, run:
 
 ```bash
-./gradlew :app:testDebugUnitTest --tests dev.magictiles.android.settings.WeeklyHistoryTest
-./gradlew :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=dev.magictiles.android.settings.WeeklyReportUiTest
+./gradlew :app:testDebugUnitTest --tests "dev.magictiles.android.settings.Weekly*Test"
+./gradlew :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=dev.magictiles.android.settings.WeeklyReportUiTest,dev.magictiles.android.settings.WeeklyRevealUiTest
 ```
 
 With a device, test the actual Settings app entry: each appearance, tap/drag bottom handle, interrupt animation with opposite drag, try short/long swipes from the header and Android Back, reopen with Reduce Motion, rotate while a historical date is selected, and confirm the avatar moves without disappearing and the miniplayer/dock return only after closing. Verify the share preview uses a frozen frame and slides stop while backgrounded. Save PNG via Files; on API 29+ also test non-destructive Photos insertion. Android 26–28 intentionally use Files rather than requesting broad storage access. Android port uses native Compose surfaces instead of Apple’s SwiftUI Liquid Glass renderer; the exact glass shader and pixels are not an equivalence claim.

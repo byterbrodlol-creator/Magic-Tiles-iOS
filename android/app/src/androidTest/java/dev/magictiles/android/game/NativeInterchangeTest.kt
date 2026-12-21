@@ -45,6 +45,36 @@ import kotlin.math.*
         Unit
     }
 
+    @Test fun androidPcmProducesAnAdaptiveChartAndAReplayableScoringTrace()=runBlocking {
+        val c=InstrumentationRegistry.getInstrumentation().targetContext
+        val f=fixture(c.cacheDir)
+        try{
+            val uri=Uri.fromFile(f)
+            val a=AdaptiveAudio.analyze(c,uri){}
+            assertEquals(7.0,a.duration,.03)
+            assertTrue(a.loudness.any{it>0f})
+            val chart=AdaptiveChart.generate(a.attacks,a.duration,Difficulty.EASY)
+            assertTrue("Real decoded sample must produce at least four onsets",chart.size>=4)
+            assertEquals(chart,AdaptiveChart.generate(a.attacks,a.duration,Difficulty.EASY))
+            assertTrue(chart.all{tile->a.attacks.any{it.time==tile.time}})
+            val first=chart.first()
+            val run=GameRun(chart,a.duration)
+            val y=if(first.hold>0) first.bottom(first.time)-.01 else .72
+            run.step(first.time,0.0)
+            val x=first.x(first.fraction(run.clock,y))
+            run.down(1,x,y,0.0)
+            if(first.hold>0) {
+                val end=min(a.duration,first.time+(y-first.top(first.time))/first.speed)
+                run.step(end,end-first.time)
+            }
+            assertEquals(1,run.perfect)
+            assertEquals(1,run.timingCount)
+            assertEquals(0,run.misses)
+            assertFalse(run.failed)
+        }finally{f.delete()}
+        Unit
+    }
+
     @Test fun signedDocumentRoundTripUsesDeviceKeyAndVerifiesAudio()=runBlocking {
         val c=InstrumentationRegistry.getInstrumentation().targetContext;val f=fixture(c.cacheDir)
         val out=File.createTempFile("device-key-",".vion",c.cacheDir)
