@@ -2,6 +2,11 @@ name: Native Android APK and device checks
 
 on:
   workflow_dispatch:
+    inputs:
+      include_phonon3:
+        description: Bundle the separately verified HTDemucs asset for supported devices
+        type: boolean
+        default: false
   pull_request:
     paths: ['android/**', 'Native/**', 'PhononCore/**', '.github/workflows/android.yml']
   push:
@@ -34,7 +39,13 @@ jobs:
       - name: Install native Android build tools
         run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018" "cmake;3.22.1"'
       - name: Validate maintained iOS reference inventory
-        run: python3 android/qa/parity_inventory.py
+        run: |
+          python3 android/qa/parity_inventory.py
+          python3 android/qa/check_match_bridge.py
+          python3 android/qa/check_weekly_migration.py
+      - name: Stage optional pinned Phonon 3 model
+        if: github.event_name == 'workflow_dispatch' && inputs.include_phonon3
+        run: python3 android/scripts/prepare-phonon3.py
       - name: Build native APK and run unit tests
         working-directory: android
         run: gradle --stacktrace --console=plain --max-workers=2 -Pkotlin.compiler.execution.strategy=in-process :app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest
@@ -90,15 +101,32 @@ jobs:
       - name: Provision clean Android 15 phone
         shell: bash
         run: |
-          set -eu
+          set -euo pipefail
           sudo chmod a+rw /dev/kvm
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+          export ANDROID_USER_HOME="$RUNNER_TEMP/android-user"
+          export ANDROID_EMULATOR_HOME="$ANDROID_USER_HOME"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          printf '%s\n' "ANDROID_USER_HOME=$ANDROID_USER_HOME" "ANDROID_EMULATOR_HOME=$ANDROID_EMULATOR_HOME" "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
           sdkmanager --install 'emulator' 'platform-tools' 'system-images;android-35;google_apis;x86_64'
-          echo no | avdmanager create avd --name port-check --package 'system-images;android-35;google_apis;x86_64' --device pixel_6
-          emulator -avd port-check -port 5554 -no-window -no-boot-anim -no-snapshot -no-audio -gpu swiftshader_indirect > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          printf 'no\n' | avdmanager create avd --force --name port-check \
+            --path "$ANDROID_AVD_HOME/port-check.avd" --package 'system-images;android-35;google_apis;x86_64' --device pixel_6 \
+            2>&1 | tee "$RUNNER_TEMP/avd-create.log"
+          if [[ ! -s "$ANDROID_AVD_HOME/port-check.ini" && -s "$ANDROID_AVD_HOME/port-check.avd/config.ini" ]]; then
+            # Register only the device directory that avdmanager actually created.
+            printf 'avd.ini.encoding=UTF-8\npath=%s\ntarget=android-35\n' \
+              "$ANDROID_AVD_HOME/port-check.avd" > "$ANDROID_AVD_HOME/port-check.ini"
+          fi
+          test -s "$ANDROID_AVD_HOME/port-check.avd/config.ini"
+          emulator -list-avds | grep -Fx port-check
+          adb start-server
+          emulator -avd port-check -port 5554 -accel on -no-window -no-boot-anim -no-snapshot -no-audio -no-metrics -gpu swiftshader_indirect > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          emulator_pid=$!
           booted=0
           for i in {1..120}; do
-            if [[ "$(adb -s emulator-5554 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]]; then booted=1; break; fi
+            kill -0 "$emulator_pid" 2>/dev/null || { tail -100 "$RUNNER_TEMP/emulator.log"; exit 1; }
+            if [[ "$(timeout 10 adb -s emulator-5554 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]]; then booted=1; break; fi
             sleep 3
           done
           test "$booted" = 1 || { tail -100 "$RUNNER_TEMP/emulator.log"; exit 1; }
@@ -126,4 +154,5 @@ jobs:
           path: |
             ${{ runner.temp }}/port-captures/
             ${{ runner.temp }}/emulator.log
+            ${{ runner.temp }}/avd-create.log
           if-no-files-found: warn
