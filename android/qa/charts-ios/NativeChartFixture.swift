@@ -47,7 +47,8 @@ private enum ChartFixtureRecord {
         let schema="magic-chart-capture/v1", platform="ios", referenceCommit=ChartFixtureRecord.baseline
         let os:String, abi:Int, analysisRevision:Int, generatorRevision:Int
         let cases:[Case]
-        let vionExport:DocumentReceipt
+        let completedRequiredChartCapture:Bool
+        let vionExport:DocumentReceipt?
         let androidImports:[DocumentReceipt]
         let unavailable:[String]
     }
@@ -88,6 +89,19 @@ private enum ChartFixtureRecord {
         var cases:[Case]=[]
         var unavailable:[String]=[]
         let token=PhononCancellation()
+
+        // An ordinary signing/Keychain problem must not destroy independently
+        // measured chart output. This checkpoint is always explicitly scoped.
+        func checkpoint(requiredReady:Bool=false, vion:DocumentReceipt?=nil,
+                        received:[DocumentReceipt]=[]) throws {
+            let findings = unavailable + (vion == nil ? ["VION receipt not recorded; do not infer acceptance"] : [])
+            let result=Report(os:ProcessInfo.processInfo.operatingSystemVersionString,abi:Int(PH_ABI_VERSION),
+                              analysisRevision:Int(PH_ANALYSIS_VERSION),generatorRevision:Int(PH_GENERATOR_VERSION),
+                              cases:cases,completedRequiredChartCapture:requiredReady,
+                              vionExport:vion,androidImports:received,unavailable:findings)
+            let encoder=JSONEncoder();encoder.outputFormatting=[.sortedKeys,.prettyPrinted]
+            try encoder.encode(result).write(to:out.appendingPathComponent("ios-chart-capture.json"),options:.atomic)
+        }
 
         func capture(_ i:Input,_ source:String,_ engine:ChartEngine,_ name:String,_ rev:String,
                      _ sha:String,_ analysis:MusicAnalysis,_ duration:Double,_ requiredMode:String?=nil) throws {
@@ -132,10 +146,13 @@ private enum ChartFixtureRecord {
                     try capture(i,"f32-core",e,e.rawValue,legacy,rawHash,direct,i.seconds)
                 }
             }
+            try checkpoint()
             let dsp=try PhononAudio.prepare(wav,fingerprint:i.sha256,token:token,modelURL:nil,progress:{_,_ in})
             try capture(i,"wav-file",.phonon,"Phonon DSP",prefix+"dsp",i.sha256,dsp,i.seconds,"DSP fallback")
+            try checkpoint()
             let hybrid=try PhononAudio.prepare(wav,fingerprint:i.sha256,token:token,modelURL:basic,progress:{_,_ in})
             try capture(i,"wav-file",.phonon,"Phonon 2",prefix+"basic-pitch-fa5997af",i.sha256,hybrid,i.seconds,"Hybrid")
+            try checkpoint()
             if demucs != nil && (i.name=="polyphonic" || i.name=="polyphonic_stereo_44k") {
                 let separated=try PhononV3.prepare(wav,fingerprint:i.sha256,token:token,
                     chartDuration:i.seconds,progress:{_,_ in})
@@ -151,6 +168,8 @@ private enum ChartFixtureRecord {
         for name in ["Classic","Adaptive","Phonon DSP","Phonon 2"] {
             try checked(cases.contains{$0.engine==name && !$0.notes.isEmpty},"Entire fixture corpus mapped empty for \(name)")
         }
+
+        try checkpoint(requiredReady:true)
 
         let source=try inputs.cases.first(where:{$0.name=="polyphonic"}).unwrap()
         let audio=inputsURL.appendingPathComponent(source.file)
@@ -182,11 +201,7 @@ private enum ChartFixtureRecord {
         let imported=try androidFiles.filter{$0.pathExtension=="vion"}.sorted{$0.lastPathComponent<$1.lastPathComponent}
             .map{try install($0,out:out)}
         if imported.isEmpty {unavailable.append("Android-to-iOS VION: Android payload not supplied; not measured")}
-        let result=Report(os:ProcessInfo.processInfo.operatingSystemVersionString,abi:Int(PH_ABI_VERSION),
-                          analysisRevision:Int(PH_ANALYSIS_VERSION),generatorRevision:Int(PH_GENERATOR_VERSION),
-                          cases:cases,vionExport:exportReceipt,androidImports:imported,unavailable:unavailable)
-        let encoder=JSONEncoder();encoder.outputFormatting=[.sortedKeys,.prettyPrinted]
-        try encoder.encode(result).write(to:out.appendingPathComponent("ios-chart-capture.json"),options:.atomic)
+        try checkpoint(requiredReady:true,vion:exportReceipt,received:imported)
     }
 
     static func install(_ file:URL,out:URL) throws -> DocumentReceipt {

@@ -16,7 +16,7 @@ mkdir -p "$result"
 result=$(cd "$result"&&pwd -P)
 work=$(mktemp -d)
 app="$work/ChartParity.app"
-id="com.byterbrod.chartparity"
+id="com.byterbrod.cloud.tests"
 mkdir -p "$app" "$work/basic" "$work/objects"
 udid=
 cleanup() {
@@ -39,6 +39,15 @@ PY
 udid=$(xcrun simctl create "MagicTiles synthetic charts" com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro "$runtime")
 xcrun simctl boot "$udid"
 xcrun simctl bootstatus "$udid" -b
+# From the pinned Scripts/cloud-simulator-tests.sh: Simulator securityd obtains
+# the approved test app's Keychain access group from the Mach-O entitlements.
+python3 - "$work/test-entitlements.plist" <<'PYENTITLE'
+import plistlib, sys
+app_id = "CLOUDTESTS.com.byterbrod.cloud.tests"
+with open(sys.argv[1], "wb") as stream:
+    plistlib.dump({"application-identifier": app_id, "keychain-access-groups": [app_id]}, stream)
+PYENTITLE
+
 (
   cd "$src"
   python3 PhononCore/Models/fetch.py coreml "$work/basic"
@@ -62,7 +71,7 @@ xcrun simctl bootstatus "$udid" -b
   done < Scripts/ios-swift-sources.txt
   echo "Typecheck the isolated chart runner against the actual pinned Swift source"
   xcrun --sdk iphonesimulator swiftc -swift-version 5 -parse-as-library -typecheck -whole-module-optimization -D PHONON_PREVIEW -module-name MagicTiles -target "$target" -sdk "$sdk" -I PhononCore/include "${sources[@]}" "$tool/NativeChartFixture.swift"
-  xcrun --sdk iphonesimulator swiftc -swift-version 5 -parse-as-library -O -D PHONON_PREVIEW     -module-name MagicTiles -target "$target" -sdk "$sdk" -I PhononCore/include -Xlinker -lc++     "${sources[@]}" "$tool/NativeChartFixture.swift" "$work"/objects/*.o -o "$app/ChartParity"
+  xcrun --sdk iphonesimulator swiftc -swift-version 5 -parse-as-library -O -D PHONON_PREVIEW     -module-name MagicTiles -target "$target" -sdk "$sdk" -I PhononCore/include -Xlinker -lc++ -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __entitlements -Xlinker "$work/test-entitlements.plist"     "${sources[@]}" "$tool/NativeChartFixture.swift" "$work"/objects/*.o -o "$app/ChartParity"
   bash Scripts/cloud-assets.sh "$app" iphonesimulator
   cp -R Native/Localization/*.lproj "$app/"
 )
@@ -74,13 +83,11 @@ data=dict(CFBundleExecutable="ChartParity",CFBundleIdentifier=bundle,CFBundleNam
           CFBundlePackageType="APPL",CFBundleShortVersionString="1",CFBundleVersion="1",
           CFBundleSupportedPlatforms=["iPhoneSimulator"],MinimumOSVersion="16.0",UIDeviceFamily=[1,2],UILaunchScreen={})
 (app/"Info.plist").write_bytes(plistlib.dumps(data))
-(work/"fixture-entitlements.xcent").write_bytes(plistlib.dumps({
-    "application-identifier":"QA00000000."+bundle,
-    "keychain-access-groups":["QA00000000."+bundle],
-    "get-task-allow":True,
-}))
+
 PY
-codesign --force --sign - --entitlements "$work/fixture-entitlements.xcent" "$app"
+codesign --force --sign - "$app"
+codesign --verify --strict "$app"
+codesign -d --verbose=2 "$app" 2>&1 | tee "$result/signing-metadata.txt"
 xcrun simctl install "$udid" "$app"
 container=$(xcrun simctl get_app_container "$udid" "$id" data)
 mkdir -p "$container/Documents/inputs"
@@ -92,16 +99,36 @@ if [[ -n "${ANDROID_VION_RECEIPTS_DIR:-}" ]]; then
     cp "$name" "$container/Documents/android-input/"
   done
 fi
-xcrun simctl launch "$udid" "$id"
+# Same bounded ordinary Simulator launch behavior as the pinned cloud QA.
+launched=0
+for attempt in {1..5}; do
+  if xcrun simctl launch "$udid" "$id" 2>&1 | tee -a "$result/launch.log"; then launched=1; break; fi
+  if [[ "$attempt" != 5 ]]; then sleep 4; fi
+done
+if [[ "$launched" != 1 ]]; then
+  xcrun simctl list devices -j > "$result/launch-device-state.json" || true
+  xcrun simctl spawn "$udid" log show --last 3m --style compact     --predicate 'eventMessage CONTAINS "com.byterbrod.cloud.tests" OR ((process == "SpringBoard" OR process == "runningboardd" OR process == "securityd") AND eventMessage CONTAINS "denied")'     > "$result/launch-diagnostics.log" 2>&1 || true
+  exit 1
+fi
+preserve_chart_checkpoint() {
+  report="$container/Documents/output/ios-chart-capture.json"
+  if [[ -s "$report" ]]; then
+    cp "$report" "$result/"
+    cp "$inputs/inputs.json" "$result/"
+    (cd "$result" && shasum -a 256 ios-chart-capture.json inputs.json > SHA256SUMS)
+  fi
+}
 for i in $(seq 1 800); do
   if [[ -s "$container/Documents/chart-error" ]]; then
+    preserve_chart_checkpoint
+    cp "$container/Documents/chart-error" "$result/"
     cat "$container/Documents/chart-error" >&2
     exit 1
   fi
   if [[ -s "$container/Documents/chart-ready" ]]; then break; fi
   sleep 1
 done
-test -s "$container/Documents/chart-ready"
+if [[ ! -s "$container/Documents/chart-ready" ]]; then preserve_chart_checkpoint; exit 1; fi
 cp "$container/Documents/output/"{ios-chart-capture.json,ios-export.vion} "$result/"
 cp "$inputs/inputs.json" "$result/"
 (cd "$result" && shasum -a 256 ios-chart-capture.json ios-export.vion inputs.json > SHA256SUMS)
@@ -109,6 +136,7 @@ python3 - "$result/ios-chart-capture.json" <<'PY'
 from collections import Counter
 import json,sys
 x=json.load(open(sys.argv[1]))
+assert x["completedRequiredChartCapture"] is True
 cases=Counter((r["engine"],r["ingress"]) for r in x["cases"])
 assert cases["Classic","f32-core"]==cases["Adaptive","f32-core"]==20
 assert cases["Classic","wav-file"]==cases["Adaptive","wav-file"]==24
