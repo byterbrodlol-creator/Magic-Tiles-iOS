@@ -203,19 +203,29 @@ private struct WeeklyReveal: ViewModifier {
                     .allowsHitTesting(progress == 1 && !calendar)
                     .accessibilityHidden(progress < 1 || calendar)
                 WeeklyHeader(theme: theme, width: width, landscape: landscape, close: close)
-                    .frame(width: width, height: 64).contentShape(Rectangle())
-                    .simultaneousGesture(pull.gesture(span: span, theme: theme, motion: motion, toggle: false))
+                    .frame(width: width, height: 64)
+                    .overlay(alignment: .leading) {
+                        // Keep the drag area separate from the trailing close button.
+                        Color.clear.frame(width: max(0, width - theme.pad(width, landscape: landscape) - 48))
+                            .contentShape(Rectangle())
+                            .gesture(pull.gesture(span: span, theme: theme, motion: motion, toggle: false))
+                            .accessibilityHidden(true)
+                    }
                     .opacity(Double(max(0, (fade - 0.65) / 0.35))).offset(x: inset)
-                    .allowsHitTesting(progress == 1 && !calendar)
+                    .allowsHitTesting((progress == 1 || pull.pressed) && !calendar)
                     .accessibilityHidden(progress < 1 || calendar)
                 avatar(36).overlay(Circle().stroke(.white, lineWidth: 1))
                     .scaleEffect(1 + (max(36, face.width) / 36 - 1) * (1 - fade))
                     .position(x: face.midX * (1 - fade) + (leading + 18) * fade,
                               y: face.midY * (1 - fade) + 32 * fade)
                     .opacity(face.isEmpty ? Double(fade) : 1).allowsHitTesting(false)
+                    .accessibilityHidden(true)
             }
+            // Applying a gesture after position() expands its accessibility
+            // frame to the full overlay. Move the bounded control as a unit.
             WeeklyHandle(theme: theme, motion: motion, pressed: pull.pressed, raised: progress > 0.82)
-                .position(x: banner.midX * (1 - fade) + size.width * 0.5 * fade, y: edge + 24)
+                .frame(width: 148, height: 48)
+                .contentShape(Rectangle())
                 .gesture(pull.gesture(span: span, theme: theme, motion: motion, toggle: true))
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(progress > 0.5 ? L10n.text("Close weekly recap") : L10n.text("Weekly recap"))
@@ -224,6 +234,8 @@ private struct WeeklyReveal: ViewModifier {
                 .accessibilityAction { model.refresh(); settle(progress < 0.5) }
                 .opacity((banner.maxY < 0 || banner.maxY > size.height) && progress == 0 ? 0 : 1)
                 .allowsHitTesting(!calendar)
+                .accessibilityHidden(calendar)
+                .offset(x: banner.midX * (1 - fade) + size.width * 0.5 * fade - 74, y: edge)
             if calendar {
                 WeeklyPicker(model: model, theme: theme) {
                     withAnimation(motion ? SpectrumStyle.closeMotion : nil) { calendar = false }

@@ -34,15 +34,19 @@ final class ApplePlayerUITests: XCTestCase {
         defer { app.terminate() }
         let handle = control("weekly.handle")
         waitForHittable(handle, timeout: 30)
+        XCTAssertLessThanOrEqual(handle.frame.width, 149)
+        XCTAssertLessThanOrEqual(handle.frame.height, 49)
         let origin = handle.frame.midY
         let close = control("weekly.close")
-        func pull(_ y: CGFloat) {
+        @MainActor func pull(_ y: CGFloat) {
             let from = handle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
             from.press(forDuration: 0.15, thenDragTo: from.withOffset(CGVector(dx: 0, dy: y)))
         }
         pull(120)
         waitForHittable(close)
         XCTAssertGreaterThan(handle.frame.midY, origin)
+        XCTAssertLessThanOrEqual(handle.frame.width, 149)
+        XCTAssertFalse(close.frame.intersects(handle.frame))
         pull(-140)
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(
             predicate: NSPredicate(format: "exists == false"), object: close)], timeout: 5), .completed)
