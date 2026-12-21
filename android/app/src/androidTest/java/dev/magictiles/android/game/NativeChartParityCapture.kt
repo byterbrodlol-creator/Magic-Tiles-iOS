@@ -49,8 +49,8 @@ import kotlin.math.roundToLong
         }else c.put("unsupported",checkNotNull(unsupported))
         return c
     }
-    private fun receipt(filename:String,track:Track,map:StudioMap,lyrics:String,signer:String?):JSONObject =
-        JSONObject().put("filename",filename).put("audioSha256",track.id).put("mode",map.mode.title)
+    private fun receipt(artifact:File,track:Track,map:StudioMap,lyrics:String,signer:String?):JSONObject =
+        JSONObject().put("filename",artifact.name).put("artifactFileSha256",hash(artifact)).put("audioSha256",track.id).put("mode",map.mode.title)
             .put("notes",events(map.normalized())).put("lyrics",lyrics)
             .put("tempo",JSONArray().apply{map.tempo.forEach{put(JSONObject().put("time",it.time).put("bpm",it.bpm))}})
             .put("author",signer?:JSONObject.NULL)
@@ -123,7 +123,7 @@ import kotlin.math.roundToLong
             val m=q.maps.single();val embeddedLyrics=q.header.getString("lyrics")
             assertEquals(authored.normalized(),m.normalized());assertEquals(authored.tempo,m.tempo)
             assertEquals(authoredLyrics,embeddedLyrics);assertEquals(authoredTrack.id,hash(q.audio))
-            report.put("vionExport",receipt(exported.name,authoredTrack,m,embeddedLyrics,q.signer))
+            report.put("vionExport",receipt(exported,authoredTrack,m,embeddedLyrics,q.signer))
         }finally{q.clean()}
 
         val fromIos=File(dir,"ios-export.vion")
@@ -139,7 +139,7 @@ import kotlin.math.roundToLong
                 assertEquals(map.normalized(),one.first.normalized());assertEquals(one,two)
                 assertEquals(one.first.normalized(),VionDocuments.savedForGame(context,t,m,"Adaptive"))
                 assertEquals(two.first.normalized(),VionDocuments.savedForGame(context,t,m,"Phonon"))
-                report.put("iosImport",receipt(fromIos.name,t,one.first,one.second,p.signer))
+                report.put("iosImport",receipt(fromIos,t,one.first,one.second,p.signer))
             } finally {
                 installed?.let{t->
                     for(m in p.maps)for(bank in listOf("Adaptive","Phonon"))VionDocuments.clear(context,t,m.mode,false,bank)

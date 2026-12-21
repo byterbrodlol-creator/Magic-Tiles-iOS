@@ -1,15 +1,9 @@
-name: Android rhythm chart capture (offline QA)
+name: Android receives an iOS signed VION (offline QA)
 
 on:
   push:
-    branches: ['android/chart-capture-qa', 'android/chart-vion-qa']
+    branches: ['android/chart-vion-incoming-qa']
     paths: ['android/**', '.github/workflows/android-chart-capture.yml']
-  workflow_dispatch:
-    inputs:
-      ios_reference_run:
-        description: Optional pinned iOS chart fixture run ID for signed VION input
-        required: false
-        type: string
 
 permissions:
   contents: read
@@ -38,21 +32,32 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17433207338/zip" > "$RUNNER_TEMP/ios-inputs.zip"
           python3 android/qa/charts/prepare_chart_inputs.py "$RUNNER_TEMP/ios-inputs.zip" "$RUNNER_TEMP/chart-inputs"
           python3 -B -m unittest discover -s android/qa/charts -v
-      - name: Download selected genuine iOS VION artifact, if supplied
-        if: inputs.ios_reference_run != ''
-        uses: actions/download-artifact@v4
-        with:
-          name: exact-ios-04512-charts-and-vion
-          path: ${{ runner.temp }}/ios-chart-reference
-          github-token: ${{ github.token }}
-          run-id: ${{ inputs.ios_reference_run }}
-      - name: Validate signed artifact staging when requested
-        if: inputs.ios_reference_run != ''
+      - name: Stage only the exact independently exported iPhone VION
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IOS_VION_ARTIFACT_ID: '17488884311'
+          IOS_VION_ARTIFACT_SHA: '4c89cc6308fcb86e2f7c3482b293508b3c3a6e5415f6483b41fbc18d5872f11b'
+          IOS_VION_RECEIPT_SHA: '3e07d9f0058505f918281dd1f4eaff7a56c7b87751e8f041b06af38e63651e67'
+          IOS_VION_FILE_SHA: '3f92844d24a21b408f7d769e4e766a09d16d73058153033a6febb4658e8e80e2'
+          IOS_VION_RECEIPT_PATH: 'ios-vion-capture.json'
+          IOS_VION_FILE_PATH: 'ios-export.vion'
         run: |
           set -euo pipefail
-          cd "$RUNNER_TEMP/ios-chart-reference/chart-reference"
-          sha256sum -c SHA256SUMS
-          cp ios-export.vion "$RUNNER_TEMP/chart-inputs/"
+          cd "$RUNNER_TEMP/chart-inputs"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$IOS_VION_ARTIFACT_ID/zip" > ../exact-ios-vion.zip
+          printf '%s  %s\n' "$IOS_VION_ARTIFACT_SHA" ../exact-ios-vion.zip | sha256sum -c
+          unzip -p ../exact-ios-vion.zip "$IOS_VION_RECEIPT_PATH" > ios-vion-capture.json
+          unzip -p ../exact-ios-vion.zip "$IOS_VION_FILE_PATH" > ios-export.vion
+          printf '%s  %s\n' "$IOS_VION_RECEIPT_SHA" ios-vion-capture.json "$IOS_VION_FILE_SHA" ios-export.vion | sha256sum -c
+          python3 - <<'PY_RECEIPT'
+          import json, os, re
+          r = json.load(open('ios-vion-capture.json'))
+          assert r['platform'] == 'ios' and r['referenceCommit'] == 'e07a2c285e634eeea2bf9cfe3c03776a412dbaa0'
+          original = r['vionExport']
+          assert original['filename'] == 'ios-export.vion'
+          assert original['artifactFileSha256'] == os.environ['IOS_VION_FILE_SHA']
+          assert re.fullmatch('[0-9a-f]{64}', original['author'])
+          PY_RECEIPT
       - name: Ensure encoder for generated offline test media
         run: |
           if ! command -v ffmpeg >/dev/null; then
@@ -98,18 +103,11 @@ jobs:
         run: |
           bash android/qa/charts/run_android_capture.sh android/app/build/outputs/apk/debug/app-debug.apk \
             android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk "$RUNNER_TEMP/chart-inputs" "$RUNNER_TEMP/chart-device"
-      - name: Compare with the pinned iOS reference when available
-        if: inputs.ios_reference_run != ''
-        run: |
-          # Stage-one Android evidence cannot yet claim the final reverse VION receipt.
-          python3 android/qa/charts/compare_charts.py --engine-only --manifest "$RUNNER_TEMP/chart-inputs/inputs.json" \
-            --ios "$RUNNER_TEMP/ios-chart-reference/chart-reference/ios-chart-capture.json" \
-            --android "$RUNNER_TEMP/chart-device/android-chart-capture.json" --output "$RUNNER_TEMP/chart-device/comparison.json"
       - name: Publish evidence only, not a release
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: android-native-chart-capture
+          name: android-ordinary-ios-vion-import
           path: |
             ${{ runner.temp }}/chart-device/
             ${{ runner.temp }}/chart-inputs/inputs.json

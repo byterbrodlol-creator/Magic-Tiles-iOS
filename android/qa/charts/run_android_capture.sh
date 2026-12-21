@@ -41,3 +41,24 @@ adb exec-out run-as "$pkg" cat files/NativeChartFixtures/output/android-chart-ca
 python3 -m json.tool "$out/android-chart-capture.json" >/dev/null
 adb exec-out run-as "$pkg" cat files/NativeChartFixtures/output/android-export.vion > "$out/android-export.vion"
 test -s "$out/android-export.vion"
+python3 - "$out" "$inputs" <<'PY_RECEIPT'
+import hashlib
+import json
+from pathlib import Path
+import sys
+
+out, inputs = map(Path, sys.argv[1:])
+report = json.loads((out / 'android-chart-capture.json').read_text())
+
+def check(field, artifact):
+    with artifact.open('rb') as stream:
+        sha = hashlib.file_digest(stream, 'sha256').hexdigest()
+    r = report.get(field, {})
+    if r.get('artifactFileSha256') != sha or r.get('filename') != artifact.name:
+        raise SystemExit(f'Android could not attest to the exact bytes for {field}')
+
+check('vionExport', out / 'android-export.vion')
+source = inputs / 'ios-export.vion'
+if source.is_file():
+    check('iosImport', source)
+PY_RECEIPT
