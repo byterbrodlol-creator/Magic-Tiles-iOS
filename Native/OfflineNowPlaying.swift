@@ -5,11 +5,12 @@ import UIKit
 /// Owns the system controls only while the music mode owns audio playback.
 @MainActor final class OfflineNowPlaying {
     private var targets: [(MPRemoteCommand, Any)] = []
-    private var info: [String: Any] = [:]
+    private(set) var info: [String: Any] = [:]
     private var artworkTask: Task<Void, Never>?
     private var motionTask: Task<[MotionArtworkClip], Never>?
     private var generation = UUID()
     private var artworkID: UUID?
+    private var waveID: String?
     private var artworkSettings: OfflineLockScreenArtwork.Settings?
     private var artworkRevision: String?
     private weak var player: OfflinePlayback?
@@ -61,12 +62,13 @@ import UIKit
         updateFavorite(track: track, enabled: favoritable && OfflineLockScreenArtwork.favoriteEnabled)
         let settings = OfflineLockScreenArtwork.Settings.current
         let coverURL = SongLibrary.displayCoverURL(track)
+        let archiveCover = player?.archiveRecording?.release.artwork
         let attributes = coverURL.flatMap { try? $0.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey]) }
         let imageRevision = coverURL.map { url in
             "\(url.lastPathComponent)-\(attributes?.contentModificationDate?.timeIntervalSince1970 ?? 0)-\(attributes?.fileSize ?? 0)"
         }
         let album = track.metadata?.album ?? track.archiveCredit?.album
-        let revision = [imageRevision ?? "", track.customCoverVersion?.uuidString ?? "", track.artist,
+        let revision = [imageRevision ?? archiveCover?.absoluteString ?? "", track.customCoverVersion?.uuidString ?? "", track.artist,
                         track.displayTitle, album ?? ""].joined(separator: "\u{0}")
         if artworkID != track.id || artworkSettings != settings || artworkRevision != revision {
             cancelArtwork()
@@ -81,7 +83,11 @@ import UIKit
             let ticket = generation
             let lookup = MotionArtworkQuery(artist: track.artist, album: album, title: track.displayTitle)
             artworkTask = Task { [weak self] in
-                let image = await OfflineLockScreenArtwork.image(at: coverURL)
+                var image = await OfflineLockScreenArtwork.image(at: coverURL)
+                if image == nil, !Task.isCancelled, let archiveCover,
+                   let bytes = await ArchiveCoverCache.shared.image(archiveCover) {
+                    image = UIImage(data: bytes)
+                }
                 guard let self, !Task.isCancelled, self.active, self.generation == ticket else { return }
                 if let image { self.installStill(image) }
 #if compiler(>=6.2)
@@ -95,8 +101,14 @@ import UIKit
                 self.publish()
             }
         }
-        info[MPMediaItemPropertyPlaybackDuration] = max(0, duration)
-        info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = max(0, min(time, duration))
+        updateTransport(duration: duration, time: time, playing: playing)
+    }
+
+    private func updateTransport(duration: Double, time: Double, playing: Bool) {
+        let length = duration.isFinite ? max(0, duration) : 0
+        let position = time.isFinite ? max(0, time) : 0
+        info[MPMediaItemPropertyPlaybackDuration] = length
+        info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = length > 0 ? min(position, length) : position
         info[MPNowPlayingInfoPropertyPlaybackRate] = playing ? 1.0 : 0.0
         info[MPNowPlayingInfoPropertyDefaultPlaybackRate] = 1.0
         publish()
@@ -109,6 +121,7 @@ import UIKit
         motionTask?.cancel()
         motionTask = nil
         artworkID = nil
+        waveID = nil
         artworkRevision = nil
         artworkSettings = nil
     }
@@ -178,26 +191,39 @@ import UIKit
 
     func updateWave(track: WaveCandidate?, duration: Double, time: Double, playing: Bool) {
         guard active else { return }
-        if artworkID != nil { cancelArtwork() }
         if favoriteID != nil { clearFavorite() }
         guard let track else {
+            cancelArtwork()
             info.removeAll()
             MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
             return
         }
-        let length = duration.isFinite ? max(0, duration) : 0
-        let position = time.isFinite ? max(0, time) : 0
-        info = [
-            MPMediaItemPropertyTitle: track.title,
-            MPMediaItemPropertyArtist: track.artist,
-            MPMediaItemPropertyPlaybackDuration: length,
-            MPNowPlayingInfoPropertyElapsedPlaybackTime: length > 0 ? min(position, length) : position,
-            MPNowPlayingInfoPropertyPlaybackRate: playing ? 1.0 : 0.0,
-            MPNowPlayingInfoPropertyDefaultPlaybackRate: 1.0,
-            MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.audio.rawValue,
-            MPNowPlayingInfoPropertyExternalContentIdentifier: track.id
-        ]
-        publish()
+        // A scene change republishes the clock. Keep the existing artwork
+        // through that handoff, even after Wave evicts its temporary file.
+        let revision = [track.artwork?.absoluteString ?? "", track.title, track.artist,
+                        track.album ?? ""].joined(separator: "\u{0}")
+        if waveID != track.id || artworkRevision != revision {
+            cancelArtwork()
+            waveID = track.id
+            artworkRevision = revision
+            info = [
+                MPMediaItemPropertyTitle: track.title,
+                MPMediaItemPropertyArtist: track.artist,
+                MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.audio.rawValue,
+                MPNowPlayingInfoPropertyExternalContentIdentifier: track.id
+            ]
+            if let album = track.album { info[MPMediaItemPropertyAlbumTitle] = album }
+            if let url = track.artwork, url.isFileURL {
+                let ticket = generation
+                artworkTask = Task { [weak self] in
+                    guard let image = await OfflineLockScreenArtwork.image(at: url),
+                          let self, self.active, !Task.isCancelled, self.generation == ticket else { return }
+                    self.installStill(image)
+                    self.publish()
+                }
+            }
+        }
+        updateTransport(duration: duration, time: time, playing: playing)
     }
 
     private func updateFavorite(track: SavedTrack, enabled: Bool) {

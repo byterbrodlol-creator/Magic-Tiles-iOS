@@ -109,15 +109,63 @@ struct TelegramCollectionRow: Identifiable {
 }
 
 extension TelegramCollectionRow {
+    /// TDLib can revise expected_size as a file arrives. Ignore stale samples
+    /// and never move the indicator back within the same transfer.
+    static func progress(received: Int64, expected: Int64, previous: Double) -> Double {
+        guard expected > 0 else { return previous }
+        return max(previous, min(1, Double(received) / Double(expected)))
+    }
+
     /// Include file progress between completed tracks, but do not reach 100%
     /// until all expected tracks have been saved into the library.
     static func transferFraction(_ rows: [Self], saved: Int, total: Int?) -> Double? {
         guard let total, total > 0 else { return nil }
         if saved >= total { return 1 }
-        let current = rows.compactMap { row -> Double? in
-            guard case .downloading(let fraction) = row.state, fraction.isFinite else { return nil }
-            return min(1, max(0, fraction))
-        }.max() ?? 0
+        let current = rows.reduce(0.0) { partial, row in
+            guard case .downloading(let fraction) = row.state, fraction.isFinite else { return partial }
+            return max(partial, min(1, fraction))
+        }
         return min(1.0.nextDown, (Double(max(0, saved)) + current) / Double(total))
+    }
+}
+
+/// Bound to a single verified bot response. A partial selection never falls
+/// back to Get All, even on a batch retry or if the bot sent too few messages.
+enum TelegramCollectionScope: Equatable {
+    case all
+    case selected(Set<Int64>)
+
+    func includes(_ row: TelegramCollectionRow) -> Bool {
+        switch self {
+        case .all: return true
+        case .selected(let ids): return row.messageID.map(ids.contains) ?? false
+        }
+    }
+
+    func total(available: Int) -> Int {
+        switch self {
+        case .all: return available
+        case .selected(let ids): return ids.count
+        }
+    }
+
+    func pending(_ rows: [TelegramCollectionRow], retryIndex: Int? = nil) -> [Int] {
+        rows.indices.filter { index in
+            (retryIndex == nil || index == retryIndex) && rows[index].state != .saved && includes(rows[index])
+        }
+    }
+}
+
+extension TelegramMusicResults {
+    static func albumSelection(_ selection: [AlbumTrack], in album: [AlbumTrack]) -> Set<Int>? {
+        guard !selection.isEmpty else { return nil }
+        var result = Set<Int>()
+        for selected in selection {
+            let matches = album.indices.filter {
+                albumIdentity(selected.title, selected.artist, selected.duration ?? 0, album[$0])
+            }
+            guard matches.count == 1, let index = matches.first, result.insert(index).inserted else { return nil }
+        }
+        return result
     }
 }

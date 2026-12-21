@@ -64,15 +64,31 @@ extension SongLibrary {
         }
         return ""
     }
-    static func removeFiles(_ track:SavedTrack,audio:URL)throws{
-        if FileManager.default.fileExists(atPath:audio.path){try FileManager.default.removeItem(at:audio)}
+    static func removeFiles(_ track:SavedTrack,audio:URL?, cleanAnalysis: Bool = true)throws{
+        if let audio {
+            var directory: ObjCBool = false
+            if FileManager.default.fileExists(atPath: audio.path, isDirectory: &directory) {
+                guard !directory.boolValue else { throw CocoaError(.fileReadInvalidFileName) }
+                try FileManager.default.removeItem(at: audio)
+            }
+        }
         if let movie = Self.customMotionCoverURL(track) { try? FileManager.default.removeItem(at: movie) }
         for url in [Self.coverURL(track),Self.customCoverURL(track)].compactMap({$0}) {try? FileManager.default.removeItem(at:url);CoverCache.shared.invalidate(url)}
-        let root=try FileManager.default.url(for:.applicationSupportDirectory,in:.userDomainMask,appropriateFor:nil,create:true)
-        let caches=FileManager.default.urls(for:.cachesDirectory,in:.userDomainMask).first
-        for base in [root,caches].compactMap({$0}) {
-            let cache=base.appendingPathComponent("MusicAnalysis",isDirectory:true)
-            if let files=try? FileManager.default.contentsOfDirectory(at:cache,includingPropertiesForKeys:nil){for url in files where url.lastPathComponent.hasSuffix("-"+track.fingerprint+".json"){try? FileManager.default.removeItem(at:url)}}
+        if cleanAnalysis { removeAnalysis([track.fingerprint]) }
+    }
+    static func removeAnalysis(_ fingerprints: Set<String>) {
+        guard !fingerprints.isEmpty else { return }
+        let files = FileManager.default
+        for location in [FileManager.SearchPathDirectory.applicationSupportDirectory, .cachesDirectory] {
+            guard let base = files.urls(for: location, in: .userDomainMask).first else { continue }
+            let cache = base.appendingPathComponent("MusicAnalysis", isDirectory: true)
+            guard let entries = try? files.contentsOfDirectory(at: cache, includingPropertiesForKeys: nil) else { continue }
+            for url in entries where url.pathExtension == "json" {
+                let name = url.deletingPathExtension().lastPathComponent
+                if let marker = name.lastIndex(of: "-"), fingerprints.contains(String(name[name.index(after: marker)...])) {
+                    try? files.removeItem(at: url)
+                }
+            }
         }
     }
 }

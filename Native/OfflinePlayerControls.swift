@@ -196,19 +196,21 @@ struct OfflineArrowShape: Shape {
                 Group {
                     if page == "root" {
                         WeeklyBanner(profile: weeklyProfile, theme: skin, open: openWeeklyProfile)
-                        Button { navigate("appearance") } label: {
-                            HStack {
-                                Text(L10n.text("Appearance"))
-                                Image(systemName: "chevron.right")
+                        VStack(alignment: .leading, spacing: 10) {
+                            Button { navigate("appearance") } label: {
+                                HStack {
+                                    Text(L10n.text("Appearance"))
+                                    Image(systemName: "chevron.right")
+                                }
+                                .font(.system(size: skin.glass ? 17 : 12, weight: .semibold))
+                                .textCase(skin.glass ? nil : .uppercase)
+                                .tracking(skin.apple ? 0.2 : 1.4).foregroundStyle(skin.muted)
+                                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
                             }
-                            .font(.system(size: skin.glass ? 17 : 12, weight: .semibold))
-                            .textCase(skin.glass ? nil : .uppercase)
-                            .tracking(skin.apple ? 0.2 : 1.4).foregroundStyle(skin.muted)
-                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
-                        }
-                        MusicAppearanceChoices()
-                        WeeklySettings(theme: skin)
-                        if skin.apple { appleCategories } else { categories }
+                            MusicAppearanceChoices()
+                            WeeklySettings(theme: skin)
+                            if skin.apple { appleCategories } else { categories }
+                        }.modifier(WeeklyFollowingSettings())
                     } else { detail }
                 }.id(page).transition(reduced ? .identity : .opacity.combined(with: .offset(x: 12)))
             }

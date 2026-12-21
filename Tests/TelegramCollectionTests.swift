@@ -105,6 +105,58 @@ import Foundation
         let bottom = TelegramCollectionRow(id: 1, title: "Test", artist: "", cover: nil, messageID: 108)
         let shifted = TelegramCollectionRow(id: 2, title: "Test", artist: "", cover: nil, messageID: 108)
         precondition(bottom.presentationID == shifted.presentationID && bottom.id != shifted.id)
-        print("Telegram collection offers, ordered batches and continuous transfer progress passed")
+        verifyTrackSelection()
+        verifyProgress()
+        print("Telegram collection offers, ordered batches, selective downloads and continuous transfer progress passed")
+    }
+
+    static func verifyTrackSelection() {
+        var rows = [101, 105, 107, 112].enumerated().map { index, id in
+            TelegramCollectionRow(id: index, title: "Test", artist: "", messageID: Int64(id))
+        }
+        let scope = TelegramCollectionScope.selected([112, 105])
+        precondition(scope.total(available: 13) == 2)
+        precondition(scope.pending(rows) == [1, 3])
+        precondition(scope.pending(rows, retryIndex: 2).isEmpty)
+        precondition(TelegramCollectionScope.selected([]).pending(rows).isEmpty)
+        rows[1].state = .saved
+        rows[3].state = .failed
+        precondition(scope.pending(rows) == [3])
+        precondition(scope.pending(rows, retryIndex: 1).isEmpty)
+        precondition(scope.pending(rows, retryIndex: 3) == [3])
+        precondition(TelegramCollectionScope.all.pending(rows) == [0, 2, 3])
+        rows.swapAt(0, 3)
+        precondition(scope.pending(rows) == [0])
+        rows[0].messageID = nil
+        precondition(scope.pending(rows).isEmpty)
+
+        typealias Song = TelegramMusicResults.AlbumTrack
+        let first = Song(title: "Intro", artist: "A", duration: 45)
+        let second = Song(title: "Moon", artist: "B", duration: 180)
+        let third = Song(title: "Coda", artist: "C", duration: 210)
+        let album = [first, second, third]
+        precondition(TelegramMusicResults.albumSelection([third, first], in: album) == Set([0, 2]))
+        precondition(TelegramMusicResults.albumSelection([], in: album) == nil)
+        precondition(TelegramMusicResults.albumSelection([third], in: album + [third]) == nil)
+        precondition(TelegramMusicResults.albumSelection([first, first], in: album) == nil)
+        precondition(TelegramMusicResults.albumSelection([second], in: [first, third]) == nil)
+    }
+
+    static func verifyProgress() {
+        typealias Row = TelegramCollectionRow
+        var previous = 0.0
+        let samples: [(Int64, Int64)] = [(1, 4), (2, 4), (1, 4), (4, 12), (0, 0), (12, 12)]
+        for (received, expected) in samples {
+            let value = Row.progress(received: received, expected: expected, previous: previous)
+            precondition(value >= previous && value <= 1)
+            previous = value
+        }
+        precondition(previous == 1)
+        var rows = [Row(id: 0, title: "A", artist: "", state: .downloading(previous))]
+        let importing = Row.transferFraction(rows, saved: 0, total: 13)
+        rows[0].state = .saved
+        rows.append(Row(id: 1, title: "B", artist: "", state: .downloading(0)))
+        precondition(importing == 1.0 / 13)
+        precondition(Row.transferFraction(rows, saved: 1, total: 13) == importing)
     }
 }

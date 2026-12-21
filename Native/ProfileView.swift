@@ -31,7 +31,13 @@ struct ProfileView: View {
     @State private var viewingAvatar=false
     @State private var avatarPhotoFrame:CGRect = .zero
     @State private var avatarPhotoStart:CGRect = .zero
+    @State private var cardEffect = ProfileCardEffect.inherit
+    private var savedEffect: ProfileCardEffect {
+        guard let id = accounts.profile?.id else { return .inherit }
+        return .saved(id)
+    }
     private func setEditing(_ value:Bool){
+        if value { cardEffect = savedEffect }
         withAnimation(reduced ? nil:.easeInOut(duration:0.27)){editing=value}
     }
     private func showAvatar(_ value:Bool){
@@ -215,7 +221,8 @@ struct ProfileView: View {
     }
     @ViewBuilder private var profileBackground:some View {
         if accounts.profile != nil {
-        ProfileBackdrop(palette:palette,appearance:activeAppearance,seed:BackdropVariation.seed(accounts.profile?.id ?? "profile"),motionPaused:viewingAvatar)
+        ProfileBackdrop(palette:palette,appearance:activeAppearance,seed:BackdropVariation.seed(accounts.profile?.id ?? "profile"),
+                        motionPaused:viewingAvatar,stars:(editing ? cardEffect : savedEffect) == .both)
         }else{
         if SpectrumStyle.enabled{SpectrumStyle.base.ignoresSafeArea()}
         else{ZStack{
@@ -244,6 +251,7 @@ struct ProfileView: View {
         profileScroll
             .background{profileBackground}
             .weeklyReveal(profile: accounts.profile, enabled: !editing && (!publicPreview || privateControls))
+            .environment(\.weeklyProfilePalette, palette)
             .accessibilityHidden(viewingAvatar || securityPage)
             .allowsHitTesting(!viewingAvatar && !securityPage)
             .onPreferenceChange(AvatarPhotoSourceKey.self){if !viewingAvatar{avatarPhotoFrame=$0}}
@@ -436,10 +444,10 @@ struct ProfileView: View {
                 }.frame(maxWidth:.infinity,alignment:.leading).layoutPriority(1)
                 Button{showAvatar(true)}label:{
                     ProfileAvatar(symbol:activeAvatar,jpeg:activePhoto,size:112,nickname:p.nickname,accountID:p.id)
-                        .weeklyFace()
                         .avatarPhotoSource()
                         .background(GeometryReader{geo in Color.clear.preference(key:ProfileDestinationKey.self,value:geo.frame(in:.global))})
                         .padding(5).background{ProfileAvatarRing(accent:activeAppearance.accent(palette),progress:phase)}
+                        .weeklyFace()
                         .opacity(heroInFlight || viewingAvatar ? 0:1)
                 }.buttonStyle(RippleButtonStyle(radius:61,color:accent)).accessibilityLabel("View avatar")
             }
@@ -456,9 +464,9 @@ struct ProfileView: View {
         VStack(spacing:9){
             Button{showAvatar(true)}label:{
                 ProfileAvatar(symbol:activeAvatar,jpeg:activePhoto,size:112,nickname:p.nickname,accountID:p.id)
-                        .weeklyFace()
                     .background(GeometryReader{geo in Color.clear.preference(key:ProfileDestinationKey.self,value:geo.frame(in:.global))})
                     .padding(5).background{ProfileAvatarRing(accent:activeAppearance.accent(palette),progress:reduced ? 1:(entranceProgress ?? 1))}
+                    .weeklyFace()
                     .opacity(heroInFlight ? 0:1)
             }.buttonStyle(RippleButtonStyle(radius:61,color:accent)).accessibilityLabel("View avatar")
             ProfileGlyphReveal(value:p.nickname,font:.custom("AvenirNext-Heavy",size:32),ink:.white,lineHeight:42,
@@ -503,7 +511,7 @@ struct ProfileView: View {
                 }.buttonStyle(MenuMotionButtonStyle()).accessibilityLabel("Change avatar")
                 }.padding(SpectrumStyle.enabled ? 16:0)
                     .background{
-                        if SpectrumStyle.enabled{ProfileBackdrop(palette:palette,appearance:appearance,seed:0,compact:true)}
+                        if SpectrumStyle.enabled{ProfileBackdrop(palette:palette,appearance:appearance,seed:BackdropVariation.seed(accounts.profile?.id ?? "profile"),compact:true,stars:cardEffect == .both)}
                     }
                 if !SpectrumStyle.enabled{Text(editNickname.isEmpty ? L10n.text("Your nickname"):editNickname).font(L10n.font("AvenirNext-Heavy", size: 28)).lineLimit(1)}
                 if loadingImage{ProgressView()}
@@ -529,13 +537,13 @@ struct ProfileView: View {
                 Text("DISPLAY NAME").font(.caption.bold()).tracking(1).foregroundStyle(accent)
                 TextField("Nickname",text:$editNickname).textContentType(.nickname).modifier(ProfileField(theme:theme))
             }
-            ProfileAppearanceEditor(appearance:$appearance,palette:palette)
+            ProfileAppearanceEditor(appearance:$appearance,cardEffect:$cardEffect,owner:accounts.profile?.id ?? "profile",palette:palette)
             if let current=accounts.profile,current.revision != editingRevision{
-                Button("Use latest profile"){editUsername=current.username;editNickname=current.nickname;chosenAvatar=current.avatar;chosenPhoto=current.avatarJpeg;editingRevision=current.revision;appearance=ProfileAppearance.decode(current.appearance).simplified}
+                Button("Use latest profile"){editUsername=current.username;editNickname=current.nickname;chosenAvatar=current.avatar;chosenPhoto=current.avatarJpeg;editingRevision=current.revision;appearance=ProfileAppearance.decode(current.appearance).simplified;cardEffect=savedEffect}
                     .buttonStyle(ProfileButton(theme:theme,primary:false))
             }
             Button{
-                accounts.saveProfile(username:editUsername,nickname:editNickname,avatar:chosenAvatar,photo:chosenPhoto,revision:editingRevision,appearance:appearance)
+                accounts.saveProfile(username:editUsername,nickname:editNickname,avatar:chosenAvatar,photo:chosenPhoto,revision:editingRevision,appearance:appearance,cardEffect:cardEffect)
             }label:{
                 if SpectrumStyle.enabled{SpectrumReadyLabel(title:"SAVE CHANGES",accent:SpectrumStyle.accent(accent),animateOnAppear:false)}
                 else{Text("Save changes").font(.headline).frame(maxWidth:.infinity).padding(15)

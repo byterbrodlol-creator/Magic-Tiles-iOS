@@ -392,6 +392,7 @@ struct ContentView: View {
             OfflinePlayerView(game: soloGame, close: { musicMode = false }, embeddedTab: $musicTab,
                 gameplayAudioActive: soloGame.playing || onlineGame.playing, reportAccent: { musicDockAccent = $0 },
                 weeklyProfile: accounts.profile, openWeeklyProfile: { showProfile(from: $0) })
+                .environment(\.weeklyProfilePalette, profilePalette)
         }
         .onPreferenceChange(AvatarAnchorKey.self){if !profileSheet && !$0.isEmpty && profileAnchor != $0{profileAnchor=$0}}
         .accessibilityHidden(profileSheet || (spectrumEnabled && navigation.statsTrack != nil))
@@ -792,7 +793,7 @@ struct ContentView: View {
                                 .avatarAnchor().opacity(profileFlying ? 0:1)
                                 .padding(4).overlay{Circle().strokeBorder(ProfileAppearance.decode(p.appearance).accent(profilePalette),lineWidth:2)}
                         }.padding(16).frame(minHeight:200)
-                         .background{ProfileBackdrop(palette:profilePalette,appearance:ProfileAppearance.decode(p.appearance).simplified,seed:BackdropVariation.seed(p.id),motionPaused:profileSheet,compact:true)}
+                         .background{ProfileCardBackdrop(profile:p,palette:profilePalette,motionPaused:profileSheet)}
                          .clipped().overlay{Rectangle().strokeBorder(.white.opacity(0.2))}
                          .background(GeometryReader{geo in Color.clear.preference(key:SpectrumBannerAnchor.self,value:geo.frame(in:.global))})
                     }.buttonStyle(MenuMotionButtonStyle()).accessibilityLabel("Preview public profile")

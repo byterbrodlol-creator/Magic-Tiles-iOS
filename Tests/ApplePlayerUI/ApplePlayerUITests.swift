@@ -102,6 +102,50 @@ final class ApplePlayerUITests: XCTestCase {
         choices[0].tap()
     }
 
+    @MainActor func testLibrarySelection() {
+        app.launchEnvironment["SPECTRUM_QA_CASE"] = "library"
+        app.launchArguments = ["-MT.offlinePlayer.appearance", "Spectrum",
+                               "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launch()
+        defer { app.terminate() }
+        let menu = control("music-library-actions")
+        waitForHittable(menu, timeout: 30)
+        menu.tap()
+        let pick = app.buttons.matching(NSPredicate(
+            format: "identifier == %@ OR label == %@", "music-library-select", "Select tracks")).firstMatch
+        waitForHittable(pick)
+        pick.tap()
+        let first = control("music-library-select-1")
+        let second = control("music-library-select-2")
+        let addTracks = control("music-library-add")
+        let remove = control("music-library-delete")
+        waitForHittable(first)
+        XCTAssertFalse(remove.isEnabled)
+        first.tap()
+        second.tap()
+        XCTAssertTrue(first.isSelected && second.isSelected)
+        XCTAssertTrue(addTracks.isEnabled)
+        let shot = XCTAttachment(screenshot: app.screenshot())
+        shot.name = "Spectrum – selected tracks"
+        shot.lifetime = .keepAlways
+        add(shot)
+        remove.tap()
+        let cancel = app.alerts.buttons["Cancel"].firstMatch
+        waitForHittable(cancel)
+        cancel.tap()
+        waitForHittable(second)
+        XCTAssertTrue(first.isSelected && second.isSelected)
+        addTracks.tap()
+        let newList = control("music-library-new-playlist")
+        waitForHittable(newList)
+        app.buttons["Done"].firstMatch.tap()
+        let exit = control("music-library-cancel")
+        waitForHittable(exit)
+        exit.tap()
+        waitForHittable(menu)
+        XCTAssertFalse(first.exists)
+    }
+
     @MainActor func testSpectrumShuffle() {
         app.launchEnvironment["SPECTRUM_QA_CASE"] = "spectrum"
         app.launchArguments = ["-MT.offlinePlayer.appearance", "Spectrum",

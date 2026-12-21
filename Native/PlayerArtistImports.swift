@@ -16,6 +16,16 @@ import SwiftUI
     private(set) var collectionListID: UUID?
     private(set) var collectionOwner: String?
     private var collectionAudio: [TelegramMusicTrack] = []
+    private var collectionScope = TelegramCollectionScope.all
+    @Published private(set) var choosingTracks = false
+
+    func collectionTotal(_ count: Int) -> Int {
+        choosingTracks ? count : collectionScope.total(available: count)
+    }
+
+    var canChooseMore: Bool {
+        collectionScope != .all && collectionRows.contains { $0.state != .saved && !collectionScope.includes($0) }
+    }
 
 #if SPECTRUM_VISUAL_CAPTURE
     func loadCollectionFixture(_ rows: [TelegramCollectionRow], owner: String?, status: String, active: Bool) {
@@ -70,8 +80,10 @@ import SwiftUI
         return fingerprints.count == 1 ? fingerprints.first : nil
     }
 
-    func enqueueAlbum(_ album: PlayerArtistCatalog.Release, game: Game, player: OfflinePlayback) {
+    func enqueueAlbum(_ album: PlayerArtistCatalog.Release, game: Game, player: OfflinePlayback,
+                      selection: [Song]? = nil) {
         guard !running else { return }
+        let owner = game.accountOwner
         running = true
         progress = nil
         progressText = L10n.text("Artist looking for album")
@@ -79,10 +91,16 @@ import SwiftUI
             defer { running = false; worker = nil; progress = nil }
             var referenceID: Int64?
             var fingerprints: [Int: String] = [:]
+            var requested = Set<Int>()
             var total = 0
             var pendingCover: Data?
+            func savedCount() -> Int {
+                requested.intersection(fingerprints.keys).count
+            }
             @MainActor func persistAlbum() {
-                guard let referenceID else { return }
+                guard let referenceID, game.accountOwner == owner else { return }
+                let local = Set(game.library.map(\.fingerprint))
+                fingerprints = fingerprints.filter { local.contains($0.value) }
                 let ordered = fingerprints.keys.sorted().compactMap { fingerprints[$0] }
                 game.upsertAlbumPlaylist(referenceID, name:album.collectionName, orderedFingerprints:ordered)
                 if let data = pendingCover, !ordered.isEmpty,
@@ -106,24 +124,45 @@ import SwiftUI
                 let targets = reference.tracks.map {
                     TelegramMusicResults.AlbumTrack(title:$0.title, artist:$0.artist.name, duration:$0.duration)
                 }
-                total = targets.count
+                guard game.accountOwner == owner else { throw CancellationError() }
+                if let selection {
+                    // Storefront rows may be missing or ordered differently.
+                    // Only unique title/artist/duration matches are eligible.
+                    let chosen = selection.map {
+                        TelegramMusicResults.AlbumTrack(title: $0.trackName, artist: $0.artistName,
+                                                        duration: $0.trackTimeMillis.map { Double($0) / 1000 })
+                    }
+                    guard let indices = TelegramMusicResults.albumSelection(chosen, in: targets) else {
+                        progressText = L10n.text("Artist album metadata unavailable")
+                        return
+                    }
+                    requested = indices
+                } else {
+                    requested = Set(targets.indices)
+                }
+                total = requested.count
                 let local = game.library
+                // Include earlier batches from this exact album when ordering
+                // the playlist, without importing unselected library matches.
+                let prior = game.playlists.first { $0.importedAlbumID == reference.id }?.memberTracks(in: local) ?? []
                 var claimed = Set<String>()
                 for (index,target) in targets.enumerated() {
-                    if let value = savedAlbumFingerprint(local, target:target, game:game), claimed.insert(value).inserted {
+                    let candidates = requested.contains(index) ? local : prior
+                    if let value = savedAlbumFingerprint(candidates, target:target, game:game), claimed.insert(value).inserted {
                         fingerprints[index] = value
                     }
                 }
-                let needed = Set(targets.indices.filter { fingerprints[$0] == nil })
+                let needed = requested.subtracting(fingerprints.keys)
                 persistAlbum()
                 if needed.isEmpty {
-                    progressText = String(format:L10n.text("Artist album playlist saved"), fingerprints.count, total)
+                    progressText = String(format:L10n.text("Artist album playlist saved"), savedCount(), total)
                     return
                 }
                 guard try await ready() else { progressText = L10n.text("Artist login"); return }
+                guard game.accountOwner == owner else { throw CancellationError() }
                 progressText = L10n.text("Artist waiting for album")
                 guard let resolved = try await session.requestArtistAlbum(link:reference.link, title:album.collectionName,
-                        artist:album.artistName, total:total, expected:targets, needed:needed, onReceived: { [weak self] count in
+                        artist:album.artistName, total:targets.count, expected:targets, needed:needed, onReceived: { [weak self] count in
                     self?.progress = 0.35 * Double(count) / Double(needed.count)
                     self?.progressText = L10n.text("Artist waiting for album") + " \(count)/\(needed.count)"
                 }) else {
@@ -138,11 +177,12 @@ import SwiftUI
                 for (offset, pair) in resolved.enumerated() {
                     let (index, track) = pair
                     try Task.checkCancellation()
-                    guard revision == session.artistSearchRevision else { throw CancellationError() }
+                    guard revision == session.artistSearchRevision, game.accountOwner == owner,
+                          needed.contains(index) else { throw CancellationError() }
                     progressText = "\(offset + 1)/\(resolved.count) · \(targets[index].title)"
                     progress = 0.35 + 0.65 * Double(offset) / Double(needed.count)
                     do {
-                        let id = try await importTrack(track, game:game, player:player, revision:revision)
+                        let id = try await importTrack(track, game:game, player:player, revision:revision, owner:owner)
                         if let imported = game.library.first(where: { $0.id == id }),
                            claimed.insert(imported.fingerprint).inserted {
                             fingerprints[index] = imported.fingerprint
@@ -160,13 +200,13 @@ import SwiftUI
                     }
                 }
                 persistAlbum()
-                progressText = String(format:L10n.text("Artist album playlist saved"), fingerprints.count, total)
-                if fingerprints.count < total { progressText += " · " + L10n.text("Artist unmatched") }
-                if fingerprints.isEmpty { progressText = L10n.text("Artist album no audio") }
+                progressText = String(format:L10n.text("Artist album playlist saved"), savedCount(), total)
+                if savedCount() < total { progressText += " · " + L10n.text("Artist unmatched") }
+                if savedCount() == 0 { progressText = L10n.text("Artist album no audio") }
             } catch {
                 persistAlbum()
-                let result = total > 0 && !fingerprints.isEmpty
-                    ? " · " + String(format:L10n.text("Artist album playlist saved"), fingerprints.count, total) : ""
+                let result = total > 0 && savedCount() > 0
+                    ? " · " + String(format:L10n.text("Artist album playlist saved"), savedCount(), total) : ""
                 progressText = (Task.isCancelled || error is CancellationError ? L10n.text("Artist cancelled") : error.localizedDescription) + result
             }
         }
@@ -176,6 +216,7 @@ import SwiftUI
         var seen = Set<Int64>()
         let tracks = Array(tracks.filter { seen.insert($0.id).inserted }.prefix(Self.batchLimit))
         guard !running, !tracks.isEmpty else { return }
+        let owner = game.accountOwner
         running = true
         progressText = L10n.text("Artist connecting")
         worker = Task {
@@ -186,6 +227,7 @@ import SwiftUI
                 var skipped = 0
                 for (index, song) in tracks.enumerated() {
                     try Task.checkCancellation()
+                    guard game.accountOwner == owner else { throw CancellationError() }
                     if alreadySaved(song, in: game) { skipped += 1; continue }
                     progress = Double(index) / Double(tracks.count)
                     progressText = "\(index + 1)/\(tracks.count) · \(song.trackName)"
@@ -194,7 +236,7 @@ import SwiftUI
                     }
                     do {
                         guard let track = try await resolve(song) else { continue }
-                        try await importTrack(track, game:game, player:player, revision:session.artistSearchRevision)
+                        try await importTrack(track, game:game, player:player, revision:session.artistSearchRevision, owner:owner)
                         saved += 1
                     } catch let error as TelegramMusicError {
                         try Task.checkCancellation()
@@ -213,17 +255,20 @@ import SwiftUI
     }
 
     @discardableResult
-    private func importTrack(_ track: TelegramMusicTrack, game: Game, player: OfflinePlayback, revision: UUID) async throws -> UUID {
-        try Task.checkCancellation()
-        guard revision == session.artistSearchRevision else { throw CancellationError() }
+    private func importTrack(_ track: TelegramMusicTrack, game: Game, player: OfflinePlayback,
+                             revision: UUID, owner: String?) async throws -> UUID {
+        @MainActor func check() throws {
+            try Task.checkCancellation()
+            guard revision == session.artistSearchRevision, game.accountOwner == owner else { throw CancellationError() }
+        }
+        try check()
         let url = try await download(track)
-        try Task.checkCancellation()
-        guard revision == session.artistSearchRevision else { throw CancellationError() }
+        try check()
         let cover = await session.importArtwork(for: track)
-        try Task.checkCancellation()
-        guard revision == session.artistSearchRevision else { throw CancellationError() }
+        try check()
         let id = try await game.importExternalAudio(url, title:track.title, artist:track.artist,
                                                    fallbackCover:cover, sourceName:"Telegram")
+        try check()
         player.reconcile()
         return id
     }
@@ -268,25 +313,76 @@ import SwiftUI
 }
 
 extension PlayerArtistImports {
+    enum CollectionAction {
+        case all, choose, refresh, download(Set<Int64>), retry(Int?)
+    }
+
+    // The mini player allows leaving the screen and deleting files during
+    // a batch. Do not write a deleted fingerprint back on the next save.
+    private func reconcileSavedTracks(in game: Game) {
+        let local = Set(game.library.map(\.fingerprint))
+        for i in collectionRows.indices {
+            guard let fingerprint = collectionRows[i].fingerprint, !local.contains(fingerprint) else { continue }
+            collectionRows[i].fingerprint = nil
+            collectionRows[i].state = .failed
+            collectionRows[i].cover = nil
+        }
+    }
+
     /// Keep transfer state on the player so Open library and tab changes
     /// don't interrupt the batch or require another bot request.
     func startCollection(_ offer: TelegramCollectionOffer, game: Game, player: OfflinePlayback,
-                         retry: Bool = false, index: Int? = nil) {
+                         action: CollectionAction) {
         guard !running, !session.busy, session.collectionOffer == offer, session.access == .open else { return }
         let revision = session.artistSearchRevision
-        if retry {
-            guard collectionRevision == revision, collectionOwner == game.accountOwner else { return }
-        } else {
+        let owner = game.accountOwner
+        let current = collectionRevision == revision && collectionOwner == owner
+        if current { reconcileSavedTracks(in: game) }
+        let requestMessages: Bool
+        var retryIndex: Int?
+        switch action {
+        case .all, .choose:
+            choosingTracks = false
+            if case .choose = action {
+                choosingTracks = true
+                if current, !collectionRows.isEmpty {
+                    progressText = collectionAudio.count < offer.card.count
+                        ? L10n.text("Album list incomplete") : ""
+                    return
+                }
+            }
             collectionRevision = revision
-            collectionOwner = game.accountOwner
+            collectionOwner = owner
+            collectionScope = .all
+            collectionListID = nil
             collectionRows = []
             collectionAudio = []
+            requestMessages = true
+        case .download(let ids):
+            guard current, choosingTracks, !ids.isEmpty else { return }
+            let scope = TelegramCollectionScope.selected(ids)
+            guard scope.pending(collectionRows).count == ids.count else { return }
+            collectionScope = scope
+            choosingTracks = false
+            requestMessages = false
+        case .refresh:
+            guard current else { return }
+            choosingTracks = true
+            requestMessages = true
+        case .retry(let index):
+            guard current, !choosingTracks else { return }
+            retryIndex = index
+            requestMessages = collectionScope == .all && index == nil && collectionAudio.count < offer.card.count
         }
-        let owner = game.accountOwner
+        let selecting = choosingTracks
+        let scope = collectionScope
         let image = offer.card.kind == .album ? session.collectionCover : nil
-        guard let listID = game.upsertTelegramCollection(offer.key, name: offer.card.title,
-            orderedFingerprints: collectionRows.compactMap(\.fingerprint), albumCover: image) else { return }
-        collectionListID = listID
+        // Loading titles alone must never create a playlist or import any file.
+        if !selecting {
+            guard let listID = game.upsertTelegramCollection(offer.key, name: offer.card.title,
+                orderedFingerprints: collectionRows.compactMap(\.fingerprint), albumCover: image) else { return }
+            collectionListID = listID
+        }
         running = true
         progress = nil
         progressText = L10n.text("Artist waiting for album")
@@ -295,50 +391,51 @@ extension PlayerArtistImports {
             @MainActor func check() throws {
                 try Task.checkCancellation()
                 guard session.artistSearchRevision == revision, session.access == .open,
-                      game.accountOwner == owner, game.playlists.contains(where: { $0.id == listID })
+                      game.accountOwner == owner,
+                      selecting || game.playlists.contains(where: { $0.id == collectionListID })
                 else { throw CancellationError() }
             }
             do {
                 try check()
                 // If Telegram didn't send all files, only an explicit batch
                 // retry may press the free callback again. A row retry is local.
-                if !retry || (index == nil && collectionAudio.count < offer.card.count) {
-                    let old = collectionAudio
-                    let oldRows = collectionRows
+                if requestMessages {
                     var saved: [Int32: TelegramCollectionRow] = [:]
-                    for (track, row) in zip(old, oldRows) where row.state == .saved { saved[track.fileID] = row }
-                    do {
-                        collectionAudio = try await session.collectAudio(offer) { audio in
-                            self.progressText = L10n.text("Artist waiting for album") + " \(audio.count)/\(offer.card.count)"
-                            self.collectionRows = audio.enumerated().map { position, track in
-                                var row = TelegramCollectionRow(id: position, title: track.title, artist: track.artist,
-                                                                messageID: track.messageID)
-                                if let existing = saved[track.fileID] {
-                                    row.state = .saved
-                                    row.cover = existing.cover
-                                    row.fingerprint = existing.fingerprint
-                                }
-                                return row
-                            }
-                        }
-                    } catch {
-                        // Rows received before a cancelled request may not be
-                        // downloaded. Restore only the last committed batch.
-                        collectionAudio = old
-                        collectionRows = oldRows
-                        throw error
+                    for (track, row) in zip(collectionAudio, collectionRows) where row.state == .saved {
+                        saved[track.fileID] = row
+                    }
+                    // Messages can arrive out of order. Publish their count as
+                    // they arrive, and commit one ordered list after reconciliation.
+                    let audio = try await session.collectAudio(offer) { audio in
+                        self.progressText = L10n.text("Artist waiting for album") + " \(audio.count)/\(offer.card.count)"
+                    }
+                    try check()
+                    collectionAudio = audio
+                    collectionRows = audio.enumerated().map { position, track in
+                        let existing = saved[track.fileID]
+                        return TelegramCollectionRow(id: position, title: track.title, artist: track.artist,
+                            cover: existing?.cover, state: existing?.state ?? .waiting,
+                            fingerprint: existing?.fingerprint, messageID: track.messageID)
                     }
                 }
                 try check()
-                for (i, track) in collectionAudio.enumerated() {
-                    guard collectionRows.indices.contains(i), collectionRows[i].state != .saved,
-                          index == nil || index == i else { continue }
+                if selecting {
+                    progressText = collectionAudio.count < offer.card.count
+                        ? L10n.text("Album list incomplete") : ""
+                    return
+                }
+                let total = scope.total(available: offer.card.count)
+                for i in scope.pending(collectionRows, retryIndex: retryIndex) {
                     try check()
+                    let track = collectionAudio[i]
                     progressText = L10n.text("Downloading audio") + " · \(track.title)"
                     collectionRows[i].state = .downloading(0)
                     do {
                         let url = try await download(track)
                         try check()
+                        // TDLib clears its byte counter on return. Hold the full
+                        // row until the file and artwork are committed locally.
+                        collectionRows[i].state = .downloading(1)
                         let fallback: Data?
                         if let image { fallback = image }
                         else { fallback = await session.importArtwork(for: track) }
@@ -351,6 +448,7 @@ extension PlayerArtistImports {
                         }
                         collectionRows[i].fingerprint = item.fingerprint
                         collectionRows[i].state = .saved
+                        reconcileSavedTracks(in: game)
                         game.upsertTelegramCollection(offer.key, name: offer.card.title,
                             orderedFingerprints: collectionRows.compactMap(\.fingerprint), albumCover: nil)
                         player.reconcile()
@@ -363,14 +461,17 @@ extension PlayerArtistImports {
                         try check()
                         collectionRows[i].state = .failed
                     }
-                    progress = Double(collectionRows.filter { $0.state == .saved }.count) / Double(offer.card.count)
+                    let saved = collectionRows.filter { scope.includes($0) && $0.state == .saved }.count
+                    progress = Double(saved) / Double(total)
                 }
-                let saved = collectionRows.filter { $0.state == .saved }.count
-                progressText = saved == offer.card.count ? L10n.text("Saved to music library")
+                let saved = collectionRows.filter { scope.includes($0) && $0.state == .saved }.count
+                progressText = saved == total ? L10n.text("Saved to music library")
                     : L10n.text("Telegram partial collection")
             } catch {
-                for i in collectionRows.indices where collectionRows[i].state != .saved {
-                    collectionRows[i].state = .failed
+                if !selecting {
+                    for i in scope.pending(collectionRows, retryIndex: retryIndex) {
+                        collectionRows[i].state = .failed
+                    }
                 }
                 progressText = Task.isCancelled || error is CancellationError ? L10n.text("Artist cancelled")
                     : L10n.notice((error as? TelegramMusicError)?.localizedDescription ?? "Audio import failed.")
@@ -379,11 +480,12 @@ extension PlayerArtistImports {
     }
 
     var collectionDisplayRows: [TelegramCollectionRow] {
-        var result = collectionRows
-        if let progress = session.downloadProgress, let i = result.firstIndex(where: {
+        guard !choosingTracks else { return collectionRows }
+        var result = collectionScope == .all ? collectionRows : collectionRows.filter(collectionScope.includes)
+        if ownsDownload, let i = result.firstIndex(where: {
             if case .downloading = $0.state { return true }
             return false
-        }) { result[i].state = .downloading(progress) }
+        }) { result[i].state = .downloading(session.downloadProgress ?? 1) }
         return result
     }
 }

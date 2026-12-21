@@ -1,6 +1,7 @@
 import SwiftUI
 import UIKit
 import AVFoundation
+import MediaPlayer
 
 /// Standalone simulator target, not bundled in the standard IPA. Uses the
 /// production view, local audio importer, analysis, and transport.
@@ -246,6 +247,7 @@ import AVFoundation
         guard let embedded = SongLibrary.coverURL(track), let custom = SongLibrary.customCoverURL(track)
         else { return "failed cover paths" }
         try selection.preview.write(to: embedded)
+        guard await exerciseWaveHandoff(cover: embedded) else { return "failed Now Playing handoff" }
         func save(_ data: Data?, motion: URL? = nil, restore: Bool = false) -> Bool {
             library.updateSongInfo(track.id, title: track.title, artist: "QA", cover: data,
                                    restoreCover: restore, motion: motion).isEmpty
@@ -277,7 +279,40 @@ import AVFoundation
         return "passed preview=passed silent=passed save=passed restore=passed delete=passed"
     }
 
+    private func exerciseWaveHandoff(cover: URL) async -> Bool {
+        let session = OfflineNowPlaying()
+        let player = OfflinePlayback()
+        session.activate(player: player)
+        defer { session.deactivate() }
+        let song = WaveCandidate(id: "qa-wave", title: "Test", artist: "Test", artwork: cover,
+                                 album: "Album", backend: .telegramQuery, canSave: false)
+        session.updateWave(track: song, duration: 60, time: 0, playing: true)
+        for _ in 0..<100 {
+            if session.info[MPMediaItemPropertyArtwork] != nil { break }
+            try? await Task.sleep(nanoseconds: 20_000_000)
+        }
+        guard let installed = session.info[MPMediaItemPropertyArtwork] as? MPMediaItemArtwork else { return false }
+        session.updateWave(track: song, duration: 60, time: 12, playing: true)
+        guard (session.info[MPMediaItemPropertyArtwork] as? MPMediaItemArtwork) === installed,
+              session.info[MPMediaItemPropertyAlbumTitle] as? String == "Album",
+              session.info[MPNowPlayingInfoPropertyElapsedPlaybackTime] as? Double == 12,
+              session.info[MPNowPlayingInfoPropertyPlaybackRate] as? Double == 1 else { return false }
+        let next = WaveCandidate(id: "next", title: "Next", artist: "Test", backend: .telegramQuery, canSave: false)
+        session.updateWave(track: next, duration: 0, time: 7, playing: false)
+        return session.info[MPMediaItemPropertyArtwork] == nil &&
+            session.info[MPMediaItemPropertyAlbumTitle] == nil &&
+            session.info[MPNowPlayingInfoPropertyElapsedPlaybackTime] as? Double == 7 &&
+            session.info[MPNowPlayingInfoPropertyPlaybackRate] as? Double == 0
+    }
+
     private func prepare() async {
+        if scenario == "settings-hold-liquid" {
+            // The game and all three music docks share the same touch clock.
+            precondition(ModeHoldControl.indicatorProgress(after: 0.30) == 0)
+            precondition(abs(ModeHoldControl.indicatorProgress(after: 0.475) - 0.5) < 0.001)
+            precondition(ModeHoldControl.indicatorProgress(after: 0.649) < 1)
+            precondition(ModeHoldControl.indicatorProgress(after: 0.65) == 1)
+        }
         if scenario == "motion-cover" {
             let result: String
             if #available(iOS 26.0, *) {

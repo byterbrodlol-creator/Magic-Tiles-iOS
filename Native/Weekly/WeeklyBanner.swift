@@ -61,7 +61,20 @@ private struct WeeklyTabShape: Shape {
     }
 }
 
+private struct WeeklyPaletteKey: EnvironmentKey {
+    static let defaultValue = ThemeStyle.fallbackAdaptive
+}
+
+extension EnvironmentValues {
+    var weeklyProfilePalette: ThemeStyle.Palette {
+        get { self[WeeklyPaletteKey.self] }
+        set { self[WeeklyPaletteKey.self] = newValue }
+    }
+}
+
 struct WeeklyBanner: View {
+    @Environment(\.weeklyProfilePalette) private var palette
+    @Environment(\.weeklyDrag) private var drag
     let profile: AccountProfile?
     let theme: WeeklyTheme
     let open: (CGRect) -> Void
@@ -69,6 +82,8 @@ struct WeeklyBanner: View {
     @Environment(\.verticalSizeClass) private var vertical
     @AppStorage(WeeklyPreference.motion) private var animate = true
     @State private var origin: CGRect = .zero
+    private var appearance: ProfileAppearance { ProfileAppearance.decode(profile?.appearance) }
+    private var accent: Color { profile == nil ? .white : appearance.accent(palette) }
     private var classic: Bool { theme == .classic }
     // The host dock changes the available height when the skin changes.
     // Key only off orientation, otherwise the picker below the banner jumps.
@@ -88,11 +103,14 @@ struct WeeklyBanner: View {
                 .padding(.horizontal, theme.glass ? 22 : 18)
                 .frame(width: geo.size.width, height: geo.size.height)
                 .background {
-                    if classic { Color(white: 0.085) }
+                    if let profile {
+                        ProfileCardBackdrop(profile: profile, palette: palette,
+                                            motionPaused: !animate || reduced || drag.fraction >= 0.75)
+                    } else if classic { Color(white: 0.085) }
                     else {
                         LinearGradient(colors: [Color(white: 0.235), Color(white: 0.10), Color(white: 0.017), Color(white: 0.035)],
                                        startPoint: .topLeading, endPoint: .bottomTrailing)
-                        WeeklyStars(moving: animate && !reduced)
+                        ProfileStars(moving: animate && !reduced && drag.fraction < 0.75)
                     }
                 }
             }
@@ -107,12 +125,12 @@ struct WeeklyBanner: View {
     private func face(_ size: CGFloat) -> some View {
         ProfileAvatar(symbol: profile?.avatar ?? "music.note", jpeg: profile?.avatarJpeg, size: size - 8,
                       nickname: profile?.nickname, accountID: profile?.id)
-            .padding(4).overlay(Circle().strokeBorder(.white, lineWidth: classic ? 0 : 2))
+            .padding(4).overlay(Circle().strokeBorder(accent, lineWidth: classic ? 0 : 2))
             .background(GeometryReader { proxy in
                 let rect = proxy.frame(in: .global)
                 Color.clear.onAppear { origin = rect }.onChange(of: rect) { origin = $0 }
             })
-            .weeklyFace()
+            .weeklyFace(inBanner: true)
     }
 
     private var copy: some View {
@@ -132,62 +150,7 @@ struct WeeklyBanner: View {
                 Text(L10n.text("My profile"))
                 if !classic { Image(systemName: "arrow.up.right") }
             }.font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(classic ? theme.accent : .white).padding(.top, 14)
+                .foregroundStyle(profile == nil && classic ? theme.accent : accent).padding(.top, 14)
         }.lineLimit(1).minimumScaleFactor(0.63)
-    }
-}
-
-private struct WeeklyStars: View {
-    let moving: Bool
-    @State private var born = Date()
-    private static let stars: [[Double]] = {
-        var seed: UInt32 = 305
-        func sample() -> Double {
-            seed = seed &* 1664525 &+ 1013904223
-            return Double(seed) / 4294967296
-        }
-        return (0..<36).map { _ in [sample(), sample(), sample(), sample(), sample()] }
-    }()
-
-    var body: some View {
-        TimelineView(.animation(minimumInterval: 1/30, paused: !moving)) { context in
-            let time = moving ? context.date.timeIntervalSince(born) : 0
-            Canvas { canvas, size in
-                let breath = 0.5 - cos(time * .pi / 13) * 0.5
-                var orbit = canvas
-                orbit.translateBy(x: size.width * (0.72 + 0.01 * breath), y: size.height * (0.61 + 0.07 * breath))
-                orbit.rotate(by: .degrees(-7 * breath))
-                orbit.scaleBy(x: 1 + 0.09 * breath, y: 1 + 0.09 * breath)
-                func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
-                    CGPoint(x: (x / 370 - 0.72) * size.width, y: (y / 200 - 0.61) * size.height)
-                }
-                for n in 0..<13 {
-                    let i = CGFloat(n)
-                    var curve = Path()
-                    curve.move(to: pt(75, 219 + i * 2))
-                    curve.addCurve(to: pt(396, 9 + i * 3), control1: pt(178, 100 - i * 3), control2: pt(244, 247 - i * 6))
-                    orbit.stroke(curve, with: .color(.white.opacity(0.72 * (0.06 + Double(n) * 0.011))), lineWidth: 0.7)
-                }
-                for (i, a) in Self.stars.enumerated() {
-                    let p = (1 - cos(.pi * (time + 6 * a[4]) / (3 + 5 * a[3]))) / 2
-                    let ray = i.isMultiple(of: 8)
-                    let d = (ray ? a[2] * 7 + 5 : a[2] * 1.8 + 0.65) * (0.8 + 0.43 * p)
-                    let rect = CGRect(x: (a[0] * 0.74 + 0.24) * size.width + 10 * p - 4,
-                                      y: a[1] * 0.97 * size.height + 6 - 14 * p, width: d, height: d)
-                    var path = Path(ellipseIn: rect)
-                    if ray {
-                        path = Path()
-                        for n in 0..<8 {
-                            let angle = Double(n) * .pi / 4
-                            let r = n.isMultiple(of: 2) ? d / 2 : d / 9
-                            let point = CGPoint(x: rect.midX + cos(angle) * r, y: rect.midY + sin(angle) * r)
-                            if n == 0 { path.move(to: point) } else { path.addLine(to: point) }
-                        }
-                        path.closeSubpath()
-                    }
-                    canvas.fill(path, with: .color(.white.opacity(0.14 + 0.76 * sin(p * 2.5))))
-                }
-            }
-        }.accessibilityHidden(true)
     }
 }

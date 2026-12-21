@@ -1,6 +1,19 @@
 import SwiftUI
 import UIKit
 
+struct WeeklyDragSample: EnvironmentKey {
+    static var defaultValue: WeeklyDragSample? { nil }
+    let fraction: CGFloat
+    let weeks: [SpectrumWeek]
+}
+
+extension EnvironmentValues {
+    var weeklyDragSample: WeeklyDragSample? {
+        get { self[WeeklyDragSample.self] }
+        set { self[WeeklyDragSample.self] = newValue }
+    }
+}
+
 /// Simulator-only. Never linked into the IPA. Use the same frozen activity as
 /// the five calendar weeks in the HTML, with locally drawn, non-personal artwork.
 struct WeeklyVisualFixture: View {
@@ -10,6 +23,7 @@ struct WeeklyVisualFixture: View {
     @State private var mode = ""
     @State private var avatar: String?
     @State private var calendar = false
+    @State private var weeks: [SpectrumWeek] = []
     private let profileName = "Spectrum QA"
     private let documents = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Documents")
     private var scenario: String { ProcessInfo.processInfo.environment["WEEKLY_DEVICE"] ?? "iphone" }
@@ -38,14 +52,24 @@ struct WeeklyVisualFixture: View {
     }
 
     @ViewBuilder private var screen: some View {
-        if mode == "settings" {
+        if mode == "settings" || mode.hasPrefix("pull-") {
+            let percent = Int(mode.dropFirst(5))
+            let style = ProfileAppearance(primary: "#456AC6", secondary: "#AD4578",
+                                          particleColor: "#FFE9BE", preset: "Sparkles")
             let profile = AccountProfile(id: "weekly-fixture", username: "spectrum", nickname: profileName,
-                                         avatar: "music.note", avatarJpeg: avatar, createdMs: 0, revision: 1)
+                                         avatar: "music.note", avatarJpeg: avatar, createdMs: 0, revision: 1,
+                                         appearance: style.encoded)
             GeometryReader { _ in
                 OfflinePlayerSettings(player: player, theme: .constant("Classic"), vinylStyle: .constant(true),
                                       vinylMotion: .constant(true), accent: theme.accent, sleepMinutes: 0,
                                       setSleep: { _ in }, close: {}, embedded: true,
                                       weeklyProfile: profile)
+                    .environment(\.weeklyDragSample, percent.map {
+                        WeeklyDragSample(fraction: CGFloat($0) / 100, weeks: weeks)
+                    })
+                    // A saturated underlay makes even partial bleed from a
+                    // player below the settings surface visible in captures.
+                    .background(percent == nil ? Color.clear : Color(red: 1, green: 0, blue: 1))
             }
         } else if mode == "save-panel" {
             WeeklyStoryPreview(card: WeeklyStoryCard(week: model.week, index: 0), theme: theme,
@@ -101,6 +125,19 @@ struct WeeklyVisualFixture: View {
     }
 
     @MainActor private func capture() async throws {
+        let owner = "weekly-fixture"
+        let key = ProfileCardEffect.key(owner)
+        let defaults = UserDefaults.standard
+        defaults.removeObject(forKey: key)
+        let style = ProfileAppearance(primary: "#456AC6", secondary: "#AD4578", preset: "Sparkles")
+        guard ProfileCardEffect.saved(owner) == .inherit,
+              ProfileCardEffect.inherit.card(style) == style,
+              ProfileCardEffect.off.card(style).preset == "Off",
+              ProfileCardEffect.stars.card(style).primary == style.primary,
+              ProfileAppearance.decode(style.encoded) == style else { throw CocoaError(.coderInvalidValue) }
+        defaults.set(ProfileCardEffect.stars.rawValue, forKey: key)
+        guard ProfileCardEffect.saved(owner).starsOnCard,
+              ProfileCardEffect.saved("other-weekly-fixture") == .inherit else { throw CocoaError(.coderInvalidValue) }
         if scenario == "interaction" {
             theme = (MusicAppearance(rawValue: UserDefaults.standard.string(forKey: MusicAppearance.key) ?? "") ?? .spectrum).effective
             avatar = WeeklyFixtureData.art(50)?.base64EncodedString()
@@ -110,13 +147,14 @@ struct WeeklyVisualFixture: View {
         let samples = try WeeklyFixtureData.make()
         guard samples.count == 5, let latest = samples.last else { throw CocoaError(.fileReadCorruptFile) }
         avatar = WeeklyFixtureData.art(50)?.base64EncodedString()
+        weeks = samples
         model.fixture(samples, index: 4)
         await WeeklyStoryCard.preload(latest)
         let ready = documents.appendingPathComponent("weekly-ready")
         let exports = documents.appendingPathComponent("weekly-exports")
         try FileManager.default.createDirectory(at: exports, withIntermediateDirectories: true)
         let historical = ["week-1": 1, "week-2": 2, "week-3": 3, "previous": 3]
-        let allCases = ["settings", "week-1", "week-2", "week-3", "previous", "save-panel", "compare-off", "selected-day", "sort-plays", "sort-time-ascending", "selected", "ring", "graph", "table", "hours", "picker", "track", "artist", "album",
+        let allCases = ["settings", "pull-25", "pull-50", "pull-75", "week-1", "week-2", "week-3", "previous", "save-panel", "compare-off", "selected-day", "sort-plays", "sort-time-ascending", "selected", "ring", "graph", "table", "hours", "picker", "track", "artist", "album",
                         "detail", "expanded", "heat", "story-0", "story-1", "story-2", "story-3", "story-4"]
         let modes = scenario == "iphone" ? allCases : ["ring", "table", "detail", "heat", "story-0", "story-4"]
         let themes: [(String, WeeklyTheme)] = [("spectrum", .spectrum), ("classic", .classic), ("liquid", .liquid)]

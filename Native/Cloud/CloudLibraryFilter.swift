@@ -36,6 +36,7 @@ struct CloudSongQuery: Equatable {
 @MainActor final class CloudLibraryProjection: ObservableObject {
     @Published private(set) var rows: [SavedTrack] = []
     private var last: CloudSongQuery?
+    func isCurrent(_ query: CloudSongQuery) -> Bool { last == query }
     func update(_ request: CloudSongQuery, game: Game) async {
         if last == request { return }
         let library = game.library, playlists = game.playlists
@@ -69,8 +70,12 @@ struct CloudSongQuery: Equatable {
                 return list.fingerprints.compactMap { byFingerprint[$0] }
             }
             if let order = request.scope == .recent ? recent : (request.sort == "Queue" ? request.order : nil) {
-                let lookup = Dictionary(uniqueKeysWithValues:sorted.map { ($0.id,$0) })
-                return order.compactMap { lookup[$0] }
+                // Queue restoration can lag behind a new import. A queue
+                // defines the order of Songs, never membership.
+                var lookup = Dictionary(uniqueKeysWithValues:sorted.map { ($0.id,$0) })
+                let ordered = order.compactMap { lookup.removeValue(forKey: $0) }
+                guard request.scope != .recent, !lookup.isEmpty else { return ordered }
+                return ordered + sorted.filter { lookup[$0.id] != nil }
             }
             return sorted
         }
@@ -84,6 +89,7 @@ struct CloudSongQuery: Equatable {
 @MainActor struct CloudFilterMenu: View {
     @Binding var scope: CloudLibraryFilter
     let accent: Color
+    var nested = false
     @ObservedObject private var manager = CloudAccountManager.shared
 
     var body: some View {
@@ -106,8 +112,9 @@ struct CloudSongQuery: Equatable {
                 }
             }
         } label: {
-            Image(systemName:scope == .all ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
-                .font(.title3.bold()).frame(width:44,height:44).foregroundStyle(accent)
+            let symbol = scope == .all ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill"
+            if nested { Label(L10n.text("Cloud source filter"), systemImage: symbol) }
+            else { Image(systemName: symbol).font(.title3.bold()).frame(width:44,height:44).foregroundStyle(accent) }
         }.accessibilityLabel(L10n.text("Cloud source filter"))
     }
     private func option(_ title: String, _ option: CloudLibraryFilter) -> some View {

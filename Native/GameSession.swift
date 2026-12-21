@@ -371,6 +371,10 @@ final class Game: NSObject, ObservableObject {
     }
     func removePlaylist(_ id:UUID){objectWillChange.send();songLibrary.removePlaylist(id)}
     func togglePlaylistTrack(_ id:UUID,_ fingerprint:String){objectWillChange.send();songLibrary.togglePlaylistTrack(id,fingerprint)}
+    func addPlaylistTracks(_ id: UUID, _ fingerprints: [String]) {
+        objectWillChange.send()
+        songLibrary.addTracks(fingerprints, to: id)
+    }
     private func beginSession(){
         let record=SessionProgress.begin(title:title,fingerprint:currentFingerprint,mode:difficulty.rawValue,custom:customActive,accountID:accountOwner,engine:chartEngine.rawValue,chartKey:activeRecordKey)
         lastXPInputHost = -.infinity
@@ -512,25 +516,46 @@ final class Game: NSObject, ObservableObject {
         if result.isEmpty{persistLibrary()}
         return result
     }
-    func deleteSong(_ track:SavedTrack)->String {
-        guard !loading,!playing,library.contains(where:{$0.id==track.id}) else{return "Song is busy. Try again."}
-        do {
-            let audio=try Self.trackFolder().appendingPathComponent(track.filename)
-            if selectedTrackID==track.id {
-                player?.stop();player=nil;file=nil;selectedTrackID=nil;ThemeStyle.adaptivePalette=nil;lyricTicker=nil;notes=[];chartService.maps=[:];chartReports=[];detectedBPM=nil;detectedAttacks=0;duration=0;best=0;customActive=false;title="Choose your song";status="MP3, WAV, M4A"
+    @MainActor func deleteSong(_ track:SavedTrack)->String {
+        deleteSongs([track.id])
+    }
+    @MainActor func deleteSongs(_ ids: Set<UUID>) -> String {
+        guard !loading, !playing, !ids.isEmpty else { return "Song is busy. Try again." }
+        let folder: URL
+        do { folder = try Self.trackFolder() } catch { return error.localizedDescription }
+        let retainedFiles = Set(library.lazy.filter { !ids.contains($0.id) }.map { $0.filename.lowercased() })
+        var removed = Set<UUID>()
+        var hidden: [CloudTrack] = []
+        var failure = ""
+        for track in library where ids.contains(track.id) {
+            do {
+                let audio = folder.appendingPathComponent(track.filename)
+                guard !track.filename.isEmpty, track.filename == audio.lastPathComponent,
+                      track.filename != ".", track.filename != ".." else { throw CocoaError(.fileReadInvalidFileName) }
+                let keepAudio = retainedFiles.contains(track.filename.lowercased())
+                try SongLibrary.removeFiles(track, audio: keepAudio ? nil : audio, cleanAnalysis: false)
+                removed.insert(track.id)
+                if let remote = track.cloud { hidden.append(remote) }
+            } catch {
+                if failure.isEmpty { failure = track.displayTitle + " · " + error.localizedDescription }
             }
-            if selectedTrackID == nil { cloudPreparation.committed(nil) }
-            try SongLibrary.removeFiles(track,audio:audio)
-            if !library.contains(where: { $0.id != track.id && $0.fingerprint == track.fingerprint }) {
-                chartService.evict(track.fingerprint)
-                objectWillChange.send();songLibrary.removeFromPlaylists(track.fingerprint)
-                customMaps.removeAll(fingerprint:track.fingerprint)
-            }
-            library.removeAll{$0.id==track.id}
-            if let remote = track.cloud { Task { @MainActor in CloudAccountManager.shared.hide(remote) } }
-            if cloudPreparation.retry == track.id { cloudPreparation.clearRetry() }
-            persistLibrary();return ""
-        }catch{return error.localizedDescription}
+        }
+        guard !removed.isEmpty else { return failure.isEmpty ? "Song is busy. Try again." : failure }
+        if let selectedTrackID, removed.contains(selectedTrackID) {
+            player?.stop(); player = nil; file = nil; self.selectedTrackID = nil
+            ThemeStyle.adaptivePalette = nil; lyricTicker = nil; notes = []; chartService.maps = [:]
+            chartReports = []; detectedBPM = nil; detectedAttacks = 0; duration = 0; best = 0
+            customActive = false; title = "Choose your song"; status = "MP3, WAV, M4A"
+            cloudPreparation.committed(nil)
+        }
+        if let retry = cloudPreparation.retry, removed.contains(retry) { cloudPreparation.clearRetry() }
+        objectWillChange.send()
+        let orphaned = songLibrary.forgetTracks(removed)
+        for fingerprint in orphaned { chartService.evict(fingerprint) }
+        customMaps.removeAll(fingerprints: orphaned)
+        SongLibrary.removeAnalysis(orphaned)
+        if !hidden.isEmpty { CloudAccountManager.shared.hide(hidden) }
+        return failure
     }
     func toggleFavorite(_ track: SavedTrack) {
         objectWillChange.send();songLibrary.toggleFavorite(track.id)
@@ -865,6 +890,7 @@ final class Game: NSObject, ObservableObject {
     @MainActor func importExternalAudio(_ source: URL, title: String, artist: String,
                                         archive: ArchiveSourceCredit? = nil, fallbackCover: Data? = nil,
                                         synchronizedLyrics: String? = nil, sourceName: String? = nil) async throws -> UUID {
+        let owner = accountOwner
         let ext = source.pathExtension.lowercased()
         guard ["mp3","m4a","flac","wav","aac","aiff","aif","caf","mp4","ogg","opus"].contains(ext) else {
             throw ExternalAudioImportError.invalidAudio
@@ -901,7 +927,7 @@ final class Game: NSObject, ObservableObject {
                 throw error
             }
         }.value
-        if Task.isCancelled {
+        if Task.isCancelled || owner != accountOwner {
             try? FileManager.default.removeItem(at: audio); try? FileManager.default.removeItem(at: cover)
             throw CancellationError()
         }

@@ -651,19 +651,22 @@ private struct ArtistLoadingStatus: View {
 @MainActor struct ArtistImportStatus: View {
     @ObservedObject var imports: PlayerArtistImports
     let accent: Color
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         if !imports.progressText.isEmpty {
             VStack(alignment: .leading, spacing: 3) {
                 HStack {
                     Text(imports.progressText).font(.footnote.monospacedDigit())
+                        .lineLimit(imports.running && !typeSize.isAccessibilitySize ? 1 : nil)
                         .frame(maxWidth: .infinity, alignment: .leading)
                     if imports.running {
                         Button(L10n.text("Cancel")) { imports.cancel() }
                             .frame(minHeight: 44).foregroundStyle(accent)
                     }
-                }
+                }.frame(minHeight: 44)
                 if imports.running { SpectrumTransferRail(accent: accent, fraction: imports.progress) }
+                else { Color.clear.frame(height: 4).accessibilityHidden(true) }
             }
             .padding(.horizontal, 12).padding(.vertical, 6)
             .background(SpectrumStyle.surface)
@@ -912,6 +915,10 @@ private struct ArtistRowEntrance: ViewModifier {
     @State private var retry = 0
     @State private var tracks: [PlayerArtistCatalog.Song] = []
     @State private var loading = true
+    @State private var choosing = false
+    @State private var selected = Set<Int64>()
+    private var tone: Color { skin.apple ? MusicAppearance.tint : accent }
+    private var largeAlbum: Bool { max(album.trackCount ?? 0, tracks.count) > PlayerArtistImports.batchLimit }
     var body: some View {
         ScrollView {
             VStack(alignment:.leading,spacing:14) {
@@ -923,21 +930,29 @@ private struct ArtistRowEntrance: ViewModifier {
                     }
                 }
                 Button {
-                    imports.enqueueAlbum(album, game: game, player: player)
+                    if choosing {
+                        selected.removeAll()
+                        choosing = false
+                    } else {
+                        imports.enqueueAlbum(album, game: game, player: player)
+                    }
                 } label: {
                     HStack(spacing: 10) {
-                        Text(L10n.text("Artist album get all").uppercased())
+                        Text(L10n.text(choosing ? "Cancel" : "Artist album get all")).textCase(skin.apple ? nil : .uppercase)
                             .font(.subheadline.bold()).italic(!skin.apple)
                         Spacer()
-                        Image(systemName: "arrow.down.to.line").font(.subheadline.bold())
+                        Image(systemName: choosing ? "xmark" : "arrow.down.to.line").font(.subheadline.bold())
                     }
                     .padding(.horizontal, 15).frame(maxWidth: .infinity, minHeight: 52)
-                    .foregroundStyle(SpectrumStyle.ink(accent))
-                    .background(SpectrumSlant(left: 0, right: 0.26).fill(accent))
+                    .foregroundStyle(skin.apple ? Color.white : SpectrumStyle.ink(tone))
+                    .background {
+                        if skin.apple { RoundedRectangle(cornerRadius: skin.glass ? 26 : 11).fill(tone) }
+                        else { SpectrumSlant(left: 0, right: 0.26).fill(tone) }
+                    }
                 }
                 .buttonStyle(MenuMotionButtonStyle())
                 .disabled(imports.running)
-                .accessibilityLabel(L10n.text("Artist album get all"))
+                .accessibilityLabel(L10n.text(choosing ? "Cancel" : "Artist album get all"))
 #if SPECTRUM_VISUAL_CAPTURE
                 .onAppear {
                     guard ProcessInfo.processInfo.environment["SPECTRUM_QA_CASE"] == "artist-album-empty",
@@ -947,7 +962,21 @@ private struct ArtistRowEntrance: ViewModifier {
                     try? "get-all visible tracks=0\n".write(to: file, atomically: true, encoding: .utf8)
                 }
 #endif
-                Text(L10n.text("Artist album playlist detail")).font(.caption).foregroundStyle(.secondary)
+                if !tracks.isEmpty && !choosing {
+                    Button { choosing = true } label: {
+                        Label(L10n.text("Album choose tracks"), systemImage: "checkmark.circle")
+                            .font(.subheadline.bold()).foregroundStyle(tone)
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .musicPanel(skin).contentShape(Rectangle())
+                    }.buttonStyle(.plain).disabled(imports.running)
+                        .accessibilityIdentifier("album-choose")
+                }
+                if choosing && largeAlbum {
+                    Text(L10n.count("Album selection limit", PlayerArtistImports.batchLimit))
+                        .font(.caption).foregroundStyle(.secondary)
+                } else {
+                    Text(L10n.text("Artist album playlist detail")).font(.caption).foregroundStyle(.secondary)
+                }
                 Text(L10n.text("Save only audio you have permission to use.")).font(.caption)
                 if loading { ArtistLoadingStatus(title: L10n.text("Artist loading tracks"), accent: accent) }
                 else if tracks.isEmpty {
@@ -957,22 +986,47 @@ private struct ArtistRowEntrance: ViewModifier {
                 }
                 ArtistImportStatus(imports: imports, accent: accent)
                 ForEach(tracks) { song in
-                    HStack(spacing: 10) {
-                        ArtistCatalogArtwork(url: song.artworkUrl100 ?? album.artworkUrl100, size: 46, accent: accent)
-                        Text(song.trackName).font(.subheadline.bold()).lineLimit(2)
-                        Spacer(minLength: 4)
-                        if song.promotionalPreview != nil {
-                            Button { preview.presented = song } label: {
-                                Image(systemName: "play.circle").frame(width: 44, height: 44)
-                            }.accessibilityLabel(L10n.text("Artist play preview")).disabled(gameplayAudioActive)
+                    if choosing {
+                        AlbumTrackChoice(id: song.id, selection: $selected, accent: tone) {
+                            songLabel(song)
                         }
-                        Button { imports.enqueue([song],game:game,player:player) } label: {
-                            Image(systemName:"arrow.down.to.line").frame(width:44,height:44)
-                        }.accessibilityLabel(L10n.text("Artist download")).disabled(imports.running)
+                        .disabled(!selected.contains(song.id) && selected.count >= PlayerArtistImports.batchLimit)
+                    } else {
+                        HStack(spacing: 10) {
+                            songLabel(song)
+                            if song.promotionalPreview != nil {
+                                Button { preview.presented = song } label: {
+                                    Image(systemName: "play.circle").frame(width: 44, height: 44)
+                                }.accessibilityLabel(L10n.text("Artist play preview")).disabled(gameplayAudioActive)
+                            }
+                            Button { imports.enqueue([song],game:game,player:player) } label: {
+                                Image(systemName:"arrow.down.to.line").frame(width:44,height:44)
+                            }.accessibilityLabel(L10n.text("Artist download")).disabled(imports.running)
+                        }
                     }
                 }
             }.padding()
-        }.background(SpectrumStyle.base)
+        }.background(skin.apple ? Color.black : SpectrumStyle.base)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if choosing {
+                AlbumSelectionBar(selection: $selected, available: tracks.map(\.id), accent: tone,
+                                  limit: PlayerArtistImports.batchLimit) {
+                    let songs = tracks.filter { selected.contains($0.id) }
+                    guard !songs.isEmpty, !imports.running else { return }
+                    if largeAlbum {
+                        // Larger albums exceed the verified album API limit.
+                        // Keep the normal per-song path, scoped to this batch.
+                        imports.enqueue(songs, game: game, player: player)
+                    } else {
+                        imports.enqueueAlbum(album, game: game, player: player, selection: songs)
+                    }
+                    choosing = false
+                    selected.removeAll()
+                }
+                .disabled(imports.running)
+                .padding(.horizontal)
+            }
+        }
         .toolbar(.visible,for:.navigationBar)
         .sheet(item: $preview.presented, onDismiss: { preview.stop() }) { song in
             PlayerArtistPreviewSheet(song: song, preview: preview, accent: accent,
@@ -991,10 +1045,19 @@ private struct ArtistRowEntrance: ViewModifier {
                 return
             }
 #endif
+            guard tracks.isEmpty else { return }
             loading = true
-            tracks = (try? await PlayerArtistCatalog.tracks(album)) ?? []
+            let fetched = (try? await PlayerArtistCatalog.tracks(album)) ?? []
+            guard !Task.isCancelled else { return }
+            tracks = fetched
             loading = false
         }
+    }
+
+    @ViewBuilder private func songLabel(_ song: PlayerArtistCatalog.Song) -> some View {
+        ArtistCatalogArtwork(url: song.artworkUrl100 ?? album.artworkUrl100, size: 46, accent: tone)
+        Text(song.trackName).font(.subheadline.bold()).lineLimit(2)
+        Spacer(minLength: 4)
     }
 }
 

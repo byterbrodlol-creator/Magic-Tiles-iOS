@@ -43,12 +43,55 @@ struct ProfileAppearance:Codable,Equatable {
         return Color(red:Double(r+(1-r)*mix),green:Double(g+(1-g)*mix),blue:Double(b+(1-b)*mix))
     }
 }
+/// Per-device rendering choice. Keep the public profile's preset unchanged
+/// so older clients and the server continue to understand its appearance.
+enum ProfileCardEffect: String, CaseIterable {
+    case inherit = "Card matches profile"
+    case stars = "Card stars"
+    case both = "Card and profile stars"
+    case off = "Card effects off"
+
+    static func key(_ owner: String) -> String { "MT.profile.cardEffect." + owner }
+    static func saved(_ owner: String) -> Self {
+        Self(rawValue: UserDefaults.standard.string(forKey: key(owner)) ?? "") ?? .inherit
+    }
+    var starsOnCard: Bool { self == .stars || self == .both }
+    func card(_ appearance: ProfileAppearance) -> ProfileAppearance {
+        var result = appearance
+        if self == .off { result.preset = "Off" }
+        return result
+    }
+}
+
+/// The music and game cards follow the same preference, even if the
+/// user only changed the local effect and kept all public colors.
+struct ProfileCardBackdrop: View {
+    let profile: AccountProfile
+    let palette: ThemeStyle.Palette
+    let motionPaused: Bool
+    @AppStorage private var choice: ProfileCardEffect
+
+    init(profile: AccountProfile, palette: ThemeStyle.Palette, motionPaused: Bool) {
+        self.profile = profile
+        self.palette = palette
+        self.motionPaused = motionPaused
+        _choice = AppStorage(wrappedValue: .inherit, ProfileCardEffect.key(profile.id))
+    }
+
+    var body: some View {
+        ProfileBackdrop(palette: palette, appearance: choice.card(ProfileAppearance.decode(profile.appearance)),
+                        seed: BackdropVariation.seed(profile.id), motionPaused: motionPaused,
+                        compact: true, stars: choice.starsOnCard)
+    }
+}
+
 struct ProfileBackdrop:View {
     let palette:ThemeStyle.Palette
     let appearance:ProfileAppearance
     let seed:Int
     var motionPaused=false
     var compact=false
+    var stars=false
     @Environment(\.accessibilityReduceMotion) private var reduced
     @Environment(\.scenePhase) private var phase
     var body:some View {
@@ -58,7 +101,10 @@ struct ProfileBackdrop:View {
             Color.black
             LinearGradient(colors:[ProfileAppearance.color(appearance.primary) ?? palette.accent,second,palette.screen],startPoint:.topLeading,endPoint:.bottomTrailing)
             Color.black.opacity(0.68)
-            if appearance.preset != "Off" && appearance.density>0 && appearance.opacity>0 {
+            if stars && appearance.density > 0 && appearance.opacity > 0 {
+                ProfileStars(moving: !motionPaused && !reduced && phase == .active, appearance: appearance,
+                             tint: ProfileAppearance.color(appearance.particleColor) ?? .white)
+            } else if appearance.preset != "Off" && appearance.density>0 && appearance.opacity>0 {
                 TimelineView(.animation(minimumInterval:1.0/30,paused:motionPaused || reduced || phase != .active || appearance.speed==0)){timeline in
                     let time=reduced ? 0:max(0,timeline.date.timeIntervalSince(ProfileMotion.backgroundEpoch))*appearance.speed*2
                     Canvas{ctx,size in
@@ -77,6 +123,8 @@ struct ProfileBackdrop:View {
 }
 struct ProfileAppearanceEditor:View {
     @Binding var appearance:ProfileAppearance
+    @Binding var cardEffect: ProfileCardEffect
+    let owner: String
     let palette:ThemeStyle.Palette
     @Environment(\.profileAccent) private var profileAccent
     private var accent:Color{profileAccent ?? palette.accent}
@@ -116,6 +164,7 @@ struct ProfileAppearanceEditor:View {
                 ColorPicker("Secondary color",selection:Binding(get:{ProfileAppearance.color(appearance.secondary) ?? palette.accentDeep},set:{appearance.secondary=ProfileAppearance.hex($0)}),supportsOpacity:false)
                     .padding(12).background(Color.black.opacity(0.22),in:RoundedRectangle(cornerRadius:10))
             }
+            cardStyle
             VStack(alignment:.leading,spacing:10){
                 Button{
                     withAnimation(reduced ? nil:.easeInOut(duration:0.25)){effectsExpanded.toggle()}
@@ -168,6 +217,28 @@ struct ProfileAppearanceEditor:View {
 
         }
     }
+    private var cardStyle: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ZStack(alignment: .leading) {
+                ProfileBackdrop(palette: palette, appearance: cardEffect.card(appearance),
+                                seed: BackdropVariation.seed(owner), compact: true, stars: cardEffect.starsOnCard)
+                Text(L10n.text("Player profile")).font(.headline).foregroundStyle(.white).padding(14)
+            }
+            .frame(height: 88)
+            .clipShape(RoundedRectangle(cornerRadius: SpectrumStyle.enabled ? 0 : 12))
+            Picker(L10n.text("Profile card effect"), selection: $cardEffect) {
+                ForEach(ProfileCardEffect.allCases, id: \.self) { choice in
+                    Text(L10n.text(choice.rawValue)).tag(choice)
+                }
+            }
+            .pickerStyle(.menu)
+            .tint(accent)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .accessibilityIdentifier("profile.card.effect")
+            Text(L10n.text("Profile card effect detail")).font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
     private func option(_ title:String,_ subtitle:String,_ icon:String,_ selected:Bool,action:@escaping ()->Void)->some View{
         Button{withAnimation(reduced ? nil:.easeInOut(duration:0.22)){action()}}label:{
             HStack(spacing:12){
@@ -181,5 +252,61 @@ struct ProfileAppearanceEditor:View {
             }.padding(14).background(Color.black.opacity(0.24),in:RoundedRectangle(cornerRadius:12))
                 .overlay{RoundedRectangle(cornerRadius:12).strokeBorder(selected ? accent.opacity(0.85):Color.white.opacity(0.10))}
         }.buttonStyle(RippleButtonStyle(color:accent))
+    }
+}
+
+struct ProfileStars: View {
+    let moving: Bool
+    var appearance = ProfileAppearance()
+    var tint = Color.white
+    private static let stars: [[Double]] = {
+        var seed: UInt32 = 305
+        func sample() -> Double {
+            seed = seed &* 1664525 &+ 1013904223
+            return Double(seed) / 4294967296
+        }
+        return (0..<103).map { _ in [sample(), sample(), sample(), sample(), sample()] }
+    }()
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1/30, paused: !moving || appearance.speed == 0)) { context in
+            let time = moving ? max(0, context.date.timeIntervalSince(ProfileMotion.backgroundEpoch)) * appearance.speed * 2 : 0
+            Canvas { canvas, size in
+                let breath = 0.5 - cos(time * .pi / 13) * 0.5
+                var orbit = canvas
+                orbit.translateBy(x: size.width * (0.72 + 0.01 * breath), y: size.height * (0.61 + 0.07 * breath))
+                orbit.rotate(by: .degrees(-7 * breath))
+                orbit.scaleBy(x: 1 + 0.09 * breath, y: 1 + 0.09 * breath)
+                func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+                    CGPoint(x: (x / 370 - 0.72) * size.width, y: (y / 200 - 0.61) * size.height)
+                }
+                for n in 0..<13 {
+                    let i = CGFloat(n)
+                    var curve = Path()
+                    curve.move(to: pt(75, 219 + i * 2))
+                    curve.addCurve(to: pt(396, 9 + i * 3), control1: pt(178, 100 - i * 3), control2: pt(244, 247 - i * 6))
+                    orbit.stroke(curve, with: .color(tint.opacity(0.72 * (0.06 + Double(n) * 0.011))), lineWidth: 0.25 + 0.9 * appearance.size)
+                }
+                for (i, a) in Self.stars.prefix(Int((appearance.density * 103).rounded())).enumerated() {
+                    let p = (1 - cos(.pi * (time + 6 * a[4]) / (3 + 5 * a[3]))) / 2
+                    let ray = i.isMultiple(of: 8)
+                    let d = (ray ? a[2] * 7 + 5 : a[2] * 1.8 + 0.65) * (0.8 + 0.43 * p) * (0.55 + appearance.size * 0.9)
+                    let rect = CGRect(x: (a[0] * 0.74 + 0.24) * size.width + 10 * p - 4,
+                                      y: a[1] * 0.97 * size.height + 6 - 14 * p, width: d, height: d)
+                    var path = Path(ellipseIn: rect)
+                    if ray {
+                        path = Path()
+                        for n in 0..<8 {
+                            let angle = Double(n) * .pi / 4
+                            let r = n.isMultiple(of: 2) ? d / 2 : d / 9
+                            let point = CGPoint(x: rect.midX + cos(angle) * r, y: rect.midY + sin(angle) * r)
+                            if n == 0 { path.move(to: point) } else { path.addLine(to: point) }
+                        }
+                        path.closeSubpath()
+                    }
+                    canvas.fill(path, with: .color(tint.opacity(0.14 + 0.76 * sin(p * 2.5))))
+                }
+            }
+        }.opacity(appearance.opacity).accessibilityHidden(true)
     }
 }

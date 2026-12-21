@@ -13,6 +13,10 @@ import struct
 import subprocess
 import sys
 import time
+from statistics import median
+
+sys.path.insert(0, "Tests")
+from SpectrumCaptureChecks import bitmap
 
 primary, bundle, root, phase = sys.argv[1:]
 out = Path(root) / "captures" / "weekly"
@@ -43,6 +47,45 @@ def verify_exports(directory):
         assert len(digests) == 5, f"Indistinguishable exported scenes in {skin}"
     print("Validated 15 native 1080 x 1920 PNGs", flush=True)
 
+def verify_reveal(folder):
+    # The fixture photo has amber rings. Measure their actual position on
+    # screen, independently of SwiftUI anchors. Stay above the album art.
+    previous = None
+    for mode, bottom in (("settings", 0.35), ("pull-25", 0.32),
+                         ("pull-50", 0.27), ("pull-75", 0.21)):
+        shot = folder / f"{mode}.png"
+        data, width, signed_height, bits, stride, offset = bitmap(shot)
+        height = abs(signed_height)
+        def pixel(x, y):
+            row = height - 1 - y if signed_height > 0 else y
+            start = offset + row * stride + x * (bits // 8)
+            b, g, r = data[start:start+3]
+            return r, g, b
+        if mode == "settings":
+            # The custom blue gradient must replace the neutral placeholder.
+            area = [pixel(width * i // 100, height * j // 100)
+                    for i in range(7, 13) for j in range(22, 30)]
+            assert median(b - r for r, g, b in area) > 10, shot
+        else:
+            # A bright magenta player under the settings must stay hidden.
+            edges = [pixel(x, y) for x in (width // 100, width * 99 // 100)
+                     for y in range(height // 8, height * 9 // 10, 8)]
+            assert median(min(r, b) - g for r, g, b in edges) < 15, shot
+        rows = []
+        for y in range(height // 14, int(height * bottom), 3):
+            for x in range(0, width, 3):
+                r, g, b = pixel(x, y)
+                if r > g + 18 and g > b + 12 and r > 1.5 * b and r > 42:
+                    rows.append(y)
+        assert len(rows) > 100, f"Missing profile photo in {shot}"
+        center = median(rows)
+        if previous is not None:
+            # A jump to the header on frame one, a frozen or a duplicated
+            # photo must not pass simply because the handle still moves.
+            assert 0.005 < (previous - center) / height < 0.095, (shot, previous, center)
+        previous = center
+        print(f"{folder.name}/{mode} avatar y={center} px", flush=True)
+
 def capture(device, role):
     directory = Path(sim("get_app_container", device, bundle, "data")) / "Documents"
     directory.mkdir(exist_ok=True)
@@ -52,7 +95,7 @@ def capture(device, role):
     error.unlink(missing_ok=True)
     env = dict(os.environ, SIMCTL_CHILD_SPECTRUM_QA_CASE="weekly", SIMCTL_CHILD_WEEKLY_DEVICE=role)
     print(sim("launch", "--terminate-running-process", device, bundle,
-              "-MT.interfaceLanguage", "ru", env=env), flush=True)
+              "-MT.interfaceLanguage", "ru", env=env, timeout=180), flush=True)
     seen = set()
     deadline = time.monotonic() + 180
     while True:
@@ -77,9 +120,11 @@ def capture(device, role):
         seen.add(token)
         ready.unlink()
         deadline = time.monotonic() + 120
-    assert len(seen) == (81 if role == "iphone" else 18), seen
+    assert len(seen) == (90 if role == "iphone" else 18), seen
     if role == "iphone":
         verify_exports(directory / "weekly-exports")
+        for skin in ("spectrum", "classic", "liquid"):
+            verify_reveal(out / role / skin)
     print(f"Captured {len(seen)} native weekly screens on {role}", flush=True)
 
 if phase == "primary":

@@ -42,7 +42,13 @@ struct CustomMapStore {
     }
 
     mutating func removeAll(fingerprint: String) {
-        maps = maps.filter { !$0.key.hasPrefix(fingerprint + "|") }
+        removeAll(fingerprints: [fingerprint])
+    }
+
+    mutating func removeAll(fingerprints: Set<String>) {
+        let remaining = maps.filter { !fingerprints.contains($0.value.fingerprint) }
+        guard maps.count != remaining.count else { return }
+        maps = remaining
         write(maps)
     }
 }

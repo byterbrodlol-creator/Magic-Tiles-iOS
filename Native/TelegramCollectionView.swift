@@ -18,6 +18,10 @@ import UIKit
     let retry: (Int?) -> Void
     let openLibrary: () -> Void
     let cancel: () -> Void
+    var selection: Binding<Set<Int64>>? = nil
+    var canChooseMore = false
+    var choose: (() -> Void)? = nil
+    var refresh: (() -> Void)? = nil
 
     @Environment(\.musicAppearance) private var skin
     @Environment(\.accessibilityReduceMotion) private var reduced
@@ -47,14 +51,33 @@ import UIKit
             VStack(alignment: .leading, spacing: 14) {
                 header(saved: saved, failed: failed, total: total)
                 VStack(alignment: .leading, spacing: 14) {
-                    if started {
+                    if selection != nil {
+                        if !status.isEmpty {
+                            progress(fraction: nil)
+                        }
+                        if running {
+                            secondaryButton("Cancel", action: cancel)
+                        } else if rows.isEmpty, let choose {
+                            secondaryButton("Retry", action: choose)
+                        } else if let refresh {
+                            secondaryButton("Album refresh list", action: refresh)
+                        }
+                    } else if started {
                         progress(fraction: fraction).transition(.opacity)
                         actionRow(canRetry: failed > 0 || (total ?? 0) > rows.count).transition(.opacity)
+                        if !running, failed > 0, canChooseMore, let choose {
+                            secondaryButton("Album choose tracks", action: choose)
+                        }
                     } else {
                         if !status.isEmpty {
                             Text(L10n.notice(status)).font(.caption).foregroundStyle(.secondary)
                         }
                         getAll.transition(.opacity)
+                        if let choose {
+                            secondaryButton("Album choose tracks", action: choose)
+                                .disabled(running)
+                                .accessibilityIdentifier("album-choose")
+                        }
                     }
                 }
                 .animation(reduced ? nil : .easeInOut(duration: 0.25), value: started)
@@ -62,15 +85,22 @@ import UIKit
             LazyVStack(spacing: 0) {
                 ForEach(visibleRows, id: \.presentationID) { row in
                     VStack(spacing: 0) {
-                        track(row)
+                        if let selection, let id = row.messageID, row.state != .saved {
+                            AlbumTrackChoice(id: id, selection: selection, accent: tone) {
+                                TelegramCover(data: row.cover ?? (kind == .album ? cover : nil),
+                                              size: 46, accent: tone)
+                                trackLabel(row)
+                            }
+                            .padding(.vertical, 11)
+                        } else {
+                            track(row)
+                        }
                         Divider()
                     }
                     .transition(.opacity)
                 }
             }
             .padding(.top, visibleRows.isEmpty ? 0 : 14)
-            // Files arriving may add rows; progress ticks never animate the layout.
-            .animation(reduced ? nil : .easeOut(duration: 0.24), value: visibleRows.map(\.presentationID))
         }
         .padding(skin.apple ? 16 : 14)
         .musicPanel(skin, radius: skin.glass ? 26 : 14)
@@ -84,7 +114,7 @@ import UIKit
         let artSize = Self.artSize(for: skin)
         let label = L10n.text(kind == .album ? "Album" : "Playlist")
         let detail: String
-        if started {
+        if started && selection == nil {
             let savedText = L10n.text("Saved") + " \(saved)" + (total.map { " / \($0)" } ?? "")
             detail = failed > 0 ? savedText + " · " + L10n.text("Failed") + " \(failed)" : savedText
         } else {
@@ -107,6 +137,7 @@ import UIKit
                 Text(title).font(skin.apple ? .title3.bold() : .headline)
                     .lineLimit(typeSize.isAccessibilitySize ? nil : 3)
                 Text(detail).font(.caption).monospacedDigit().foregroundStyle(.secondary)
+                    .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -163,6 +194,10 @@ import UIKit
             if let action {
                 secondaryButton(action) { if running { cancel() } else { retry(nil) } }
                     .transition(.opacity)
+            } else if canChooseMore, let choose {
+                secondaryButton("Album choose tracks", action: choose)
+            } else if let refresh {
+                secondaryButton("Album refresh list", action: refresh)
             }
             secondaryButton("Open library", action: openLibrary)
         }
@@ -186,6 +221,18 @@ import UIKit
         }
     }
 
+    private func trackLabel(_ row: TelegramCollectionRow) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(row.title).font(skin.apple ? .subheadline.weight(.medium) : .footnote.bold())
+                .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
+            if !row.artist.isEmpty {
+                Text(row.artist).font(.caption).foregroundStyle(.secondary)
+                    .lineLimit(typeSize.isAccessibilitySize ? nil : 1)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
     private func track(_ row: TelegramCollectionRow) -> some View {
         let failed = row.state == .failed
         let saved = row.state == .saved
@@ -206,37 +253,107 @@ import UIKit
                                                    endPoint: .bottomTrailing), lineWidth: 2.5)
                             .animation(reduced ? nil : .linear(duration: 0.28), value: row.fraction)
                     }
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(row.title).font(skin.apple ? .subheadline.weight(.medium) : .footnote.bold())
-                    if !row.artist.isEmpty { Text(row.artist).font(.caption).foregroundStyle(.secondary) }
-                }
-                .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
-                .frame(maxWidth: .infinity, alignment: .leading)
+                trackLabel(row)
             }
             HStack(spacing: 4) {
                 ZStack(alignment: .trailing) {
-                    if !failed && !typeSize.isAccessibilitySize {
-                        // Reserve the same trailing column when a download becomes Saved.
+                    if !typeSize.isAccessibilitySize {
+                        // Keep the text column unchanged through waiting,
+                        // downloading, failure, retry and completion.
                         Text(L10n.text("Downloading")).hidden().accessibilityHidden(true)
+                        Text(L10n.text("Waiting")).hidden().accessibilityHidden(true)
                         Text(L10n.text("Saved")).padding(.leading, 18).hidden().accessibilityHidden(true)
+                        Text(L10n.text("Retry")).hidden().accessibilityHidden(true)
                     }
-                    HStack(spacing: 4) {
-                        if saved { TelegramVectorIcon(glyph: .check, size: 14) }
-                        Text(row.stateLabel).accessibilityValue(row.progressValue)
+                    if failed && !running {
+                        Button { retry(row.id) } label: {
+                            Text(L10n.text("Retry")).frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                        }
+                        .foregroundStyle(tone)
+                        .accessibilityLabel(L10n.text("Retry") + " " + row.title)
+                    } else {
+                        HStack(spacing: 4) {
+                            if saved { TelegramVectorIcon(glyph: .check, size: 14) }
+                            Text(row.stateLabel).accessibilityValue(row.progressValue)
+                        }
                     }
                 }.font(.caption2.bold()).textCase(skin.apple ? nil : .uppercase)
-                if failed && !running {
-                    Button { retry(row.id) } label: {
-                        Text(L10n.text("Retry")).font(.caption.bold())
-                            .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
-                    }
-                    .foregroundStyle(tone)
-                    .accessibilityLabel(L10n.text("Retry") + " " + row.title)
-                }
             }.foregroundStyle(failed ? errorColor : saved ? tone : Color.secondary)
         }
         .padding(.vertical, 11)
         .accessibilityElement(children: failed ? .contain : .combine)
+    }
+}
+
+/// One full-width hit area for each song in either album browser.
+struct AlbumTrackChoice<Label: View>: View {
+    let id: Int64
+    @Binding var selection: Set<Int64>
+    let accent: Color
+    @ViewBuilder let label: () -> Label
+    @Environment(\.musicAppearance) private var skin
+
+    var body: some View {
+        let selected = selection.contains(id)
+        Button {
+            if selected { selection.remove(id) } else { selection.insert(id) }
+        } label: {
+            HStack(spacing: 10) {
+                label()
+                let symbol = skin.apple ? "circle" : "square"
+                Image(systemName: selected ? "checkmark.\(symbol).fill" : symbol)
+                    .font(.title2).foregroundStyle(selected ? (skin.apple ? MusicAppearance.tint : accent) : Color.secondary)
+                    .frame(width: 32, height: 44)
+                    .accessibilityHidden(true)
+            }
+            .frame(maxWidth: .infinity, minHeight: 46).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityIdentifier("album-choice-\(id)")
+    }
+}
+
+/// Keep the action reachable at the end of long albums, above the mini player.
+struct AlbumSelectionBar: View {
+    @Binding var selection: Set<Int64>
+    let available: [Int64]
+    let accent: Color
+    var limit: Int? = nil
+    let download: () -> Void
+    @Environment(\.musicAppearance) private var skin
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        let tone = skin.apple ? MusicAppearance.tint : accent
+        let allSelected = selection.count == available.count || available.count > (limit ?? Int.max)
+        let layout = typeSize.isAccessibilitySize ? AnyLayout(VStackLayout(spacing: 4)) : AnyLayout(HStackLayout(spacing: 8))
+        layout {
+            Button(L10n.text(allSelected ? "Clear" : "Album select all")) {
+                selection = allSelected ? [] : Set(available)
+            }
+            .padding(.horizontal, 8).frame(minHeight: 44).foregroundStyle(tone)
+            .disabled(allSelected && selection.isEmpty)
+            Button(action: download) {
+                Text(L10n.count("Album download selected", selection.count))
+                    .monospacedDigit()
+                    .padding(.horizontal, 8)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .foregroundStyle(skin.apple ? Color.white : SpectrumStyle.ink(tone))
+                    .background {
+                        if skin.apple { RoundedRectangle(cornerRadius: skin.glass ? 23 : 11).fill(tone) }
+                        else { SpectrumSlant(left: 0, right: 0.26).fill(tone) }
+                    }
+            }
+            .accessibilityIdentifier("album-download-selected")
+            .disabled(selection.isEmpty)
+            .opacity(selection.isEmpty ? 0.48 : 1)
+        }
+        .font(.subheadline.weight(skin.apple ? .semibold : .heavy))
+        .textCase(skin.apple ? nil : .uppercase)
+        .buttonStyle(.plain)
+        .padding(8)
+        .musicPanel(skin, radius: skin.glass ? 28 : 15)
     }
 }
 

@@ -235,9 +235,33 @@ final class SongLibrary {
         if playlists[i].fingerprints.contains(fingerprint){playlists[i].fingerprints.removeAll{$0==fingerprint}}else{playlists[i].fingerprints.append(fingerprint)}
         persistPlaylists()
     }
-    func removeFromPlaylists(_ fingerprint:String){
-        for i in playlists.indices{playlists[i].fingerprints.removeAll{$0==fingerprint}}
+    /// Keep the order of the selection. Adding an existing member must never
+    /// remove it, including when a local and cloud copy share a fingerprint.
+    func addTracks(_ fingerprints: [String], to id: UUID) {
+        guard let i = playlists.firstIndex(where: { $0.id == id }) else { return }
+        var known = Set(playlists[i].fingerprints)
+        let valid = Set(tracks.map(\.fingerprint))
+        let additions = fingerprints.filter { !$0.isEmpty && valid.contains($0) && known.insert($0).inserted }
+        guard !additions.isEmpty else { return }
+        playlists[i].fingerprints.append(contentsOf: additions)
         persistPlaylists()
+    }
+
+    /// Commit only the files which were actually removed. Playlists, maps
+    /// and cached analysis belong to the recording, not its individual copies.
+    func forgetTracks(_ ids: Set<UUID>) -> Set<String> {
+        let removed = Set(tracks.lazy.filter { ids.contains($0.id) }.map(\.fingerprint))
+        guard !removed.isEmpty else { return [] }
+        tracks.removeAll { ids.contains($0.id) }
+        let orphaned = removed.subtracting(tracks.map(\.fingerprint))
+        var changed = false
+        for i in playlists.indices where !orphaned.isDisjoint(with: playlists[i].fingerprints) {
+            playlists[i].fingerprints.removeAll { orphaned.contains($0) }
+            changed = true
+        }
+        if changed { persistPlaylists() }
+        persist()
+        return orphaned
     }
     /// Avoid overwriting imported lyrics, or an edit/replacement that happened during lookup.
     /// The caller validates timing and publishes the committed catalogue change.

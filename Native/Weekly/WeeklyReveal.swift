@@ -8,6 +8,38 @@ private struct WeeklyBounds: PreferenceKey {
     }
 }
 
+// Hide just the source (including its border) in the frame that the
+// moving avatar takes over. The anchor must remain in the layout.
+struct WeeklyDrag: EnvironmentKey {
+    let fraction: CGFloat
+    let distance: CGFloat
+    static let defaultValue = WeeklyDrag(fraction: 0, distance: 0)
+}
+
+extension EnvironmentValues {
+    var weeklyDrag: WeeklyDrag {
+        get { self[WeeklyDrag.self] }
+        set { self[WeeklyDrag.self] = newValue }
+    }
+}
+
+struct WeeklyFollowingSettings: ViewModifier {
+    @Environment(\.weeklyDrag) private var drag
+    func body(content: Content) -> some View {
+        content.offset(y: drag.distance).opacity(max(0, 1 - 1.95 * Double(drag.fraction)))
+    }
+}
+
+private struct WeeklySourceFace: ViewModifier {
+    @Environment(\.weeklyDrag) private var drag
+    let key: String
+
+    func body(content: Content) -> some View {
+        content.opacity(drag.fraction > 0 ? 0 : 1)
+            .anchorPreference(key: WeeklyBounds.self, value: .bounds) { [key: $0] }
+    }
+}
+
 struct WeeklyTravel: PreferenceKey {
     static var defaultValue: CGFloat { 0 }
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
@@ -15,12 +47,15 @@ struct WeeklyTravel: PreferenceKey {
 
 extension View {
     func weeklyBanner() -> some View {
-        anchorPreference(key: WeeklyBounds.self, value: .bounds) { ["banner": $0] }
-            .padding(.bottom, 44)
+        // Writing a new preference here would discard the nested avatar
+        // anchor and put the moving image at its destination on frame one.
+        transformAnchorPreference(key: WeeklyBounds.self, value: .bounds) { bounds, banner in
+            bounds["banner"] = banner
+        }.padding(.bottom, 44)
     }
 
-    func weeklyFace() -> some View {
-        anchorPreference(key: WeeklyBounds.self, value: .bounds) { ["face": $0] }
+    func weeklyFace(inBanner: Bool = false) -> some View {
+        modifier(WeeklySourceFace(key: inBanner ? "bannerFace" : "face"))
     }
 
     func weeklyReveal(profile: AccountProfile?, enabled: Bool = true) -> some View {
@@ -103,6 +138,7 @@ extension View {
 private struct WeeklyReveal: ViewModifier {
     let profile: AccountProfile?
     let enabled: Bool
+    @Environment(\.weeklyProfilePalette) private var palette
     @StateObject private var pull = WeeklyPull()
     @StateObject private var model = WeeklyReportModel()
     @AppStorage(MusicAppearance.key) private var appearance = MusicAppearance.spectrum
@@ -110,6 +146,10 @@ private struct WeeklyReveal: ViewModifier {
     @Environment(\.accessibilityReduceMotion) private var reduced
     @Environment(\.scenePhase) private var phase
     @State private var calendar = false
+    @State private var distance: CGFloat = 0
+#if SPECTRUM_VISUAL_CAPTURE
+    @Environment(\.weeklyDragSample) private var sample
+#endif
     private var theme: WeeklyTheme { appearance.effective }
     private var motion: Bool { animate && !reduced }
     private var progress: CGFloat { enabled ? pull.value : 0 }
@@ -127,18 +167,28 @@ private struct WeeklyReveal: ViewModifier {
         content
             .allowsHitTesting(progress == 0)
             .accessibilityHidden(progress > 0)
-            .opacity(1 - min(1, Double(fade) * 1.45))
+            .environment(\.weeklyDrag, WeeklyDrag(fraction: progress, distance: motion ? progress * distance : 0))
             .overlayPreferenceValue(WeeklyBounds.self) { bounds in
                 GeometryReader { geo in
                     if enabled, let anchor = bounds["banner"] {
                         let banner = geo[anchor]
-                        let face = bounds["face"].map { geo[$0] }
-                        overlay(geo.size, banner: banner, face: face)
+                        let source = bounds["bannerFace"] ?? bounds["face"]
+                        overlay(geo.size, banner: banner, face: source.map { geo[$0] },
+                                inBanner: bounds["bannerFace"] != nil)
                     }
                 }
             }
             .preference(key: WeeklyTravel.self, value: progress)
-            .onAppear { if enabled { model.refresh() } }
+            .onAppear {
+#if SPECTRUM_VISUAL_CAPTURE
+                if let sample {
+                    model.fixture(sample.weeks, index: 4)
+                    pull.value = sample.fraction
+                    return
+                }
+#endif
+                if enabled { model.refresh() }
+            }
             .onReceive(NotificationCenter.default.publisher(for: SpectrumStatistics.didChange)) { _ in
                 if progress > 0 { model.refresh() }
             }
@@ -155,7 +205,7 @@ private struct WeeklyReveal: ViewModifier {
             }
     }
 
-    private func overlay(_ size: CGSize, banner: CGRect, face: CGRect?) -> some View {
+    private func overlay(_ size: CGSize, banner: CGRect, face: CGRect?, inBanner: Bool) -> some View {
         let landscape = size.height <= 510 && size.width >= 540
         let width = min(size.width, landscape ? 900 : 510)
         let inset = (size.width - width) / 2
@@ -171,9 +221,19 @@ private struct WeeklyReveal: ViewModifier {
         let handleVisible = progress > 0 || (banner.maxY >= 0 && banner.maxY <= size.height)
         let avatarEnd = CGPoint(x: leading + 18, y: 32)
         let avatarStart = face.map { CGPoint(x: $0.midX, y: $0.midY) } ?? avatarEnd
+        let travel = motion ? fade : (progress < 0.5 ? CGFloat.zero : 1)
+        let profileRing = !inBanner && profile != nil && face != nil
+        let insetAtSource: CGFloat = inBanner ? 4 : (profileRing ? 5 : 0)
+        let sourceDiameter = max(1, (face?.width ?? 36) - 2 * insetAtSource)
+        let diameter = sourceDiameter + (36 - sourceDiameter) * travel
+        let sourceStroke: CGFloat = profileRing ? 1.5 : (inBanner && theme != .classic ? 2 : 0)
+        let border: Color = profile != nil ? ProfileAppearance.decode(profile?.appearance).accent(palette) : .white
         return ZStack(alignment: .topLeading) {
             if progress > 0 {
-                theme.base.opacity(Double(fade)).ignoresSafeArea().allowsHitTesting(false)
+                // Fade *over* the opaque settings/profile surface. Fading the
+                // surface itself exposes the live player behind it mid-drag.
+                theme.base.opacity(min(1, Double(fade) * 1.45))
+                    .ignoresSafeArea().allowsHitTesting(false)
                 if theme.glass {
                     WeeklyArt(id: model.week.track.dropFirst().first?.trackID ?? model.week.track.first?.trackID)
                         .saturation(1.7).blur(radius: 56).opacity(0.37)
@@ -215,10 +275,12 @@ private struct WeeklyReveal: ViewModifier {
                     .accessibilityHidden(progress < 1 || calendar)
                     .offset(x: inset + width - padding - 44, y: 10)
                     .zIndex(calendar ? 0 : 1)
-                avatar(36).overlay(Circle().stroke(.white, lineWidth: 1))
-                    .position(x: avatarStart.x + (avatarEnd.x - avatarStart.x) * fade,
-                              y: avatarStart.y + (avatarEnd.y - avatarStart.y) * fade)
-                    .opacity(Double(headerFade)).allowsHitTesting(false)
+                avatar(diameter)
+                    .padding(insetAtSource * (1 - travel))
+                    .overlay(Circle().strokeBorder(border, lineWidth: sourceStroke + (1 - sourceStroke) * travel))
+                    .position(x: avatarStart.x + (avatarEnd.x - avatarStart.x) * travel,
+                              y: avatarStart.y + (avatarEnd.y - avatarStart.y) * travel)
+                    .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
             // Only the real 148 × 48 control owns drag and accessibility.
@@ -248,6 +310,8 @@ private struct WeeklyReveal: ViewModifier {
             }
         }
         .frame(width: size.width, height: size.height, alignment: .topLeading)
+        .onAppear { distance = span }
+        .onChange(of: span) { distance = $0 }
     }
 }
 

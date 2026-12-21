@@ -64,8 +64,21 @@ enum LocalProgressStore {
         library.togglePlaylistTrack(p,"a");library.togglePlaylistTrack(p,"b")
         check(playlists.first?.fingerprints==["a","b"],"playlist membership order")
         library.togglePlaylistTrack(p,"a");check(playlists.first?.fingerprints==["b"],"toggle removes existing member")
-        library.togglePlaylistTrack(p,"a");library.removeFromPlaylists("a")
-        check(playlists.first?.fingerprints==["b"],"deleted song removed from playlist")
+        let beforeSelection = playlistWrites
+        library.addTracks(["b","a","a","missing",""], to: p)
+        library.addTracks(["a","b"], to: p)
+        check(playlists.first?.fingerprints == ["b","a"] && playlistWrites == beforeSelection + 1,
+              "batch add skips missing songs and duplicates without removing current members")
+        let otherA = SavedTrack(id: UUID(), filename: "other.aac", fingerprint: "a")
+        var savedGroups = 0, savedCatalogue = 0
+        let deletion = SongLibrary(tracks: [a, b, otherA], playlists: playlists,
+                                   saveTracks: { _ in savedCatalogue += 1 }, savePlaylists: { _ in savedGroups += 1 })
+        check(deletion.forgetTracks([a.id]).isEmpty && deletion.playlists[0].fingerprints == ["b", "a"],
+              "deleting one copy preserves playlists and shared maps")
+        check(deletion.forgetTracks([b.id, otherA.id]) == ["a","b"] && deletion.playlists[0].fingerprints.isEmpty,
+              "removing the final copies cleans membership and reports both orphaned fingerprints")
+        check(deletion.forgetTracks([b.id]).isEmpty && savedGroups == 1 && savedCatalogue == 2,
+              "one write per changed catalogue, no writes for stale IDs")
         library.removePlaylist(p);check(playlists.isEmpty && library.playlists.isEmpty,"playlist removal persisted")
         let legacy = Data(#"{"id":"10000000-0000-0000-0000-000000000001","name":"Legacy","fingerprints":["a"]}"#.utf8)
         check((try? JSONDecoder().decode(SongPlaylist.self,from:legacy))?.importedAlbumID == nil,"legacy playlists decode without album identity")
