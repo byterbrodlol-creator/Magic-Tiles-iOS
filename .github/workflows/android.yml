@@ -30,13 +30,17 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.9'
+          cache-read-only: false
       - name: Install native Android build tools
         run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018" "cmake;3.22.1"'
       - name: Validate maintained iOS reference inventory
         run: python3 android/qa/parity_inventory.py
-      - name: Build native APK, run unit tests and Android lint
+      - name: Build native APK and run unit tests
         working-directory: android
-        run: gradle --stacktrace --console=plain :app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :app:lintDebug
+        run: gradle --stacktrace --console=plain --max-workers=2 -Pkotlin.compiler.execution.strategy=in-process :app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest
+      - name: Android lint
+        working-directory: android
+        run: gradle --stacktrace --console=plain --max-workers=1 :app:lintDebug
       - name: Verify the signed, installable test APK
         working-directory: android
         shell: bash
