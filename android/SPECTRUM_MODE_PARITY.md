@@ -1,0 +1,9 @@
+# Spectrum mode host and dock
+
+Android's Spectrum shell is pinned to the (0.45.12) Swift source in `Native/SpectrumModeHost.swift` and `Native/SpectrumModePanel.swift`.
+
+- The retained game/music scenes travel inside the same viewport for 460 ms using `(0.22, 0.78, 0.22, 1)`. The game moves −27% of viewport height while music moves from below the viewport. Inactive scenes retain their view state but not touch, accessibility or Back ownership.
+- The dock's surface is 62 points tall with 8-point horizontal and 2-point vertical insets. One 50-point marker travels between equal columns; its slant, translation, tint and text use their separate native clocks. Its 21-point glyphs use the four original profile/library polylines, the outlined→filled center and split slider rails. The mode glyph morph is 440 ms.
+- The center selects the tab on a short tap and switches modes after a 650 ms hold. A drag over 24 points, cancellation or loss of activity cancels the gesture; reduced motion does not shorten the hold. The recap removes the dock's height and opacity using actual reveal travel, not a second animated overlay.
+- The native Spectrum capture at 3× confirms the dock spans x=24–1181 and y=2328–2513 pixels on a 1206 px surface; the marker is 150 px tall. Spectrum's native RGB background and dock are respectively (20,21,25) and (36,38,33).
+- Android still uses its system fonts, Android status/navigation insets, and its own lifecycle implementation. The checked screenshot does not record a full game/music hold and transition; that timing comes from pinned Swift source. Unit tests cover thresholds and timing tokens; the device fixtures cover rendered rectangle heights and retained scene identity. Don't treat compilation or static capture comparison as a device-side timeline verification.
