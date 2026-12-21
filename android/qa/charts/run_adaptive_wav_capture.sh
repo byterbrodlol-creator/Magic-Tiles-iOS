@@ -7,10 +7,23 @@ finder="$pkg.test/androidx.test.runner.AndroidJUnitRunner"
 [[ "$ANDROID_SERIAL" =~ ^emulator-[0-9]+$ ]]
 adb shell 'test "$(getprop ro.kernel.qemu)" = 1 || test "$(getprop ro.boot.qemu)" = 1'
 if adb shell pm path "$pkg" | grep -q '^package:'; then echo 'Refuse to overwrite any installed app' >&2; exit 1; fi
-adb shell cmd connectivity airplane-mode enable
-adb shell svc wifi disable
-adb shell svc data disable
-test "$(adb shell settings get global airplane_mode_on | tr -d '\r')" = 1
+# sys.boot_completed can precede the phone service. Do not start the app
+# while any offline fence is still unavailable on this disposable AVD.
+ready=0
+for _ in {1..35}; do
+  if timeout 8 adb shell service check phone 2>/dev/null | tr -d '\r' | grep -Fxq 'Service phone: found' &&
+     timeout 8 adb shell cmd connectivity airplane-mode enable &&
+     timeout 8 adb shell svc wifi disable && timeout 8 adb shell svc data disable &&
+     [[ "$(timeout 8 adb shell settings get global airplane_mode_on 2>/dev/null | tr -d '\r')" == 1 ]]; then
+    ready=1; break
+  fi
+  sleep 2
+done
+if [[ "$ready" != 1 ]]; then
+  echo 'Disposable Android framework or verified offline state did not become ready; APK not installed.' >&2
+  exit 1
+fi
+echo 'Fresh Android phone service and offline settings verified before installing the test APK.'
 adb install "$app"
 adb install "$tests"
 adb shell "run-as $pkg mkdir -p files/NativeChartFixtures/output"
