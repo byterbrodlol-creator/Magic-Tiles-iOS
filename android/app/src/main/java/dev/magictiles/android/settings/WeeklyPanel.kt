@@ -25,7 +25,6 @@ import dev.magictiles.android.library.LibraryStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
-import org.json.JSONObject
 import java.time.*
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -69,6 +68,8 @@ internal fun coverKey(id:String):String = runCatching { UUID.fromString(id) }
 }
 internal interface WeeklyReportReader {
     val version:StateFlow<Int>
+    val referenceMonday:LocalDate? get()=null
+    val artwork:Map<String,String> get()=emptyMap()
     suspend fun page(requested:LocalDate,today:LocalDate):WeekPage
     suspend fun report(date:LocalDate):WeekReport
 }
@@ -78,11 +79,12 @@ private class StoredWeeklyReportReader(private val store:HistoryStore):WeeklyRep
     override suspend fun report(date:LocalDate)=store.report(date)
 }
 
-@Composable internal fun WeeklyPanel(profile:JSONObject?,prefs:SharedPreferences,close:()->Unit,systemMotionAllowed:Boolean=true,headerDrag:Modifier=Modifier,reader:WeeklyReportReader?=null) {
+@Composable internal fun WeeklyPanel(prefs:SharedPreferences,systemMotionAllowed:Boolean=true,reader:WeeklyReportReader?=null,
+    padding:Dp=14.dp,landscape:Boolean=false,onBackdrop:(String?)->Unit={}) {
     val k=skin();val ctx=LocalContext.current
     val store=remember(ctx,reader){reader?:StoredWeeklyReportReader(HistoryStore.get(ctx))}
-    var now by remember{mutableStateOf(monday())}
-    LaunchedEffect(Unit){while(true){delay(30_000);now=monday()}}
+    var now by remember(store){mutableStateOf(store.referenceMonday?:monday())}
+    LaunchedEffect(store){if(store.referenceMonday==null)while(true){delay(30_000);now=monday()}}
     var requested by rememberSaveable{mutableStateOf<Long?>(null)}
     val desired=requested?.let(LocalDate::ofEpochDay)?:now
     var page by remember{mutableStateOf<WeekPage?>(null)}
@@ -99,7 +101,7 @@ private class StoredWeeklyReportReader(private val store:HistoryStore):WeeklyRep
     val art=if(reader==null){
         val library by LibraryStore.get(ctx).observeTracks().collectAsState(initial=emptyList())
         rememberWeeklyArtwork(library)
-    }else emptyMap()
+    }else reader.artwork
     LaunchedEffect(desired,now,revision,retry){
         try {
             val result=store.page(desired,now)
@@ -115,22 +117,14 @@ private class StoredWeeklyReportReader(private val store:HistoryStore):WeeklyRep
     fun select(date:LocalDate){requested=if(date==now)null else date.toEpochDay()}
     val selected=page?.week?.first?:now
     val first=page?.first?:now
-    Row(Modifier.fillMaxWidth().height(62.dp).padding(horizontal=14.dp),verticalAlignment=Alignment.CenterVertically){
-        Spacer(Modifier.width(45.dp))
-        Column(Modifier.weight(1f).fillMaxHeight().then(headerDrag),verticalArrangement=Arrangement.Center){Text(profile?.optString("nickname")?:tr("Profile"),color=k.ink,fontWeight=FontWeight.Bold,maxLines=1);Hint("Recap")}
-        IconButton(onClick=close,modifier=Modifier.semantics{contentDescription="Close recap"}){Text("×",color=k.ink,fontSize=30.sp)}
-    }
+    val cover=if(k.glass)page?.week?.tracks?.let{it.getOrNull(1)?:it.firstOrNull()}?.let{art[coverKey(it.artworkId)]} else null
+    SideEffect{onBackdrop(cover)}
     val scroll=rememberScrollState()
     LaunchedEffect(selected){scroll.scrollTo(0)}
-    Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(horizontal=14.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
-        val prev=tr("Previous week");val next=tr("Next week");val choose=tr("Choose week")
-        Row(verticalAlignment=Alignment.CenterVertically) {
-            TextButton(onClick={select(selected.minusWeeks(1))},enabled=selected>first,modifier=Modifier.semantics{contentDescription=prev}){Text("‹")}
-            TextButton(onClick={picker=true},modifier=Modifier.weight(1f).semantics{contentDescription=choose}) {
-                Text(weekLabel(selected)+"  ⌄",color=k.ink,fontWeight=FontWeight.Bold)
-            }
-            TextButton(onClick={select(selected.plusWeeks(1))},enabled=selected<now,modifier=Modifier.semantics{contentDescription=next}){Text("›")}
-        }
+    Box(Modifier.fillMaxSize()) {
+      Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(horizontal=padding),verticalArrangement=Arrangement.spacedBy(12.dp)) {
+        WeeklyDateStrip(selected,enabledBack=selected>first,enabledNext=selected<now,landscape=landscape,
+            previous={select(selected.minusWeeks(1))},next={select(selected.plusWeeks(1))},choose={picker=true})
         if(err)Choice("Retry loading listening history"){retry++}
         page?.let { value ->
             val shift=remember{Animatable(0f)}
@@ -145,10 +139,44 @@ private class StoredWeeklyReportReader(private val store:HistoryStore):WeeklyRep
                 },{story=value.week})
             }
         }
-        Spacer(Modifier.height(32.dp))
+        Spacer(Modifier.height(76.dp))
+      }
+      Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(46.dp)
+          .background(Brush.verticalGradient(listOf(Color.Transparent,k.base.copy(alpha=if(k.glass).84f else 1f)))))
     }
     if(picker)WeeklyPicker(store,first,now,selected,art,{picker=false},{select(it);picker=false})
     story?.let{WeeklyStories(it,art,motion){story=null}}
+}
+
+@Composable private fun WeeklyDateStrip(selected:LocalDate,enabledBack:Boolean,enabledNext:Boolean,landscape:Boolean,
+    previous:()->Unit,next:()->Unit,choose:()->Unit) {
+    val k=skin()
+    val classic=k.apple&&!k.glass
+    val radius=if(k.apple)22.dp else 0.dp
+    @Composable fun arrow(left:Boolean,enabled:Boolean,onClick:()->Unit) {
+        val lbl=tr(if(left)"Previous week" else "Next week")
+        Box(Modifier.size(44.dp).alpha(if(enabled)1f else .26f)
+            .weeklyShellSurface(k,radius,if(k.apple)Color.Transparent else k.panel)
+            .clickable(enabled=enabled,onClick=onClick).semantics{contentDescription=lbl},contentAlignment=Alignment.Center){
+            WeeklyMark(if(left)WeeklyGlyph.Left else WeeklyGlyph.Right,if(classic)k.accent else k.ink,Modifier.size(16.dp))
+        }
+    }
+    Box(Modifier.fillMaxWidth().padding(top=if(landscape)0.dp else if(k.glass)5.dp else 2.dp),contentAlignment=Alignment.Center){
+        Row(Modifier.widthIn(max=if(landscape)390.dp else Dp.Infinity).fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(if(k.glass)8.dp else 4.dp),
+            verticalAlignment=Alignment.CenterVertically){
+            arrow(true,enabledBack,previous)
+            val label=tr("Choose week")
+            Box(Modifier.weight(1f),contentAlignment=Alignment.Center){
+                Row(Modifier.widthIn(max=if(k.glass)245.dp else Dp.Infinity).fillMaxWidth().height(44.dp)
+                    .weeklyShellSurface(k,24.dp,Color.Transparent).clickable(onClick=choose).semantics{contentDescription=label},
+                    horizontalArrangement=Arrangement.spacedBy(6.dp,Alignment.CenterHorizontally),verticalAlignment=Alignment.CenterVertically){
+                    Text(weekLabel(selected),color=k.ink,fontSize=(if(k.glass)14 else 15).sp,fontWeight=FontWeight.Bold,maxLines=1,overflow=TextOverflow.Ellipsis)
+                    WeeklyMark(WeeklyGlyph.Down,k.muted,Modifier.size(10.dp))
+                }
+            }
+            arrow(false,enabledNext,next)
+        }
+    }
 }
 
 @Composable internal fun WeeklyReportContent(

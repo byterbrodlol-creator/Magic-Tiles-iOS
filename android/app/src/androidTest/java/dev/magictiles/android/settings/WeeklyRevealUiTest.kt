@@ -123,4 +123,19 @@ class WeeklyRevealUiTest {
         assertFalse(dockHidden.get())
         assertEquals(0,behindRecap.get())
     }
+    @Test fun appearanceLabelsKeepTheSameFramesAsTheMarkerChangesLook(){
+        content(systemReduceMotion=true)
+        fun slot(i:Int)=compose.onNodeWithTag("music.appearance.$i",useUnmergedTree=true)
+        val frame=(0..2).map{slot(it).getUnclippedBoundsInRoot()}
+        repeat(3){i->
+            slot(i).performClick().assertIsSelected()
+            repeat(3){j->
+                slot(j).assertHeightIsEqualTo(44.dp)
+                assertEquals(frame[j],slot(j).getUnclippedBoundsInRoot())
+            }
+            handle().assertWidthIsEqualTo(148.dp).assertHeightIsEqualTo(48.dp)
+        }
+        handle().performClick()
+        compose.onNodeWithTag("weekly.reveal.header").assertHeightIsEqualTo(64.dp)
+    }
 }
