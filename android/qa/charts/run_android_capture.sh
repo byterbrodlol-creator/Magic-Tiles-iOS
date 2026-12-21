@@ -39,7 +39,5 @@ adb shell am instrument -w -e class "${pkg}.game.NativeChartParityCapture" -e ma
 grep -q 'OK (2 tests)' "$out/instrumentation.txt"
 adb exec-out run-as "$pkg" cat files/NativeChartFixtures/output/android-chart-capture.json > "$out/android-chart-capture.json"
 python3 -m json.tool "$out/android-chart-capture.json" >/dev/null
-if [[ -f "$inputs/ios-export.vion" ]]; then
-  adb exec-out run-as "$pkg" cat files/NativeChartFixtures/output/android-export.vion > "$out/android-export.vion"
-  test -s "$out/android-export.vion"
-fi
+adb exec-out run-as "$pkg" cat files/NativeChartFixtures/output/android-export.vion > "$out/android-export.vion"
+test -s "$out/android-export.vion"

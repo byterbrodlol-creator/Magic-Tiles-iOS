@@ -103,6 +103,29 @@ import kotlin.math.roundToLong
                     if(v3!=null)"Phonon 3" else "unavailable",v3?.chart(d),separationError?:"Exact stem backend did not run"))
             }
         }
+        // An Android-authored chart is exported independently of whether a Swift-authored input is staged.
+        val authorship=(0 until testInputs.length()).map(testInputs::getJSONObject).first{it.getString("name")=="polyphonic"}
+        val authoredAudio=File(dir,"polyphonic.wav")
+        val authoredTrack=Track(hash(authoredAudio),"Android authored synthetic Vion","Offline QA",uri=Uri.fromFile(authoredAudio).toString(),
+            durationMs=(authorship.getInt("frames")*1000.0/authorship.getInt("sample_rate")).roundToLong())
+        val d=Difficulty.NORMAL
+        val authored=StudioMap(d,listOf(
+            Tile(0,.44,2,0.0,d.speed),Tile(1,1.65,3,.65,d.speed),
+            Tile(2,3.10,0,.95,d.speed,listOf(0.0,1.0,0.0)),
+            Tile(3,4.94,1,0.0,d.speed,chord=true),Tile(4,4.94,3,0.0,d.speed,chord=true)
+        ),listOf(Tempo(0.0,110.0),Tempo(4.80,150.0)))
+        val authoredLyrics="[00:00.44]Android-authored fixture only\n[00:03.10]Проверка карты"
+        val exported=File(out,"android-export.vion")
+        VionDocuments.export(context,authoredTrack,listOf(authored),authoredLyrics,Uri.fromFile(exported))
+        val q=VionDocuments.inspect(context,Uri.fromFile(exported))
+        try{
+            assertFalse(q.signer.isNullOrBlank())
+            val m=q.maps.single();val embeddedLyrics=q.header.getString("lyrics")
+            assertEquals(authored.normalized(),m.normalized());assertEquals(authored.tempo,m.tempo)
+            assertEquals(authoredLyrics,embeddedLyrics);assertEquals(authoredTrack.id,hash(q.audio))
+            report.put("vionExport",receipt(exported.name,authoredTrack,m,embeddedLyrics,q.signer))
+        }finally{q.clean()}
+
         val fromIos=File(dir,"ios-export.vion")
         if(fromIos.isFile){
             val p=VionDocuments.inspect(context,Uri.fromFile(fromIos))
@@ -117,13 +140,6 @@ import kotlin.math.roundToLong
                 assertEquals(one.first.normalized(),VionDocuments.savedForGame(context,t,m,"Adaptive"))
                 assertEquals(two.first.normalized(),VionDocuments.savedForGame(context,t,m,"Phonon"))
                 report.put("iosImport",receipt(fromIos.name,t,one.first,one.second,p.signer))
-                val exported=File(out,"android-export.vion")
-                VionDocuments.export(context,t,listOf(one.first),one.second,Uri.fromFile(exported))
-                val q=VionDocuments.inspect(context,Uri.fromFile(exported))
-                try{
-                    assertFalse(q.signer.isNullOrBlank())
-                    report.put("vionExport",receipt(exported.name,t,q.maps.single(),q.header.getString("lyrics"),q.signer))
-                } finally{q.clean()}
             } finally {
                 installed?.let{t->
                     for(m in p.maps)for(bank in listOf("Adaptive","Phonon"))VionDocuments.clear(context,t,m.mode,false,bank)

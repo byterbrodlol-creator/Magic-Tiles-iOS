@@ -2,7 +2,7 @@ name: Android rhythm chart capture (offline QA)
 
 on:
   push:
-    branches: ['android/chart-capture-qa']
+    branches: ['android/chart-capture-qa', 'android/chart-vion-qa']
     paths: ['android/**', '.github/workflows/android-chart-capture.yml']
   workflow_dispatch:
     inputs:
