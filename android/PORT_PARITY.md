@@ -70,3 +70,18 @@ exclusions, heard-interval accounting, duration, mood, three-artist readiness, q
 arm-budgeted Thompson exploration, measured acoustic features on synthetic PCM and curated recording coverage). It does not certify external provider replies on a phone.
 The implementation currently does not reproduce the entire iOS adaptive policy: optional Phonon stem/tempo-cache enrichment, debug replay and the complete session-neighbor/time-of-day adjustments still need cross-platform fixtures. Android's system transport/lock screen is an
 equivalent integration, not the iOS visual asset.
+
+### Cross-platform packet tests and build variants
+
+`qa/check_match_bridge.py` compares the Android data-channel implementation with the
+iOS asset byte for byte except for the platform callback. The mixed-bridge Node fixture
+negotiates two local native WebRTC peers, transfers checksummed chunks and reconnects
+halfway; protocol and relay tests also verify role maps, scoring and stale windows. This
+is a local fixture, not a sign-in or a cross-device match. A restricted environment may
+not be able to establish peer sockets; a failure of both unchanged and mixed bridge
+fixtures is not passing evidence.
+
+The standard workflow APK does not contain the optional HTDemucs asset. The manually
+dispatched extended build verifies and bundles it, then applies the same runtime
+memory, ABI and storage checks. An unsupported-device or model-missing Android test
+skip is not a Phonon 3 pass. Standard tests still verify the Phonon 2 fallback.

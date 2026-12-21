@@ -252,6 +252,7 @@ internal class MatchRooms(private val context:Context,private val scope:Coroutin
         val revision=generation
         scope.launch{
             try {
+                dev.magictiles.android.library.LibraryStore.get(context).requireShareableAudio(track.id)
                 val roster=members.map{it.optString("id")}.sorted()
                 val stemmed=if(mode==MatchMode.ENSEMBLE){
                     check(roster.size in 2..4 && members.all{it.optInt("maxChartFormat",1)>=4}){"Ensemble requires 2–4 compatible players."}

@@ -154,8 +154,9 @@ private fun decodeWeeklyCover(bytes:ByteArray):Bitmap? {
     val context=LocalContext.current
     val cache=remember(context.applicationContext){WeeklyArtworkCache.get(context)}
     val revision by cache.revision.collectAsState()
-    val art by produceState<Map<String,String>>(emptyMap(),cache,live,revision){
-        value=withContext(Dispatchers.IO){cache.snapshot(live)}
+    var art by remember(cache) { mutableStateOf<Map<String,String>>(emptyMap()) }
+    LaunchedEffect(cache, live, revision) {
+        art = withContext(Dispatchers.IO) { cache.snapshot(live) }
     }
     return art
 }

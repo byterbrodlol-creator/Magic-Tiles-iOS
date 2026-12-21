@@ -250,6 +250,7 @@ internal object VionDocuments {
         return ks.getEntry(alias,null) as KeyStore.PrivateKeyEntry
     }
     suspend fun export(c:Context,t:Track,maps:List<StudioMap>,lyrics:String,uri:Uri)=withContext(Dispatchers.IO){
+        LibraryStore.get(c).requireShareableAudio(t.id)
         require(maps.size in 1..4 && maps.distinctBy{it.mode}.size==maps.size)
         val inputUri=Uri.parse(t.uri);require(inputUri.scheme in setOf("file","content")){"Download this track first"}
         val dir=File(c.cacheDir,"vion-"+UUID.randomUUID()).apply{check(mkdirs())}

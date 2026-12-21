@@ -143,6 +143,12 @@ class LibraryStore private constructor(private val context: Context) {
         rawQuery("SELECT track,origin,credit FROM sources",null).rows{getString(0) to LibraryOrigin(getString(1),stringAt(2))}.toMap()
     }}.distinctUntilChanged()
     suspend fun origin(id:String):LibraryOrigin?=read{rawQuery("SELECT origin,credit FROM sources WHERE track=?",arrayOf(id)).use{if(it.moveToFirst()) LibraryOrigin(it.getString(0),it.stringAt(1)) else null}}
+    /** A catalog download permission is not permission to redistribute the bytes in VION or a room. */
+    internal suspend fun requireShareableAudio(id:String) {
+        require(!id.startsWith("catalog-temp:") && origin(id)?.origin !in setOf("Online","Archive")) {
+            "This catalog source can be played locally, but cannot be sent through this app. Share its official page instead."
+        }
+    }
     suspend fun setFavorite(id:String,value:Boolean)=write { execSQL("UPDATE tracks SET favorite=? WHERE id=?",arrayOf(if(value)1 else 0,id)) }
     suspend fun toggleFavorite(trackId: String) = write { execSQL("UPDATE tracks SET favorite=1-favorite WHERE id=?",arrayOf(trackId)) }
     suspend fun lyrics(trackId: String): String? = read { rawQuery("SELECT lyrics FROM tracks WHERE id=?",arrayOf(trackId)).use { if(it.moveToFirst()) it.stringAt(0) else null } }
@@ -234,8 +240,11 @@ class LibraryStore private constructor(private val context: Context) {
             save(t.copy(artworkUri=art),false)
             execSQL("UPDATE tracks SET added=COALESCE(?,added),favorite=?,lyrics=? WHERE id=?",
                 arrayOf(row.added,if(row.favorite)1 else 0,row.lyrics,t.id))
-            if(row.portable==null)delete("spectrum_track","track=?",arrayOf(t.id))
-            else execSQL("INSERT OR REPLACE INTO spectrum_track VALUES(?,?)",arrayOf(t.id,row.portable))
+            if (row.portable == null) {
+                delete("spectrum_track", "track=?", arrayOf(t.id))
+            } else {
+                execSQL("INSERT OR REPLACE INTO spectrum_track VALUES(?,?)", arrayOf(t.id, row.portable))
+            }
             row.origin?.let { execSQL("INSERT OR REPLACE INTO sources(track,origin,credit) VALUES(?,?,?)",arrayOf(t.id,it.origin,it.credit?.take(8000))) }
         }
         val ids=lists.map{row->
@@ -261,6 +270,14 @@ class LibraryStore private constructor(private val context: Context) {
     }
     internal suspend fun portableTracks():Map<String,String> = read {
         rawQuery("SELECT track,state FROM spectrum_track",null).rows{getString(0) to getString(1)}.toMap()
+    }
+    internal suspend fun setArchiveCreditIfMissing(id:String,credit:String)=write {
+        val old=rawQuery("SELECT state FROM spectrum_track WHERE track=?",arrayOf(id)).use{if(it.moveToFirst())it.getString(0) else null}
+        val row=org.json.JSONObject(old?:"{}")
+        if(row.isNull("archiveCredit")) {
+            row.put("archiveCredit",org.json.JSONObject(credit)).put("sourceName","Internet Archive")
+            execSQL("INSERT OR REPLACE INTO spectrum_track VALUES(?,?)",arrayOf(id,row.toString()))
+        }
     }
     internal suspend fun storedArt(id:String):Pair<String?,String?> = read {
         rawQuery("SELECT art,customArt FROM tracks WHERE id=?",arrayOf(id)).use{if(it.moveToFirst())it.stringAt(0) to it.stringAt(1) else null to null}

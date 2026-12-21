@@ -170,8 +170,15 @@ internal fun coverKey(id:String):String = runCatching { UUID.fromString(id) }
             LazyColumn(Modifier.heightIn(max=405.dp)){
                 items(count){i->
                     val date=now.minusWeeks(i.toLong())
-                    val report by produceState<WeekReport?>(null,date,store){
-                        value=try{store.report(date)}catch(e:Exception){if(e is CancellationException)throw e;null}
+                    var report by remember(date, store) { mutableStateOf<WeekReport?>(null) }
+                    LaunchedEffect(date, store) {
+                        report = try {
+                            store.report(date)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Exception) {
+                            null
+                        }
                     }
                     val chosen=date==selected
                     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable{select(date)}.semantics{this.selected=chosen}.padding(vertical=7.dp),horizontalArrangement=Arrangement.spacedBy(9.dp),verticalAlignment=Alignment.CenterVertically){

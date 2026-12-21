@@ -1,5 +1,7 @@
 package dev.magictiles.android.player
 
+import dev.magictiles.android.model.isEphemeralTrackId
+
 import android.content.ComponentName
 import android.content.Context
 import android.media.AudioManager
@@ -91,11 +93,13 @@ class PlaybackController internal constructor(context:Context) {
     fun play(tracks:List<Track>,index:Int){
         val selected=tracks.getOrNull(index) ?: return
         val source=tracks.filter {it.uri.isNotBlank()}.distinctBy {it.id}
-        if(source.none{it.id==selected.id})return
+        if (source.none { it.id == selected.id }) {
+            return
+        }
         val list=QueuePlan.startingAt(source,selected)
         cmd { p->
             error=null
-            val temporary=selected.id.startsWith("wave-temp:")
+            val temporary=selected.id.isEphemeralTrackId()
             val actual=if(temporary)list else {
                 picks=emptySet();extras=emptySet();naturalOrder=list.drop(1).map{it.id}
                 val tail=if(shuffle==0)list.drop(1)else QueuePlan.shuffled(list.drop(1))
@@ -113,8 +117,14 @@ class PlaybackController internal constructor(context:Context) {
         knownLibrary=indexed.keys
         for(i in p.mediaItemCount-1 downTo 0){
             val old=p.getMediaItemAt(i).asTrack()
-            if(old.id in removed)p.removeMediaItem(i)
-            else indexed[old.id]?.let{if(it!=old)p.replaceMediaItem(i,it.toMediaItem())}
+            if (old.id in removed) {
+                p.removeMediaItem(i)
+            } else {
+                val updated = indexed[old.id]
+                if (updated != null && updated != old) {
+                    p.replaceMediaItem(i, updated.toMediaItem())
+                }
+            }
         }
         if(p.mediaItemCount==0 && valid.isNotEmpty()){
             p.setMediaItems(valid.map{it.toMediaItem()},0,0L)

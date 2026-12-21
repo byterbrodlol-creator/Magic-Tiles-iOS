@@ -21,7 +21,26 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  match-fixtures:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: MultiplayerServer/package-lock.json
+      - name: Install pinned multiplayer fixture tools
+        run: npm --prefix MultiplayerServer ci --ignore-scripts --include=optional --no-audit --no-fund
+      - name: Test mixed local WebRTC and server protocol fixtures
+        run: node --test --test-concurrency=1 android/qa/rtc_mixed_platform.test.cjs MultiplayerServer/test/protocol.test.ts MultiplayerServer/test/relay.test.ts
+
   package:
+    outputs:
+      apk_ready: ${{ steps.ready.outputs.apk_ready }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -49,9 +68,6 @@ jobs:
       - name: Build native APK and run unit tests
         working-directory: android
         run: gradle --stacktrace --console=plain --max-workers=2 -Pkotlin.compiler.execution.strategy=in-process :app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest
-      - name: Android lint
-        working-directory: android
-        run: gradle --stacktrace --console=plain --max-workers=1 :app:lintDebug
       - name: Verify the signed, installable test APK
         working-directory: android
         shell: bash
@@ -74,6 +90,12 @@ jobs:
           name: android-instrumentation-fixture
           path: android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
           if-no-files-found: error
+      - name: Mark verified APK and test APK ready
+        id: ready
+        run: echo "apk_ready=true" >> "$GITHUB_OUTPUT"
+      - name: Android lint
+        working-directory: android
+        run: gradle --stacktrace --console=plain --max-workers=1 :app:lintDebug
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -84,6 +106,7 @@ jobs:
 
   offline-device:
     needs: package
+    if: always() && !cancelled() && needs.package.outputs.apk_ready == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 28
     steps:

@@ -31,6 +31,7 @@
                 <data android:mimeType="audio/*"/>
             </intent-filter>
         </activity>
+        <provider android:name=".sources.online.CatalogContentProvider" android:authorities="${applicationId}.catalog" android:exported="false"/>
         <provider android:name=".sources.CloudContentProvider" android:authorities="${applicationId}.cloud" android:exported="false"/>
         <provider android:name="androidx.core.content.FileProvider" android:authorities="${applicationId}.weeklyposters"
             android:exported="false" android:grantUriPermissions="true">

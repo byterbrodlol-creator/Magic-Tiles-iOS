@@ -27,6 +27,8 @@ import com.google.android.gms.auth.api.identity.AuthorizationRequest as GoogleRe
 import com.google.android.gms.auth.api.identity.Identity
 import com.google.android.gms.common.api.Scope
 import dev.magictiles.android.library.LibraryStore
+import dev.magictiles.android.sources.online.OnlineMusicPanel
+import dev.magictiles.android.settings.tr
 import dev.magictiles.android.model.Track
 import kotlinx.coroutines.*
 import net.openid.appauth.*
@@ -108,10 +110,11 @@ fun SourcesScreen(onBack:()->Unit,onPlay:(List<Track>,Int)->Unit){
     var password by remember{mutableStateOf("")};var otp by remember{mutableStateOf("")};var region by rememberSaveable{mutableStateOf("auto")};var clientId by rememberSaveable{mutableStateOf("")}
     var forget by remember{mutableStateOf<CloudSlot?>(null)};var compact by remember{mutableStateOf<IndexedAudio?>(null)};var bitrate by rememberSaveable{mutableIntStateOf(128)}
     Column(Modifier.fillMaxSize().padding(horizontal=16.dp)){
-        Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){TextButton(onClick={back()}){Text("Back")}; Text(section,style=MaterialTheme.typography.headlineSmall)}
+        Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){TextButton(onClick={back()}){Text("Back")}; Text(tr(section),style=MaterialTheme.typography.headlineSmall)}
         if(notice.isNotEmpty())Text(notice,style=MaterialTheme.typography.bodySmall,modifier=Modifier.padding(8.dp))
         if(busy){LinearProgressIndicator(Modifier.fillMaxWidth());TextButton(onClick={job?.cancel()}){Text("Cancel")}}
         if(section=="Telegram"){TelegramPanel(onPlay);return@Column}
+        if(section=="Online music"){OnlineMusicPanel{items,index->onPlay(items,index);onBack()};return@Column}
         if(section=="Backups"){BackupPanel();return@Column}
         if(section=="Source folders"){slots.find{it.id==slotId}?.let{FolderPanel(store,it){section="Account"}};return@Column}
         if(section=="Remote backups"){slots.find{it.id==slotId}?.let{RemoteBackupPanel(store,it,{writeIntent=it})};if(writeIntent==null)return@Column}
@@ -121,6 +124,7 @@ fun SourcesScreen(onBack:()->Unit,onPlay:(List<Track>,Int)->Unit){
                 "Sources"->{
                     item{Text("Connected music",style=MaterialTheme.typography.headlineMedium);Text("Your audio stays on your device or with its provider.")}
                     item{Button(onClick={section="Telegram";notice=""},modifier=Modifier.fillMaxWidth()){Text("Telegram Music")}}
+                    item{OutlinedButton(onClick={section="Online music";notice=""},modifier=Modifier.fillMaxWidth()){Text(tr("Online music"))}}
                     item{OutlinedButton(onClick={section="Add a source";notice=""},modifier=Modifier.fillMaxWidth()){Text("Add a cloud source")}}
                     item{OutlinedButton(onClick={section="Streaming and cache";notice=""},modifier=Modifier.fillMaxWidth()){Text("Streaming and cache")}}
                     item{OutlinedButton(onClick={section="Backups";notice=""},modifier=Modifier.fillMaxWidth()){Text("Spectrum backups")}}

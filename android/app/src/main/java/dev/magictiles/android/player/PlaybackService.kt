@@ -1,5 +1,7 @@
 package dev.magictiles.android.player
 
+import dev.magictiles.android.model.isEphemeralTrackId
+
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
@@ -59,7 +61,7 @@ class PlaybackService : MediaSessionService() {
     private fun refreshFavorite(){
         if(!::session.isInitialized)return
         val id=player.currentMediaItem?.mediaId
-        val state=if(id==null || id.startsWith("wave-temp:") || !visualPrefs().getBoolean("lockFavorite",true))null else id to (id in favorites)
+        val state=if(id==null || id.isEphemeralTrackId() || !visualPrefs().getBoolean("lockFavorite",true))null else id to (id in favorites)
         if(favoriteButton==state)return
         favoriteButton=state
         val lang=getSharedPreferences("interface",Context.MODE_PRIVATE).getString("language","system") ?: "system"
@@ -144,7 +146,7 @@ class PlaybackService : MediaSessionService() {
             override fun onCustomCommand(session:MediaSession,controller:MediaSession.ControllerInfo,customCommand:SessionCommand,args:Bundle):ListenableFuture<SessionResult>{
                 if(customCommand!=favCommand)return super.onCustomCommand(session,controller,customCommand,args)
                 val id=player.currentMediaItem?.mediaId
-                if(id==null || id.startsWith("wave-temp:") || !visualPrefs().getBoolean("lockFavorite",true))return Futures.immediateFuture(SessionResult(SessionError.ERROR_NOT_SUPPORTED))
+                if(id==null || id.isEphemeralTrackId() || !visualPrefs().getBoolean("lockFavorite",true))return Futures.immediateFuture(SessionResult(SessionError.ERROR_NOT_SUPPORTED))
                 val result=SettableFuture.create<SessionResult>()
                 serviceScope.launch{
                     val changed=runCatching { LibraryStore.get(this@PlaybackService).toggleFavorite(id) }.isSuccess
@@ -210,10 +212,10 @@ class PlaybackService : MediaSessionService() {
     private fun save(full:Boolean) {
         val current=player.currentMediaItem?.mediaId
         // A temporary discovery is not a permanent local file. Preserve the previous bookmark.
-        if(current?.startsWith("wave-temp:")==true)return
+        if(current?.isEphemeralTrackId()==true)return
         val at=player.currentPosition.coerceAtLeast(0); val repeat=player.repeatMode
         val resumeUri=player.currentMediaItem?.requestMetadata?.mediaUri?.toString()
-        val list= if(full) (0 until player.mediaItemCount).map { player.getMediaItemAt(it).asTrack() }.filterNot{it.id.startsWith("wave-temp:")} else null
+        val list= if(full) (0 until player.mediaItemCount).map { player.getMediaItemAt(it).asTrack() }.filterNot{it.id.isEphemeralTrackId()} else null
         lastSave=SystemClock.elapsedRealtime()
         writer.execute {
             val edit=playerPrefs().edit().putString("current",current).putLong("position",at).putInt("repeat",repeat).putString(PlaybackBookmark.LOCATOR,resumeUri)

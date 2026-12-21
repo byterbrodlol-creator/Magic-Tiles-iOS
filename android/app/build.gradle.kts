@@ -60,6 +60,8 @@ dependencies {
     implementation("com.amazonaws:aws-android-sdk-s3:2.81.1")
     implementation("io.github.tdlib-android:core:0.1.6")
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303") // real JSON on JVM-only public-catalog fixtures
+    testImplementation("com.squareup.okhttp3:mockwebserver:4.12.0")
     androidTestImplementation("androidx.test:runner:1.6.2")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
     androidTestImplementation("androidx.compose.ui:ui-test-junit4")

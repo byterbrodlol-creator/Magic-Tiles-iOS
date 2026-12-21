@@ -1,5 +1,7 @@
 package dev.magictiles.android.player
 
+import dev.magictiles.android.model.isEphemeralTrackId
+
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -22,7 +24,7 @@ internal data class PlaybackBookmark(
         fun load(context:Context):PlaybackBookmark?=runCatching {
             val prefs=context.playerPrefs();val data=JSONArray(prefs.getString("queue","[]") ?: "[]")
             val items=(0 until data.length()).mapNotNull{index->runCatching{data.getJSONObject(index).track()}.getOrNull()}
-                .filter{it.uri.isNotBlank() && !it.id.startsWith("wave-temp:")}.map{it.toMediaItem()}
+                .filter{it.uri.isNotBlank() && !it.id.isEphemeralTrackId()}.map{it.toMediaItem()}
             if(items.isEmpty())return null
             val index=items.indexOfFirst{it.mediaId==prefs.getString("current",null)}
             val duration=items.getOrNull(index)?.mediaMetadata?.extras?.getLong("durationMs") ?: 0L
@@ -42,7 +44,7 @@ class PlaybackButtonReceiver:BroadcastReceiver(){
         if(intent.action!=Intent.ACTION_MEDIA_BUTTON)return
         val prefs=context.playerPrefs()
         val id=prefs.getString("current",null) ?: return
-        if(id.startsWith("wave-temp:"))return
+        if(id.isEphemeralTrackId())return
         val raw=prefs.getString(PlaybackBookmark.LOCATOR,null) ?: return
         val uri=Uri.parse(raw)
         // The user library copies imports to app-private files. External streams and

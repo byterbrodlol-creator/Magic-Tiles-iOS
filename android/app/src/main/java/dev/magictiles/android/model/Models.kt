@@ -14,6 +14,7 @@ data class Track(
     val genre: String = "",
     val year: Int = 0
 )
+fun String.isEphemeralTrackId():Boolean = startsWith("wave-temp:") || startsWith("catalog-temp:")
 enum class Appearance(val label: String) {
     Spectrum("Spectrum"), IOS18("iOS 18"), IOS26("iOS 26")
 }
