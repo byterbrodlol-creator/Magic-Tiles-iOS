@@ -140,7 +140,7 @@ struct WeeklyVisualFixture: View {
                 // Leave the screen in place until the host has taken its screenshot.
                 try await Task.sleep(nanoseconds: key == "save-panel" ? 2_500_000_000 : 650_000_000)
                 try "\(skin)/\(key)".write(to: ready, atomically: true, encoding: .utf8)
-                for _ in 0..<300 {
+                for _ in 0..<2100 {
                     if !FileManager.default.fileExists(atPath: ready.path) { break }
                     try await Task.sleep(nanoseconds: 100_000_000)
                 }

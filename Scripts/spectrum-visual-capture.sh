@@ -3,7 +3,11 @@ set -euo pipefail
 
 root="$RUNNER_TEMP/spectrum-visual"
 app="$root/SpectrumVisual.app"
-mkdir -p "$app" "$root/objects" "$root/captures"
+suite="${1:-all}"
+id=com.byterbrod.spectrum.visual
+mkdir -p "$root/captures"
+if [[ "$suite" == build || "$suite" == all ]]; then
+mkdir -p "$app" "$root/objects"
 swiftc -swift-version 5 -parse-as-library Native/Weekly/Spectrum{History,Statistics,Backup,Week,Listener}.swift Tests/SpectrumStatisticsTests.swift -o "$root/statistics-tests"
 "$root/statistics-tests"
 swiftc -parse-as-library Native/Weekly/WeeklyDaysMath.swift Tests/WeeklyChartsTests.swift -o "$root/chart-tests"
@@ -46,7 +50,18 @@ for track, seconds in enumerate([15, 15, 15, 32]):
         output.writeframes(struct.pack('<'+'h'*len(samples), *samples))
 PY
 codesign --force --sign - "$app"
+if [[ "$suite" == build ]]; then
+  tar -C "$root" -czf "$RUNNER_TEMP/simulator-fixture.tar.gz" SpectrumVisual.app
+  exit 0
+fi
+else
+  tar -C "$root" -xzf "$RUNNER_TEMP/simulator-fixture.tar.gz"
+fi
 
+if [[ "$suite" == additional ]]; then
+  bash Scripts/weekly-capture.sh "" "$id" "$root" additional 2>&1 | tee "$root/captures/weekly-devices.log"
+  exit 0
+fi
 device=$(xcrun simctl list devices booted available -j | python3 -c 'import json,sys;d=json.load(sys.stdin); print(next((v["udid"] for key, all in d["devices"].items() if ".iOS-" in key for v in all if v.get("isAvailable") and "iPhone" in v["name"]), ""))')
 if [[ -z "$device" ]]; then
   device=$(xcrun simctl list devices available -j | python3 -c 'import json,sys;d=json.load(sys.stdin); print(next(v["udid"] for key, all in sorted(d["devices"].items(), reverse=True) if ".iOS-" in key for v in all if v.get("isAvailable") and "iPhone" in v["name"]))')
@@ -54,9 +69,11 @@ if [[ -z "$device" ]]; then
 fi
 xcrun simctl bootstatus "$device" -b
 xcrun simctl status_bar "$device" override --time '9:41' --dataNetwork wifi --wifiMode active --wifiBars 3 --cellularMode active --cellularBars 4 --batteryState discharging --batteryLevel 100
-id=com.byterbrod.spectrum.visual
 xcrun simctl install "$device" "$app"
-bash Scripts/weekly-capture.sh "$device" "$id" "$root" primary 2>&1 | tee "$root/captures/weekly-primary.log"
+if [[ "$suite" == iphone || "$suite" == all ]]; then
+  bash Scripts/weekly-capture.sh "$device" "$id" "$root" primary 2>&1 | tee "$root/captures/weekly-primary.log"
+  if [[ "$suite" == iphone ]]; then exit 0; fi
+fi
 container=$(xcrun simctl get_app_container "$device" "$id" data)
 marker="$container/Documents/spectrum-visual-state.txt"
 mkdir -p "$(dirname "$marker")"
@@ -207,4 +224,6 @@ xcodebuild test -project Tests/ApplePlayerUI/Harness.xcodeproj -scheme ApplePlay
   -maximum-test-execution-time-allowance 120 -derivedDataPath "$root/ui-derived" \
   -resultBundlePath "$root/captures/apple-player-interactions.xcresult"
 
-bash Scripts/weekly-capture.sh "$device" "$id" "$root" additional 2>&1 | tee "$root/captures/weekly-devices.log"
+if [[ "$suite" == all ]]; then
+  bash Scripts/weekly-capture.sh "$device" "$id" "$root" additional 2>&1 | tee "$root/captures/weekly-devices.log"
+fi

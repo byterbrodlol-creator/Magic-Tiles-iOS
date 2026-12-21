@@ -19,7 +19,7 @@ out = Path(root) / "captures" / "weekly"
 out.mkdir(parents=True, exist_ok=True)
 app = Path(root) / "SpectrumVisual.app"
 
-def sim(*args, timeout=30, check=True, env=None):
+def sim(*args, timeout=100, check=True, env=None):
     cmd = ["xcrun", "simctl", *map(str, args)]
     try:
         return subprocess.run(cmd, check=check, timeout=timeout, env=env, text=True,
@@ -54,7 +54,7 @@ def capture(device, role):
     print(sim("launch", "--terminate-running-process", device, bundle,
               "-MT.interfaceLanguage", "ru", env=env), flush=True)
     seen = set()
-    deadline = time.monotonic() + 100
+    deadline = time.monotonic() + 180
     while True:
         if error.exists():
             raise RuntimeError(error.read_text())
@@ -69,11 +69,14 @@ def capture(device, role):
         assert re.fullmatch(r"(spectrum|classic|liquid)/[a-z0-9-]+", token) and token not in seen, token
         image = out / role / f"{token}.png"
         image.parent.mkdir(parents=True, exist_ok=True)
-        sim("io", device, "screenshot", image)
-        assert image.stat().st_size > 0
+        sim("io", device, "screenshot", image, timeout=160)
+        with image.open("rb") as png:
+            assert png.read(8) == b"\x89PNG\r\n\x1a\n", image
+            png.seek(-8, 2)
+            assert png.read(4) == b"IEND", image
         seen.add(token)
         ready.unlink()
-        deadline = time.monotonic() + 35
+        deadline = time.monotonic() + 120
     assert len(seen) == (81 if role == "iphone" else 18), seen
     if role == "iphone":
         verify_exports(directory / "weekly-exports")
@@ -89,9 +92,11 @@ if phase == "primary":
 # The shared runner is memory-constrained. Finish the player and gesture
 # checks before booting a tablet. Never run two simulator OSes concurrently.
 assert phase == "additional"
-sim("shutdown", primary, timeout=90, check=False)
+if primary:
+    sim("shutdown", primary, timeout=90, check=False)
 devices = json.loads(sim("list", "devices", "available", "-j"))["devices"]
-runtime = next(key for key, items in devices.items() if any(d["udid"] == primary for d in items))
+runtime = next(key for key, items in sorted(devices.items(), reverse=True)
+               if ".iOS-" in key and any(d["udid"] == primary if primary else "iPad" in d["name"] for d in items))
 pool = [d for d in devices[runtime] if d["udid"] != primary and d["state"] == "Shutdown"]
 for role, pattern in [("ipad", r"iPad"), ("compact", r"iPhone (SE|1[23] mini|1[67]e)")]:
     choices = [d for d in pool if re.search(pattern, d["name"])]

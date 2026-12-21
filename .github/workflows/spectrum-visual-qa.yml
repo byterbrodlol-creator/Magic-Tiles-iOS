@@ -42,16 +42,45 @@ permissions:
 jobs:
   native-fixture:
     runs-on: macos-latest
-    timeout-minutes: 60
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - name: Validate screenshot classifier
         run: python3 Tests/SpectrumCaptureChecks.py
+      - name: Run standalone tests and build the signed simulator fixture
+        run: bash Scripts/spectrum-visual-capture.sh build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: spectrum-simulator-fixture
+          path: ${{ runner.temp }}/simulator-fixture.tar.gz
+          retention-days: 1
+          compression-level: 0
+
+  capture:
+    needs: native-fixture
+    runs-on: macos-latest
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - suite: player
+            artifact: spectrum-native-visuals
+          - suite: iphone
+            artifact: weekly-iphone
+          - suite: additional
+            artifact: weekly-devices
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: spectrum-simulator-fixture
+          path: ${{ runner.temp }}
       - name: Capture native simulator fixtures
-        run: bash Scripts/spectrum-visual-capture.sh
+        run: bash Scripts/spectrum-visual-capture.sh "${{ matrix.suite }}"
       - uses: actions/upload-artifact@v4
         if: ${{ always() }}
         with:
-          name: spectrum-native-visuals
+          name: ${{ matrix.artifact }}
           path: ${{ runner.temp }}/spectrum-visual/captures/
           if-no-files-found: ignore
