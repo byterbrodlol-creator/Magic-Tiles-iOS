@@ -39,17 +39,20 @@ class WeeklyArtworkCacheTest {
             assertTrue(cache.retainTrack(id,Uri.fromFile(a).toString()))
             assertTrue(a.delete())
             val track=Track(id,"Synthetic tone","Fixture artist",uri="content://fixture/audio",artworkUri=Uri.fromFile(b).toString())
-            assertEquals(track.artworkUri,cache.snapshot(listOf(track))[key])
+            // Android may expose the same file via /data/user/0 and /data/data.
+            // Compare physical lookup targets and image content, not URI spelling.
+            val live=coverFile(cache.snapshot(listOf(track))[key])
+            assertEquals(b.canonicalFile,live)
+            assertCover(live,1024,256,red=false)
+
             val reopened=WeeklyArtworkCache(ctx,cacheDir)
-            val fallback=assertNotNullAndGet(reopened.snapshot(emptyList())[key])
-            val small=BitmapFactory.decodeFile(Uri.parse(fallback).path)!!
-            try{
-                assertEquals(512,small.width)
-                assertEquals(128,small.height)
-                val pixel=small.getPixel(7,7)
-                assertTrue(Color.red(pixel)>220&&Color.blue(pixel)<20)
-            }finally{small.recycle()}
-            assertEquals(fallback,reopened.snapshot(listOf(track.copy(artworkUri=Uri.fromFile(a).toString())))[key])
+            val fallback=coverFile(reopened.snapshot(emptyList())[key])
+            assertEquals(File(cacheDir,"$key.jpg").canonicalFile,fallback)
+            assertCover(fallback,512,128,red=true)
+
+            val afterMissing=coverFile(reopened.snapshot(listOf(track.copy(artworkUri=Uri.fromFile(a).toString())))[key])
+            assertEquals(fallback,afterMissing)
+            assertCover(afterMissing,512,128,red=true)
         }finally{dir.deleteRecursively()}
     }
 
@@ -69,5 +72,24 @@ class WeeklyArtworkCacheTest {
             assertFalse(cache.hasPortrait("Generated Ensemble"))
         }finally{dir.deleteRecursively()}
     }
-    private fun <T> assertNotNullAndGet(value:T?):T{assertNotNull(value);return requireNotNull(value)}
+    private fun coverFile(value:String?):File {
+        assertNotNull("Artwork lookup did not return a local file",value)
+        val uri=Uri.parse(requireNotNull(value))
+        assertEquals("file",uri.scheme)
+        return File(requireNotNull(uri.path)).canonicalFile
+    }
+
+    private fun assertCover(file:File,width:Int,height:Int,red:Boolean){
+        val bitmap=BitmapFactory.decodeFile(file.path)?:error("Artwork lookup did not return a decodable cover")
+        try{
+            assertEquals(width,bitmap.width)
+            assertEquals(height,bitmap.height)
+            val pixel=bitmap.getPixel(7,7)
+            assertTrue(
+                if(red)"Expected the retained red cover" else "Expected the live blue cover",
+                if(red)Color.red(pixel)>220&&Color.blue(pixel)<20
+                else Color.blue(pixel)>220&&Color.red(pixel)<20,
+            )
+        }finally{bitmap.recycle()}
+    }
 }

@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.res.Configuration
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -73,18 +74,27 @@ class MainActivity : ComponentActivity() {
         sharedType = type
     }
     override fun onNewIntent(intent: Intent) {
-        super.onNewIntent(intent); setIntent(intent); receive(intent)
+        super.onNewIntent(intent)
+        // The media card is a one-shot navigation event, not a new task identity.
+        if(intent.action!=OPEN_PLAYBACK_ACTION)setIntent(intent)
+        receive(intent)
+    }
+
+    override fun onSaveInstanceState(outState:Bundle){
+        outState.putBoolean("music.pendingPlayerRequest",notificationPlayerRequest)
+        super.onSaveInstanceState(outState)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
-        receive(intent)
+        // All app appearances draw dark content behind the system bars,
+        // even when the device is configured to use its light theme.
+        val lightIcons = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+        enableEdgeToEdge(statusBarStyle = lightIcons, navigationBarStyle = lightIcons)
+        if(savedInstanceState==null || intent?.action!=OPEN_PLAYBACK_ACTION)receive(intent)
+        if(savedInstanceState?.getBoolean("music.pendingPlayerRequest")==true)notificationPlayerRequest=true
         setContent {
-            MagicTiles(notificationPlayerRequest) {
-                notificationPlayerRequest = false
-                if(intent?.action==OPEN_PLAYBACK_ACTION)setIntent(Intent(this,MainActivity::class.java))
-            }
+            MagicTiles(notificationPlayerRequest) { notificationPlayerRequest=false }
             if(shared.isNotEmpty()) IncomingDocuments(shared,sharedType) {
                 shared = emptyList(); setIntent(Intent(this, MainActivity::class.java))
             }

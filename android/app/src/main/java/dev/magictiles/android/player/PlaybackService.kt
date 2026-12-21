@@ -36,9 +36,6 @@ import androidx.media3.session.MediaSessionService
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import dev.magictiles.android.settings.ListeningHistory
-import org.json.JSONArray
-import org.json.JSONObject
-import java.util.concurrent.Executors
 
 internal const val PREFS = "native_player"
 internal const val SLEEP = "sleepUntil"
@@ -73,7 +70,7 @@ class PlaybackService : MediaSessionService() {
     private var lastSave = 0L
     private var previousPosition = 0L
     private var previousId: String? = null
-    private val writer = Executors.newSingleThreadExecutor()
+    private var bookmarkOwner = 0L
 
     private val tick = object: Runnable {
         override fun run() {
@@ -131,6 +128,7 @@ class PlaybackService : MediaSessionService() {
 
     override fun onCreate() {
         super.onCreate()
+        bookmarkOwner=PlaybackBookmarkPersistence.open()
         history=ListeningHistory(this)
         player=buildPlayer(true)
         restore()
@@ -155,7 +153,7 @@ class PlaybackService : MediaSessionService() {
             }
             override fun onPlaybackResumption(session:MediaSession,controller:MediaSession.ControllerInfo):ListenableFuture<MediaSession.MediaItemsWithStartPosition>{
                 if(!approvedController(controller))return Futures.immediateFailedFuture(SecurityException("Untrusted media controller"))
-                val bookmark=PlaybackBookmark.load(this@PlaybackService)
+                val bookmark=PlaybackBookmarkPersistence.restore(this@PlaybackService)
                     ?: return Futures.immediateFailedFuture(IllegalStateException("No saved playback queue"))
                 return Futures.immediateFuture(MediaSession.MediaItemsWithStartPosition(bookmark.items,bookmark.index,bookmark.position))
             }
@@ -205,7 +203,7 @@ class PlaybackService : MediaSessionService() {
     override fun onGetSession(controllerInfo:MediaSession.ControllerInfo) = session
 
     private fun restore() {
-        val bookmark=PlaybackBookmark.load(this) ?: return
+        val bookmark=PlaybackBookmarkPersistence.restore(this) ?: return
         player.setMediaItems(bookmark.items,bookmark.index,bookmark.position)
         player.repeatMode=bookmark.repeatMode
     }
@@ -215,19 +213,18 @@ class PlaybackService : MediaSessionService() {
         if(current?.isEphemeralTrackId()==true)return
         val at=player.currentPosition.coerceAtLeast(0); val repeat=player.repeatMode
         val resumeUri=player.currentMediaItem?.requestMetadata?.mediaUri?.toString()
-        val list= if(full) (0 until player.mediaItemCount).map { player.getMediaItemAt(it).asTrack() }.filterNot{it.id.isEphemeralTrackId()} else null
+        val list=if(full || !PlaybackBookmarkPersistence.hasSnapshot())(0 until player.mediaItemCount).map{
+            player.getMediaItemAt(it).asTrack()
+        }.filterNot{it.id.isEphemeralTrackId()}else null
         lastSave=SystemClock.elapsedRealtime()
-        writer.execute {
-            val edit=playerPrefs().edit().putString("current",current).putLong("position",at).putInt("repeat",repeat).putString(PlaybackBookmark.LOCATOR,resumeUri)
-            if(list!=null) edit.putString("queue",JSONArray().apply { list.forEach { put(it.toJson()) } }.toString())
-            edit.apply()
-        }
+        PlaybackBookmarkPersistence.save(this,bookmarkOwner,list,current,at,repeat,resumeUri)
     }
     override fun onDestroy() {
         clock.removeCallbacksAndMessages(null)
         previousId?.let { history.finish("stop",player.currentPosition.coerceAtLeast(0)) }
         save(true);fades.close();serviceScope.cancel();visualPrefs().unregisterOnSharedPreferenceChangeListener(prefWatch)
-        player.removeListener(listener); session.release(); player.release(); writer.shutdown()
+        player.removeListener(listener); session.release(); player.release()
+        PlaybackBookmarkPersistence.close(bookmarkOwner)
         super.onDestroy()
     }
 }

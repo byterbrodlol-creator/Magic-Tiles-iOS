@@ -182,6 +182,9 @@ jobs:
             adb install "$RUNNER_TEMP/android-apk/Magic-Tiles-Android-debug.apk"
           fi
           adb install "$RUNNER_TEMP/android-tests/app-debug-androidTest.apk"
+          # Start instrumentation with no active service from the earlier UI
+          # smoke. Keep the installed APK and its state; don't clear app data.
+          adb shell am force-stop dev.magictiles.android
           adb shell am instrument -w -r dev.magictiles.android.test/androidx.test.runner.AndroidJUnitRunner | tee "$RUNNER_TEMP/port-captures/instrumentation.txt"
           grep -Eq '^OK \([1-9][0-9]* tests?\)' "$RUNNER_TEMP/port-captures/instrumentation.txt"
           ! grep -Eq 'INSTRUMENTATION_FAILED|FAILURES!!!|Process crashed' "$RUNNER_TEMP/port-captures/instrumentation.txt"
