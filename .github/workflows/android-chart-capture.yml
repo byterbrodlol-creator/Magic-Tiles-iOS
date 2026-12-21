@@ -53,6 +53,13 @@ jobs:
           cd "$RUNNER_TEMP/ios-chart-reference/chart-reference"
           sha256sum -c SHA256SUMS
           cp ios-export.vion "$RUNNER_TEMP/chart-inputs/"
+      - name: Ensure encoder for generated offline test media
+        run: |
+          if ! command -v ffmpeg >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends ffmpeg
+          fi
+          command -v ffmpeg
       - name: Compile real APK and Android instrumentation
         working-directory: android
         run: |
