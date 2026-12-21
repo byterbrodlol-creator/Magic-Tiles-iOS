@@ -129,7 +129,7 @@ internal fun Modifier.libraryWaveClip(fraction:State<Float>)=drawWithContent{
     val accent=libraryAccent()
     val reduced=libraryReducedMotion()
     val transition=updateTransition(active,label="Library source")
-    val spec:Transition.Segment<Int>.()->FiniteAnimationSpec<Float> = {
+    val spec: @Composable Transition.Segment<Int>.() -> FiniteAnimationSpec<Float> = {
         if(reduced)snap() else tween(if(targetState==1)LibraryGeometry.openMs else LibraryGeometry.closeMs,easing=libraryCurve)
     }
     val start by transition.animateFloat(transitionSpec=spec,label="plate start"){LibraryGeometry.source(it,it==1).start}

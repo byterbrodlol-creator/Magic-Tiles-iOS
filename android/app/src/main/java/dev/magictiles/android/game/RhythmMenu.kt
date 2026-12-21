@@ -53,9 +53,7 @@ import kotlin.math.*
     val shown=loading?:song?.track
     val number=tracks.indexOfFirst{it.id==shown?.id}.let{if(it<0)"—" else "%02d".format(Locale.ROOT,it+1)}
     val reduced=rhythmReduced()
-    val notes by produceState<List<Tile>>(emptyList(),song,difficulty){value=if(song==null)emptyList() else
-        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default){song.custom?:song.phonon?.chart(difficulty)
-            ?:AdaptiveChart.generate(song.analysis.attacks,song.analysis.duration,difficulty)}}
+    val notes=rhythmChartPreview(song,difficulty)
     val best=attempts[shown?.id].orEmpty()
     var query by rememberSaveable{mutableStateOf("")};var filter by rememberSaveable{mutableStateOf("All")}
     var source by rememberSaveable{mutableStateOf("")};var sort by rememberSaveable{mutableStateOf("Recent")}
@@ -313,7 +311,7 @@ private fun rhythmTime(ms:Long):String {val sec=ms.coerceAtLeast(0)/1000;return 
 }
 @Composable internal fun RhythmAnalysisPage(song:GameSelection,difficulty:Difficulty,onBack:()->Unit){
     BackHandler(onBack=onBack)
-    val notes by produceState<List<Tile>>(emptyList(),song,difficulty){value=kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default){song.custom?:song.phonon?.chart(difficulty)?:AdaptiveChart.generate(song.analysis.attacks,song.analysis.duration,difficulty)}}
+    val notes=rhythmChartPreview(song,difficulty)
     LazyColumn(Modifier.fillMaxSize().background(RhythmSpectrum.Base),contentPadding=PaddingValues(16.dp),verticalArrangement=Arrangement.spacedBy(14.dp)){
         item{RhythmHeading("ANALYSIS REPORT","MAGIC TILES / SPECTRUM"){
             Box(Modifier.size(44.dp).rhythmTap(label=tr("Close"),onClick=onBack),contentAlignment=Alignment.Center){Icon(Icons.Default.Close,null,tint=Color.White)}
@@ -333,4 +331,15 @@ private fun rhythmTime(ms:Long):String {val sec=ms.coerceAtLeast(0)/1000;return 
             }
         }
     }
+}
+
+@Composable private fun rhythmChartPreview(song:GameSelection?,difficulty:Difficulty):List<Tile>{
+    // Reset when the selection changes. The worker's result belongs to this exact selection.
+    var notes by remember(song,difficulty){mutableStateOf<List<Tile>>(emptyList())}
+    LaunchedEffect(song,difficulty){
+        if(song!=null)notes=kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default){
+            song.custom?:song.phonon?.chart(difficulty)?:AdaptiveChart.generate(song.analysis.attacks,song.analysis.duration,difficulty)
+        }
+    }
+    return notes
 }
