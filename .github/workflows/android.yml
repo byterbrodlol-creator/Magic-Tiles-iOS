@@ -62,6 +62,7 @@ jobs:
           python3 android/qa/parity_inventory.py
           python3 android/qa/check_match_bridge.py
           python3 android/qa/check_weekly_migration.py
+          python3 -m unittest discover -s android/qa -p 'test_device_smoke.py'
       - name: Stage optional pinned Phonon 3 model
         if: github.event_name == 'workflow_dispatch' && inputs.include_phonon3
         run: python3 android/scripts/prepare-phonon3.py
@@ -122,6 +123,7 @@ jobs:
           name: android-instrumentation-fixture
           path: ${{ runner.temp }}/android-tests
       - name: Provision clean Android 15 phone
+        id: provision
         shell: bash
         run: |
           set -euo pipefail
@@ -161,11 +163,17 @@ jobs:
           (cd "$RUNNER_TEMP/android-apk" && sha256sum -c SHA256SUMS)
           python3 android/qa/device_smoke.py "$RUNNER_TEMP/android-apk/Magic-Tiles-Android-debug.apk" "$RUNNER_TEMP/port-captures"
       - name: Execute Android instrumentation against the same installed APK
+        if: always() && !cancelled() && steps.provision.outcome == 'success'
         env:
           ANDROID_SERIAL: emulator-5554
         shell: bash
         run: |
           set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/port-captures"
+          (cd "$RUNNER_TEMP/android-apk" && sha256sum -c SHA256SUMS)
+          if ! adb shell pm path dev.magictiles.android | grep '^package:'; then
+            adb install "$RUNNER_TEMP/android-apk/Magic-Tiles-Android-debug.apk"
+          fi
           adb install "$RUNNER_TEMP/android-tests/app-debug-androidTest.apk"
           adb shell am instrument -w -r dev.magictiles.android.test/androidx.test.runner.AndroidJUnitRunner | tee "$RUNNER_TEMP/port-captures/instrumentation.txt"
           grep -Eq '^OK \([1-9][0-9]* tests?\)' "$RUNNER_TEMP/port-captures/instrumentation.txt"

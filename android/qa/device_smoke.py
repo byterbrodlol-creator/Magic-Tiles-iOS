@@ -24,6 +24,34 @@ PKG = "dev.magictiles.android"
 PNG = b"\x89PNG\r\n\x1a\n"
 
 
+def launcher_component(output: str) -> str:
+    pattern = rf"{re.escape(PKG)}/[a-zA-Z0-9_.$]+"
+    components = [line.strip() for line in output.splitlines() if re.fullmatch(pattern, line.strip())]
+    if len(components) != 1:
+        raise AssertionError(f"Unable to resolve the APK's launcher activity: {output}")
+    return components[0]
+
+
+def session_is_playing(sessions: str, title: str) -> bool:
+    # Android 15 MediaSessionRecord.dump emits package, state, and metadata at
+    # a shared indentation. Never pair another package's PLAYING state or title.
+    lines = sessions.splitlines()
+    for i, line in enumerate(lines):
+        match = re.fullmatch(rf"(\s*)package={re.escape(PKG)}\s*", line)
+        if not match:
+            continue
+        indent = match[1]
+        fields = []
+        for field in lines[i + 1:]:
+            if not field.startswith(indent) or field.lstrip().startswith("package="):
+                break
+            fields.append(field.strip())
+        if (any(re.match(r"state=PlaybackState\s*\{state=(?:PLAYING(?:\(3\))?|3)\b", f) for f in fields)
+                and any(f.startswith("metadata: ") and title in f for f in fields)):
+            return True
+    return False
+
+
 class Phone:
     def __init__(self, serial: str, dest: Path):
         if not re.fullmatch(r"emulator-\d+", serial):
@@ -138,8 +166,12 @@ class Phone:
         raise AssertionError("Imported file was tapped, but Android exposes no playing media session")
 
     def launch(self):
-        output = self.shell("am", "start", "-W", "-a", "android.intent.action.MAIN",
-                            "-c", "android.intent.category.LAUNCHER", "-p", PKG)
+        intent = ("-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER")
+        # A launcher enumerates MAIN/LAUNCHER without MATCH_DEFAULT_ONLY and
+        # starts the selected component. Implicit am start adds that restriction.
+        component = launcher_component(self.shell("cmd", "package", "resolve-activity",
+                                                 "--brief", "--query-flags", "0", *intent, "-p", PKG))
+        output = self.shell("am", "start", "-W", *intent, "-n", component)
         if "Status: ok" not in output or "Error:" in output:
             raise AssertionError(f"Launcher failed: {output}")
 
@@ -154,7 +186,9 @@ class Phone:
             self.shell(*cmd)
         if self.shell("settings", "get", "global", "airplane_mode_on") != "1":
             raise AssertionError("Device is not offline")
-        self.adb("install", str(apk), timeout=120)
+        install = self.adb("install", str(apk), timeout=120).decode(errors="replace")
+        if "Success" not in install or not self.shell("pm", "path", PKG).startswith("package:"):
+            raise AssertionError(f"APK installation was not confirmed: {install}")
         self.adb("logcat", "-c")
         self.launch()
         self.element("Skip introduction", "Skip")
@@ -210,7 +244,8 @@ if __name__ == "__main__":
         try:
             phone.capture("FAILURE")
             (dest / "crash-buffer.txt").write_bytes(phone.adb("logcat", "-b", "crash", "-d"))
-            (dest / "last-hierarchy.xml").write_bytes(ET.tostring(phone.tree()))
+            if not (dest / "last-hierarchy.xml").exists():
+                (dest / "last-hierarchy.xml").write_bytes(ET.tostring(phone.tree()))
         except Exception as diagnostic_error:
             print("Additional diagnostic failed:", diagnostic_error, file=sys.stderr)
         raise
