@@ -3,8 +3,15 @@ package dev.magictiles.android.sources
 import android.content.Context
 import android.net.Uri
 import android.os.Build
+import android.os.SystemClock
 import android.util.Base64
 import dev.magictiles.android.library.LibraryStore
+import dev.magictiles.android.library.AlbumAudio
+import dev.magictiles.android.library.AlbumCallback
+import dev.magictiles.android.library.AlbumProtocol
+import dev.magictiles.android.library.AlbumReply
+import dev.magictiles.android.library.AlbumReplyParent
+import dev.magictiles.android.library.ArtistAlbumReference
 import dev.magictiles.android.model.Track
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.*
@@ -26,6 +33,10 @@ internal data class TgCard(val name:String,val artist:String,val total:Int,val k
 internal data class TgState(val phase:String="Setup", val notice:String="",val busy:Boolean=false,
     val audios:List<TgAudio> = emptyList(),val choices:List<TgButton> = emptyList(),val inline:List<TgInline> = emptyList(),
     val fraction:Float?=null, val connectedBot:String="",val collection:String?=null,val gate:TgGate?=null,val card:TgCard?=null)
+
+internal enum class ArtistAlbumPhase { Checking, Requesting, Waiting, Saving }
+internal data class ArtistAlbumProgress(val phase:ArtistAlbumPhase,val count:Int,val total:Int)
+internal data class ArtistAlbumOutcome(val saved:Int,val total:Int,val dispatched:Boolean)
 
 internal object TgRules {
     const val maxAudio = 100L * 1024 * 1024
@@ -161,7 +172,9 @@ internal class TelegramSource private constructor(private val ctx:Context) {
     }
     @Synchronized private fun resetQuery(){refresh?.cancel(); chat=0;bot=0;baseline=Long.MAX_VALUE;selectedSent=0;pendingSend=0;earlySends.clear();
         _state.update{it.copy(audios=emptyList(),choices=emptyList(),inline=emptyList(),notice="",connectedBot="",collection=null,card=null,gate=null)}}
-    fun lastBot():String=ctx.getSharedPreferences("tg-source-settings",Context.MODE_PRIVATE).getString("bot","DeezLoadApp") ?: "DeezLoadApp"
+    fun configuredBot():String?=ctx.getSharedPreferences("tg-source-settings",Context.MODE_PRIVATE)
+        .getString("bot",null)?.takeIf{it.matches(Regex("[A-Za-z0-9_]{5,32}"))}
+    fun lastBot():String=configuredBot() ?: "DeezLoadApp"
     fun cancelSearch(){resetQuery()}
     fun search(handle:String,query:String,inline:Boolean)=action{
         require(query.isNotBlank() && query.length<=512){"Enter a search or a Spotify collection link"}
@@ -353,13 +366,189 @@ internal class TelegramSource private constructor(private val ctx:Context) {
         require(room==a.chatId){"Source account changed"}
         transfer(a,true,room,sender,0,strictMetadata=true)
     }}
+    private fun albumText(m:T.Message):String=when(val body=m.content){
+        is T.MessageText->body.text?.text.orEmpty()
+        is T.MessagePhoto->body.caption?.text.orEmpty()
+        else->""
+    }
+    private fun albumReply(m:T.Message):AlbumReply {
+        val buttons=(m.replyMarkup as? T.ReplyMarkupInlineKeyboard)?.rows.orEmpty().flatMap{it.asList()}.take(101).mapNotNull{b->
+            val callback=(b.type as? T.InlineKeyboardButtonTypeCallback)?.data?:return@mapNotNull null
+            AlbumCallback(b.text.orEmpty().take(500),callback)
+        }
+        val parent=when(val p=m.replyTo) {
+            is T.MessageReplyToMessage->AlbumReplyParent(p.chatId,p.messageId,p.origin!=null)
+            null->null
+            else->AlbumReplyParent(m.chatId,0,true)
+        }
+        val audio=TgRules.audio(m)?.let{a->AlbumAudio(a.file,a.key,a.title,a.artist,a.duration,true)}
+        return AlbumReply(m.chatId,(m.senderId as? T.MessageSenderUser)?.userId?:0L,m.id,m.isOutgoing,
+            m.paidMessageStarCount>0||m.isPaidStarSuggestedPost||m.isPaidGramSuggestedPost||m.forwardInfo!=null,
+            parent,albumText(m),buttons,audio)
+    }
+
+    /**
+     * The previewed Deezer edition is the only allowed request. Don't fan out per-song posts,
+     * follow Join/ZIP buttons, accept unsolicited replies, or retry a callback after an uncertain send.
+     */
+    suspend fun artistAlbum(
+        handle:String,account:String,ref:ArtistAlbumReference,onProgress:suspend(ArtistAlbumProgress)->Unit
+    ):ArtistAlbumOutcome=withContext(Dispatchers.IO){mutex.withLock{
+        require(ref.valid)
+        suspend fun verify(){
+            ensureActive()
+            require(configuredBot()==handle&&waveAccountIdentity()==account){"Telegram account or bot changed"}
+        }
+        verify()
+        val (room,sender)=resolveBot(handle)
+        val library=LibraryStore.get(ctx)
+        val total=ref.tracks.size
+        val saved=sortedMapOf<Int,String>()
+        val used=hashSetOf<String>()
+        suspend fun progress(phase:ArtistAlbumPhase,count:Int=saved.size)=onProgress(ArtistAlbumProgress(phase,count,total))
+        suspend fun persist(){if(saved.isNotEmpty())library.replaceCollection(ref.collectionKey,ref.title,saved.values.toList())}
+        progress(ArtistAlbumPhase.Checking)
+        val audioDir=File(ctx.filesDir,"LibraryMedia").canonicalFile
+        val local=library.observeTracks().first().filter{track->
+            val uri=Uri.parse(track.uri)
+            uri.scheme=="file"&&uri.path?.let{path->runCatching{File(path).canonicalFile}.getOrNull()}
+                ?.let{it.parentFile==audioDir&&it.isFile}==true
+        }
+        val localClaims=ref.tracks.mapIndexedNotNull{index,t->
+            local.filter{AlbumProtocol.matches(it.title,it.artist,(it.durationMs/1000).toInt(),t)}
+                .map{it.id}.distinct().singleOrNull()?.let{id->index to id}
+        }
+        for((index,id) in localClaims.groupBy{it.second}.values.mapNotNull{it.singleOrNull()}){
+            saved[index]=id;used.add(id)
+        }
+        persist()
+        val needed=ref.tracks.indices.toSet()-saved.keys
+        if(needed.isEmpty())return@withLock ArtistAlbumOutcome(saved.size,total,false)
+
+        progress(ArtistAlbumPhase.Requesting)
+        val baseline=call(T.GetChatHistory(room,0,0,1,false)).messages.orEmpty().maxOfOrNull{it.id}?:0L
+        verify()
+        val sent=call(T.SendMessage(room,null,null,null,null,T.InputMessageText(T.FormattedText(ref.link,emptyArray()),null,false)))
+        require(sent.chatId==room&&sent.isOutgoing&&albumText(sent)==ref.link&&sent.sendingState !is T.MessageSendingStateFailed){"Could not send this album request"}
+        fun isRequest(m:T.Message)=m.chatId==room&&m.isOutgoing&&m.id>baseline&&m.sendingState==null&&albumText(m)==ref.link
+        var request=sent.takeIf(::isRequest)?.id
+        val observed=linkedMapOf<Long,T.Message>()
+        suspend fun snapshot():List<AlbumReply>{
+            verify()
+            val now=call(T.GetChatHistory(room,0,0,100,false)).messages.orEmpty().filter{it.chatId==room&&it.id>baseline}
+            now.forEach{observed[it.id]=it}
+            check(observed.size<=460){"The album reply is too large"}
+            if(request==null){
+                val requests=observed.values.filter(::isRequest)
+                check(requests.size<=1){"Telegram request is ambiguous"}
+                request=requests.singleOrNull()?.id
+            }
+            request?.let{id->check(observed.values.none{it.isOutgoing&&it.sendingState==null&&it.id!=id}){
+                "Another request interrupted this album"
+            }}
+            return observed.values.map(::albumReply)
+        }
+        var card:Long?=null
+        var dispatch:Long?=null
+        var dispatchAfter=0L
+        var requestedList=false
+        val cardDeadline=SystemClock.elapsedRealtime()+35_000
+        while(SystemClock.elapsedRealtime()<cardDeadline&&dispatch==null){
+            val rows=snapshot()
+            val id=request
+            if(id!=null){
+                val replies=rows.filter{AlbumProtocol.fresh(it,room,sender,id,setOfNotNull(id,card))}
+                if(card==null){
+                    val cards=replies.filter{AlbumProtocol.exactCard(it,ref)}
+                    check(cards.size<=1){"Multiple matching album cards were returned"}
+                    card=cards.singleOrNull()?.message
+                    if(card==null){
+                        val lists=replies.filter{AlbumProtocol.trackList(it,ref)&&AlbumProtocol.getAll(it)!=null}
+                        check(lists.size<=1){"Multiple matching album lists were returned"}
+                        card=lists.singleOrNull()?.message
+                    }
+                }
+                val existing=card
+                if(existing!=null){
+                    val related=replies.filter{AlbumProtocol.provesAlbum(it,ref,existing)}
+                    check(related.none(AlbumProtocol::ambiguousGetAll)){"Multiple matching Get All options were returned"}
+                    val choices=related.mapNotNull{row->AlbumProtocol.getAll(row)?.let{row to it}}
+                    check(choices.size<=1){"Multiple matching Get All options were returned"}
+                    val authorized=choices.singleOrNull()
+                    if(authorized!=null){
+                        val (row,button)=authorized
+                        verify()
+                        val checked=albumReply(call(T.GetMessage(room,row.message)))
+                        val fresh=AlbumProtocol.getAll(checked)
+                        require(AlbumProtocol.fresh(checked,room,sender,id,setOf(id,existing))&&
+                            AlbumProtocol.provesAlbum(checked,ref,existing)&&fresh!=null&&
+                            fresh.payload.contentEquals(button.payload)){"The album button changed"}
+                        dispatch=row.message
+                        dispatchAfter=rows.maxOf{it.message}
+                        // A timed-out callback can already have been delivered. Never repeat it.
+                        try{call(T.GetCallbackQueryAnswer(room,row.message,T.CallbackQueryPayloadData(fresh.payload)))}
+                        catch(_:TimeoutCancellationException){currentCoroutineContext().ensureActive()}
+                    }else if(!requestedList){
+                        val root=replies.singleOrNull{it.message==existing&&AlbumProtocol.exactCard(it,ref)}
+                        val button=root?.let(AlbumProtocol::showTracks)
+                        if(root!=null&&button!=null){
+                            verify()
+                            val checked=albumReply(call(T.GetMessage(room,root.message)))
+                            val fresh=AlbumProtocol.showTracks(checked)
+                            require(AlbumProtocol.fresh(checked,room,sender,id,setOf(id))&&AlbumProtocol.exactCard(checked,ref)&&
+                                fresh!=null&&fresh.payload.contentEquals(button.payload)){"The track list button changed"}
+                            requestedList=true
+                            try{call(T.GetCallbackQueryAnswer(room,checked.message,T.CallbackQueryPayloadData(fresh.payload)))}
+                            catch(_:TimeoutCancellationException){currentCoroutineContext().ensureActive()}
+                        }
+                    }
+                }
+            }
+            if(dispatch==null)delay(1800)
+        }
+        val sentGetAll=dispatch?:return@withLock ArtistAlbumOutcome(saved.size,total,false)
+        val allowed=setOfNotNull(request,card,sentGetAll)
+        val timeout=SystemClock.elapsedRealtime()+150_000
+        progress(ArtistAlbumPhase.Waiting)
+        var previous=emptyList<dev.magictiles.android.library.AlbumMatch>()
+        var quietSince=SystemClock.elapsedRealtime()
+        while(SystemClock.elapsedRealtime()<timeout){
+            val replies=snapshot()
+            val matches=AlbumProtocol.audioMatches(replies,room,sender,dispatchAfter,allowed,ref,needed)
+            val now=SystemClock.elapsedRealtime()
+            if(matches!=previous){previous=matches;quietSince=now;progress(ArtistAlbumPhase.Waiting,saved.size+matches.size)}
+            val done=replies.any{reply->
+                AlbumProtocol.fresh(reply,room,sender,dispatchAfter,allowed)&&reply.parent!=null&&reply.text.trim().equals("Finished",true)
+            }
+            if((matches.size==needed.size||done)&&now-quietSince>=4500)break
+            delay(1800)
+        }
+        for(match in previous){
+            verify()
+            val metadata=ref.tracks[match.index]
+            val original=observed[match.message]?:continue
+            val a=TgRules.audio(original)?:continue
+            progress(ArtistAlbumPhase.Saving)
+            val imported=try{
+                val current=call(T.GetMessage(room,a.message))
+                val row=albumReply(current)
+                require(AlbumProtocol.fresh(row,room,sender,dispatchAfter,allowed)&&row.audio==match.audio&&
+                    AlbumProtocol.matches(a.title,a.artist,a.duration,metadata)){"Album recording changed"}
+                transfer(a,true,room,sender,dispatchAfter,strictMetadata=true,expectedDurationMs=metadata.seconds*1000L)
+            }catch(_:TimeoutCancellationException){currentCoroutineContext().ensureActive();null}
+            catch(e:CancellationException){throw e}
+            catch(_:Exception){null}
+            if(imported!=null&&used.add(imported.id)){saved[match.index]=imported.id;persist();progress(ArtistAlbumPhase.Saving)}
+        }
+        ArtistAlbumOutcome(saved.size,total,true)
+    }}
     suspend fun download(a:TgAudio,persist:Boolean=true):Track=withContext(Dispatchers.IO){
         mutex.withLock {
             require(state.value.audios.contains(a) && chat!=0L){"Search again before importing"}
             transfer(a,persist,chat,bot,baseline)
         }
     }
-    private suspend fun transfer(a:TgAudio,persist:Boolean,room:Long,sender:Long,after:Long,strictMetadata:Boolean=false):Track {
+    private suspend fun transfer(a:TgAudio,persist:Boolean,room:Long,sender:Long,after:Long,strictMetadata:Boolean=false,expectedDurationMs:Long?=null):Track {
             val m=call(T.GetMessage(room,a.message));val fresh=TgRules.audio(m)?:error("This audio cannot be saved")
             require((TgRules.accepts(room,sender,after,m)||(room==chat && m.chatId==room && m.id==selectedSent && m.isOutgoing && m.viaBotUserId==sender && m.sendingState==null))&&fresh.file==a.file&&(a.key.isEmpty()||fresh.key==a.key)){"Source audio changed"}
             if(strictMetadata)require(fresh.title==a.title&&fresh.artist==a.artist&&fresh.duration==a.duration){"Recording metadata changed"}
@@ -378,7 +567,7 @@ internal class TelegramSource private constructor(private val ctx:Context) {
                 if(persist){
                     val library=LibraryStore.get(ctx)
                     val name=a.filename.ifBlank{file.name}
-                    val track=if(strictMetadata)library.importVerifiedFile(Uri.fromFile(file),name,a.title,a.artist,a.duration*1000L)
+                    val track=if(strictMetadata)library.importVerifiedFile(Uri.fromFile(file),name,a.title,a.artist,expectedDurationMs?:a.duration*1000L)
                     else library.importFile(Uri.fromFile(file),name)
                     library.setOrigin(track.id,"Telegram")
                     track

@@ -102,4 +102,35 @@ import java.util.UUID
         assertTrue(runCatching{SpectrumBackup.restore(context,archive.inputStream())}.isFailure)
         assertNull(LibraryStore.get(context).findTrack(fp))
     }
+    @Test fun previewDoesNotWriteAndCanBeDiscarded()=runBlocking {
+        val id=UUID.randomUUID().toString().uppercase();val fp=digest(id.encodeToByteArray())
+        val row=JSONObject().put("id",id).put("title","Preview only").put("fingerprint",fp).put("filename","$id.wav").put("duration",180)
+        val state=JSONObject().put("tracks",JSONArray(listOf(row))).put("playlists",JSONArray())
+        val archive=backup(JSONObject().put("version",2).put("state",state).put("resources",JSONArray()))
+        val ready=SpectrumBackup.prepare(context,archive.inputStream())
+        assertEquals(1,ready.preview.newTracks);assertEquals(1,ready.preview.metadataOnly);assertEquals(0,ready.preview.audio)
+        val lib=LibraryStore.get(context)
+        assertNull(lib.findTrack(fp));ready.close()
+        assertTrue(runCatching{ready.apply(context)}.isFailure)
+        assertNull(lib.findTrack(fp))
+    }
+
+    @Test fun writeFailureRollsBackReplicaMetadataAndDeletesNothing()=runBlocking {
+        val lib=LibraryStore.get(context)
+        val id=digest(UUID.randomUUID().toString().encodeToByteArray())
+        val fp=digest(UUID.randomUUID().toString().encodeToByteArray())
+        val original=dev.magictiles.android.model.Track(id,"Old title","Local",uri="file:///not-an-import-replica-test")
+        lib.upsert(listOf(original))
+        val oldList=lib.savePlaylist("Keep if invalid",listOf(id))
+        try {
+            val existing=LibraryStore.ReplicaTrack(original.copy(title="New title"),123L,true,"unchecked",null,null)
+            val added=existing.copy(track=original.copy(id=fp,title="New row"))
+            val invalid=LibraryStore.ReplicaList("spectrum:test-bad",null,"",listOf(id,fp))
+            assertTrue(runCatching{lib.applyReplica(listOf(existing,added),listOf(invalid),setOf(id),setOf(oldList))}.isFailure)
+            assertEquals("Old title",lib.findTrack(id)?.title)
+            assertNull(lib.findTrack(fp))
+            assertTrue(lib.observePlaylists().first().any{it.id==oldList})
+        } finally {lib.deletePlaylist(oldList);lib.deleteTrack(id);lib.deleteTrack(fp)}
+    }
+
 }

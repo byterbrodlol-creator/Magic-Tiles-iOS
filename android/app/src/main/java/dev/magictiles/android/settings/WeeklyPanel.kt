@@ -84,7 +84,7 @@ internal fun coverKey(id:String):String = runCatching { UUID.fromString(id) }
     val animate by prefBool(prefs,"weeklyMotion",true)
     val motion=animate&&systemMotionAllowed
     val library by LibraryStore.get(ctx).observeTracks().collectAsState(initial=emptyList())
-    val art=remember(library){library.mapNotNull{t->t.artworkUri?.let{coverKey(t.id) to it}}.toMap()}
+    val art=rememberWeeklyArtwork(library)
     LaunchedEffect(desired,now,revision,retry){
         try {
             val result=store.page(desired,now)

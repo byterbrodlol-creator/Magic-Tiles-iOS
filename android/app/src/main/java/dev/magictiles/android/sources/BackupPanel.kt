@@ -17,7 +17,10 @@ import java.io.File
 @Composable internal fun BackupPanel(){
     val c=LocalContext.current;val scope=rememberCoroutineScope()
     var versions by remember{mutableStateOf(emptyList<File>())};var withAudio by remember{mutableStateOf(false)};var withStats by remember{mutableStateOf(false)};var notice by remember{mutableStateOf("")}
-    var busy by remember{mutableStateOf(false)};var work by remember{mutableStateOf<Job?>(null)};var restore by remember{mutableStateOf<Uri?>(null)}
+    var busy by remember{mutableStateOf(false)};var work by remember{mutableStateOf<Job?>(null)}
+    var preview by remember{mutableStateOf<SpectrumBackup.Prepared?>(null)}
+    var sourceName by remember{mutableStateOf("")}
+    DisposableEffect(Unit){onDispose{preview?.close()}}
     fun run(block:suspend ()->Unit){if(busy)return;busy=true;work=scope.launch{try{block()}catch(e:CancellationException){notice="Cancelled"}catch(e:Exception){notice=e.message?:"Backup operation failed"}finally{busy=false;versions=SpectrumBackup.versions(c)}}}
     LaunchedEffect(Unit){versions=withContext(Dispatchers.IO){SpectrumBackup.versions(c)}}
     val export=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")){uri->if(uri!=null)run{
@@ -25,7 +28,12 @@ import java.io.File
             try{SpectrumBackup.export(c,f,withAudio,withStats);c.contentResolver.openOutputStream(uri,"wt")?.use{out->f.inputStream().use{it.copyTo(out)}}?:error("Could not write destination")}finally{f.delete()}}
         notice="Export complete"
     }}
-    val pick=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->restore=uri}
+    fun preflight(uri:Uri,name:String)=run {
+        notice="Verifying backup and files…"
+        preview=withContext(Dispatchers.IO){c.contentResolver.openInputStream(uri)?.use{SpectrumBackup.prepare(c,it)}?:error("Could not read the backup")}
+        sourceName=name;notice=""
+    }
+    val pick=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->if(uri!=null)preflight(uri,"Backup from Files")}
     LazyColumn(contentPadding=PaddingValues(bottom=32.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
         item{Text("Spectrum backups",style=MaterialTheme.typography.headlineMedium);Text("Back up local tracks, playlists, album collections, covers, lyrics, custom charts and themes. Weekly listening history uses its own ZIP in Settings. Archives are not encrypted.")}
         if(notice.isNotEmpty())item{Text(notice)}
@@ -35,14 +43,25 @@ import java.io.File
         item{Button(onClick={run{SpectrumBackup.save(c,withAudio,includeStats=withStats);notice="Saved on this device"}},enabled=!busy){Text("Save a version")}}
         item{OutlinedButton(onClick={export.launch("MagicTiles.spectrum")},enabled=!busy){Text("Export with Files")}}
         item{OutlinedButton(onClick={pick.launch(arrayOf("*/*"))},enabled=!busy){Text("Restore from Files")}}
-        items(versions,key={it.name}){f->OutlinedCard(onClick={restore=Uri.fromFile(f)},modifier=Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){Text(f.name);Text("${f.length()/1024} KiB",style=MaterialTheme.typography.bodySmall)}}}
+        items(versions,key={it.name}){f->OutlinedCard(onClick={preflight(Uri.fromFile(f),f.name)},modifier=Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){Text(f.name);Text("${f.length()/1024} KiB",style=MaterialTheme.typography.bodySmall)}}}
     }
-    restore?.let{uri->AlertDialog(onDismissRequest={restore=null},title={Text("Merge a trusted backup?")},text={Text("A safety copy is saved first. Existing tracks and playlists not present in the archive are preserved. Missing audio may need to be reacquired.")},
-        confirmButton={TextButton(onClick={restore=null;run{
-            SpectrumBackup.save(c,true,"Safety")
-            val count=withContext(Dispatchers.IO){c.contentResolver.openInputStream(uri)?.use{SpectrumBackup.restore(c,it)}?:error("Could not read the backup")}
-            notice="Backup merged · $count track records"
-        }}){Text("Merge")}},dismissButton={TextButton(onClick={restore=null}){Text("Cancel")}})}
+    preview?.let{ready->
+        fun close(){preview=null;ready.close()}
+        AlertDialog(onDismissRequest={close()},title={Text("Merge verified backup?")},
+            text={Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
+                Text(sourceName);Text(ready.preview.summary())
+                Text("A safety version including local audio and game attempts is saved first. Extra tracks and playlists are not deleted.")
+            }},confirmButton={TextButton(onClick={preview=null;run{
+                ready.use {
+                    val safety=SpectrumBackup.save(c,true,"Safety",includeStats=true)
+                    try {
+                        val count=it.apply(c);notice="Backup merged · $count track records. Recovery: ${safety.name}"
+                    }catch(_:CancellationException){notice="Restore interrupted. Recovery version retained: ${safety.name}"}
+                    catch(e:Exception){notice="Restore did not complete. Recovery version retained: ${safety.name}. ${e.localizedMessage.orEmpty()}"}
+                }
+            }}){Text("Merge")}},dismissButton={TextButton(onClick={close()}){Text("Cancel")}})
+    }
+
 }
 
 @Composable internal fun CachePanel(){

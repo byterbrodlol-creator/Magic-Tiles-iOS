@@ -24,6 +24,12 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import dev.magictiles.android.R
 import dev.magictiles.android.model.Track
+import dev.magictiles.android.settings.WeeklyArt
+import dev.magictiles.android.settings.WeeklyArtworkCache
+import dev.magictiles.android.settings.artistArtKey
+import dev.magictiles.android.settings.rememberWeeklyArtwork
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -41,12 +47,21 @@ import kotlinx.coroutines.launch
     var showAll by rememberSaveable(name){mutableStateOf(false)}
     var preview by remember(name){mutableStateOf<ArtistSong?>(null)}
     var importSong by remember(name){mutableStateOf<ArtistSong?>(null)}
+    var importAlbum by remember(name){mutableStateOf<ArtistRelease?>(null)}
     var error by remember(name){mutableStateOf("")}
     LaunchedEffect(name,attempt,optIn){if(optIn){
         loading=true;error=""
         try{fetched=ArtistCatalog.load(name,local.firstOrNull()?.title.orEmpty(),lang)}catch(e:CancellationException){throw e}
         catch(e:Exception){error=l("Could not load catalog")}finally{loading=false}
     }}
+    val cache=remember{WeeklyArtworkCache.get(ctx)}
+    val cachedPortrait=rememberWeeklyArtwork(emptyList())[artistArtKey(name)]
+    LaunchedEffect(name,optIn,fetched?.portrait) {
+        val link=fetched?.portrait
+        if(optIn&&link!=null)withContext(Dispatchers.IO){
+            if(!cache.hasPortrait(name))ArtistCatalog.portrait(link)?.let{cache.retainPortrait(name,it)}
+        }
+    }
     LaunchedEffect(release){val id=release?.id ?:return@LaunchedEffect;album=null;error=""
         try{album=ArtistCatalog.album(id)}catch(e:CancellationException){throw e}catch(e:Exception){error=l("Could not load catalog");album=emptyList()}
     }
@@ -56,6 +71,11 @@ import kotlinx.coroutines.launch
         if(idx>=0)onPlay(local,idx)else preview=song
     }
     LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(bottom=32.dp)){
+        if(cachedPortrait!=null)item("portrait"){
+            Row(Modifier.fillMaxWidth().padding(vertical=12.dp),horizontalArrangement=Arrangement.Center){
+                WeeklyArt(cachedPortrait,112.dp,true)
+            }
+        }
         if(local.isNotEmpty()){
             item{Text(l("In your library"),Modifier.padding(vertical=8.dp),fontWeight=FontWeight.Bold)}
             itemsIndexed(local,key={_,t->t.id}){i,t->localRow(t,i)}
@@ -85,14 +105,17 @@ import kotlinx.coroutines.launch
             if(!loading&&!info.failed&&info.songs.isEmpty()&&info.releases.isEmpty()&&info.bio.isNullOrEmpty())item {Text(l("No results"),Modifier.padding(vertical=12.dp))}
         }
     }
-    release?.let{selected->if(preview==null&&importSong==null)AlertDialog(onDismissRequest={release=null},title={Text(selected.title)},text={
+    release?.let{selected->if(preview==null&&importSong==null&&importAlbum==null)AlertDialog(onDismissRequest={release=null},title={Text(selected.title)},text={
         if(album==null)LinearProgressIndicator(Modifier.fillMaxWidth())else LazyColumn(Modifier.heightIn(max=450.dp)){
             if(album.orEmpty().isEmpty())item{Text(error.ifEmpty{l("No results")})}
             items(album.orEmpty(),key={it.id}){s->LibRow(s.title,s.artist,Icons.Filled.MusicNote,onClick={choose(s)})}
         }
-    },confirmButton={TextButton(onClick={release=null}){Text(l("Close"))}})}
+    },confirmButton={
+        if(selected.count in 1..50)TextButton(onClick={importAlbum=selected}){Text(l("Artist album download"))}
+    },dismissButton={TextButton(onClick={release=null}){Text(l("Close"))}})}
     preview?.let{song->ArtistPreview(song,close={preview=null},visit={song.store?.let(::store)},download={preview=null;importSong=song})}
     importSong?.let{song->ArtistImportDialog(song,close={importSong=null},onSources={importSong=null;onSources()})}
+    importAlbum?.let{selected->ArtistAlbumImportDialog(name,selected,close={importAlbum=null},onSources={importAlbum=null;onSources()})}
 }
 
 @Composable private fun ArtistPreview(song:ArtistSong,close:()->Unit,visit:()->Unit,download:()->Unit){

@@ -70,7 +70,7 @@ internal object CloudSync {
             }
             val candidates=CloudTransfers.versions(store,s,true).filterNot{it.name.startsWith("SpectrumAndroidSync_"+device+"_")}
                 .groupBy{it.name.split('_').getOrNull(1)}.values.mapNotNull{xs->xs.maxByOrNull{it.name}}.take(64)
-            val incoming=HashSet<String>()
+            val incoming=HashSet<String>();val verified=mutableListOf<CloudEntry>()
             for(entry in candidates){ensureActive();if(!store.flag(s,"sync"))error("Sync disabled")
                 if(entry.size>max+48L || prefs.getString("seen."+s.id+"."+entry.name,null)==entry.rev) continue
                 val downloaded=CloudTransfers.fetch(store,s,entry);try{
@@ -84,33 +84,46 @@ internal object CloudSync {
                         val old=ledger.optJSONObject(key)
                         if(old==null||compare(next,old)>0){if(body==null)rows.remove(key)else rows[key]=body;ledger.put(key,next);incoming.add(key)}
                     }
+                    verified.add(entry)
                 }finally{downloaded.delete()}
             }
+            val ownHash=hex(digest(canonical(ledger).toByteArray()))
+            val publish=prefs.getString("sent."+s.id,null)!=ownHash || incoming.isNotEmpty()
+            fun commitLocal(){
+                // A failed publish cannot make already-applied remote rows look like local edits.
+                val commit=prefs.edit().putString("ledger."+s.id,ledger.toString())
+                verified.forEach{commit.putString("seen."+s.id+"."+it.name,it.rev)}
+                check(commit.commit()){"Could not record the local synchronization checkpoint"}
+            }
             if(incoming.isNotEmpty()){
-                // Validate and stage the entire incoming state before applying it. Never follow remote file paths.
+                // Resolve deletions against the current local identity, not remote paths or a title.
                 write(tmp,manifest(state(rows.filterKeys{it in incoming})))
                 val lib=LibraryStore.get(c)
-                SpectrumBackup.save(c,false,"Safety")
-                tmp.inputStream().use{SpectrumBackup.restore(c,it,false,true)}
                 val mappings=c.getSharedPreferences("spectrum-ids",Context.MODE_PRIVATE)
+                val mappedLists=lib.observePlaylists().first().mapNotNull{p->mappings.getString("list/"+p.id,null)?.lowercase()?.let{it to p.id}}.toMap()
+                val removeSongs=mutableSetOf<String>();val removeLists=mutableSetOf<Long>()
                 for(key in incoming)if(ledger.getJSONObject(key).isNull("digest")){
                     val ref=ledger.getJSONObject(key).optString("ref")
-                    if(key.startsWith("track/") && ref.matches(Regex("[0-9a-f]{64}")) && mappings.getString("song/"+ref,null)?.lowercase()==key.substringAfter('/')){
-                        // A sync tombstone removes the local library entry, never any remote audio.
-                        lib.forgetMetadata(ref)
-                    }else if(key.startsWith("list/")){
-                        val list=lib.observePlaylists().first().firstOrNull{mappings.getString("list/"+it.id,null)?.lowercase()==key.substringAfter('/')}
-                        if(list!=null)lib.deletePlaylist(list.id)
-                    }
+                    val identity=key.substringAfter('/')
+                    if(key.startsWith("track/") && ref.matches(Regex("[0-9a-f]{64}")) && mappings.getString("song/"+ref,null)?.lowercase()==identity)
+                        removeSongs.add(ref)
+                    else if(key.startsWith("list/"))mappedLists[identity]?.let(removeLists::add)
                 }
-            }
-            val ownHash=hex(digest(canonical(ledger).toByteArray()))
-            if(prefs.getString("sent."+s.id,null)!=ownHash || incoming.isNotEmpty()){
+                tmp.inputStream().use{input->SpectrumBackup.prepare(c,input).use{prepared->
+                    // A private checkpoint stays available for user recovery. The database batch itself
+                    // rolls back all tracks, lists and tombstones if any write in the batch fails.
+                    SpectrumBackup.save(c,false,"Safety",includeStats=true)
+                    ensureActive()
+                    withContext(NonCancellable){prepared.applyReplica(c,removeSongs,removeLists);commitLocal()}
+                }}
+            } else commitLocal()
+            if(publish){
                 val result=manifest(state(rows)).put("androidDevice",device).put("androidLedger",ledger)
                 write(tmp,result);CloudTransfers.put(store,s,tmp,"SpectrumAndroidSync_${device}_${System.currentTimeMillis()}_${UUID.randomUUID()}.spectrum")
+                check(prefs.edit().putString("sent."+s.id,ownHash).commit()){"Backup uploaded, but the local publish checkpoint could not be saved"}
             }
-            val commit=prefs.edit().putString("ledger."+s.id,ledger.toString()).putString("sent."+s.id,ownHash)
-            candidates.forEach{commit.putString("seen."+s.id+"."+it.name,it.rev)};commit.commit();incoming.size
+            incoming.size
+
         }finally{tmp.delete()}
     }}
 }

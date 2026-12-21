@@ -222,6 +222,37 @@ class LibraryStore private constructor(private val context: Context) {
         members(id,ids+old,clear=true)
         id
     }
+    internal data class ReplicaTrack(val track:Track,val added:Long?,val favorite:Boolean,val lyrics:String?,val portable:String?,val origin:LibraryOrigin?)
+    internal data class ReplicaList(val key:String,val knownId:Long?,val name:String,val trackIds:List<String>)
+    /** Metadata and removals from one verified replica commit together; audio on disk is never deleted. */
+    internal suspend fun applyReplica(
+        tracks:List<ReplicaTrack>,lists:List<ReplicaList>,removeTracks:Set<String>,removeLists:Set<Long>
+    ):List<Long> = write {
+        for(row in tracks){
+            val t=row.track
+            val art=rawQuery("SELECT art FROM tracks WHERE id=?",arrayOf(t.id)).use{if(it.moveToFirst())it.stringAt(0) else null}
+            save(t.copy(artworkUri=art),false)
+            execSQL("UPDATE tracks SET added=COALESCE(?,added),favorite=?,lyrics=? WHERE id=?",
+                arrayOf(row.added,if(row.favorite)1 else 0,row.lyrics,t.id))
+            if(row.portable==null)delete("spectrum_track","track=?",arrayOf(t.id))
+            else execSQL("INSERT OR REPLACE INTO spectrum_track VALUES(?,?)",arrayOf(t.id,row.portable))
+            row.origin?.let { execSQL("INSERT OR REPLACE INTO sources(track,origin,credit) VALUES(?,?,?)",arrayOf(t.id,it.origin,it.credit?.take(8000))) }
+        }
+        val ids=lists.map{row->
+            val source=rawQuery("SELECT id FROM lists WHERE source=?",arrayOf(row.key)).use{if(it.moveToFirst())it.getLong(0) else null}
+            val byId=row.knownId?.let{id->rawQuery("SELECT id FROM lists WHERE id=?",arrayOf(id.toString())).use{if(it.moveToFirst())it.getLong(0) else null}}
+            val name=validName(row.name)
+            val id=source?:byId?:insertOrThrow("lists",null,ContentValues().apply{put("source",row.key);put("name",name)})
+            execSQL("UPDATE lists SET name=? WHERE id=?",arrayOf(name,id))
+            members(id,row.trackIds,clear=true)
+            id
+        }
+        // The same local content/source can have older alias IDs on a foreign device.
+        // A tombstone for an old alias must never delete a live entity in this batch.
+        for(id in removeTracks-tracks.map{it.track.id}.toSet())delete("tracks","id=?",arrayOf(id))
+        for(id in removeLists-ids.toSet())delete("lists","id=?",arrayOf(id.toString()))
+        ids
+    }
     internal suspend fun restoreAdded(id:String,added:Long) = write {
         execSQL("UPDATE tracks SET added=? WHERE id=?",arrayOf(added,id))
     }

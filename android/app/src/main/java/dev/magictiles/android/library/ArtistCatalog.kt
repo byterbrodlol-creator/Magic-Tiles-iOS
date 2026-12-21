@@ -12,8 +12,8 @@ internal data class ArtistSong(
     val id:Long,val artistId:Long,val title:String,val artist:String,val album:String,
     val store:String?,val sample:String?,val durationMs:Long=0
 )
-internal data class ArtistRelease(val id:Long,val title:String,val year:String,val count:Int)
-internal data class ArtistInfo(val songs:List<ArtistSong>,val releases:List<ArtistRelease>,val bio:String?,val wiki:String?,val related:List<String>,val failed:Boolean)
+internal data class ArtistRelease(val id:Long,val title:String,val year:String,val count:Int,val date:String="")
+internal data class ArtistInfo(val songs:List<ArtistSong>,val releases:List<ArtistRelease>,val bio:String?,val wiki:String?,val related:List<String>,val failed:Boolean,val portrait:String?=null)
 internal object ArtistCatalog {
     private const val APPLE="https://itunes.apple.com/"
     private fun same(a:String,b:String)=a.trim().equals(b.trim(),true)
@@ -47,17 +47,64 @@ internal object ArtistCatalog {
         require(id>0)
         return fetch(APPLE+"lookup","id" to id.toString(),"entity" to "song","limit" to "200").objects("results").mapNotNull{it.song()}.distinctBy{it.id}
     }
-    private suspend fun biography(name:String,language:String):Pair<String,String>?{
+    /** Verify a bounded canonical edition before showing a preview or contacting a Telegram bot. */
+    suspend fun reference(release:ArtistRelease,artist:String):ArtistAlbumReference?{
+        require(AlbumProtocol.validLabel(release.title)&&AlbumProtocol.validLabel(artist)&&release.count in 1..50)
+        val a=artist.replace('"',' ')
+        val t=release.title.replace('"',' ')
+        val found=fetch("https://api.deezer.com/search/album","q" to "artist:\"$a\" album:\"$t\"","limit" to "30")
+            .objects("data").map{album->AlbumCandidate(album.optLong("id"),album.optString("title"),
+                album.optJSONObject("artist")?.optString("name").orEmpty(),album.optInt("nb_tracks").takeIf{it>0},
+                album.optString("release_date").takeIf{it.isNotBlank()})}
+        val choice=AlbumProtocol.chooseRelease(found,release.title,artist,release.count,release.date)?:return null
+        val obj=fetch("https://api.deezer.com/album/"+choice.id)
+        val title=obj.optString("title")
+        val owner=obj.optJSONObject("artist")?.optString("name").orEmpty()
+        if(obj.optLong("id")!=choice.id||obj.optInt("nb_tracks")!=release.count||
+            !AlbumProtocol.exact(title,release.title)||!AlbumProtocol.exact(owner,artist))return null
+        val tracks=obj.optJSONObject("tracks")?.objects("data").orEmpty().map{row->
+            AlbumRecording(row.optLong("id"),row.optString("title"),row.optJSONObject("artist")?.optString("name").orEmpty(),row.optInt("duration"))
+        }
+        return ArtistAlbumReference(choice.id,title,owner,tracks).takeIf{it.valid&&it.tracks.size==release.count}
+    }
+    private data class Biography(val text:String,val link:String,val portrait:String?)
+    internal fun trustedArtistPortrait(url:String):URI? =
+        safe(url){it=="upload.wikimedia.org"}?.takeIf{it.rawPath?.startsWith("/wikipedia/")==true && it.rawQuery==null && it.rawFragment==null}
+    /** Only the explicitly opened online artist profile can request a portrait. */
+    internal suspend fun portrait(url:String):ByteArray?=withContext(Dispatchers.IO){
+        val uri=trustedArtistPortrait(url)?:return@withContext null
+        attempt {
+            val conn=uri.toURL().openConnection() as HttpURLConnection
+            conn.connectTimeout=10000;conn.readTimeout=12000;conn.instanceFollowRedirects=false
+            conn.setRequestProperty("Accept","image/jpeg,image/png,image/webp,image/gif")
+            conn.setRequestProperty("User-Agent","MagicTiles-Android/1.0 (artist profile; github.com/byterbrodlol-creator/Magic-Tiles-iOS)")
+            try{
+                require(conn.responseCode==200)
+                require(conn.contentType?.substringBefore(';')?.lowercase(Locale.ROOT) in setOf("image/jpeg","image/png","image/webp","image/gif"))
+                val max=8*1024*1024
+                require(conn.contentLengthLong<=max)
+                conn.inputStream.use{ input->
+                    val bytes=ByteArray(8192);val result=java.io.ByteArrayOutputStream()
+                    while(true){ensureActive();val len=input.read(bytes);if(len<0)break;require(result.size()+len<=max);result.write(bytes,0,len)}
+                    result.toByteArray()
+                }
+            }finally{conn.disconnect()}
+        }
+    }
+    private suspend fun biography(name:String,language:String):Biography?{
         val lang=if(language=="ru")"ru" else "en"
         val names=listOf(name)+ (if(lang=="ru") listOf("группа","певица","музыкант") else listOf("band","singer","musician")).map{"$name ($it)"}
-        val obj=fetch("https://$lang.wikipedia.org/w/api.php","format" to "json","formatversion" to "2","action" to "query","redirects" to "1","prop" to "extracts|info|pageprops",
+        val obj=fetch("https://$lang.wikipedia.org/w/api.php","format" to "json","formatversion" to "2","action" to "query","redirects" to "1","prop" to "extracts|pageimages|info|pageprops","pithumbsize" to "450",
             "inprop" to "url","exintro" to "1","explaintext" to "1","exchars" to "680","exlimit" to "max","titles" to names.joinToString("|"))
         val pages=obj.optJSONObject("query")?.objects("pages").orEmpty()
         return pages.firstNotNullOfOrNull{p->
             val text=p.optString("extract").take(1000)
             val u=safe(p.optString("fullurl")){it=="$lang.wikipedia.org"}
             if(u==null||p.optJSONObject("pageprops")?.has("disambiguation")==true||names.none{same(it,p.optString("title"))}||
-                listOf("групп","музык","пев","рэпер","исполн","дуэт","band","singer","musician","rapper","duo","producer").none{text.contains(it,true)})null else text to u.toASCIIString()
+                listOf("групп","музык","пев","рэпер","исполн","дуэт","band","singer","musician","rapper","duo","producer").none{text.contains(it,true)})null else {
+                val url=p.optJSONObject("thumbnail")?.optString("source")?.let(::trustedArtistPortrait)?.toASCIIString()
+                Biography(text,u.toASCIIString(),url)
+            }
         }
     }
     private suspend fun neighbors(name:String):List<String>{
@@ -75,7 +122,7 @@ internal object ArtistCatalog {
         val b=async{attempt{biography(name,language)}};val n=async{attempt{neighbors(name)}}
         val songs=s.await();val aid=(songs?.firstOrNull{same(it.title,seed)}?:songs?.firstOrNull())?.artistId;val releases=r.await()
         val records=releases.orEmpty().filter{same(it.optString("artistName"),name)&&(aid==null||it.optLong("artistId")==aid)&&it.optLong("collectionId")>0}
-            .map{ArtistRelease(it.optLong("collectionId"),it.optString("collectionName"),it.optString("releaseDate").take(4),it.optInt("trackCount"))}.distinctBy{it.id}
-        val info=b.await();ArtistInfo(songs.orEmpty().filter{it.artistId==aid},records,info?.first,info?.second,n.await().orEmpty(),songs==null&&releases==null)
+            .map{ArtistRelease(it.optLong("collectionId"),it.optString("collectionName"),it.optString("releaseDate").take(4),it.optInt("trackCount"),it.optString("releaseDate").take(10))}.distinctBy{it.id}
+        val info=b.await();ArtistInfo(songs.orEmpty().filter{it.artistId==aid},records,info?.text,info?.link,n.await().orEmpty(),songs==null&&releases==null,portrait=info?.portrait)
     }
 }

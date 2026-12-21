@@ -36,9 +36,18 @@ import kotlinx.coroutines.*
     var write by remember(s.id){mutableStateOf(store.flag(s,"write"))}
     var auto by remember(s.id){mutableStateOf(store.flag(s,"autoBackup"))};var sync by remember(s.id){mutableStateOf(store.flag(s,"sync"))}
     var include by remember{mutableStateOf(false)};var notice by remember{mutableStateOf("")};var busy by remember{mutableStateOf(false)}
-    var versions by remember{mutableStateOf(emptyList<CloudEntry>())};var selection by remember{mutableStateOf<CloudEntry?>(null)};var confirmSync by remember{mutableStateOf(false)}
+    var versions by remember{mutableStateOf(emptyList<CloudEntry>())};var preview by remember{mutableStateOf<Pair<String,SpectrumBackup.Prepared>?>(null)};var confirmSync by remember{mutableStateOf(false)}
     var task by remember{mutableStateOf<Job?>(null)}
     fun run(block:suspend ()->Unit){if(busy)return;busy=true;notice="";task=scope.launch{try{block()}catch(e:CancellationException){notice="Cancelled"}catch(e:Exception){notice=e.message?:"Source unavailable"}finally{busy=false}}}
+    DisposableEffect(s.id){onDispose{preview?.second?.close()}}
+    fun preflight(v:CloudEntry)=run {
+        notice="Fetching and verifying backup…"
+        val file=CloudTransfers.fetch(store,s,v)
+        try {
+            preview=v.name to file.inputStream().use{SpectrumBackup.prepare(store.appContext,it)}
+            notice=""
+        } finally {file.delete()}
+    }
     LazyColumn(verticalArrangement=Arrangement.spacedBy(8.dp),contentPadding=PaddingValues(bottom=32.dp)){
         item{Text(s.name,style=MaterialTheme.typography.headlineSmall);Text("Backups are not encrypted. Only use a private folder or account. Originals on the provider are never changed.")}
         if(notice.isNotBlank())item{Text(notice)}
@@ -52,11 +61,22 @@ import kotlinx.coroutines.*
             if(sync)item{Button(enabled=!busy,onClick={run{val n=CloudSync.synchronize(store,s);notice="Sync complete · $n remote changes"}}){Text("Sync now")}}
         }
         item{OutlinedButton(enabled=!busy,onClick={run{versions=CloudTransfers.versions(store,s);notice="${versions.size} backups"}}){Text("Browse remote versions")}}
-        items(versions,key={it.key}){v->TextButton(onClick={selection=v}){Text(v.name)}}
+        items(versions,key={it.key}){v->TextButton(enabled=!busy,onClick={preflight(v)}){Text(v.name)}}
     }
-    selection?.let{v->AlertDialog(onDismissRequest={selection=null},title={Text("Merge this trusted backup?")},text={Text(v.name+"\nA local safety backup is saved first.")},confirmButton={TextButton(onClick={selection=null;run{
-        SpectrumBackup.save(store.appContext,true,"Safety");val file=CloudTransfers.fetch(store,s,v);try{file.inputStream().use{SpectrumBackup.restore(store.appContext,it)}}finally{file.delete()};notice="Remote backup merged"
-    }}){Text("Merge")}},dismissButton={TextButton(onClick={selection=null}){Text("Cancel")}})}
+    preview?.let{(name,ready)->
+        fun close(){preview=null;ready.close()}
+        AlertDialog(onDismissRequest={close()},title={Text("Merge verified remote backup?")},
+            text={Column(verticalArrangement=Arrangement.spacedBy(8.dp)){Text(name);Text(ready.preview.summary())
+                Text("A safety version including local audio and game attempts is saved on this device before anything is changed.")}},
+            confirmButton={TextButton(onClick={preview=null;run {
+                ready.use {
+                    val safety=SpectrumBackup.save(store.appContext,true,"Safety",includeStats=true)
+                    try {val n=it.apply(store.appContext);notice="Remote backup merged · $n track records. Recovery: ${safety.name}"}
+                    catch(_:CancellationException){notice="Restore interrupted. Recovery version retained: ${safety.name}"}
+                    catch(e:Exception){notice="Restore did not complete. Recovery version retained: ${safety.name}. ${e.localizedMessage.orEmpty()}"}
+                }
+            }}){Text("Merge")}},dismissButton={TextButton(onClick={close()}){Text("Cancel")}})
+    }
     if(confirmSync)AlertDialog(onDismissRequest={confirmSync=false},title={Text("Sync this library through "+s.name+"?")},text={Text("Metadata, favorite changes and playlist edits or removals will be shared with other Android devices using this private destination. No account credentials or song audio are synced. Runs while the app is active.")},
         confirmButton={TextButton(onClick={confirmSync=false;sync=true;store.setFlag(s,"sync",true)}){Text("Enable sync")}},dismissButton={TextButton(onClick={confirmSync=false}){Text("Cancel")}})
 }

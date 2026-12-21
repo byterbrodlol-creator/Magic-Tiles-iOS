@@ -85,7 +85,7 @@ import kotlin.math.*
                     Text((i+1).toString(),color=k.muted,fontWeight=FontWeight.Bold,fontSize=12.sp,maxLines=1)
                     if(marker)Text(delta,color=deltaColor,fontSize=10.sp,fontWeight=FontWeight.Bold,maxLines=1,modifier=Modifier.testTag("weekly.rank.movement.$i"))
                 }
-                WeeklyArt(art[coverKey(r.artworkId)],38.dp,category==1)
+                WeeklyArt((if(category==1)art[artistArtKey(r.title)]else null)?:art[coverKey(r.artworkId)],38.dp,category==1)
                 Column(Modifier.weight(1f).padding(horizontal=7.dp)){
                     Text(display,color=k.ink,fontWeight=FontWeight.Bold,fontSize=13.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
                     Text(sub,color=k.muted,fontSize=11.sp,maxLines=1,overflow=TextOverflow.Ellipsis)

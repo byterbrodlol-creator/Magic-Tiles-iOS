@@ -63,6 +63,25 @@ import java.util.UUID
             ids.forEach{store.forgetMetadata(it)}
         }
     }
+    @Test fun canonicalAlbumRetryKeepsIdentityAndOrdersLateArrivals()=runBlocking{
+        val store=LibraryStore.get(context)
+        val seed=UUID.randomUUID().toString()
+        val rows=(1..3).map{Track(seed+it,it.toString(),"Test",uri="file:///not-accessed-"+it)}
+        val (first,middle,last)=rows.map{it.id}
+        var collection:Long?=null
+        try{
+            store.upsert(rows)
+            val source="album:deezer:"+seed
+            collection=store.replaceCollection(source,"Canonical",listOf(first,last))
+            assertEquals(collection,store.replaceCollection(source,"Canonical",listOf(first,middle,last)).let{it as Long?})
+            val album=store.observePlaylists().first().single{it.sourceKey==source}
+            assertEquals(listOf(first,middle,last),album.trackIds)
+            assertTrue(album.isAlbum)
+        }finally{
+            collection?.let{store.deletePlaylist(it)}
+            rows.forEach{store.forgetMetadata(it.id)}
+        }
+    }
     @Test fun privateCopyOfActualAudioDeduplicatesAndSurvivesSourceLoss()=runBlocking{
         val store=LibraryStore.get(context);val source=File(context.cacheDir,UUID.randomUUID().toString()+".wav")
         val samples=ShortArray(8000){if(it%10==0)1 else 0}

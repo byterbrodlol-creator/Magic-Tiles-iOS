@@ -177,14 +177,13 @@ private fun safePhoto(ctx:Context,uri:Uri):String {
     val ctx=LocalContext.current;val history=remember{HistoryStore.get(ctx)}
     val revision by history.version.collectAsState();var rows by remember{mutableStateOf(emptyList<TopEntry>())}
     val stream=remember{LibraryStore.get(ctx).observeTracks()};val tracks by stream.collectAsState(initial=emptyList())
+    val art=rememberWeeklyArtwork(tracks)
     LaunchedEffect(revision){try{rows=history.report(monday()).tracks.take(3)}catch(e:Exception){if(e is CancellationException)throw e;rows=emptyList()}}
     if(rows.isNotEmpty()){
         Title("Latest week",18)
         rows.forEach{r->
             Row(Modifier.fillMaxWidth().padding(vertical=4.dp),verticalAlignment=Alignment.CenterVertically){
-                val art=tracks.firstOrNull{it.id==r.id}?.artworkUri
-                if(art!=null)coil.compose.AsyncImage(art,null,modifier=Modifier.size(44.dp),contentScale=ContentScale.Crop)
-                else Box(Modifier.size(44.dp).background(skin().panel),contentAlignment=Alignment.Center){Text("♫",color=skin().accent)}
+                WeeklyArt(art[coverKey(r.artworkId)],44.dp)
                 Spacer(Modifier.width(10.dp));Column(Modifier.weight(1f)){Text(r.title,color=skin().ink,maxLines=1);Hint(r.subtitle)}
                 Hint((r.seconds/60).roundToInt().toString()+" "+tr("min"))
             }

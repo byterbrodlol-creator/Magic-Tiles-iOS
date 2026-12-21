@@ -136,6 +136,8 @@ internal class HistoryStore constructor(private val ctx:Context) {
 }
 class ListeningHistory(context:Context) {
     private val store=HistoryStore.get(context)
+    private val artwork=WeeklyArtworkCache.get(context)
+    private var coverAttempt:String?=null
     private var timeline:ListenTimeline?=null;private var id:String?=null;private var active=false
     private var generation=store.generation.get()
     private fun now(position:Long)=Moment(position,System.currentTimeMillis(),SystemClock.elapsedRealtime(),ZoneId.systemDefault())
@@ -143,16 +145,22 @@ class ListeningHistory(context:Context) {
     @Synchronized fun sample(track:Track,positionMs:Long,playing:Boolean,durationMs:Long){
         val m=now(positionMs.coerceAtLeast(0))
         if(id!=track.id||store.generation.get()!=generation){
-            generation=store.generation.get();timeline=null;id=null;active=false
+            generation=store.generation.get();timeline=null;id=null;active=false;coverAttempt=null
             if(!playing)return
+            retainArtwork(track)
             timeline=ListenTimeline(SongSnapshot(track.id,track.title,track.artist,track.album,durationMs.coerceAtLeast(track.durationMs).coerceAtLeast(0)/1000.0,track.genre,track.year.takeIf{it>0}?.toString()?:"",!track.artworkUri.isNullOrEmpty()),m.stamp)
             id=track.id;active=true;submit("start",m);return
         }
+        retainArtwork(track)
         // Network streams can learn their duration and metadata after playback has already started.
         timeline?.let{t->val m=t.media;val duration=maxOf(durationMs,track.durationMs)/1000.0
             t.media=m.copy(title=track.title,artist=track.artist,album=track.album,duration=if(duration>0)duration else m.duration,genre=track.genre,year=track.year.takeIf{it>0}?.toString()?:"",artwork=!track.artworkUri.isNullOrEmpty())}
         if(!active&&!playing)return
         submit(if(playing==active)"listen" else if(playing)"resume" else "pause",m);active=playing
+    }
+    private fun retainArtwork(track:Track){
+        val uri=track.artworkUri?.takeIf{it.isNotBlank()}?:return
+        if(coverAttempt!=uri){coverAttempt=uri;artwork.offerTrack(track.id,uri)}
     }
     @Synchronized fun seek(track:Track,fromMs:Long,toMs:Long,playing:Boolean,durationMs:Long){
         if(id!=track.id||generation!=store.generation.get()){sample(track,toMs,playing,durationMs);return}

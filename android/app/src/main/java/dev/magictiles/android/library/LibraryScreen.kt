@@ -35,7 +35,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import dev.magictiles.android.model.*
-import dev.magictiles.android.player.supportsLocalCrossfade
+import dev.magictiles.android.player.rememberLocalAnalysisAvailable
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -297,10 +297,10 @@ private fun LazyListScope.albumGrid(rows:List<AlbumCard>,tap:(AlbumCard)->Unit){
     val colors=MaterialTheme.colorScheme
     val currentAction by rememberUpdatedState(action)
     var menu by remember(t.id){mutableStateOf(false)}
-    val packageName=LocalContext.current.packageName
+    val fadeAvailable=rememberLocalAnalysisAvailable(t,menu && t.durationMs>0)
     val choices=buildList {
         add("Favorite");add("Offline play next");add("Offline add to queue");add("Add to playlist");add("Edit metadata")
-        if(t.durationMs>0 && supportsLocalCrossfade(t.uri,t.id,packageName))add("Smart Crossfade")
+        if(t.durationMs>0 && fadeAvailable)add("Smart Crossfade")
         if(showArtist)add("Artist")
         add("Album")
         if(insidePlaylist)add("Remove from playlist")

@@ -21,4 +21,4 @@ On GitHub Actions, the Android workflow publishes a debug-signed APK and runs fi
 - MEGA's native bridge is optional and requires building the pinned SDK as described under [optional/mega](optional/mega/).
 - Android uses its own media controls, system picker, file sharing, and Keystore. It does not expose Apple's private iCloud container or iOS-only lock-screen motion artwork.
 
-See the [parity acceptance ledger](PORT_PARITY.md) for what still requires live accounts, physical devices, or cross-platform comparison.
+See [connected source registration and migration](CONNECTED_SOURCES.md) for provider setup. See the [parity acceptance ledger](PORT_PARITY.md) for what still requires live accounts, physical devices, or cross-platform comparison.

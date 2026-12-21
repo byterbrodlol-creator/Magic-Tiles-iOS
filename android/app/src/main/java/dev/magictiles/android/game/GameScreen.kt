@@ -112,13 +112,14 @@ fun GameScreen(onMusic:()->Unit) {
                     val base=matching?.phonon?.takeIf{it.neuralSeparation==(engine=="Phonon 3")}
                     if(base!=null)base else if(engine=="Phonon 3"){
                         val mix=PhononEngine.analyze(context,track){progress=it*.30f}
-                        if(!DemucsStems.available(context)){
-                            status="Phonon 3 is unavailable here. Using Phonon 2."
-                            mix
-                        } else try {
-                            DemucsStems.analyze(context,track){progress=.30f+it*.70f}.fuse(mix)
-                        } catch(e:CancellationException){throw e}
-                        catch(e:Exception){status="Stem analysis couldn't complete. Using Phonon 2.";mix}
+                        PhononThreePolicy.solo(mix,DemucsStems.readiness(context),onFallback={reason->
+                            val mode=if(mix.hybrid)"Phonon 2" else "Phonon DSP"
+                            status=if(reason==null)"Stem analysis couldn't complete. Using $mode."
+                                else reason.reason+" Using "+mode+"."
+                        }){
+                            val stems=DemucsStems.analyze(context,track){progress=.30f+it*.70f}
+                            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default){stems.fuse(mix)}
+                        }
                     }else PhononEngine.analyze(context,track){progress=it}
                 } else null
                 val analysis=if(phonon!=null) phonon.gameAnalysis()

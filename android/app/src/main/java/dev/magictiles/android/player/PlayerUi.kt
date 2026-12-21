@@ -131,6 +131,7 @@ internal fun msLabel(ms:Long):String {
     var playlist by remember{mutableStateOf(false)};var fade by remember{mutableStateOf(false)};var artist by rememberSaveable{mutableStateOf("")}
     val vinyl=setting("vinylStyle",true)&&appearance==Appearance.Spectrum
     val artworkVisible=artist.isEmpty() && !menu && !fade && !sleep && !playlist
+    val fadeAvailable=rememberLocalAnalysisAvailable(track,menu)
     var artColor by remember(track?.artworkUri){mutableStateOf(Color(0xff54444c))}
     val upper by animateColorAsState(if(appearance==Appearance.Spectrum) Color(0xff131418) else lerp(Color(0xff292428),artColor,.78f),label="art background")
     BackHandler { if(artist.isNotEmpty())artist="" else if(pane!=Pane.Cover)pane=Pane.Cover else onClose() }
@@ -213,7 +214,7 @@ internal fun msLabel(ms:Long):String {
         }
         if(menu && track!=null) AlertDialog(onDismissRequest={menu=false},title={Text(track.title)},text={Column{
             TextButton(onClick={menu=false;playlist=true}){Text(tr("Add to playlist"))}
-            if(supportsLocalCrossfade(track.uri,track.id,ctx.packageName) && controller.durationMs>=100)TextButton(onClick={menu=false;fade=true}){Text(tr("Smart Crossfade"))}
+            if(fadeAvailable && controller.durationMs>=100)TextButton(onClick={menu=false;fade=true}){Text(tr("Smart Crossfade"))}
             TextButton(onClick={menu=false;sleep=true}){Text(tr("Offline sleep timer"))}
             TextButton(onClick={scope.launch{store.toggleFavorite(track.id)};menu=false}){Text(tr(if(track.id in favs)"Remove from favorites" else "Add to favorites"))}
             TextButton(onClick={controller.cycleShuffle(library,favs);menu=false}){Text(tr(if(controller.shuffle==2)"Smart Shuffle" else "Offline shuffle"))}
@@ -362,10 +363,14 @@ internal fun msLabel(ms:Long):String {
 @Composable private fun SeekRow(c:PlaybackController,canReveal:Boolean){
     var draft by remember(c.track?.id){mutableStateOf<Float?>(null)}
     var wave by rememberSaveable(canReveal){mutableStateOf(false)}
-    val ctx=LocalContext.current.applicationContext;val uri=c.track?.uri
-    var peaks by remember(uri,wave,canReveal){mutableStateOf<FloatArray?>(null)}
-    LaunchedEffect(ctx,uri,wave,canReveal){
-        if(uri!=null && canReveal && wave)peaks=LocalWaveform.load(ctx,uri)
+    val ctx=LocalContext.current.applicationContext;val track=c.track
+    val uri=track?.uri;val id=track?.id
+    var peaks by remember(uri,id,wave,canReveal){mutableStateOf<FloatArray?>(null)}
+    LaunchedEffect(ctx,uri,id,wave,canReveal){
+        if(uri!=null && id!=null && canReveal && wave){
+            val local=LocalAnalysisInput.resolve(ctx,uri,id)
+            if(local!=null)peaks=LocalWaveform.load(ctx,local.toString())
+        }
     }
     val dur=c.durationMs
     val frac=draft ?: if(dur<=0)0f else (c.positionMs.toFloat()/dur).coerceIn(0f,1f)

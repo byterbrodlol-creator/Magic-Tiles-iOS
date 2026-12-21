@@ -3,6 +3,7 @@ package dev.magictiles.android.sources
 import android.content.Context
 import android.net.Uri
 import dev.magictiles.android.library.LibraryStore
+import dev.magictiles.android.library.LibraryOrigin
 import dev.magictiles.android.game.*
 import dev.magictiles.android.model.Track
 import kotlinx.coroutines.*
@@ -127,10 +128,106 @@ internal object SpectrumBackup {
             Staged(state,staged,portable,plan,tmp)
         }catch(e:Throwable){tmp.deleteRecursively();throw e}
     }
-    /** Merge-only, preserves unrelated songs and lists. No paths or provider credentials from the archive are trusted. */
-    suspend fun restore(c:Context,input:InputStream,importAudio:Boolean=true,exact:Boolean=false):Int=withContext(Dispatchers.IO){
-        val staged=stage(c,input)
-        try{
+    data class Preview(
+        val tracks:Int,val newTracks:Int,val metadataOnly:Int,val cloud:Int,val playlists:Int,val albums:Int,val images:Int,
+        val audio:Int,val audioBytes:Long,val charts:Int,val themes:Int,val gameHistory:Int,
+        val hasSettings:Boolean,val unsupportedAccounts:Boolean
+    ) {
+        fun summary():String = buildString {
+            append("$tracks track records ($newTracks new) · $playlists lists ($albums albums)\n")
+            append("$audio local audio files (${audioBytes/1048576} MiB) · $images original covers\n")
+            append("$charts custom charts · $themes themes · $gameHistory local game attempts")
+            if(metadataOnly>0)append("\n$metadataOnly new entries have no audio in this backup.")
+            if(cloud>0)append("\n$cloud cloud-only tracks will be restored as metadata. Reconnect or reimport their audio separately.")
+            if(hasSettings)append("\nCompatible display and gameplay preferences are included.")
+            if(unsupportedAccounts)append("\nProvider accounts and permissions are not imported.")
+            append("\nWeekly listening history is imported separately from its ZIP.")
+        }
+    }
+    /** Owns the exact bytes that passed validation. Applying does not re-open a mutable file or remote version. */
+    class Prepared private constructor(private val data:Staged,val preview:Preview):Closeable {
+        private var closed=false
+        private var applied=false
+        override fun close(){if(!closed){closed=true;data.dir.deleteRecursively()}}
+        suspend fun apply(c:Context,importAudio:Boolean=true,exact:Boolean=false):Int {
+            check(!closed && !applied);applied=true
+            return install(c,data,importAudio,exact)
+        }
+        suspend fun applyReplica(c:Context,removeSongs:Set<String>,removeLists:Set<Long>):Int {
+            check(!closed && !applied);applied=true
+            return installReplica(c,data,removeSongs,removeLists)
+        }
+        companion object {
+            suspend fun create(c:Context,input:InputStream):Prepared=withContext(Dispatchers.IO){
+                val staged=stage(c,input)
+                try {
+                    val tracks=staged.state.getJSONArray("tracks")
+                    val lists=staged.state.getJSONArray("playlists")
+                    val audio=staged.resources.filterKeys{it.second=="audio"}.values
+                    val existing=LibraryStore.get(c).observeTracks().first().map{it.id}.toSet()
+                    val new=(0 until tracks.length()).map(tracks::getJSONObject).filter{it.getString("fingerprint") !in existing}.distinctBy{it.getString("fingerprint")}
+                    val metadataOnly=new.count{uuid->(UUID.fromString(uuid.getString("id")).toString() to "audio") !in staged.resources}
+                    val cloud=(0 until tracks.length()).count{!tracks.getJSONObject(it).isNull("cloud")}
+                    val albums=(0 until lists.length()).count{SpectrumPortableState.listKey(lists.getJSONObject(it)).let{k->
+                        k.startsWith("album:")||k.startsWith("spotify:album:")||k.startsWith("telegram:album:")
+                    }}
+                    Prepared(staged,Preview(tracks.length(),new.size,metadataOnly,cloud,lists.length(),albums,staged.resources.size-audio.size,
+                        audio.size,audio.sumOf{it.length()},staged.plan.charts.size,staged.plan.themes.size,staged.plan.history.size,
+                        staged.plan.preferences!=null,(staged.state.optJSONArray("accounts")?.length()?:0)>0))
+                }catch(e:Throwable){staged.dir.deleteRecursively();throw e}
+            }
+        }
+    }
+    suspend fun prepare(c:Context,input:InputStream)=Prepared.create(c,input)
+    /** Merge-only. Exact is used for individual Android replica entities, not for whole-library replacement. */
+    suspend fun restore(c:Context,input:InputStream,importAudio:Boolean=true,exact:Boolean=false):Int=
+        prepare(c,input).use{it.apply(c,importAudio,exact)}
+    private suspend fun installReplica(c:Context,staged:Staged,removeSongs:Set<String>,removeLists:Set<Long>):Int=withContext(Dispatchers.IO){
+        require(staged.resources.isEmpty()&&staged.plan.charts.isEmpty()&&staged.plan.themes.isEmpty()&&
+            staged.plan.history.isEmpty()&&staged.plan.preferences==null)
+        val lib=LibraryStore.get(c)
+        val prefs=c.getSharedPreferences("spectrum-ids",Context.MODE_PRIVATE);val mappings=prefs.edit()
+        val rows=staged.state.getJSONArray("tracks")
+        val tracks=(0 until rows.length()).map{i->
+            ensureActive()
+            val row=rows.getJSONObject(i);require(row.isNull("cloud"))
+            val uuid=UUID.fromString(row.getString("id")).toString()
+            val fp=row.getString("fingerprint")
+            val ext=row.getString("filename").substringAfterLast('.').lowercase().takeIf{it in audioExtensions}?:"m4a"
+            val current=lib.findTrack(fp);val tags=row.optJSONObject("metadata")
+            val title=row.optString("userTitle").ifBlank{tags?.optString("title").orEmpty().ifBlank{row.getString("title")}}
+            val artist=(if(!row.isNull("userArtist"))row.getString("userArtist") else tags?.optString("artist").orEmpty()).ifBlank{"Unknown artist"}
+            val album=tags?.optString("album")?:current?.album.orEmpty()
+            val track=(current?:Track(fp,title,artist,album,Uri.fromFile(File(songs(c),"$fp.$ext")).toString()))
+                .copy(title=title,artist=artist,album=album,durationMs=(row.getDouble("duration")*1000).toLong(),
+                    genre=row.optString("androidGenre",current?.genre.orEmpty()),year=row.optInt("androidYear",current?.year?:0))
+            val credit=SpectrumPortableState.artworkCredit(row)
+            val origin=when {
+                credit!=null->LibraryOrigin("Archive",credit)
+                row.optString("sourceName")=="Telegram"->LibraryOrigin("Telegram",null)
+                row.optString("sourceName")=="Online"->LibraryOrigin("Online",null)
+                else->null
+            }
+            mappings.putString("song/"+fp,uuid.uppercase())
+            LibraryStore.ReplicaTrack(track,if(row.isNull("addedAt"))null else SpectrumPortableState.date(row.getDouble("addedAt")),
+                row.optBoolean("favorite"),SpectrumPortableState.lyrics(row),staged.portable.getValue(uuid).takeIf{it.length()>0}?.toString(),origin)
+        }
+        val existing=lib.observePlaylists().first().mapNotNull{p->prefs.getString("list/"+p.id,null)?.lowercase()?.let{it to p.id}}.toMap()
+        val lists=staged.state.getJSONArray("playlists")
+        val ids=mutableListOf<String>()
+        val playlists=(0 until lists.length()).map{i->
+            ensureActive()
+            val row=lists.getJSONObject(i);val id=UUID.fromString(row.getString("id")).toString()
+            val members=row.getJSONArray("fingerprints")
+            ids.add(id)
+            LibraryStore.ReplicaList(SpectrumPortableState.listKey(row),existing[id],row.getString("name"),(0 until members.length()).map(members::getString))
+        }
+        val saved=lib.applyReplica(tracks,playlists,removeSongs,removeLists)
+        ids.zip(saved).forEach{(uuid,id)->mappings.putString("list/"+id,uuid.uppercase())}
+        check(mappings.commit()){"Could not save restored archive identities"}
+        rows.length()
+    }
+    private suspend fun install(c:Context,staged:Staged,importAudio:Boolean,exact:Boolean):Int=withContext(Dispatchers.IO){
             val lib=LibraryStore.get(c);val rows=staged.state.getJSONArray("tracks")
             val prefs=c.getSharedPreferences("spectrum-ids",Context.MODE_PRIVATE);val mappings=prefs.edit()
             for(i in 0 until rows.length()){
@@ -178,6 +275,5 @@ internal object SpectrumBackup {
             mappings.apply()
             SpectrumPortableState.apply(c,staged.plan,exact)
             rows.length()
-        }finally{staged.dir.deleteRecursively()}
     }
 }

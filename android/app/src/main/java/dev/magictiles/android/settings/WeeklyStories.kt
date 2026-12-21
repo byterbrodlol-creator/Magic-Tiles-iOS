@@ -187,8 +187,8 @@ private suspend fun gallerySave(ctx:Context,image:Bitmap,filename:String) = with
         val ix=i
         try{
             poster=withContext(Dispatchers.IO) {
-                suspend fun load(row:TopEntry?,size:Int=760):Bitmap?{
-                    val uri=row?.let{frozenArt[coverKey(it.artworkId)]}?:return null
+                suspend fun load(row:TopEntry?,size:Int=760,portrait:Boolean=false):Bitmap?{
+                    val uri=row?.let{(if(portrait)frozenArt[artistArtKey(it.title)]else null)?:frozenArt[coverKey(it.artworkId)]}?:return null
                     // The preceding report only references artwork already present in the library.
                     // Do not fetch a new remote cover solely to generate a recap export.
                     if(android.net.Uri.parse(uri).scheme?.lowercase() in listOf("https","http"))return null
@@ -196,7 +196,7 @@ private suspend fun gallerySave(ctx:Context,image:Bitmap,filename:String) = with
                 }
                 val lead=when(ix){1->w.artists.firstOrNull();2->repeatStoryTrack(w);else->w.tracks.firstOrNull()}
                 val rows=if(ix==4)w.tracks.take(5).mapNotNull{row->load(row,190)?.let{row.id to it}}.toMap()else emptyMap()
-                renderPoster(ctx,w,ix,a,load(lead),if(ix==0)load(secondStoryCover(w))else null,rows)
+                renderPoster(ctx,w,ix,a,load(lead,portrait=ix==1),if(ix==0)load(secondStoryCover(w))else null,rows)
             }
         }catch(e:Exception){if(e is CancellationException)throw e;error="story.renderError"}
     }

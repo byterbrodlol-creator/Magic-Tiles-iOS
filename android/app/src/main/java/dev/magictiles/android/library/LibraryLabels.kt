@@ -6,6 +6,14 @@ import androidx.compose.ui.platform.LocalConfiguration
 import dev.magictiles.android.settings.MagicStrings
 
 private val additionalRu=mapOf(
+    "Check the exact album in Deezer. This sends only the album and artist names; it does not contact Telegram." to "Проверка точного альбома в Deezer отправляет только название альбома и имя исполнителя. Запрос в Telegram не отправляется.",
+    "Verified album order" to "Проверенный порядок треков",
+    "Send this album link to the configured Telegram bot for missing tracks. No paid downloads or channel joins." to "Чтобы загрузить недостающие треки, отправим ссылку на альбом выбранному боту Telegram. Без платных загрузок и подписок на каналы.",
+    "Connect Telegram and choose a music bot in Sources first." to "Сначала подключите Telegram и выберите музыкального бота в разделе «Источники».",
+    "Checking for tracks already on this device" to "Поиск уже сохранённых треков",
+    "Saving verified album tracks" to "Сохранение проверенных треков альбома",
+    "Could not verify or download this album." to "Не удалось проверить или скачать альбом.",
+    "Verify album" to "Проверить альбом",
     "Telegram will receive the track title and artist. Only an exact, saveable match will be imported." to "Бот Telegram получит название трека и имя исполнителя. Импортируется только точная версия, которую разрешено сохранить.",
     "Checking the Telegram catalog" to "Проверка каталога Telegram",
     "Waiting for the selected recording" to "Ожидание выбранной записи",

@@ -9,6 +9,7 @@ import androidx.compose.ui.unit.dp
 import dev.magictiles.android.sources.TelegramSource
 import dev.magictiles.android.wave.WaveRank
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.launch
@@ -37,7 +38,7 @@ internal fun artistAudioMatches(song:ArtistSong,title:String,artist:String,durat
     val ready=state.phase=="Ready"
     fun start(){
         if(job!=null||saved||!ready||state.busy)return
-        job=scope.launch {
+        val worker=scope.launch(start=CoroutineStart.LAZY) {
             try{
                 require(tg.lastBot()==handle)
                 val who=tg.waveAccountIdentity()
@@ -62,6 +63,7 @@ internal fun artistAudioMatches(song:ArtistSong,title:String,artist:String,durat
             catch(_:Exception){message="Could not import this Telegram recording."}
             finally{stage=0;job=null}
         }
+        job=worker;worker.start()
     }
     AlertDialog(
         onDismissRequest={if(job==null)close()},

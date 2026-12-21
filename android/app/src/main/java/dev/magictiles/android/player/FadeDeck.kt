@@ -52,8 +52,12 @@ internal class FadeDeck(
         val next=p.nextMediaItemIndex
         if(next !in 0 until p.mediaItemCount || next==p.currentMediaItemIndex)return null
         val to=p.getMediaItemAt(next)
-        fun local(item:MediaItem)=supportsLocalCrossfade(locator(item)?.toString().orEmpty(),item.mediaId,context.packageName)
-        return if(local(from) && local(to) && from.mediaId!=to.mediaId) from.mediaId to to.mediaId else null
+        fun eligible(item:MediaItem):Boolean{
+            val raw=locator(item)?.toString().orEmpty()
+            return supportsLocalCrossfade(raw,item.mediaId,context.packageName) ||
+                indexedPinCandidate(raw,item.mediaId,context.packageName)
+        }
+        return if(eligible(from) && eligible(to) && from.mediaId!=to.mediaId) from.mediaId to to.mediaId else null
     }
     private fun clear(){
         handler.removeCallbacks(update);job?.cancel();job=null
@@ -79,6 +83,14 @@ internal class FadeDeck(
         d.play()
         // Promote just ahead of the source's native auto-transition; never promote an unready deck.
         if(pos>=cue.endMs-30 && d.isPlaying){
+            val next=p.nextMediaItemIndex
+            if(next !in 0 until p.mediaItemCount || d.currentMediaItem?.mediaId!=p.getMediaItemAt(next).mediaId){
+                clear();return
+            }
+            // Only the verified local successor was visible to the second decoder during
+            // fade preparation. Add the rest now, preserving its active MediaSource/buffer.
+            if(next>0)d.addMediaItems(0,(0 until next).map{p.getMediaItemAt(it)})
+            if(next+1<p.mediaItemCount)d.addMediaItems((next+1 until p.mediaItemCount).map{p.getMediaItemAt(it)})
             job=null;deck=null;plan=null;key=null;launchedAt=null
             d.volume=level
             // Preserve a repeat change made by the system transport after this deck was primed.
@@ -91,7 +103,8 @@ internal class FadeDeck(
     private fun prepare(p:ExoPlayer,pair:Pair<String,String>){
         val from=p.currentMediaItem ?: return;val idx=p.nextMediaItemIndex
         val to=p.getMediaItemAt(idx)
-        val u=locator(from) ?: return;val v=locator(to) ?: return
+        val fromRequest=locator(from)?.toString() ?: return
+        val toRequest=locator(to)?.toString() ?: return
         val opt=FadeOptions(prefs.getBoolean("crossfade",false),(prefs.getFloat("crossfadeSeconds",5f)*1000).toLong(),
             prefs.getString("crossfadeCurve","equalPower") ?: "equalPower",prefs.getString("crossfadePoint","end") ?: "end",
             prefs.getBoolean("beatSync",false),prefs.getFloat("silenceDB",-55f).toDouble())
@@ -100,6 +113,8 @@ internal class FadeDeck(
         if(edit?.mode=="off")return
         val total=p.duration
         job=scope.launch {
+            val u=LocalAnalysisInput.resolve(context,fromRequest,from.mediaId) ?: return@launch
+            val v=LocalAnalysisInput.resolve(context,toRequest,to.mediaId) ?: return@launch
             val toMs=to.asTrack().durationMs.takeIf{it>0} ?: withContext(Dispatchers.IO){
                 val r=MediaMetadataRetriever()
                 try { r.setDataSource(context,v);r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L }
@@ -108,14 +123,17 @@ internal class FadeDeck(
             val analysis=edit?.mode!="manual" && (opt.silenceDb> -80 || opt.beatSync || opt.point=="beats")
             val out=if(analysis)FadeProbe.inspect(context,u,total)else FadeEvidence()
             val into=if(analysis && (opt.beatSync||opt.point=="beats") && out.bpm!=null)FadeProbe.inspect(context,v,toMs)else FadeEvidence()
+            if(indexedPinCandidate(toRequest,to.mediaId,context.packageName) &&
+                LocalAnalysisInput.resolve(context,toRequest,to.mediaId)!=v)return@launch
             if(!isActive || p!==source() || pair!=currentPair(p))return@launch
             val cue=FadePlan.make(opt,edit,total,toMs,out,into,p.currentPosition) ?: return@launch
             if(cue.endMs<=p.currentPosition)return@launch
             val d=build(false)
             try {
                 d.volume=0f
-                d.repeatMode=p.repeatMode
-                d.setMediaItems((0 until p.mediaItemCount).map{p.getMediaItemAt(it)},p.nextMediaItemIndex,0)
+                // Keep requestMetadata pointing to the catalog URI. The decoder sees the
+                // exact file instead: a removed/corrupt pin fails without a network fallback.
+                d.setMediaItem(to.buildUpon().setUri(v).build())
                 d.prepare();deck=d;plan=cue;signal()
             }catch(_:RuntimeException){d.release()}
         }
