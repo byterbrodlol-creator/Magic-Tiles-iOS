@@ -40,30 +40,37 @@ import UIKit
         // The bot may still be sending tracks. Don't report 100% just because
         // everything received so far is saved.
         let total = count ?? (running || rows.isEmpty ? nil : rows.count)
-        VStack(alignment: .leading, spacing: 14) {
-            header(saved: saved, failed: failed, total: total)
-            if started {
-                progress(saved: saved, total: total)
-                layout {
-                    if running {
-                        secondaryButton("Cancel", action: cancel)
-                    } else if failed > 0 || (total ?? 0) > rows.count {
-                        secondaryButton("Retry failed") { retry(nil) }
+        let visibleRows = started ? rows : []
+        let fraction = running && rows.isEmpty ? nil
+            : TelegramCollectionRow.transferFraction(rows, saved: saved, total: total)
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 14) {
+                header(saved: saved, failed: failed, total: total)
+                VStack(alignment: .leading, spacing: 14) {
+                    if started {
+                        progress(fraction: fraction).transition(.opacity)
+                        actionRow(canRetry: failed > 0 || (total ?? 0) > rows.count).transition(.opacity)
+                    } else {
+                        if !status.isEmpty {
+                            Text(L10n.notice(status)).font(.caption).foregroundStyle(.secondary)
+                        }
+                        getAll.transition(.opacity)
                     }
-                    secondaryButton("Open library", action: openLibrary)
                 }
-                LazyVStack(spacing: 0) {
-                    ForEach(rows) { row in
+                .animation(reduced ? nil : .easeInOut(duration: 0.25), value: started)
+            }
+            LazyVStack(spacing: 0) {
+                ForEach(visibleRows, id: \.presentationID) { row in
+                    VStack(spacing: 0) {
                         track(row)
                         Divider()
                     }
+                    .transition(.opacity)
                 }
-            } else {
-                if !status.isEmpty {
-                    Text(L10n.notice(status)).font(.caption).foregroundStyle(.secondary)
-                }
-                getAll
             }
+            .padding(.top, visibleRows.isEmpty ? 0 : 14)
+            // Files arriving may add rows; progress ticks never animate the layout.
+            .animation(reduced ? nil : .easeOut(duration: 0.24), value: visibleRows.map(\.presentationID))
         }
         .padding(skin.apple ? 16 : 14)
         .musicPanel(skin, radius: skin.glass ? 26 : 14)
@@ -71,7 +78,6 @@ import UIKit
             if started && !skin.apple { Rectangle().fill(tone).frame(width: 3) }
         }
         .buttonStyle(.plain)
-        .animation(reduced ? nil : SpectrumStyle.motion(0.52), value: started)
     }
 
     private func header(saved: Int, failed: Int, total: Int?) -> some View {
@@ -86,12 +92,13 @@ import UIKit
             detail = [tracks, subtitle].filter { !$0.isEmpty }.joined(separator: " · ")
         }
         return layout {
-            Group {
-                if let sleeve { sleeve }
-                else { TelegramCover(data: cover, size: artSize, accent: tone) }
+            ZStack {
+                TelegramCover(data: cover, size: artSize, accent: tone)
+                if let sleeve { sleeve.transition(.opacity) }
             }
             .frame(width: artSize, height: artSize)
             .clipShape(RoundedRectangle(cornerRadius: skin.glass ? 14 : skin.apple ? 9 : 0))
+            .animation(reduced ? nil : .easeInOut(duration: 0.26), value: sleeve != nil)
             .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
                 Text(skin.apple ? label : label.uppercased())
@@ -128,9 +135,8 @@ import UIKit
         .accessibilityLabel(L10n.text("Get all"))
     }
 
-    private func progress(saved: Int, total: Int?) -> some View {
-        let fraction: Double? = total.flatMap { $0 > 0 ? min(1, Double(saved) / Double($0)) : nil }
-        return VStack(alignment: .leading, spacing: 8) {
+    private func progress(fraction: Double?) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
             if running || fraction != nil {
                 SpectrumTransferRail(accent: tone, fraction: fraction)
             }
@@ -141,11 +147,26 @@ import UIKit
                     .lineLimit(running && !typeSize.isAccessibilitySize ? 1 : nil)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 if let fraction {
-                    Text(fraction.formatted(.percent.precision(.fractionLength(0))))
-                        .monospacedDigit().fixedSize()
+                    ZStack(alignment: .trailing) {
+                        Text(1.0.formatted(.percent.precision(.fractionLength(0))))
+                            .hidden().accessibilityHidden(true)
+                        Text((fraction == 1 ? 1 : min(0.99, fraction)).formatted(.percent.precision(.fractionLength(0))))
+                    }.monospacedDigit().fixedSize()
                 }
             }.font(.caption).foregroundStyle(.secondary)
         }.accessibilityElement(children: .combine)
+    }
+
+    private func actionRow(canRetry: Bool) -> some View {
+        let action: String? = running ? "Cancel" : canRetry ? "Retry failed" : nil
+        return layout {
+            if let action {
+                secondaryButton(action) { if running { cancel() } else { retry(nil) } }
+                    .transition(.opacity)
+            }
+            secondaryButton("Open library", action: openLibrary)
+        }
+        .animation(reduced ? nil : .easeInOut(duration: 0.22), value: action)
     }
 
     private func secondaryButton(_ key: String, action: @escaping () -> Void) -> some View {
@@ -251,14 +272,20 @@ private struct TelegramCover: View {
     let size: CGFloat
     let accent: Color
     @State private var image: UIImage?
+    @Environment(\.accessibilityReduceMotion) private var reduced
 
     var body: some View {
         ZStack {
             Color.white.opacity(0.09)
-            if let image { Image(uiImage: image).resizable().scaledToFill() }
-            else { TelegramVectorIcon(glyph: .record, size: size * 0.55).foregroundStyle(accent) }
+            TelegramVectorIcon(glyph: .record, size: size * 0.55).foregroundStyle(accent)
+                .opacity(image == nil ? 1 : 0)
+            if let image {
+                Image(uiImage: image).resizable().scaledToFill()
+                    .id(ObjectIdentifier(image)).transition(.opacity)
+            }
         }
         .frame(width: size, height: size).clipped().accessibilityHidden(true)
+        .animation(reduced ? nil : .easeInOut(duration: 0.24), value: image.map { ObjectIdentifier($0) })
         .task(id: data) {
             guard let data else { image = nil; return }
             let thumbnail = await UIImage(data: data)?.byPreparingThumbnail(ofSize: CGSize(width: size, height: size))

@@ -430,7 +430,10 @@ import UIKit
     }
 
     private func collectionSleeve() -> AnyView? {
-        guard collectionStarted, let list = game.playlists.first(where: { $0.id == imports.collectionListID }),
+        // Keep the preview artwork stable while tracks and their covers arrive.
+        // Transition to the final sleeve once, not once per imported track.
+        guard collectionStarted, !imports.running,
+              let list = game.playlists.first(where: { $0.id == imports.collectionListID }),
               !list.fingerprints.isEmpty else { return nil }
         return AnyView(PlaylistSleeve(list: list, tracks: list.memberTracks(in: game.library),
                                       size: TelegramCollectionView.artSize(for: skin)))

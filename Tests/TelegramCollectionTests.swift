@@ -90,6 +90,21 @@ import Foundation
         precondition(final.tracks == partial.tracks && final.finished)
         let one = single.batch([audio(104)], after:103)
         precondition(one.tracks.count == 1 && one.finished)
-        print("Telegram collection offers, linked keyboards and ordered batches passed")
+        func fraction(_ state: TelegramCollectionRow.State, saved: Int = 1, total: Int? = 3) -> Double? {
+            TelegramCollectionRow.transferFraction([
+                TelegramCollectionRow(id: 1, title: "Test", artist: "", cover: nil, state: state)
+            ], saved: saved, total: total)
+        }
+        precondition(fraction(.waiting) == 1.0 / 3)
+        precondition(fraction(.downloading(0.5)) == 0.5)
+        precondition(fraction(.downloading(.nan)) == 1.0 / 3)
+        precondition(fraction(.downloading(1), saved: 2)! < 1)
+        precondition(fraction(.saved, saved: 3) == 1)
+        precondition(fraction(.downloading(0.5), total: nil) == nil)
+        precondition(fraction(.downloading(0.5), total: 0) == nil)
+        let bottom = TelegramCollectionRow(id: 1, title: "Test", artist: "", cover: nil, messageID: 108)
+        let shifted = TelegramCollectionRow(id: 2, title: "Test", artist: "", cover: nil, messageID: 108)
+        precondition(bottom.presentationID == shifted.presentationID && bottom.id != shifted.id)
+        print("Telegram collection offers, ordered batches and continuous transfer progress passed")
     }
 }
