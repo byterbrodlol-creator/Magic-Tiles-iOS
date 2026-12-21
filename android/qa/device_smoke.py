@@ -109,7 +109,7 @@ class Phone:
             raise AssertionError(f"Missing visible control: {labels}")
         return None
 
-    def tap(self, *labels, **kwargs):
+    def _center(self, *labels, **kwargs):
         node = self.element(*labels, **kwargs)
         bounds = re.fullmatch(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", node.get("bounds", ""))
         if not bounds:
@@ -117,8 +117,17 @@ class Phone:
         l, t, r, b = map(int, bounds.groups())
         if l >= r or t >= b:
             raise AssertionError(f"Empty bounds: {labels}")
-        self.shell("input", "tap", str((l+r)//2), str((t+b)//2))
+        return str((l+r)//2), str((t+b)//2)
+
+    def tap(self, *labels, **kwargs):
+        self.shell("input", "tap", *self._center(*labels, **kwargs))
         time.sleep(0.38)
+
+    def mode_hold(self, *labels):
+        # Exercise the production 650ms hold with a stationary pointer; a click only changes tab.
+        x, y = self._center(*labels)
+        self.shell("input", "swipe", x, y, x, y, "760")
+        time.sleep(0.55)
 
     def capture(self, name):
         time.sleep(0.5)
@@ -194,9 +203,9 @@ class Phone:
         self.element("Skip introduction", "Skip")
         self.capture("01-introduction")
         self.tap("Skip introduction", "Skip")
-        self.element("Open music")
+        self.element("Open play")
         self.capture("02-game")
-        self.tap("Open music")
+        self.mode_hold("Open play")
         self.tap("Open library")
         self.element("Import audio")
         self.import_and_play()
@@ -220,7 +229,7 @@ class Phone:
         # Fresh process after onboarding: tab may or may not persist by design.
         self.shell("am", "force-stop", PKG)
         self.launch()
-        self.element("Open music", "Open library", "Open player", "Open settings")
+        self.element("Open play", "Open library", "Open player", "Open settings")
         self.capture("09-relaunch")
         crashes = self.adb("logcat", "-b", "crash", "-d").decode(errors="replace")
         if f"Process: {PKG}," in crashes:
