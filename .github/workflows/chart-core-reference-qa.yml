@@ -1,0 +1,77 @@
+name: Native iOS exact raw chart reference QA
+
+on:
+  push:
+    branches: ['android/chart-core-reference-qa']
+    paths: ['android/qa/charts-ios/**', '.github/workflows/chart-core-reference-qa.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: native-ios-chart-core-reference-qa
+  cancel-in-progress: false
+
+jobs:
+  native-raw-reference:
+    runs-on: macos-26
+    timeout-minutes: 18
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: qa
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          path: baseline
+          ref: e07a2c285e634eeea2bf9cfe3c03776a412dbaa0
+          persist-credentials: false
+      - name: Materialize exact original iOS synthetic PCM
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17433207338/zip" > "$RUNNER_TEMP/ios-inputs.zip"
+          python3 qa/android/qa/charts-ios/prepare_chart_inputs.py "$RUNNER_TEMP/ios-inputs.zip" "$RUNNER_TEMP/chart-inputs"
+      - name: Execute exact native Swift chart engines inside iOS Simulator
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/raw-chart-reference" "$RUNNER_TEMP/RawChartParity.app"
+          xcodebuild -version | tee "$RUNNER_TEMP/raw-chart-reference/xcode.txt"
+          xcrun simctl list runtimes -j > "$RUNNER_TEMP/raw-chart-reference/runtimes.json"
+          runtime=$(python3 -c 'import json,sys;r=[x for x in json.load(open(sys.argv[1]))["runtimes"] if x.get("isAvailable") and x["name"].startswith("iOS") and x["version"]=="26.5"];assert len(r)==1,r;print(r[0]["identifier"])' "$RUNNER_TEMP/raw-chart-reference/runtimes.json")
+          udid=$(xcrun simctl create "MagicTiles f32 chart QA" com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro "$runtime")
+          trap 'xcrun simctl shutdown "$udid" || true; xcrun simctl delete "$udid" || true' EXIT
+          xcrun simctl boot "$udid"
+          sdk=$(xcrun --sdk iphonesimulator --show-sdk-path)
+          app="$RUNNER_TEMP/RawChartParity.app"
+          xcrun --sdk iphonesimulator swiftc -O -swift-version 5 -parse-as-library             -target arm64-apple-ios16.0-simulator -sdk "$sdk"             baseline/Native/{MusicAnalysis,PhononData,TileRules}.swift             qa/android/qa/charts-ios/RawChartFixture.swift -o "$app/RawChartParity"
+          python3 -c 'import pathlib,plistlib,sys;p=pathlib.Path(sys.argv[1]);(p/"Info.plist").write_bytes(plistlib.dumps(dict(CFBundleExecutable="RawChartParity",CFBundleIdentifier="com.byterbrod.chartparity.raw",CFBundlePackageType="APPL",CFBundleShortVersionString="1",CFBundleVersion="1",CFBundleSupportedPlatforms=["iPhoneSimulator"],MinimumOSVersion="16.0",UIDeviceFamily=[1],UILaunchScreen={})))' "$app"
+          codesign --force --sign - "$app"
+          xcrun simctl bootstatus "$udid" -b
+          xcrun simctl install "$udid" "$app"
+          container=$(xcrun simctl get_app_container "$udid" com.byterbrod.chartparity.raw data)
+          mkdir -p "$container/Documents/inputs"
+          cp "$RUNNER_TEMP/chart-inputs/"{inputs.json,*.f32} "$container/Documents/inputs/"
+          xcrun simctl launch "$udid" com.byterbrod.chartparity.raw
+          for i in $(seq 1 90); do
+            if [[ -s "$container/Documents/chart-error" ]]; then cat "$container/Documents/chart-error"; exit 1; fi
+            if [[ -s "$container/Documents/ios-raw-chart-capture.json" ]]; then break; fi
+            sleep 1
+          done
+          test -s "$container/Documents/ios-raw-chart-capture.json"
+          cp "$container/Documents/ios-raw-chart-capture.json" "$RUNNER_TEMP/raw-chart-reference/"
+          cp "$RUNNER_TEMP/chart-inputs/inputs.json" "$RUNNER_TEMP/raw-chart-reference/"
+          (cd "$RUNNER_TEMP/raw-chart-reference" && shasum -a 256 ios-raw-chart-capture.json inputs.json > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: exact-ios-04512-f32-core-charts
+          path: ${{ runner.temp }}/raw-chart-reference/
+          if-no-files-found: warn
+          retention-days: 7
