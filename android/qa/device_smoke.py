@@ -52,6 +52,14 @@ def session_is_playing(sessions: str, title: str) -> bool:
     return False
 
 
+class DeviceTransportLost(RuntimeError):
+    """The disposable emulator stopped responding; not an app assertion."""
+
+
+def adb_transport_lost(stderr: str) -> bool:
+    return re.search(r"device (?:['\"][^'\"]+['\"] )?(?:not found|offline)|no devices/emulators found|connection reset by peer", stderr, re.I) is not None
+
+
 class Phone:
     def __init__(self, serial: str, dest: Path):
         if not re.fullmatch(r"emulator-\d+", serial):
@@ -67,12 +75,17 @@ class Phone:
         self.base = [adb, "-s", serial]
         self.dest = dest
         self.names: list[str] = []
+        self.stage = "prepare"
         dest.mkdir(parents=True, exist_ok=True)
 
     def adb(self, *args, timeout=30, check=True) -> bytes:
         result = subprocess.run(self.base + list(args), capture_output=True, timeout=timeout)
         if check and result.returncode:
-            raise RuntimeError(f"adb {' '.join(args)}: {result.stderr.decode(errors='replace')} {result.stdout.decode(errors='replace')}")
+            err = result.stderr.decode(errors="replace")
+            detail = f"adb {' '.join(args)}: {err} {result.stdout.decode(errors='replace')}"
+            if adb_transport_lost(err):
+                raise DeviceTransportLost(detail)
+            raise RuntimeError(detail)
         return result.stdout
 
     def shell(self, *args, **kw) -> str:
@@ -92,6 +105,8 @@ class Phone:
         while time.monotonic() < end:
             try:
                 last = self.tree()
+            except DeviceTransportLost:
+                raise
             except (ET.ParseError, RuntimeError, subprocess.TimeoutExpired):
                 time.sleep(0.3)
                 continue
@@ -141,6 +156,7 @@ class Phone:
         self.names.append(name)
 
     def import_and_play(self):
+        self.stage = "create-offline-import-fixture"
         title = "Port Test Recording"
         filename = title + ".wav"
         # Generated click/beep tones, not bundled music or a network source.
@@ -155,6 +171,7 @@ class Phone:
             self.adb("push", str(sample), f"/sdcard/Download/{filename}")
         self.shell("am", "broadcast", "-a", "android.intent.action.MEDIA_SCANNER_SCAN_FILE",
                    "-d", "file:///sdcard/Download/Port%20Test%20Recording.wav")
+        self.stage = "native-document-picker"
         self.tap("Import audio")
         docs = ("com.google.android.documentsui", "com.android.documentsui")
         if not self.element(filename, timeout=4, expect=False, packages=docs):
@@ -164,6 +181,7 @@ class Phone:
         # Multiple-file mode can either return immediately or require an Open action.
         if self.element("OPEN", "Open", timeout=3, expect=False, packages=docs):
             self.tap("OPEN", "Open", packages=docs)
+        self.stage = "verify-import-and-playback"
         self.element("Imported: 1", timeout=30)
         self.tap(title)
         end = time.monotonic() + 20
@@ -199,17 +217,24 @@ class Phone:
         if "Success" not in install or not self.shell("pm", "path", PKG).startswith("package:"):
             raise AssertionError(f"APK installation was not confirmed: {install}")
         self.adb("logcat", "-c")
+        self.stage = "intro"
         self.launch()
         self.element("Skip introduction", "Skip")
         self.capture("01-introduction")
         self.tap("Skip introduction", "Skip")
+        self.stage = "game-and-mode-hold"
         self.element("Open play")
         self.capture("02-game")
         self.mode_hold("Open play")
+        self.stage = "library-before-import"
         self.tap("Open library")
         self.element("Import audio")
+        # Preserve evidence that the actual Library opened even if the native
+        # file picker, media decoder, or emulator fails later in this smoke.
+        self.capture("03a-library-before-import")
         self.import_and_play()
         self.capture("03-library")
+        self.stage = "wave-player-and-settings"
         self.tap("Wave")
         self.element("Discover a new recording")
         self.capture("03b-wave-offline")
@@ -219,6 +244,7 @@ class Phone:
         self.tap("Open settings")
         self.element("Open recap")
         self.capture("05-settings")
+        self.stage = "recap-all-themes"
         for index, theme in enumerate(("Spectrum", "iOS 18", "iOS 26"), start=1):
             self.tap(theme)
             self.tap("Open recap")
@@ -226,6 +252,7 @@ class Phone:
             self.capture(f"0{index+5}-recap-{theme.lower().replace(' ', '-')}")
             self.tap("Close recap")
             self.element("Open recap")
+        self.stage = "relaunch"
         # Fresh process after onboarding: tab may or may not persist by design.
         self.shell("am", "force-stop", PKG)
         self.launch()
@@ -249,7 +276,13 @@ if __name__ == "__main__":
     phone = Phone(os.environ.get("ANDROID_SERIAL", ""), dest)
     try:
         phone.run(inp)
-    except Exception:
+    except Exception as failure:
+        (dest / "smoke-failure.json").write_text(json.dumps({
+            "status": "device-transport-lost" if isinstance(failure, DeviceTransportLost) else "failed",
+            "last_stage": phone.stage,
+            "earlier_screens": phone.names,
+            "error": str(failure),
+        }, indent=2))
         try:
             phone.capture("FAILURE")
             (dest / "crash-buffer.txt").write_bytes(phone.adb("logcat", "-b", "crash", "-d"))

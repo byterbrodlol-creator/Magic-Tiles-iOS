@@ -153,41 +153,9 @@ jobs:
           fi
           test -s "$ANDROID_AVD_HOME/port-check.avd/config.ini"
           emulator -list-avds | grep -Fx port-check
-          adb start-server
-          emulator -avd port-check -port 5554 -accel on -no-window -no-boot-anim -no-snapshot -no-audio -no-metrics -gpu swiftshader_indirect > "$RUNNER_TEMP/emulator.log" 2>&1 &
-          emulator_pid=$!
-          booted=0
-          for i in {1..120}; do
-            kill -0 "$emulator_pid" 2>/dev/null || { tail -100 "$RUNNER_TEMP/emulator.log"; exit 1; }
-            if [[ "$(timeout 10 adb -s emulator-5554 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]]; then booted=1; break; fi
-            sleep 3
-          done
-          test "$booted" = 1 || { tail -100 "$RUNNER_TEMP/emulator.log"; exit 1; }
-      - name: Launch actual APK offline and inspect native screens
-        env:
-          ANDROID_SERIAL: emulator-5554
-        run: |
-          (cd "$RUNNER_TEMP/android-apk" && sha256sum -c SHA256SUMS)
-          python3 android/qa/device_smoke.py "$RUNNER_TEMP/android-apk/Magic-Tiles-Android-debug.apk" "$RUNNER_TEMP/port-captures"
-      - name: Execute Android instrumentation against the same installed APK
-        if: always() && !cancelled() && steps.provision.outcome == 'success'
-        env:
-          ANDROID_SERIAL: emulator-5554
+      - name: Run the offline app and instrumentation on one owned emulator
         shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/port-captures"
-          (cd "$RUNNER_TEMP/android-apk" && sha256sum -c SHA256SUMS)
-          if ! adb shell pm path dev.magictiles.android | grep '^package:'; then
-            adb install "$RUNNER_TEMP/android-apk/Magic-Tiles-Android-debug.apk"
-          fi
-          adb install "$RUNNER_TEMP/android-tests/app-debug-androidTest.apk"
-          # Start instrumentation with no active service from the earlier UI
-          # smoke. Keep the installed APK and its state; don't clear app data.
-          adb shell am force-stop dev.magictiles.android
-          adb shell am instrument -w -r dev.magictiles.android.test/androidx.test.runner.AndroidJUnitRunner | tee "$RUNNER_TEMP/port-captures/instrumentation.txt"
-          grep -Eq '^OK \([1-9][0-9]* tests?\)' "$RUNNER_TEMP/port-captures/instrumentation.txt"
-          ! grep -Eq 'INSTRUMENTATION_FAILED|FAILURES!!!|Process crashed' "$RUNNER_TEMP/port-captures/instrumentation.txt"
+        run: bash android/qa/run_offline_device.sh
       - name: Device evidence (not a full parity certificate)
         uses: actions/upload-artifact@v4
         if: always()
