@@ -1,0 +1,65 @@
+name: Native iOS exact VION interoperability QA
+
+on:
+  push:
+    branches: ['android/chart-vion-receive-ios-qa']
+    paths: ['android/qa/charts-ios/**', '.github/workflows/chart-vion-interop-ios-qa.yml']
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: native-ios-chart-vion-receive-qa
+  cancel-in-progress: false
+
+jobs:
+  receive-android-signed-vion:
+    runs-on: macos-26
+    timeout-minutes: 30
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      ANDROID_VION_ARTIFACT_ID: '17487736687'
+      ANDROID_VION_ARTIFACT_SHA: '92c8f92e62b8d0e4a6d0be0825ea45419c4af93aec415cdd98e698770c615a34'
+      ANDROID_VION_EXPORT_RECEIPT_SHA: 'd962c97b3987a19ff776f70a6faa2c547895fcc2e42dac8106beefb4f1463b10'
+      ANDROID_VION_FILE_SHA: 'a37093271746515dc0d15d0a69a2b9c423586b677a74e5fbb0bffb1ac7b613e2'
+    steps:
+      - name: Check out isolated test-only QA harness
+        uses: actions/checkout@v4
+        with:
+          path: qa
+          persist-credentials: false
+      - name: Check out exact iOS 0.45.12 source
+        uses: actions/checkout@v4
+        with:
+          path: baseline
+          ref: e07a2c285e634eeea2bf9cfe3c03776a412dbaa0
+          persist-credentials: false
+      - name: Verify the exact offline corpus and signed Android fixture
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/ios-vion-capture/received"
+          cd "$RUNNER_TEMP"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17433207338/zip" > original-corpus.zip
+          python3 "$GITHUB_WORKSPACE/qa/android/qa/charts-ios/prepare_chart_inputs.py" original-corpus.zip chart-inputs
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$ANDROID_VION_ARTIFACT_ID/zip" > android-vion-input.zip
+          printf '%s  %s\n' "$ANDROID_VION_ARTIFACT_SHA" android-vion-input.zip | shasum -a 256 -c
+          cd "$RUNNER_TEMP/ios-vion-capture/received"
+          unzip -p ../../android-vion-input.zip chart-device/android-export.vion > android-export.vion
+          unzip -p ../../android-vion-input.zip chart-device/android-chart-capture.json > android-chart-capture.json
+          printf '%s  %s\n' "$ANDROID_VION_FILE_SHA" android-export.vion "$ANDROID_VION_EXPORT_RECEIPT_SHA" android-chart-capture.json | shasum -a 256 -c
+      - name: Receive the genuine Android VION via the ordinary iPhone path
+        run: |
+          set -euo pipefail
+          export ANDROID_VION_RECEIPTS_DIR="$RUNNER_TEMP/ios-vion-capture/received"
+          bash qa/android/qa/charts-ios/capture_ios_vion.sh "$GITHUB_WORKSPACE/baseline" "$RUNNER_TEMP/chart-inputs" "$RUNNER_TEMP/ios-vion-capture"
+      - name: Publish test-only signed-import evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: exact-ios-04512-signed-vion-receipt
+          path: ${{ runner.temp }}/ios-vion-capture/
+          if-no-files-found: warn
+          retention-days: 7
