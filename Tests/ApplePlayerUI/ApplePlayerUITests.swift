@@ -194,6 +194,12 @@ final class ApplePlayerUITests: XCTestCase {
         expectPosition(5...7) // Paused 15 s fixture.
         point(rail, 0.08).tap()
         expectPosition(0...2)
+        // Pulling straight up is neither a seek nor a waveform shortcut.
+        let verticalStart = point(rail, 0.8)
+        verticalStart.press(forDuration: 0.12, thenDragTo: verticalStart.withOffset(.init(dx: 0, dy: -45)),
+                            withVelocity: .slow, thenHoldForDuration: 0.1)
+        expectPosition(0...2)
+        XCTAssertTrue(rail.isHittable)
 
         let volume = control("apple-player-volume")
         waitForHittable(volume)

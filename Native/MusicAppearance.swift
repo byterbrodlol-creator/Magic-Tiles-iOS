@@ -633,8 +633,7 @@ private enum MusicMotion {
         let content = VStack(spacing: 0) {
             grabber
             playerStage(track, compact: compact)
-            // Keep the seek, volume and transport controls mounted across all
-            // panes, including a change while the waveform is expanded.
+            // Keep the seek, volume and transport controls mounted across panes.
             playerControls(track, compact: compact)
         }.frame(width: width)
         return Group {
@@ -711,7 +710,7 @@ private enum MusicMotion {
 
     private func playerControls(_ track: SavedTrack, compact: Bool) -> some View {
         VStack(spacing: 2) {
-            MusicTimeline(clock: player.clock, duration: player.duration, peaks: player.seekPeaks, seek: player.seek)
+            MusicTimeline(clock: player.clock, duration: player.duration, seek: player.seek)
                 .id(track.id).padding(.horizontal, 32)
             HStack(spacing: compact ? 22 : 34) {
                 skipButton(-1, size: compact ? 28 : 34)
@@ -1057,10 +1056,9 @@ struct MiniSurface: ViewModifier {
 // itself never moves or resizes while the value is being edited.
 private struct MusicRailInput: UIViewRepresentable {
     let fraction: Double
-    var canPull = false
+    var ignoresVerticalDrag = false
     var preview: (Double?) -> Void
     var commit: (Double) -> Void
-    var reveal: (Bool) -> Void = { _ in }
 
     func makeUIView(context: Context) -> Track {
         let view = Track()
@@ -1078,7 +1076,7 @@ private struct MusicRailInput: UIViewRepresentable {
         private var origin: CGPoint?
         private var grabOffset: CGFloat = 0
         private var width: CGFloat = 0
-        private var permitsPull = false
+        private var ignoresVerticalDrag = false
 
         override func beginTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {
             guard origin == nil, let input, bounds.width > 0 else { return false }
@@ -1088,7 +1086,7 @@ private struct MusicRailInput: UIViewRepresentable {
             let dx = point.x - CGFloat(input.fraction) * width
             grabOffset = abs(dx) <= 10 ? dx : 0
             axis = .pending
-            permitsPull = input.canPull
+            ignoresVerticalDrag = input.ignoresVerticalDrag
             input.preview(value(at: point.x))
             return true
         }
@@ -1103,7 +1101,7 @@ private struct MusicRailInput: UIViewRepresentable {
             guard axis == .pending else { return }
             let dx = abs(point.x - start.x), dy = abs(point.y - start.y)
             if max(dx, dy) >= 6 {
-                axis = permitsPull && dy > dx * 1.4 ? .vertical : .horizontal
+                axis = ignoresVerticalDrag && dy > dx * 1.4 ? .vertical : .horizontal
             }
         }
 
@@ -1123,10 +1121,7 @@ private struct MusicRailInput: UIViewRepresentable {
             let point = touch.location(in: self)
             updateDirection(point, from: origin)
             switch axis {
-            case .vertical:
-                if let target = OfflineSeekGeometry.expandedAfterVerticalPull(point.y - origin.y) {
-                    input?.reveal(target)
-                }
+            case .vertical: break
             case .horizontal: input?.commit(value(at: point.x))
             case .pending: input?.commit(OfflineSeekGeometry.fraction(point.x, pad: 0, width: width))
             }
@@ -1144,14 +1139,11 @@ private struct MusicRailInput: UIViewRepresentable {
 private struct MusicTimeline: View {
     let clock: OfflinePlaybackClock
     let duration: Double
-    let peaks: [CGFloat]
     let seek: (Double) -> Void
     @State private var draft: Double?
-    @State private var waveform = false
     @State private var tick: Double?
     @State private var interpolate = false
     @Environment(\.accessibilityReduceMotion) private var reduced
-    private var expanded: Bool { waveform && !peaks.isEmpty }
     private var length: Double { duration.isFinite ? max(0, duration) : 0 }
     private func bounded(_ value: Double) -> Double { value.isFinite ? min(length, max(0, value)) : 0 }
     private func stamp(_ value: Double) -> String {
@@ -1159,34 +1151,20 @@ private struct MusicTimeline: View {
         return String(format: "%d:%02d", seconds / 60, seconds % 60)
     }
 
-    private func reveal(_ target: Bool) {
-        guard !peaks.isEmpty else { return }
-        withAnimation(reduced ? nil : MusicMotion.control) { waveform = target }
-    }
-
     var body: some View {
         let position = bounded(draft.map { $0 * length } ?? tick ?? clock.time)
         let progress = length > 0 ? position / length : 0
         VStack(spacing: -5) {
-            ZStack {
-                if expanded {
-                    OfflineSeekGraphic(peaks: peaks, centered: false, tint: .white.opacity(0.9),
-                        idleInk: .white, progress: CGFloat(progress), morph: 1, liveWave: false,
-                        compactWaveStyle: true, musicStyle: true, scrubbing: draft != nil)
-                        .frame(height: 32)
-                } else {
-                    ApplePlayerSliderRail(progress: progress, active: draft != nil,
-                                          interpolate: interpolate && draft == nil && !reduced)
-                }
-            }
+            ApplePlayerSliderRail(progress: progress, active: draft != nil,
+                                  interpolate: interpolate && draft == nil && !reduced)
             .frame(height: 44)
             .overlay {
-                MusicRailInput(fraction: progress, canPull: !peaks.isEmpty,
+                MusicRailInput(fraction: progress, ignoresVerticalDrag: true,
                     preview: { next in
                         interpolate = false
                         draft = next
                         if next == nil { tick = clock.time }
-                    }, commit: { seek($0 * length) }, reveal: reveal)
+                    }, commit: { seek($0 * length) })
                     .allowsHitTesting(length > 0)
             }
             .accessibilityElement(children: .ignore)
@@ -1201,7 +1179,6 @@ private struct MusicTimeline: View {
                 @unknown default: break
                 }
             }
-            .accessibilityAction(named: Text(L10n.text("Wave"))) { reveal(!expanded) }
             HStack {
                 Text(verbatim: stamp(position))
                 Spacer()
