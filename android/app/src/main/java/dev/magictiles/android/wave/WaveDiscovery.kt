@@ -5,20 +5,27 @@ import dev.magictiles.android.model.Track
 import dev.magictiles.android.sources.TelegramSource
 import dev.magictiles.android.sources.TgAudio
 import kotlinx.coroutines.*
+import java.util.UUID
 
-internal data class ReadyWave(val song:WSong,val audio:TgAudio,val track:Track,val arm:Arm,val contextMood:Mood)
+internal data class ReadyWave(val song:WSong,val audio:TgAudio,val track:Track,val arm:Arm,val contextMood:Mood,val reason:WaveContextReason?=null)
 internal class WaveDiscovery(private val ctx:Context,private val profile:WaveProfile){
     private val source=TelegramSource.get(ctx)
     private val metadata=WaveMetadata(ctx)
     private val budget=mutableListOf<Arm>()
     private val later=mutableSetOf<String>()
     private var reference:List<Double>?=null
+    private var sessionId=UUID.randomUUID().toString()
     fun directive(choice:Directive,s:WSong){
         val tags=WaveDirectives.keys(choice,s)
         if(choice==Directive.Later)later+=tags else profile.direct(tags,System.currentTimeMillis())
         if(choice==Directive.Sound)reference=profile.sound(s.fileKey)
     }
-    fun resetSession(){later.clear();budget.clear();reference=null}
+    fun resetSession(){later.clear();budget.clear();reference=null;sessionId=UUID.randomUUID().toString()}
+    fun record(row:ReadyWave,value:Double){
+        if(!profile.flag("history"))return
+        profile.vote(row.song,value,session=sessionId)
+        profile.learn(row.contextMood,row.arm,value)
+    }
 
     private val starts=listOf("Daft Punk","Sade","The Beatles","Massive Attack","Björk","The Cure","Marvin Gaye","Stevie Wonder","Radiohead")
     private fun TgAudio.song()=WSong("telegram:$chatId:$message",title,artist,duration,key)
@@ -31,6 +38,7 @@ internal class WaveDiscovery(private val ctx:Context,private val profile:WavePro
         if(slots<=0)return
         require(profile.flag("history")&&handle.isNotBlank()&&profile.text("bot")==handle&&source.lastBot().equals(handle,true)){"Choose this bot in Telegram sources first"}
         fun auto()=profile.flag("history")&&profile.flag("automatic")&&source.lastBot().equals(handle,true)
+        val runId=sessionId
         val feedback=profile.history();val aliases=withContext(Dispatchers.Default){library.map{WaveRank.identity(it.title,it.artist)}.toSet()}
         val anchors=(feedback.filter{it.weight>0}.asReversed().map{it.song.artist}+library.filter{it.id in favorites}.map{it.artist}+library.map{it.artist})
             .filter{WaveRank.validQuery(it)&&WaveRank.artist(it).isNotBlank()}.distinctBy(WaveRank::artist)
@@ -81,16 +89,17 @@ internal class WaveDiscovery(private val ctx:Context,private val profile:WavePro
             }.toMap()
             val d=profile.directives();val at=System.currentTimeMillis()
             val changes=songs.mapValues{(_,s)->WaveDirectives.adjustment(s,d,later.toSet(),feedback,at)}
-            WaveRank.plan(songs.values.toList(),known,blocked,recent,feedback,anchors,mood,System.currentTimeMillis(),activeArtist,true,acoustic,changes)}
+            val personalized=if(byUser)null else WaveContext.build(feedback,runId,at)
+            WaveRank.trace(songs.values.toList(),known,blocked,recent,feedback,anchors,mood,at,activeArtist,true,acoustic,changes,personalized)}
         val artists=reserved.map{WaveRank.artist(it.song.artist)}.toMutableSet();var tried=0;var prepared=0
         val positiveArtists=anchors.map(WaveRank::artist).toSet()
         val positiveGenres=(feedback.filter{it.weight>0}.map{it.song.genre}+library.filter{it.id in favorites}.map{it.genre}).map(WaveRank::norm).toSet()
         val remaining=plan.toMutableList()
         while(remaining.isNotEmpty()){
-            val arms=remaining.map{WaveExplore.arm(it,positiveArtists,positiveGenres)}
+            val arms=remaining.map{WaveExplore.arm(it.song,positiveArtists,positiveGenres)}
             val index=if(byUser)0 else WaveExplore.choose(arms,budget,{profile.counts(mood,it)})
-            val s=remaining.removeAt(index);val arm=arms[index]
-            currentCoroutineContext().ensureActive();if(!profile.flag("history"))return
+            val ranked=remaining.removeAt(index);val s=ranked.song;val arm=arms[index]
+            currentCoroutineContext().ensureActive();if(!profile.flag("history")||runId!=sessionId)return
             val artist=WaveRank.artist(s.artist);if(artist in artists||artist==WaveRank.artist(activeArtist)&&prepared==0)continue
             val a=files[s.id]?:options[s.id]?.let{opt->
                 if(!auto()||used>=5)null else{stage("Resolving selected track");used++;source.waveResolve(handle,opt)}
@@ -101,8 +110,8 @@ internal class WaveDiscovery(private val ctx:Context,private val profile:WavePro
             stage("Downloading preview");currentCoroutineContext().ensureActive()
             val clip=source.wavePreview(handle,a)
             if(clip.durationMs !in 30_000..480_000)continue
-            currentCoroutineContext().ensureActive();if(!profile.flag("history"))return
-            emit(ReadyWave(actual,a,clip.copy(id="wave-temp:"+actual.id,genre=actual.genre,year=actual.year),arm,mood))
+            currentCoroutineContext().ensureActive();if(!profile.flag("history")||runId!=sessionId)return
+            emit(ReadyWave(actual,a,clip.copy(id="wave-temp:"+actual.id,genre=actual.genre,year=actual.year),arm,mood,ranked.context.reason))
             if(actual.fileKey.isNotEmpty()&&profile.sound(actual.fileKey)==null){
                 WaveProbe.measure(ctx,android.net.Uri.parse(clip.uri))?.let{profile.sound(actual.fileKey,it)}
             }

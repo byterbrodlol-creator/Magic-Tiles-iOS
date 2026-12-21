@@ -52,6 +52,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import coil.compose.AsyncImage
 import dev.magictiles.android.library.LibraryStore
 import dev.magictiles.android.model.Track
+import dev.magictiles.android.settings.tr
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -93,7 +94,9 @@ fun GameScreen(onMusic:()->Unit) {
     var job by remember{mutableStateOf<Job?>(null)}
     var latency by remember{mutableFloatStateOf(prefs.getFloat("latency",0f))}
     var haptics by remember{mutableStateOf(prefs.getBoolean("haptics",true))}
-    var stagePause by remember{mutableStateOf(prefs.getBoolean("stagePause",true))}
+    val oldStagePause=remember{prefs.getBoolean("stagePause",true)}
+    var pauseBeforeCrowns by remember{mutableStateOf(prefs.getBoolean("pauseBeforeCrowns",oldStagePause))}
+    var pauseBeforeEndless by remember{mutableStateOf(prefs.getBoolean("pauseBeforeEndless",oldStagePause))}
     fun choose(track:Track,custom:List<Tile>?=null) {
         val previous=selected
         job?.cancel()
@@ -155,8 +158,8 @@ fun GameScreen(onMusic:()->Unit) {
     if(running && song!=null) {
         val notes=remember(song,difficulty){song.custom ?: song.phonon?.chart(difficulty) ?: AdaptiveChart.generate(song.analysis.attacks,song.analysis.duration,difficulty)}
         if(notes.isNotEmpty()){
-            PlayingGame(song,notes,difficulty,haptics,latency.toDouble()/1000,stagePause,
-                best=0,onResult={},onExit={running=false})
+            PlayingGame(song,notes,difficulty,haptics,latency.toDouble()/1000,pauseBeforeCrowns,
+                best=0,onResult={},onExit={running=false},pauseBeforeEndless=pauseBeforeEndless)
             return
         }
         SideEffect {running=false;status="No tiles for this song"}
@@ -249,7 +252,12 @@ fun GameScreen(onMusic:()->Unit) {
                 ListItem(headlineContent={Text("Background lyrics")},trailingContent={Switch(lyricsWave,{lyricsWave=it;prefs.edit().putBoolean("lyricsWave",it).apply()})})
                 ListItem(headlineContent={Text("Vibration")},trailingContent={Switch(haptics,{haptics=it;prefs.edit().putBoolean("haptics",it).apply()})})
                 GameFxSettings()
-                ListItem(headlineContent={Text("Pause between stages")},trailingContent={Switch(stagePause,{stagePause=it;prefs.edit().putBoolean("stagePause",it).apply()})})
+                ListItem(headlineContent={Text(tr("Pause before Crown Mode"))},trailingContent={Switch(pauseBeforeCrowns,{
+                    pauseBeforeCrowns=it;prefs.edit().putBoolean("pauseBeforeCrowns",it).apply()
+                })})
+                ListItem(headlineContent={Text(tr("Pause before Endless Mode"))},trailingContent={Switch(pauseBeforeEndless,{
+                    pauseBeforeEndless=it;prefs.edit().putBoolean("pauseBeforeEndless",it).apply()
+                })})
             }
         },confirmButton={TextButton(onClick={showOptions=false}){Text("Done")}})
     }
@@ -258,9 +266,9 @@ fun GameScreen(onMusic:()->Unit) {
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable
 internal fun PlayingGame(song:GameSelection,tiles:List<Tile>,difficulty:Difficulty,haptic:Boolean,latency:Double,
-                        stagePause:Boolean,best:Int,onResult:(Result)->Unit,onExit:()->Unit,
+                        pauseBeforeCrowns:Boolean,best:Int,onResult:(Result)->Unit,onExit:()->Unit,
                         match:MatchStart?=null,onMatchStats:(JSONObject,Boolean)->Unit={_,_->},
-                        matchHud:(@Composable ()->Unit)?=null) {
+                        matchHud:(@Composable ()->Unit)?=null,pauseBeforeEndless:Boolean=pauseBeforeCrowns) {
     val context=LocalContext.current
     val lifecycle=LocalLifecycleOwner.current.lifecycle
     val style=remember{context.getSharedPreferences("interface",0)}
@@ -298,9 +306,11 @@ internal fun PlayingGame(song:GameSelection,tiles:List<Tile>,difficulty:Difficul
     var error by remember{mutableStateOf<String?>(null)}
     var startAt by remember{mutableDoubleStateOf(match?.at?:0.0)}
     var tailAt by remember{mutableDoubleStateOf(0.0)}
-    var pausedAt by remember{mutableDoubleStateOf(0.0)}
-    var countdown by remember{mutableIntStateOf(0)}
-    var pausedFrom by remember{mutableStateOf("playing")}
+    var countdown by remember{mutableIntStateOf(0)} // existing multiplayer display
+    val solo=remember(song){SoloRoundTime()}
+    val stagePauses=SoloStagePauses(pauseBeforeCrowns,pauseBeforeEndless)
+    var stageRemaining by remember{mutableDoubleStateOf(0.0)}
+    var resumeRemaining by remember{mutableDoubleStateOf(0.0)}
     val clock=remember{SmoothClock()}
     val matchClock=remember(match){AttemptClock()}
     val progressStore=remember(context){GameProgress.get(context)}
@@ -326,47 +336,147 @@ internal fun PlayingGame(song:GameSelection,tiles:List<Tile>,difficulty:Difficul
         if(match==null)attempt?.snapshot(run,completedLap)?.let{progressStore.record(it,notifyAccount)}
     }
     fun result(completedLap:Boolean=false){checkpoint(completedLap);onResult(Result(song.track.title,difficulty.title,run.score,run.maxCombo,run.misses,run.lap))}
+    fun isForeground()=lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
     fun restart(){
         checkpoint();attempt=null;savedWall=0.0;media.pause();media.seekTo(0);media.setPlaybackSpeed(1f)
+        solo.reset();stageRemaining=0.0;resumeRemaining=0.0
         run=GameRun(tiles,song.analysis.duration,match?.material?.offer?.mode);mode="ready";countdown=0;tailAt=0.0;tick++
     }
     fun begin(){
-        if(match==null)attempt=GameAttempt(song.track.title,song.track.id,difficulty,song.engine,chartKey,song.custom!=null,accountClient.profile.value?.optString("id")?.takeIf{it.isNotBlank()})
+        if(match!=null || !isForeground())return
+        attempt=GameAttempt(song.track.title,song.track.id,difficulty,song.engine,chartKey,song.custom!=null,accountClient.profile.value?.optString("id")?.takeIf{it.isNotBlank()})
         media.seekTo(0);media.setPlaybackSpeed(run.rate.toFloat())
-        startAt=host()+1.3;tailAt=0.0;mode="playing"
+        solo.begin(host(),false);run.step(-SoloRoundTime.PREROLL_SECONDS*run.rate-latency*run.rate,0.0)
+        mode="playing"
+    }
+    fun nextSoloLap(now:Double){
+        result(completedLap=true)
+        run.nextLap()
+        media.pause();media.seekTo(0);media.setPlaybackSpeed(run.rate.toFloat())
+        val showStage=stagePauses.before(run.lap)
+        solo.begin(now,showStage);stageRemaining=solo.stageRemaining(now)
+        run.step(-SoloRoundTime.PREROLL_SECONDS*run.rate-latency*run.rate,0.0)
     }
     fun pause(){
-        if(mode!="playing"||match!=null) return
-        checkpoint();attempt?.clock?.interrupt();pausedFrom=mode;pausedAt=host();mode="paused";media.pause();run.releaseAll();tick++
+        if(match!=null || (mode!="playing" && mode!="ready"))return
+        solo.pause(host());resumeRemaining=0.0;mode="paused"
+        attempt?.clock?.interrupt();media.pause();run.suspendSoloHolds();checkpoint();tick++
     }
-    fun resume(){
-        startAt+=host()-pausedAt
-        if(tailAt>0) tailAt+=host()-pausedAt
-        clock.reset(media.currentPosition/1000.0,host())
-        mode=pausedFrom
-        if(startAt<=host() && tailAt==0.0) media.play()
+    fun interrupt(){
+        if(match!=null)return
+        solo.cancelResume();resumeRemaining=0.0
+        if(mode=="playing")pause()
+    }
+    fun askResume(){
+        if(match==null && mode=="paused" && isForeground() && solo.requestResume(host()))
+            resumeRemaining=SoloRoundTime.RESUME_SECONDS
+    }
+    fun failSolo(now:Double){
+        solo.pause(now);resumeRemaining=0.0;attempt?.clock?.interrupt()
+        mode="failed";media.pause();result()
     }
     fun revive(){
-        run.continueRun();if(match==null)resume() else sendMatch("playing",true);tick++
+        if(match!=null){run.continueRun();sendMatch("playing",true);tick++;return}
+        if(mode!="failed" || !isForeground())return
+        val now=host()
+        run.continueRun()
+        val play=solo.revive(now,run.clock+latency*run.rate,song.analysis.duration,run.rate)
+        mode="playing"
+        if(solo.phase==SoloPhase.REACHED_END)nextSoloLap(now)
+        else if(play){clock.reset(media.currentPosition/1000.0,now);media.play()}
+        tick++
     }
     fun leave(){
         if(match==null && mode!="ready") checkpoint()
+        solo.cancelResume()
         onExit()
     }
-    val pauseRef by rememberUpdatedState(::pause)
+    val interruptRef by rememberUpdatedState(::interrupt)
+    val advanceTail by rememberUpdatedState<()->Unit>{
+        if(match==null && mode=="playing")solo.beginTail(host())
+    }
     DisposableEffect(media,lifecycle){
-        val obs=LifecycleEventObserver{_,event->if(event==Lifecycle.Event.ON_STOP) pauseRef()}
-        val listener=object:Player.Listener{override fun onPlayerError(e:PlaybackException){error=e.localizedMessage?:e.errorCodeName}}
+        val obs=LifecycleEventObserver{_,event->
+            if(event==Lifecycle.Event.ON_PAUSE || event==Lifecycle.Event.ON_STOP) interruptRef()
+        }
+        val listener=object:Player.Listener{
+            override fun onPlayerError(e:PlaybackException){error=e.localizedMessage?:e.errorCodeName;interruptRef()}
+            override fun onPlaybackSuppressionReasonChanged(reason:Int){
+                if(reason==Player.PLAYBACK_SUPPRESSION_REASON_TRANSIENT_AUDIO_FOCUS_LOSS)interruptRef()
+            }
+            override fun onPlaybackStateChanged(state:Int){if(state==Player.STATE_ENDED)advanceTail()}
+            override fun onIsPlayingChanged(isPlaying:Boolean){if(match==null && !isPlaying)solo.breakAudioInterval()}
+        }
         media.addListener(listener);lifecycle.addObserver(obs)
         onDispose{lifecycle.removeObserver(obs);media.removeListener(listener);media.release()}
     }
-    BackHandler { if(mode=="playing" && match==null) pause() else leave() }
+    BackHandler {
+        if(match==null && resumeRemaining>0.0){solo.cancelResume();resumeRemaining=0.0}
+        else if(match==null && mode=="playing")pause() else leave()
+    }
     LaunchedEffect(media) {
         while(true) withFrameNanos {
             val now=host()
             val dt=if(lastHost<=0) 0.0 else (now-lastHost).coerceIn(0.0,.10)
             lastHost=now
-            if(mode!="playing") return@withFrameNanos
+            if(match==null){
+                // Solo never lets background elapsed time complete a Resume or Stage transition.
+                if(!isForeground()){interrupt();return@withFrameNanos}
+                if(mode=="paused"){
+                    when(val recovery=solo.tickResume(now)){
+                        ResumeStep.Idle->Unit
+                        is ResumeStep.Counting->resumeRemaining=recovery.remaining
+                        is ResumeStep.Resume->{
+                            resumeRemaining=0.0
+                            mode=if(solo.phase==SoloPhase.READY)"ready" else "playing"
+                            if(recovery.playAudio){clock.reset(media.currentPosition/1000.0,now);media.play()}
+                        }
+                    }
+                    return@withFrameNanos
+                }
+                if(mode!="playing")return@withFrameNanos
+                stageRemaining=solo.stageRemaining(now)
+                if(stageRemaining>0.0)return@withFrameNanos
+                val rate=run.rate
+                val correction=latency*rate
+                val duration=song.analysis.duration
+                if(solo.phase==SoloPhase.PREROLL && solo.startAudio(now)){
+                    // Solo always starts from the prepared beginning; never extrapolate from wall time.
+                    clock.reset(media.currentPosition/1000.0,now);media.play()
+                }
+                if(solo.phase==SoloPhase.AUDIO && media.playbackState==Player.STATE_ENDED)solo.beginTail(now)
+                val playing=solo.phase==SoloPhase.AUDIO && media.isPlaying
+                val elapsed=solo.audibleDelta(now,playing)
+                val playableClock=when(solo.phase){
+                    SoloPhase.PREROLL->solo.preroll(now,rate)-correction
+                    SoloPhase.AUDIO->{
+                        if(!media.playWhenReady){pause();return@withFrameNanos}
+                        val audio=media.currentPosition/1000.0
+                        if(!playing)clock.reset(audio,now)
+                        min(duration,(if(playing)clock.advance(audio,now,rate) else audio)-correction)
+                    }
+                    SoloPhase.TAIL->solo.tail(now,duration,rate,correction,run.clock)
+                    else->return@withFrameNanos
+                }
+                attempt?.let{active->
+                    active.clock.advance(now,elapsed,inRealPlay=playing&&!run.failed,playingAudio=playing,held=run.hasValidHold)
+                    if(active.clock.wall-savedWall>=20){checkpoint(notifyAccount=false);savedWall=active.clock.wall}
+                }
+                val oldScore=run.score
+                if(solo.phase==SoloPhase.TAIL && playableClock>=duration){
+                    solo.reachedEnd();run.finishSoloAudio()
+                    if(run.failed)failSolo(now)else nextSoloLap(now)
+                }else {
+                    run.step(playableClock,elapsed)
+                    if(run.failed)failSolo(now)
+                }
+                if(run.lap>=2 && abs(media.playbackParameters.speed-run.rate)>=.012)media.setPlaybackSpeed(run.rate.toFloat())
+                if(haptic && run.score>oldScore)feedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                tick++
+                return@withFrameNanos
+            }
+            // Multiplayer keeps the original server deadline, catch-up seek, media tail and state reports.
+            if(mode!="playing")return@withFrameNanos
             val t=when {
                 now<startAt -> (now-startAt)*run.rate
                 media.playbackState==Player.STATE_ENDED -> {
@@ -374,7 +484,7 @@ internal fun PlayingGame(song:GameSelection,tiles:List<Tile>,difficulty:Difficul
                     song.analysis.duration+(now-tailAt)*run.rate
                 }
                 !media.playWhenReady -> {
-                    if(match!=null && now-startAt>.07)media.seekTo(((now-startAt)*1000).toLong().coerceIn(0L,(song.analysis.duration*1000).toLong()))
+                    if(now-startAt>.07)media.seekTo(((now-startAt)*1000).toLong().coerceIn(0L,(song.analysis.duration*1000).toLong()))
                     clock.reset(media.currentPosition/1000.0,now);media.play();media.currentPosition/1000.0
                 }
                 media.isPlaying -> clock.advance(media.currentPosition/1000.0,now,run.rate)
@@ -382,30 +492,17 @@ internal fun PlayingGame(song:GameSelection,tiles:List<Tile>,difficulty:Difficul
             }
             if(run.lap>=2 && abs(media.playbackParameters.speed-run.rate)>=.012) media.setPlaybackSpeed(run.rate.toFloat())
             countdown=ceil(startAt-now-1.3).toInt().coerceIn(0,3)
-            val active=attempt
-            if(match!=null)matchClock.advance(now,dt,inRealPlay=now>=startAt && !run.failed && tailAt==0.0,playingAudio=media.isPlaying && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED),held=run.hasValidHold)
-            if(match==null && active!=null){
-                active.clock.advance(now,dt,inRealPlay=now>=startAt && !run.failed && tailAt==0.0,playingAudio=media.isPlaying && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED),held=run.hasValidHold)
-                if(active.clock.wall-savedWall>=20){checkpoint(notifyAccount=false);savedWall=active.clock.wall}
-            }
+            matchClock.advance(now,dt,inRealPlay=now>=startAt && !run.failed && tailAt==0.0,playingAudio=media.isPlaying && isForeground(),held=run.hasValidHold)
             val oldScore=run.score
             run.step(t-latency*run.rate,dt)
             if(haptic && run.score>oldScore) feedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-            if(match!=null){
-                if(now>=startAt){
-                    if(run.failed&&lastMatchState=="playing") {
-                        if(match.material.offer.mode in setOf(MatchMode.SURVIVAL,MatchMode.ENSEMBLE)) {sendMatch("eliminated",true);mode="roundDone";media.pause()}
-                        else sendMatch("continue",true)
-                    } else if(t>song.analysis.duration+2.6 || (tailAt>0 && run.visible().isEmpty())) {
-                        sendMatch("finished",true);mode="roundDone";media.pause()
-                    } else sendMatch(if(run.failed)"continue" else "playing")
-                }
-            } else if(run.failed) {
-                pausedAt=now;pausedFrom="playing";mode="failed";media.pause();result()
-            } else if(t>song.analysis.duration+2.6 || (tailAt>0 && run.visible().isEmpty())) {
-                result(completedLap=true);run.nextLap();media.pause();media.seekTo(0);media.setPlaybackSpeed(run.rate.toFloat())
-                startAt=now+1.3+if(stagePause && run.lap<=2) 3.0 else 0.0
-                tailAt=0.0
+            if(now>=startAt){
+                if(run.failed&&lastMatchState=="playing") {
+                    if(match.material.offer.mode in setOf(MatchMode.SURVIVAL,MatchMode.ENSEMBLE)) {sendMatch("eliminated",true);mode="roundDone";media.pause()}
+                    else sendMatch("continue",true)
+                }else if(t>song.analysis.duration+2.6 || (tailAt>0 && run.visible().isEmpty())) {
+                    sendMatch("finished",true);mode="roundDone";media.pause()
+                }else sendMatch(if(run.failed)"continue" else "playing")
             }
             tick++
         }
@@ -416,7 +513,8 @@ internal fun PlayingGame(song:GameSelection,tiles:List<Tile>,difficulty:Difficul
             awaitPointerEventScope {
                 while(true) {
                     val event=awaitPointerEvent()
-                    if(mode!="playing"||countdown>0||(match!=null && host()<startAt)) continue
+                    if(mode!="playing" || countdown>0 || (match!=null && host()<startAt) ||
+                        (match==null && (!isForeground() || solo.stageRemaining(host())>0.0 || solo.isPaused)))continue
                     event.changes.forEach{c->
                         val x=c.position.x/size.width.toDouble();val y=c.position.y/size.height.toDouble()
                         val oldScore=run.score;val priorContacts=run.contacts
@@ -429,7 +527,7 @@ internal fun PlayingGame(song:GameSelection,tiles:List<Tile>,difficulty:Difficul
                         if(haptic && run.score>oldScore) feedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         c.consume()
                     }
-                    if(match==null && run.failed && mode=="playing") {pausedAt=host();pausedFrom="playing";mode="failed";media.pause();result()}
+                    if(match==null && run.failed && mode=="playing")failSolo(host())
                     tick++
                 }
             }
@@ -472,7 +570,8 @@ internal fun PlayingGame(song:GameSelection,tiles:List<Tile>,difficulty:Difficul
         val refresh=tick
         if(refresh>=0) Column(Modifier.align(Alignment.TopCenter).safeDrawingPadding().padding(14.dp),horizontalAlignment=Alignment.CenterHorizontally){
             Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){
-                if(match==null)IconButton(onClick={pause()}){Icon(Icons.Default.Pause,"Pause",tint=Color.White)} else Spacer(Modifier.size(48.dp))
+                if(match==null && (mode=="playing" || mode=="ready"))IconButton(onClick={pause()}){Icon(Icons.Default.Pause,"Pause",tint=Color.White)}
+                else Spacer(Modifier.size(48.dp))
                 Text(match?.material?.offer?.mode?.label?:run.stage,color=Gold,letterSpacing=3.sp,fontWeight=FontWeight.Black)
                 IconButton(onClick={leave()}){Icon(Icons.Default.Close,"Exit game",tint=Color.White)}
             }
@@ -492,15 +591,42 @@ internal fun PlayingGame(song:GameSelection,tiles:List<Tile>,difficulty:Difficul
             mode=="ready" -> Box(Modifier.align(Alignment.Center)){
                 Button(onClick={begin()},enabled=chartKey.isNotEmpty(),colors=ButtonDefaults.buttonColors(containerColor=Gold,contentColor=Ink)){Text("Start",fontWeight=FontWeight.Black)}
             }
+            match==null && mode=="paused" && resumeRemaining>0.0 && error==null -> Box(
+                Modifier.fillMaxSize().background(Color.Black.copy(alpha=.62f)),contentAlignment=Alignment.Center
+            ){
+                val seconds=max(1,ceil(resumeRemaining).toInt())
+                Column(horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(14.dp),
+                    modifier=Modifier.semantics{contentDescription="Resuming in $seconds seconds"}){
+                    Box(Modifier.size(126.dp),contentAlignment=Alignment.Center){
+                        CircularProgressIndicator(progress={(resumeRemaining/SoloRoundTime.RESUME_SECONDS).toFloat().coerceIn(0f,1f)},
+                            modifier=Modifier.fillMaxSize(),color=palette.accent,trackColor=Color.White.copy(alpha=.17f),strokeWidth=6.dp)
+                        Text(seconds.toString(),color=Color.White,fontSize=64.sp,fontWeight=FontWeight.Black)
+                    }
+                    Text(tr("GET READY"),color=palette.accent,fontWeight=FontWeight.Black,letterSpacing=2.sp)
+                }
+            }
             mode=="failed" || mode=="paused" || error!=null -> Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha=.62f)),contentAlignment=Alignment.Center){
                 Card(Modifier.fillMaxWidth().padding(24.dp),shape=panel,colors=CardDefaults.cardColors(containerColor=Color(0xFF241A30))) {
                     Column(Modifier.fillMaxWidth().padding(24.dp),horizontalAlignment=Alignment.CenterHorizontally){
                         Text(error?:if(mode=="failed") "MISS" else "Paused",color=Gold,fontSize=28.sp,fontWeight=FontWeight.Black)
                         Text(song.track.title,color=Color.White,maxLines=1)
                         Text("Score ${run.score}  ·  Best ${max(shownBest,run.score)}",color=Color.White)
-                        if(error==null) Button(onClick={if(mode=="failed") revive() else resume()}){Text(if(mode=="failed") "Continue" else "Resume")}
+                        if(error==null) Button(onClick={if(mode=="failed") revive() else askResume()}){Text(if(mode=="failed") "Continue" else "Resume")}
                         TextButton(onClick={error=null;restart()}){Text("Retry",color=Gold)}
                         TextButton(onClick={leave()}){Text("Exit",color=Color.White)}
+                    }
+                }
+            }
+            match==null && mode=="playing" && stageRemaining>0.0 -> Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha=.42f)),contentAlignment=Alignment.Center){
+                val label=if(run.lap==1)tr("CROWN STAGE")else tr("ENDLESS MODE ∞")
+                Card(Modifier.fillMaxWidth(.83f).widthIn(max=400.dp),shape=panel,
+                    colors=CardDefaults.cardColors(containerColor=Color(0xFF241A30))){
+                    Column(Modifier.fillMaxWidth().padding(20.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
+                        Text(tr(if(run.lap==1)"TRACK CLEARED." else "ALL CROWNS COLLECTED."),color=Color.White,fontSize=26.sp,fontWeight=FontWeight.Black)
+                        Text(label,color=palette.accent,fontWeight=FontWeight.Black)
+                        Text(tr("NEXT ROUND")+" · "+max(1,ceil(stageRemaining).toInt()),color=Color.White)
+                        LinearProgressIndicator(progress={(1-stageRemaining/SoloRoundTime.STAGE_SECONDS).toFloat().coerceIn(0f,1f)},
+                            modifier=Modifier.fillMaxWidth(),color=palette.accent)
                     }
                 }
             }

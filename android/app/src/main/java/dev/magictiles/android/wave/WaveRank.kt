@@ -13,7 +13,11 @@ internal data class WSong(val id:String,val title:String,val artist:String,val s
         WaveRank.norm(genre).takeIf{it.isNotBlank()}?.let{"g:$it"}, mood?.takeIf{it!=Mood.Any}?.let{"m:$it"},
         year.takeIf{it in 1800..2100}?.let{"y:${it/10*10}"}).toSet()
 }
-internal data class Outcome(val song:WSong,val at:Long,val weight:Double)
+internal data class Outcome(val song:WSong,val at:Long,val weight:Double,val session:String="")
+internal data class RankingTrace(val song:WSong,val base:Double,val directive:Double,
+                                 val context:WaveContextScore,val repetition:Double){
+    val finalScore get()=base+directive+context.daypart+context.continuation-repetition
+}
 internal object WaveRank {
     const val day=86_400_000L
     private val guest=Regex("""(?i)\s*[\[(]\s*(?:feat(?:uring)?|ft)\.?\s+[^\])]*[\])]""")
@@ -29,7 +33,12 @@ internal object WaveRank {
     fun validQuery(s:String):Boolean=s.isNotBlank()&&s.length<=160&&s.none{it.isISOControl()}&&
         !s.contains("://")&&!s.contains('@')&&!s.startsWith('/')&&s.any{it.isLetterOrDigit()}
     fun plan(candidates:List<WSong>,known:Set<String>,blocked:Set<String>,seen:List<Pair<String,Long>>,
-             feedback:List<Outcome>,libraryArtists:List<String>,mood:Mood,now:Long,activeArtist:String="",allowUnmeasured:Boolean=false,acoustic:Map<String,Double> = emptyMap(),adjustments:Map<String,Double> = emptyMap()):List<WSong>{
+             feedback:List<Outcome>,libraryArtists:List<String>,mood:Mood,now:Long,activeArtist:String="",allowUnmeasured:Boolean=false,acoustic:Map<String,Double> = emptyMap(),adjustments:Map<String,Double> = emptyMap(),context:WaveContext?=null):List<WSong> =
+        trace(candidates,known,blocked,seen,feedback,libraryArtists,mood,now,activeArtist,allowUnmeasured,acoustic,adjustments,context).map{it.song}
+
+    fun trace(candidates:List<WSong>,known:Set<String>,blocked:Set<String>,seen:List<Pair<String,Long>>,
+              feedback:List<Outcome>,libraryArtists:List<String>,mood:Mood,now:Long,activeArtist:String="",allowUnmeasured:Boolean=false,
+              acoustic:Map<String,Double> = emptyMap(),adjustments:Map<String,Double> = emptyMap(),context:WaveContext?=null):List<RankingTrace>{
         val no=known+blocked+seen.filter{now-it.second in 0 until 30*day}.map{it.first}
         val anchors=libraryArtists.take(128).map(::artist).filter(String::isNotBlank).distinct()
         val dedup=HashSet<String>();val ids=HashSet<String>();val src=HashSet<String>();val mb=HashSet<String>()
@@ -57,12 +66,22 @@ internal object WaveRank {
         val scored=allowed.associateWith{s->val a=artist(s.artist);val i=anchors.indexOf(a);val pref=if(i<0) 0.0 else max(.35,1-.065*i)
             val longTerm=if(long.isEmpty()) .5+.3*pref else affinity(long,s)
             val meta=.5+.12*pref;val sound=acoustic[s.id]?.takeIf{it in 0.0..1.0}?.let{.75*it+.25*meta}?:meta
-            .40*longTerm+.25*sound+.20*affinity(session,s)+.15*(if(anchors.isEmpty()).5 else if(i>=0).57 else .65)+(adjustments[s.id]?:0.0).coerceIn(-.45,.32)}
-        val out=mutableListOf<WSong>();val previous=mutableListOf(artist(activeArtist))
+            val base=.40*longTerm+.25*sound+.20*affinity(session,s)+.15*(if(anchors.isEmpty()).5 else if(i>=0).57 else .65)
+            RankingTrace(s,base,(adjustments[s.id]?.takeIf{it.isFinite()} ?: 0.0).coerceIn(-.45,.32),context?.score(s) ?: WaveContextScore(),0.0)}
+        val out=mutableListOf<RankingTrace>();val previous=mutableListOf(artist(activeArtist))
         val remaining=scored.keys.sortedWith(compareBy<WSong>{it.identity}.thenBy{it.id}).toMutableList()
         while(remaining.isNotEmpty()&&out.size<28){
-            val next=remaining.maxBy{s->var penalty=0.0;previous.takeLast(4).asReversed().forEachIndexed{i,a->if(a==artist(s.artist))penalty+=if(i==0).28 else .12/i};scored.getValue(s)-penalty}
-            remaining.remove(next);out+=next;previous+=artist(next.artist)
+            val recent=previous.takeLast(4).asReversed()
+            var best=Double.NEGATIVE_INFINITY;val first=remaining.first()
+            var chosen=scored.getValue(first);var repetition=0.0
+            for(s in remaining){
+                val a=artist(s.artist)
+                var penalty=0.0
+                recent.forEachIndexed{i,old->if(a==old)penalty+=if(i==0).28 else .12/i}
+                val row=scored.getValue(s);val score=row.finalScore-penalty
+                if(score>best){best=score;chosen=row;repetition=penalty}
+            }
+            remaining.remove(chosen.song);out+=chosen.copy(repetition=repetition);previous+=artist(chosen.song.artist)
         }
         return out
     }

@@ -42,8 +42,11 @@ internal class GameRun(val tiles: List<Tile>, val duration:Double,private val ma
         private set
     private var next=0
     private val judged=HashSet<Int>()
-    private data class Contact(val note:Tile,val start:Double,val end:Double,val rating:Int,var x:Double,var y:Double,var tracked:Double)
+    private data class Contact(val note:Tile,var start:Double,val end:Double,val rating:Int,var x:Double,var y:Double,var tracked:Double)
     private val holds=HashMap<Long,Contact>()
+    private data class SuspendedHold(val hold:Contact,val at:Double)
+    private val suspended=HashMap<Int,SuspendedHold>()
+    private var missedAtAudioEnd=false
     val rate get() = when(lap){0->1.0;1->1.25;else->min(2.0,1.40+(lap-2)*.15+(clock/duration).coerceIn(0.0,1.0)*.15)}
     val progress get() = ((lap+(clock/duration).coerceIn(0.0,1.0))/2).coerceIn(0.0,1.0)
     val stage get() = when(lap){0->"STARS";1->"CROWNS";else->"ENDLESS · ${lap-1}"}
@@ -53,16 +56,18 @@ internal class GameRun(val tiles: List<Tile>, val duration:Double,private val ma
             .filter{(it.id !in judged || it.id==failedNote) && it.bottom(clock)>=0 && it.top(clock)<=1}.toList()
     }
     fun held(id:Int) = holds.values.firstOrNull{it.note.id==id}?.let{it.note.fraction(clock,it.y)}
+        ?:suspended[id]?.let{it.hold.note.fraction(it.at,it.hold.y)}
     private fun label(s:String){feedback=s;feedbackTime=clock}
     private fun resetCombo(){combo=0;chain=0}
     private fun fail(id:Int?) {
         if(failed) return
         failed=true;failedNote=id;misses++;resetCombo()
         if(matchMode!=null){id?.let(judged::add);holds.values.forEach{judged.add(it.note.id)}}
-        holds.clear();label("MISS")
+        holds.clear();suspended.clear();label("MISS")
     }
     private fun award(tile:Tile,rating:Int,bonus:Int=0) {
         if(!judged.add(tile.id)) return
+        suspended.remove(tile.id)
         score+=rating+bonus;combo++;maxCombo=max(maxCombo,combo)
         when(rating){3->perfect++;2->great++;else->cool++}
         chain=if(rating==3) chain+1 else 0
@@ -85,7 +90,7 @@ internal class GameRun(val tiles: List<Tile>, val duration:Double,private val ma
             val tile=tiles[next]
             if(tile.id in judged){next++;continue}
             if(tile.top(clock)<1 || holds.values.any{it.note.id==tile.id}) break
-            if(protected||failed){judged+=tile.id;misses++;if(protected)skipped++;next++}
+            if(protected||failed){judged+=tile.id;suspended.remove(tile.id);misses++;if(protected)skipped++;next++}
             else {fail(tile.id);break}
         }
     }
@@ -96,7 +101,16 @@ internal class GameRun(val tiles: List<Tile>, val duration:Double,private val ma
         if(tile==null) {if(hit.isEmpty()&&shield<=0) fail(null);return}
         val eventClock=clock-delay.coerceIn(0.0,.05)*rate
         val offset=abs(eventClock-tile.time)
-        contacts++;timingSum+=(eventClock-tile.time)*1000;timingCount++
+        contacts++
+        val saved=suspended.remove(tile.id)
+        if(saved!=null){
+            val held=saved.hold
+            held.start+=max(0.0,clock-saved.at)
+            held.x=x;held.y=y;holds[finger]=held
+            label(if(tile.bends.isEmpty())"HOLD" else "SLIDE")
+            return
+        }
+        timingSum+=(eventClock-tile.time)*1000;timingCount++
         val points=if(offset<.11) 3 else if(offset<.26) 2 else 1
         if(tile.hold<=0) award(tile,points) else {
             val tail=clock+max(.10,(y-tile.top(clock))/tile.speed)
@@ -112,6 +126,26 @@ internal class GameRun(val tiles: List<Tile>, val duration:Double,private val ma
     }
     fun up(finger:Long) { val h=holds[finger]?:return;finishHold(finger,clock+.075<h.end) }
     fun releaseAll() {holds.keys.toList().forEach(::up)}
+    fun suspendSoloHolds(){
+        if(matchMode!=null)return
+        for(h in holds.values)suspended[h.note.id]=SuspendedHold(h,clock)
+        holds.clear()
+    }
+    fun finishSoloAudio(){
+        if(matchMode!=null || failed)return
+        clock=duration
+        for((finger,hold) in holds.toMap()){
+            val valid=hold.note.contains(min(clock,hold.end),hold.x,hold.y,.004)
+            finishHold(finger,!valid || clock<hold.end)
+        }
+        suspended.clear()
+        val remaining=tiles.filter{it.id !in judged}
+        if(shield>0){for(n in remaining){judged+=n.id;misses++;skipped++}}
+        else if(remaining.isNotEmpty()){
+            missedAtAudioEnd=true
+            fail(remaining.first().id);misses+=remaining.size-1
+        }
+    }
     private fun finishHold(finger:Long,partial:Boolean) {
         val h=holds.remove(finger)?:return
         val fraction=if(partial) ((clock-h.start)/max(.01,h.end-h.start)).coerceIn(0.0,1.0) else 1.0
@@ -128,6 +162,7 @@ internal class GameRun(val tiles: List<Tile>, val duration:Double,private val ma
         if(matchMode==null) score=0 else {score=max(0,score-50);continues++}
         resetCombo()
         failedNote?.let(judged::add)
+        if(missedAtAudioEnd){tiles.forEach{judged.add(it.id)};missedAtAudioEnd=false}
         while(next<tiles.size && (tiles[next].id in judged || tiles[next].top(clock)>=1)) {
             if(judged.add(tiles[next].id)) misses++
             next++
@@ -135,7 +170,7 @@ internal class GameRun(val tiles: List<Tile>, val duration:Double,private val ma
         failed=false;failedNote=null;shield=2.0;label("SHIELD")
     }
     fun nextLap() {
-        lap++;clock=-1.3*rate;next=0;holds.clear();judged.clear();failed=false;failedNote=null;label(stage)
+        lap++;clock=-1.3*rate;next=0;holds.clear();suspended.clear();judged.clear();missedAtAudioEnd=false;failed=false;failedNote=null;label(stage)
     }
 }
 

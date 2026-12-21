@@ -88,7 +88,7 @@ private fun networkPermits(c:Context):Boolean=runCatching{
     val evidence=remember{HeardEvidence()}
     var explicit by remember{mutableStateOf(false)}
     var shownId by remember{mutableStateOf("")}
-    fun learn(row:ReadyWave,value:Double){profile.vote(row.song,value);profile.learn(row.contextMood,row.arm,value)}
+    fun learn(row:ReadyWave,value:Double){engine.record(row,value)}
     fun invalidate(stop:Boolean){
         operation?.cancel();operation=null;saving?.cancel();saving=null;phase=""
         if(stop){
@@ -231,6 +231,11 @@ private fun networkPermits(c:Context):Boolean=runCatching{
                     Arm.Adjacent->t("The recording shares a genre with your local favorites.","Жанр совпадает с твоими предпочтениями.")
                     Arm.Discovery->t("A new artist from the verified bot, outside your usual rotation.","Новый для тебя исполнитель из проверенного бота.")}
                 Text(why)
+                when(display.reason){
+                    WaveContextReason.Daypart->Text(t("This matches what you’ve enjoyed around this time of day.","Похоже на музыку, которую ты обычно слушаешь в это время суток."))
+                    WaveContextReason.Continuation->Text(t("This fits what followed in similar listening sessions.","Похоже на музыку, которая звучала дальше в похожих сеансах."))
+                    null->Unit
+                }
                 Row(Modifier.horizontalScroll(rememberScrollState())){
                     listOf(Directive.Artist to t("More by this artist","Больше этого исполнителя"),Directive.Sound to t("More like this","Похожее звучание"),
                         Directive.LessGenre to t("Less of this genre","Меньше этого жанра"),Directive.Later to t("Not now","Не сейчас"),Directive.Tired to t("Rest this artist","Пауза для артиста")).forEach{(kind,title)->

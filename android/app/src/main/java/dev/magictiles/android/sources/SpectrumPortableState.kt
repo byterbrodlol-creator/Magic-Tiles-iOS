@@ -118,7 +118,10 @@ internal object SpectrumPortableState {
     }
     private val playerBools=mapOf("MT.offlinePlayer.vinylStyle" to "vinylStyle","MT.offlinePlayer.vinylMotion" to "vinylMotion",
         "MT.offlinePlayer.lockScreenFavorite" to "lockFavorite","offline.wordMode" to "wordMode")
-    private val gameBools=mapOf("MT.beatPulse" to "beatPulse","MT.lyricWave" to "lyricsWave")
+    private val gameBools=mapOf(
+        "MT.beatPulse" to "beatPulse", "MT.lyricWave" to "lyricsWave",
+        "MT.pauseBeforeCrowns" to "pauseBeforeCrowns", "MT.pauseBeforeEndless" to "pauseBeforeEndless"
+    )
     private val styleNames=mapOf("Spectrum" to "Spectrum","iOS 18" to "IOS18","iOS 26" to "IOS26")
     fun applyPreferences(c:Context,j:JSONObject?,themes:List<SavedGameLook>) {
         j?:return
