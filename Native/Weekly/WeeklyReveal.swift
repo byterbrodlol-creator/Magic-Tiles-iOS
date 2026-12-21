@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 private struct WeeklyBounds: PreferenceKey {
     static var defaultValue: [String: Anchor<CGRect>] { [:] }
@@ -158,7 +159,8 @@ private struct WeeklyReveal: ViewModifier {
         let landscape = size.height <= 510 && size.width >= 540
         let width = min(size.width, landscape ? 900 : 510)
         let inset = (size.width - width) / 2
-        let leading = inset + theme.pad(width, landscape: landscape)
+        let padding = theme.pad(width, landscape: landscape)
+        let leading = inset + padding
         let start = min(banner.maxY - 1, size.height - 70)
         let span = max(1, size.height - 45 - start)
         let edge = start + progress * span
@@ -191,18 +193,28 @@ private struct WeeklyReveal: ViewModifier {
                     .offset(x: inset, y: top)
                     .allowsHitTesting(progress == 1 && !calendar)
                     .accessibilityHidden(progress < 1 || calendar)
-                WeeklyHeader(theme: theme, width: width, landscape: landscape, close: close)
+                WeeklyHeader(theme: theme, width: width, landscape: landscape, close: close,
+                             showsClose: false)
                     .frame(width: width, height: 64)
-                    .overlay(alignment: .leading) {
-                        // Keep the drag area separate from the trailing close button.
-                        Color.clear.frame(width: max(0, width - theme.pad(width, landscape: landscape) - 48))
-                            .contentShape(Rectangle())
-                            .gesture(pull.gesture(span: span, theme: theme, motion: motion))
-                            .accessibilityHidden(true)
-                    }
                     .opacity(Double(headerFade)).offset(x: inset)
-                    .allowsHitTesting((progress == 1 || pull.pressed) && !calendar)
                     .accessibilityHidden(progress < 1 || calendar)
+                    .allowsHitTesting(false)
+                Color.clear
+                    .frame(width: max(0, width - padding - 48), height: 64)
+                    .contentShape(Rectangle())
+                    .gesture(pull.gesture(span: span, theme: theme, motion: motion))
+                    .allowsHitTesting((progress == 1 || pull.pressed) && !calendar)
+                    .accessibilityHidden(true)
+                    .offset(x: inset)
+                // Keep the native 44-point target above the report and out of
+                // the drag recognizer's host. Its accessibility frame is real.
+                WeeklyCloseChrome(theme: theme, close: close)
+                    .frame(width: 44, height: 44)
+                    .opacity(Double(headerFade))
+                    .allowsHitTesting(progress == 1 && !calendar)
+                    .accessibilityHidden(progress < 1 || calendar)
+                    .offset(x: inset + width - padding - 44, y: 10)
+                    .zIndex(calendar ? 0 : 1)
                 avatar(36).overlay(Circle().stroke(.white, lineWidth: 1))
                     .position(x: avatarStart.x + (avatarEnd.x - avatarStart.x) * fade,
                               y: avatarStart.y + (avatarEnd.y - avatarStart.y) * fade)
@@ -244,6 +256,7 @@ struct WeeklyHeader: View {
     let width: CGFloat
     let landscape: Bool
     let close: () -> Void
+    var showsClose = true
     @AccessibilityFocusState private var focused: Bool
     var body: some View {
         HStack(spacing: width <= 370 ? 8 : 12) {
@@ -253,18 +266,60 @@ struct WeeklyHeader: View {
                 .tracking(-0.45).lineLimit(1).minimumScaleFactor(0.65)
                 .frame(maxWidth: .infinity, alignment: theme == .classic ? .center : .leading)
                 .accessibilityAddTraits(.isHeader).accessibilityFocused($focused)
-            Button(action: close) {
-                Image(systemName: "xmark").font(.system(size: 17, weight: .medium))
-                    .frame(width: 44, height: 44).contentShape(Rectangle())
-                    .weeklyMaterial(theme, radius: theme.apple ? 22 : 0, fill: theme.panel, interactive: true)
-            }.buttonStyle(.plain).accessibilityLabel(L10n.text("Close weekly recap"))
-                .accessibilityIdentifier("weekly.close")
-                .accessibilityAction(.escape) { close() }
-                .keyboardShortcut(.cancelAction)
+            if showsClose {
+                WeeklyCloseChrome(theme: theme, close: close)
+            } else {
+                Color.clear.frame(width: 44, height: 44).accessibilityHidden(true)
+            }
         }.padding(.horizontal, theme.pad(width, landscape: landscape)).foregroundStyle(.white)
             .task {
                 try? await Task.sleep(nanoseconds: 450_000_000)
                 if !Task.isCancelled { focused = true }
             }
+    }
+}
+
+private struct WeeklyCloseChrome: View {
+    let theme: WeeklyTheme
+    let close: () -> Void
+
+    var body: some View {
+        Button(action: close) {
+            Image(systemName: "xmark").font(.system(size: 17, weight: .medium))
+                .foregroundStyle(.white)
+                .frame(width: 44, height: 44)
+                .weeklyMaterial(theme, radius: theme.apple ? 22 : 0, fill: theme.panel, interactive: true)
+        }
+        .buttonStyle(.plain)
+        .keyboardShortcut(.cancelAction)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+        .overlay {
+            WeeklyCloseInput(close: close)
+                .frame(width: 44, height: 44)
+        }
+    }
+}
+
+private struct WeeklyCloseInput: UIViewRepresentable {
+    let close: () -> Void
+
+    func makeUIView(context: Context) -> Target {
+        let button = Target(type: .custom)
+        button.isAccessibilityElement = true
+        button.accessibilityIdentifier = "weekly.close"
+        button.accessibilityLabel = L10n.text("Close weekly recap")
+        button.accessibilityTraits = .button
+        button.addTarget(button, action: #selector(Target.activate), for: .touchUpInside)
+        return button
+    }
+
+    func updateUIView(_ button: Target, context: Context) { button.close = close }
+
+    final class Target: UIButton {
+        var close: () -> Void = {}
+        @objc func activate() { close() }
+        override func accessibilityActivate() -> Bool { activate(); return true }
+        override func accessibilityPerformEscape() -> Bool { activate(); return true }
     }
 }
