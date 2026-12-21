@@ -118,9 +118,10 @@ internal class MonoResampler(val rate:Int,private val target:Int=22050,private v
 }
 internal object PhononEngine {
     private val lock=Mutex()
-    suspend fun analyze(context:Context,track:Track,progress:(Float)->Unit):PhononResult=withContext(Dispatchers.IO){lock.withLock{
+    suspend fun analyze(context:Context,track:Track,progress:(Float)->Unit):PhononResult = analyzeWithBackend(context,track,true,progress)
+    internal suspend fun analyzeWithBackend(context:Context,track:Track,allowNeural:Boolean,progress:(Float)->Unit):PhononResult=withContext(Dispatchers.IO){lock.withLock{
         val dir=File(context.cacheDir,"phonon-charts").apply{mkdirs()}
-        val cache=track.id.takeIf{it.matches(Regex("[0-9a-f]{64}"))}?.let{AtomicFile(File(dir,"a4-g5-fa5997af-$it"))}
+        val cache=track.id.takeIf{allowNeural&&it.matches(Regex("[0-9a-f]{64}"))}?.let{AtomicFile(File(dir,"a4-g5-fa5997af-$it"))}
         if(cache!=null && cache.baseFile.exists() && cache.baseFile.length() in 1..24000000)try{
             val p=DataInputStream(cache.openRead().buffered()).use(PhononResult::read);cache.baseFile.setLastModified(System.currentTimeMillis());progress(1f);return@withLock p
         }catch(_:IOException){}catch(_:IllegalArgumentException){}
@@ -130,7 +131,7 @@ internal object PhononEngine {
         val ex=MediaExtractor();var codec:MediaCodec?=null
         var model:BasicPitch?=null
         try{
-            model=try{BasicPitch(context)}catch(_:Exception){null}catch(_:LinkageError){null}
+            model=if(allowNeural)try{BasicPitch(context)}catch(_:Exception){null}catch(_:LinkageError){null}else null
             ex.setDataSource(context,Uri.parse(track.uri),null)
             val index=(0 until ex.trackCount).first{ex.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("audio/")==true}
             val format=ex.getTrackFormat(index);val expected=if(format.containsKey(MediaFormat.KEY_DURATION))format.getLong(MediaFormat.KEY_DURATION) else track.durationMs*1000

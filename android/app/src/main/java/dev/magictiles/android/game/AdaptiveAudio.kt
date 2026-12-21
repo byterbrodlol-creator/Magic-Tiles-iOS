@@ -116,6 +116,14 @@ internal object AdaptiveAudio {
         }
     }
 
+    /** Raw fixture ingress into the same spectral analyzer used by MediaCodec, for parity diagnosis. */
+    internal fun analyzePcmForParity(samples:FloatArray,rate:Int):TrackAnalysis {
+        require(samples.isNotEmpty()&&rate in 8000..384000&&samples.all{it.isFinite()})
+        val spectral=Spectral(rate)
+        for(sample in samples){spectral.rms.sample(sample);spectral.push(sample)}
+        val (events,bpm)=spectral.finish({},{})
+        return TrackAnalysis(samples.size.toDouble()/rate,events,bpm,spectral.rms.finish())
+    }
     private data class Frame(val energy:Double,val low:Double,val mid:Double,val high:Double,val pitch:Double,val tonal:Double)
     private class Spectral(private val rate:Int) {
         val rms=FxRms(rate)

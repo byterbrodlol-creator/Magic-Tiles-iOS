@@ -112,29 +112,51 @@ internal object VionDocuments {
         val data=json.toString().toByteArray();require(data.size<=VionEnvelope.MAX_HEADER)
         synchronized(this){if(!keep())return;val stream=f.startWrite();try{stream.write(data);f.finishWrite(stream)} catch(e:Throwable){f.failWrite(stream);throw e}}
     }
-    fun save(c:Context,t:Track,m:StudioMap,lyrics:String,draft:Boolean,slot:String?=null,keep:()->Boolean={true}) {
-        saveRaw(store(c,t.id,m.mode,draft,slot),JSONObject().put("map",m.json(t.id,t.durationMs/1000.0)).put("lyrics",lyrics),keep)
+    private fun readRaw(file:AtomicFile):JSONObject {
+        require(file.baseFile.length()<=VionEnvelope.MAX_HEADER)
+        return JSONObject(file.readFully().toString(Charsets.UTF_8))
+    }
+    /** Old Android .chart files used one shared path. iOS never falls back between banks.
+     * Ordinary legacy charts migrate to Adaptive; legacy package receipts marked imported
+     * populate both banks. Once moved, deleting one bank cannot resurrect it on next read. */
+    @Synchronized private fun migrate(c:Context,t:Track,d:Difficulty){
+        val old=store(c,t.id,d,false)
+        if(!old.baseFile.isFile)return
+        val raw=readRaw(old)
+        val map=StudioMap.read(raw.getJSONObject("map"),t.id,t.durationMs/1000.0,false)
+        require(map.mode==d){"Stored chart difficulty differs"}
+        val banks=if(map.imported)listOf("Adaptive","Phonon")else listOf("Adaptive")
+        for(bank in banks){val target=store(c,t.id,d,false,bank);if(!target.baseFile.isFile)saveRaw(target,raw)}
+        old.delete();check(!old.baseFile.exists()){"Could not migrate the saved chart."}
+    }
+    @Synchronized fun save(c:Context,t:Track,m:StudioMap,lyrics:String,draft:Boolean,slot:String?=null,keep:()->Boolean={true}) {
+        require(slot in setOf(null,"Adaptive","Phonon"))
+        val duration=t.durationMs/1000.0
+        if(!draft){m.issue(duration)?.let{error(it)};migrate(c,t,m.mode)}
+        saveRaw(store(c,t.id,m.mode,draft,if(draft)null else slot?:"Adaptive"),JSONObject().put("map",m.json(t.id,duration)).put("lyrics",lyrics),keep)
     }
     fun restore(c:Context,fp:String,map:StudioMap,raw:JSONObject,lyrics:String,slot:String,exact:Boolean) {
         val target=store(c,fp,map.mode,false,slot)
         synchronized(this){if(exact||!target.baseFile.isFile)saveRaw(target,JSONObject().put("map",raw).put("lyrics",lyrics))}
     }
-    fun archived(c:Context,t:Track,d:Difficulty,slot:String):JSONObject? {
-        val scoped=store(c,t.id,d,false,slot)
-        val f=if(scoped.baseFile.isFile)scoped else store(c,t.id,d,false).takeIf{slot=="Adaptive"}?:return null
+    @Synchronized fun archived(c:Context,t:Track,d:Difficulty,slot:String):JSONObject? {
+        migrate(c,t,d)
+        val file=store(c,t.id,d,false,slot)
+        return if(file.baseFile.isFile)readRaw(file).getJSONObject("map") else null
+    }
+    @Synchronized fun load(c:Context,t:Track,d:Difficulty,draft:Boolean,slot:String?=null):Pair<StudioMap,String>? {
+        if(!draft)migrate(c,t,d)
+        val f=store(c,t.id,d,draft,if(draft)null else slot?:"Adaptive")
         if(!f.baseFile.isFile)return null
-        require(f.baseFile.length()<=VionEnvelope.MAX_HEADER)
-        return JSONObject(synchronized(this){f.readFully()}.toString(Charsets.UTF_8)).getJSONObject("map")
+        val j=readRaw(f)
+        val m=StudioMap.read(j.getJSONObject("map"),t.id,t.durationMs/1000.0,false)
+        require(m.mode==d){"Stored chart difficulty differs"}
+        return m to j.optString("lyrics")
     }
-    fun load(c:Context,t:Track,d:Difficulty,draft:Boolean,slot:String?=null):Pair<StudioMap,String>? {
-        val primary=store(c,t.id,d,draft)
-        val scoped=if(draft)primary else store(c,t.id,d,false,slot?:"Adaptive")
-        val f=if(scoped.baseFile.isFile)scoped else primary
-        if(!f.baseFile.exists())return null
-        require(f.baseFile.length()<=VionEnvelope.MAX_HEADER)
-        val j=JSONObject(synchronized(this){f.readFully()}.toString(Charsets.UTF_8))
-        return StudioMap.read(j.getJSONObject("map"),t.id,t.durationMs/1000.0,false) to j.optString("lyrics")
-    }
+    fun savedForGame(c:Context,t:Track,d:Difficulty,slot:String):List<Tile>? = try {
+        val map=load(c,t,d,false,slot)?.first
+        if(map==null||map.issue(t.durationMs/1000.0)!=null)null else map.normalized()
+    } catch(e:kotlinx.coroutines.CancellationException){throw e} catch(_:Exception){null}
     private fun copy(input:InputStream,output:OutputStream,max:Long,sha:MessageDigest?=null):Long {
         val buf=ByteArray(65536);var count=0L
         while(true){val n=input.read(buf);if(n<0)break;count+=n;require(count<=max){"File is too large"};output.write(buf,0,n);sha?.update(buf,0,n)}
@@ -186,8 +208,10 @@ internal object VionDocuments {
     }
     /** The lock is also used by save(): no AtomicFile writer and delete can overlap. */
     @Synchronized fun clear(c:Context,t:Track,mode:Difficulty,draft:Boolean,slot:String?=null){
-        val targets=if(slot==null)listOf(store(c,t.id,mode,draft)) else listOf(store(c,t.id,mode,draft,slot),store(c,t.id,mode,draft))
-        targets.forEach{file->file.delete();check(!file.baseFile.exists()){"Could not remove the chart."}}
+        require(slot in setOf(null,"Adaptive","Phonon"))
+        if(!draft)migrate(c,t,mode)
+        val file=store(c,t.id,mode,draft,if(draft)null else slot?:"Adaptive")
+        file.delete();check(!file.baseFile.exists()){"Could not remove the chart."}
     }
     suspend fun inspect(c:Context,uri:Uri):VionImport=withContext(Dispatchers.IO){
         val folder=File(c.cacheDir,"vion-"+UUID.randomUUID()).apply{check(mkdirs())}
@@ -232,11 +256,14 @@ internal object VionDocuments {
             val cover=p.cover?.let{val dst=File(File(c.filesDir,"LibraryMedia"),fp+".vion-cover");it.copyTo(dst,true);Uri.fromFile(dst).toString()}
             val t=track.copy(title=p.header.getString("title"),artist=p.header.getString("artist"),artworkUri=cover?:track.artworkUri)
             store.upsert(listOf(t));val lyrics=p.header.getString("lyrics");store.setLyrics(fp,lyrics)
-            p.maps.forEach{save(c,t,it,lyrics,false)}
+            p.maps.forEach{map->for(bank in listOf("Adaptive","Phonon"))save(c,t,map,lyrics,false,slot=bank)}
             val receipt=c.getSharedPreferences("vion.receipts",Context.MODE_PRIVATE)
             receipt.edit().putString(fp,p.signer?:"unsigned legacy").putString("$fp.theme",p.header.optJSONObject("theme")?.toString()).apply()
             t
-        } catch(e:Throwable){store.deleteTrack(track.id);throw e}
+        } catch(e:Throwable){
+            for(map in p.maps)for(bank in listOf("Adaptive","Phonon"))runCatching{clear(c,track,map.mode,false,bank)}
+            store.deleteTrack(track.id);throw e
+        }
     }
     @Synchronized private fun key():KeyStore.PrivateKeyEntry {
         val alias="MagicTiles.Vion.Signing.v2"

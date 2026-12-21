@@ -119,7 +119,7 @@ fun GameScreen(
                 if(customDifficulty!=null) difficulty=customDifficulty
                 val engine=stylePrefs.getString("engine","Adaptive")
                 val imported=if(custom==null) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                    VionDocuments.load(context,track,difficulty,draft=false,slot=if(engine in setOf("Phonon","Phonon 3"))"Phonon" else "Adaptive")?.first?.normalized()
+                    VionDocuments.savedForGame(context,track,difficulty,slot=if(engine in setOf("Phonon","Phonon 3"))"Phonon" else "Adaptive")
                 } else null
                 val usePhonon=engine in setOf("Phonon","Phonon 3") && custom==null && imported==null
                 val matching=previous?.takeIf{it.track.id==track.id&&it.track.uri==track.uri}
