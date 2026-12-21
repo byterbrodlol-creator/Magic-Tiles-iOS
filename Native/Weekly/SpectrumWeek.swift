@@ -106,10 +106,15 @@ extension SpectrumStatistics {
                         cache[key] = media
                     }
                     if SpectrumDB.text(row, 1) == SpectrumAction.listen.rawValue {
+                        // The cloud provider can resolve duration during a pause,
+                        // after the last interval has already been persisted.
+                        let percent = media.duration > 0
+                            ? min(100, 100 * sqlite3_column_double(row, 5) / media.duration)
+                            : sqlite3_column_double(row, 6)
                         totals.add(media, play: sqlite3_column_int64(row, 0),
                                    day: SpectrumDates.weekday(Int(sqlite3_column_int64(row, 2))),
                                    hour: Int(sqlite3_column_int64(row, 3)),
-                                   seconds: sqlite3_column_double(row, 4), percent: sqlite3_column_double(row, 6))
+                                   seconds: sqlite3_column_double(row, 4), percent: percent)
                     } else { totals.skip(media, after: sqlite3_column_double(row, 5)) }
                 }
             return totals.report(start: SpectrumDates.date(days.lowerBound))

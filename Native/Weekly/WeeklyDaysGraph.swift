@@ -2,6 +2,7 @@ import SwiftUI
 import UIKit
 
 struct WeeklyDayGraph: View {
+    @Environment(\.weeklyAccent) private var accent
     let week: SpectrumWeek
     let previous: SpectrumWeek
     let theme: WeeklyTheme
@@ -68,7 +69,7 @@ struct WeeklyDayGraph: View {
                     .stroke(.white.opacity(0.72), style: StrokeStyle(lineWidth: 1.6, lineCap: .round, dash: [3, 5]))
             }
             curve.trim(from: 0, to: entered || !motion ? 1 : 0)
-                .stroke(theme.accent, style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                .stroke(accent, style: StrokeStyle(lineWidth: 3, lineCap: .round))
                 .animation(motion ? WeeklyPlot.enter(0.62, delay: 0.02) : nil, value: entered)
         }
         .frame(height: 121)
@@ -94,7 +95,7 @@ struct WeeklyDayGraph: View {
                 .frame(width: width, height: 121)
                 Text(verbatim: WeeklyText.days[i])
                     .font(theme.font(11, selected ? .heavy : .semibold))
-                    .foregroundStyle(selected ? theme.accent : theme.muted)
+                    .foregroundStyle(selected ? accent : theme.muted)
                     .frame(width: width, height: 29)
             }
             .contentShape(Rectangle())
@@ -106,7 +107,7 @@ struct WeeklyDayGraph: View {
 
     @ViewBuilder private func bars(_ i: Int, width: CGFloat, height: CGFloat, last: CGFloat, selected: Bool) -> some View {
         WeeklyColumn(spectrum: theme == .spectrum)
-            .fill(theme.accent)
+            .fill(accent)
             .frame(width: width * (theme == .spectrum ? 0.58 : 0.55), height: height)
             .opacity(selected ? 1 : 0.48)
             .animation(motion ? .easeInOut(duration: 0.24) : nil, value: selected)
@@ -130,10 +131,10 @@ struct WeeklyDayGraph: View {
                     .frame(width: 1, height: max(1, height - 12))
             }
             Circle()
-                .fill(selected ? .white : theme.accent)
+                .fill(selected ? .white : accent)
                 .frame(width: size, height: size)
                 .background {
-                    Circle().fill(selected ? theme.accent : WeeklyPlot.color(0x09090d))
+                    Circle().fill(selected ? accent : WeeklyPlot.color(0x09090d))
                         .padding(selected ? -3 : -2)
                     if selected { Circle().fill(WeeklyPlot.color(0xff4568).opacity(0.2)).padding(-9) }
                 }
@@ -148,7 +149,7 @@ struct WeeklyDayGraph: View {
         HStack(spacing: 18) {
             HStack(spacing: 6) {
                 RoundedRectangle(cornerRadius: theme == .spectrum ? 0 : 2)
-                    .fill(theme.accent).frame(width: liquid ? 12 : 8, height: liquid ? 3 : 8)
+                    .fill(accent).frame(width: liquid ? 12 : 8, height: liquid ? 3 : 8)
                 Text(verbatim: L10n.text("Weekly this week"))
             }
             HStack(spacing: 6) {

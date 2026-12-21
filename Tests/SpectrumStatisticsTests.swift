@@ -141,7 +141,110 @@ struct SpectrumStatisticsTests {
             check(try db.scalar("SELECT count(*) FROM events WHERE kind='next'") == "1", "rollback")
         }
         try await checkPrecisionAndReasons(directory, start: start, monday: monday, utc: utc, song: song)
+        try await checkReplacement(directory, start: start, monday: monday, utc: utc, song: song)
+        try await checkMedia(directory, start: start, monday: monday, utc: utc, song: song)
         print("Spectrum statistics: sessions, skips, dates, WAL, migrations, backup and rollback passed")
+    }
+
+    @MainActor static func checkReplacement(_ directory: URL, start: Date, monday: Date, utc: TimeZone,
+                                             song: SpectrumMedia) async throws {
+        let store = SpectrumStatistics(location: directory.appendingPathComponent("playing.sqlite"))
+        let empty = try await store.exportBackup()
+        defer { try? FileManager.default.removeItem(at: empty.deletingLastPathComponent()) }
+        var time = 0.0
+        let sample: (Double) -> SpectrumTimeline.Sample = { position in
+            .init(position: position, date: start.addingTimeInterval(time), uptime: time, zone: utc)
+        }
+        let active = SpectrumListener(store: store, sample: sample)
+        let paused = SpectrumListener(store: store, sample: sample)
+        active.play(song, source: "library") { time }
+        paused.play(song, source: "wave") { min(time, 5) }
+        time = 5
+        active.checkpoint()
+        paused.pause()
+        let oldGeneration = store.playbackGeneration
+        let original = try await store.access { try $0.scalar("SELECT uuid FROM plays WHERE source='library'") }
+        try await store.importBackup(empty, replace: true)
+        // Simulate an in-flight batch submitted while SQLite was committing.
+        var stale = SpectrumTimeline(media: song, source: "obsolete", started: start)
+        let staleEvents = stale.observe(.start, sample(5))
+        store.record(stale, events: staleEvents, generation: oldGeneration)
+        time = 10
+        active.checkpoint()
+        paused.checkpoint()
+        check(try await store.week(start: monday).daySeconds[0] == 5, "replacement drops pre-import listening")
+        try await store.access { db in
+            check(try db.scalar("SELECT count(*) FROM plays") == "2", "stale writes ignored")
+            check(try db.scalar("SELECT uuid FROM plays WHERE source='library'") != original, "fresh session")
+            check(try db.scalar("SELECT count(*) FROM events WHERE kind='start' AND position=5") == "2",
+                  "both sessions restart from the live playhead")
+            check(try db.scalar("SELECT count(*) FROM events WHERE kind='pause'") == "1", "pause preserved")
+        }
+        active.finish(.next)
+        paused.play(song, source: "wave") { time - 5 }
+        time = 13
+        paused.finish(.previous)
+        let week = try await store.week(start: monday)
+        check(week.daySeconds[0] == 8 && week.fastest == 3 && week.average == 4, "resumed skip rebased")
+    }
+
+    static func checkMedia(_ directory: URL, start: Date, monday: Date, utc: TimeZone,
+                           song: SpectrumMedia) async throws {
+        func sample(_ time: Double) -> SpectrumTimeline.Sample {
+            .init(position: time, date: start.addingTimeInterval(time), uptime: time, zone: utc)
+        }
+        let original = SpectrumStatistics(location: directory.appendingPathComponent("before.sqlite"))
+        let resolved = SpectrumStatistics(location: directory.appendingPathComponent("after.sqlite"))
+        let placeholder = SpectrumMedia(trackID: song.trackID, fingerprint: "provider-key", title: "Pending",
+                                        artist: "", album: "", duration: 0)
+        var play = SpectrumTimeline(media: placeholder, source: "cloud", started: start)
+        var events = play.observe(.start, sample(0))
+        events += play.observe(.listen, sample(5))
+        original.record(play, events: events)
+        resolved.record(play, events: events)
+        play.media = song
+        let advanced = play.observe(.listen, sample(10))
+        resolved.record(play, events: advanced)
+        let before = try await original.exportBackup()
+        defer { try? FileManager.default.removeItem(at: before.deletingLastPathComponent()) }
+        let after = try await resolved.exportBackup()
+        defer { try? FileManager.default.removeItem(at: after.deletingLastPathComponent()) }
+        try await original.importBackup(after, replace: false)
+        try await resolved.importBackup(before, replace: false)
+        for store in [original, resolved] {
+            let week = try await store.week(start: monday)
+            check(week.track.first?.id == song.identity && week.track.first?.name == song.title,
+                  "latest metadata wins in either merge order")
+            check(week.count == 1 && week.daySeconds[0] == 10 && week.completion == 5,
+                  "metadata and latest checkpoint agree")
+        }
+        var paused = SpectrumTimeline(media: placeholder, source: "cloud", started: start)
+        var pausedEvents = paused.observe(.start, sample(0))
+        pausedEvents += paused.observe(.pause, sample(10))
+        original.record(paused, events: pausedEvents)
+        paused.media = song
+        let end = paused.observe(.stop, sample(10))
+        original.record(paused, events: end)
+        check(try await original.week(start: monday).completion == 5,
+              "duration resolved while paused applies to previously recorded intervals")
+
+        let store = SpectrumStatistics(location: directory.appendingPathComponent("tags.sqlite"))
+        let huge = SpectrumMedia(trackID: UUID(), fingerprint: "big", title: String(repeating: "Я", count: 540_000),
+                                 artist: "A", album: "Album", duration: 100)
+        for (media, source) in [(huge, "cloud"), (song, ""), (song, "library")] {
+            var item = SpectrumTimeline(media: media, source: source, started: start)
+            var records = item.observe(.start, sample(0))
+            records += item.observe(.natural, sample(10))
+            store.record(item, events: records)
+        }
+        let result = try await store.week(start: monday)
+        check(result.count == 2 && result.daySeconds[0] == 20, "bad record cannot block subsequent playback")
+        check(result.track.first(where: { $0.id == "big" })?.name.hasPrefix("Я") == true,
+              "bound oversized tags without losing the observation")
+        let backup = try await store.exportBackup()
+        defer { try? FileManager.default.removeItem(at: backup.deletingLastPathComponent()) }
+        try await store.importBackup(backup, replace: true)
+        check(try await store.week(start: monday).count == 2, "backup remains available after invalid input")
     }
 
     static func checkPrecisionAndReasons(_ directory: URL, start: Date, monday: Date, utc: TimeZone,

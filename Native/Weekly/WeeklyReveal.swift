@@ -207,6 +207,7 @@ private struct WeeklyReveal: ViewModifier {
                     .simultaneousGesture(pull.gesture(span: span, theme: theme, motion: motion, toggle: false))
                     .opacity(Double(max(0, (fade - 0.65) / 0.35))).offset(x: inset)
                     .allowsHitTesting(progress == 1 && !calendar)
+                    .accessibilityHidden(progress < 1 || calendar)
                 avatar(36).overlay(Circle().stroke(.white, lineWidth: 1))
                     .scaleEffect(1 + (max(36, face.width) / 36 - 1) * (1 - fade))
                     .position(x: face.midX * (1 - fade) + (leading + 18) * fade,
@@ -219,6 +220,7 @@ private struct WeeklyReveal: ViewModifier {
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(progress > 0.5 ? L10n.text("Close weekly recap") : L10n.text("Weekly recap"))
                 .accessibilityAddTraits(.isButton)
+                .accessibilityIdentifier("weekly.handle")
                 .accessibilityAction { model.refresh(); settle(progress < 0.5) }
                 .opacity((banner.maxY < 0 || banner.maxY > size.height) && progress == 0 ? 0 : 1)
                 .allowsHitTesting(!calendar)
@@ -253,6 +255,7 @@ struct WeeklyHeader: View {
                     .frame(width: 44, height: 44).contentShape(Rectangle())
                     .weeklyMaterial(theme, radius: theme.apple ? 22 : 0, fill: theme.panel, interactive: true)
             }.buttonStyle(.plain).accessibilityLabel(L10n.text("Close weekly recap"))
+                .accessibilityIdentifier("weekly.close")
                 .keyboardShortcut(.cancelAction)
         }.padding(.horizontal, theme.pad(width, landscape: landscape)).foregroundStyle(.white)
             .task {

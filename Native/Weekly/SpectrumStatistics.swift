@@ -3,7 +3,7 @@ import SQLite3
 import CryptoKit
 
 enum SpectrumHistoryError: Error {
-    case sqlite(String), invalidBackup, unsupportedVersion, tooLarge
+    case sqlite(String), invalidRecord(String), invalidBackup, unsupportedVersion, tooLarge
 }
 
 enum SpectrumValue {
@@ -20,6 +20,17 @@ final class SpectrumStatistics: @unchecked Sendable {
     private let location: URL?
     private var connection: SpectrumDB?
     private var backlog: [(SpectrumTimeline, [SpectrumEvent])] = []
+    // Audio callbacks may enqueue an old checkpoint while SQLite is replacing
+    // the database. Discard those batches only after a successful commit.
+    private var databaseGeneration = 0
+    @MainActor private(set) var playbackGeneration = 0
+    private struct WeakListener { weak var value: SpectrumListener? }
+    @MainActor private var listeners: [WeakListener] = []
+
+    @MainActor func register(_ listener: SpectrumListener) {
+        listeners.removeAll { $0.value == nil }
+        listeners.append(WeakListener(value: listener))
+    }
 
     init(location: URL? = nil) { self.location = location }
 
@@ -42,9 +53,10 @@ final class SpectrumStatistics: @unchecked Sendable {
         DispatchQueue.main.async { NotificationCenter.default.post(name: Self.didChange, object: nil) }
     }
 
-    func record(_ timeline: SpectrumTimeline, events: [SpectrumEvent]) {
+    func record(_ timeline: SpectrumTimeline, events: [SpectrumEvent], generation: Int? = nil) {
         guard !events.isEmpty else { return }
         queue.async {
+            if let generation, generation != self.databaseGeneration { return }
             self.backlog.append((timeline, events))
             do { try self.flush(self.database()) }
             catch {
@@ -58,10 +70,17 @@ final class SpectrumStatistics: @unchecked Sendable {
 
     private func flush(_ db: SpectrumDB) throws {
         guard !backlog.isEmpty else { return }
-        try db.transaction {
-            for (play, events) in backlog { try db.store(play, events) }
+        // Keep each transport observation atomic. A malformed record must not
+        // prevent the next play, a read, or a backup from reaching the database.
+        while let (play, events) = backlog.first {
+            do { try db.transaction { try db.store(play, events) } }
+            catch SpectrumHistoryError.invalidRecord(let reason) {
+                NSLog("Spectrum statistics rejected invalid observation: %@", reason)
+            } catch is EncodingError {
+                NSLog("Spectrum statistics rejected invalid media")
+            }
+            backlog.removeFirst()
         }
-        backlog.removeAll(keepingCapacity: true)
         notify()
     }
 
@@ -94,7 +113,18 @@ final class SpectrumStatistics: @unchecked Sendable {
         defer { try? FileManager.default.removeItem(at: directory) }
         let snapshot = try SpectrumBackup.extract(url, into: directory)
         try Task.checkCancellation()
-        try await access { try $0.restore(snapshot, replace: replace) }
+        let generation = try await access { db in
+            try db.restore(snapshot, replace: replace)
+            if replace { self.databaseGeneration += 1 }
+            return self.databaseGeneration
+        }
+        if replace {
+            await MainActor.run {
+                guard generation > self.playbackGeneration else { return }
+                self.playbackGeneration = generation
+                for listener in self.listeners { listener.value?.restartAfterReplacement() }
+            }
+        }
         notify()
     }
 }
@@ -121,7 +151,11 @@ final class SpectrumDB {
     deinit { sqlite3_close(handle) }
 
     private var failure: SpectrumHistoryError {
-        .sqlite(String(cString: sqlite3_errmsg(handle)))
+        let message = String(cString: sqlite3_errmsg(handle))
+        switch sqlite3_errcode(handle) {
+        case SQLITE_CONSTRAINT, SQLITE_TOOBIG: return .invalidRecord(message)
+        default: return .sqlite(message)
+        }
     }
 
     static func text(_ statement: OpaquePointer, _ index: Int32) -> String {
@@ -242,7 +276,18 @@ final class SpectrumDB {
     func store(_ play: SpectrumTimeline, _ events: [SpectrumEvent]) throws {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
-        let payload = try encoder.encode(play.media)
+        var payload = try encoder.encode(play.media)
+        if payload.count > 1_048_576 {
+            // Only exceptionally large tags need truncation. Seven text fields,
+            // at most 12 JSON bytes per Unicode scalar including escape pairs.
+            func bounded(_ value: String) -> String { String(value.unicodeScalars.prefix(12_000)) }
+            let m = play.media
+            let compact = SpectrumMedia(trackID: m.trackID, fingerprint: bounded(m.fingerprint),
+                                        title: bounded(m.title), artist: bounded(m.artist), album: bounded(m.album),
+                                        duration: m.duration, year: bounded(m.year), genre: bounded(m.genre),
+                                        bpm: m.bpm, origin: m.origin.map(bounded), hasArtwork: m.hasArtwork)
+            payload = try encoder.encode(compact)
+        }
         let key = SpectrumBackup.digest(payload)
         try execute("INSERT INTO media VALUES(?,?) ON CONFLICT DO NOTHING", [.text(key), .blob(payload)])
         try execute("""
@@ -312,7 +357,15 @@ final class SpectrumDB {
             try execute("INSERT INTO main.media SELECT * FROM incoming.media WHERE 1 ON CONFLICT DO NOTHING")
             try execute("""
                 INSERT INTO main.plays(uuid,digest,started,source)
-                SELECT uuid,digest,started,source FROM incoming.plays WHERE 1 ON CONFLICT(uuid) DO NOTHING
+                SELECT uuid,digest,started,source FROM incoming.plays WHERE 1
+                ON CONFLICT(uuid) DO UPDATE SET digest=excluded.digest
+                WHERE plays.digest<>excluded.digest AND (
+                    NOT EXISTS (SELECT 1 FROM main.events WHERE play=plays.id)
+                    OR (SELECT e.seq,e.seconds FROM incoming.events e
+                        JOIN incoming.plays i ON i.id=e.play WHERE i.uuid=excluded.uuid
+                        ORDER BY e.seq DESC LIMIT 1)
+                       > (SELECT seq,seconds FROM main.events WHERE play=plays.id ORDER BY seq DESC LIMIT 1)
+                )
                 """)
             // Re-map local integer keys through the immutable sync identity.
             try execute("""

@@ -13,6 +13,7 @@ struct WeeklyStoryCard {
     }
 
     let index: Int
+    let tone: Color
     let range: String
     let label: String
     let heading: String
@@ -52,6 +53,7 @@ struct WeeklyStoryCard {
 
     @MainActor init(week: SpectrumWeek, index: Int) {
         self.index = index
+        tone = week.tone
         range = WeeklyText.range(week.start)
         values = week.minutes
         best = week.best
@@ -186,7 +188,7 @@ struct WeeklyStoryScene: View {
 
     private var label: some View {
         Text(card.label.uppercased()).font(theme.font(12, .bold)).tracking(1.6)
-            .foregroundStyle(theme.tone).lineLimit(1).minimumScaleFactor(0.65)
+            .foregroundStyle(card.tone).lineLimit(1).minimumScaleFactor(0.65)
             .storyEntrance(elapsed, 1, reverse)
     }
 
@@ -226,7 +228,7 @@ struct WeeklyStoryScene: View {
         switch card.index {
         case 0:
             let side = wide ? min(size.height * 0.43, width * 0.25) : min(width * 0.56, size.height * 0.32)
-            WeeklyReel(front: card.cover, back: card.back, theme: theme, tone: theme.tone, elapsed: elapsed, story: true)
+            WeeklyReel(front: card.cover, back: card.back, theme: theme, tone: card.tone, elapsed: elapsed, story: true)
                 .frame(width: side, height: side)
                 .padding(.top, wide ? 0 : size.height * 0.05)
                 .padding(.bottom, wide ? 0 : size.height * 0.02)
@@ -258,7 +260,7 @@ struct WeeklyStoryScene: View {
             ForEach(0..<7, id: \.self) { i in
                 let p = WeeklyStoryTimeline.phase(elapsed, 0.09 + 0.04 * Double(i), 0.54, spring: true)
                 VStack(spacing: 0) {
-                    Rectangle().fill(i == card.best ? theme.tone : .white.opacity(0.396))
+                    Rectangle().fill(i == card.best ? card.tone : .white.opacity(0.396))
                         .frame(height: max(3, (height - 24) * CGFloat(card.values[i]) / maximum))
                         .scaleEffect(x: 1, y: 0.04 + 0.96 * p, anchor: .bottom)
                     Text(WeeklyText.days[i]).font(theme.font(11, .bold))
@@ -276,7 +278,7 @@ struct WeeklyStoryScene: View {
     private func item(_ row: WeeklyStoryCard.Row) -> some View {
         let side: CGFloat = wide ? min(38, max(20, size.height * 0.073)) : compact ? 34 : 45
         return HStack(spacing: wide ? 7 : compact ? 8 : 12) {
-            Text(row.position).font(theme.font(15, .bold)).foregroundStyle(theme.tone)
+            Text(row.position).font(theme.font(15, .bold)).foregroundStyle(card.tone)
             StoryPhoto(image: row.image).frame(width: side, height: side)
                 .clipShape(RoundedRectangle(cornerRadius: theme == .spectrum ? 2 : 7))
                 .shadow(color: .black.opacity(0.27), radius: 3, y: 2)
@@ -287,7 +289,7 @@ struct WeeklyStoryScene: View {
                         .foregroundStyle(Color.storyRGB(0xdedee0))
                 }
             }.frame(maxWidth: .infinity, alignment: .leading)
-            Text(row.time).font(theme.font(compact ? 12 : 13, .bold)).foregroundStyle(theme.tone)
+            Text(row.time).font(theme.font(compact ? 12 : 13, .bold)).foregroundStyle(card.tone)
                 .minimumScaleFactor(0.7).layoutPriority(1)
         }
         .tracking(-0.2).lineLimit(1)

@@ -6,6 +6,7 @@ struct WeeklyStoryPreview: View {
     let card: WeeklyStoryCard
     let theme: WeeklyTheme
     let motion: Bool
+    var presentShareSheet = true
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
     @State private var document: StoryPNG?
@@ -124,7 +125,7 @@ struct WeeklyStoryPreview: View {
             Text(L10n.text(key)).font(theme.font(14, .semibold)).lineLimit(1).minimumScaleFactor(0.75)
         }
         .frame(maxWidth: 355, minHeight: 48)
-        .storyAction(theme, primary: primary, onScene: false)
+        .storyAction(theme, tone: card.tone, primary: primary, onScene: false)
     }
 
     private func prepare() {
@@ -139,7 +140,7 @@ struct WeeklyStoryPreview: View {
                 guard !Task.isCancelled else { return }
                 document = file
                 status = L10n.text("story.saveNote")
-                share = true
+                share = presentShareSheet
             } catch {
                 status = L10n.text("story.renderError")
             }
@@ -236,10 +237,10 @@ private struct StoryCutCorner: Shape {
 }
 
 extension View {
-    @ViewBuilder func storyAction(_ theme: WeeklyTheme, primary: Bool, onScene: Bool) -> some View {
+    @ViewBuilder func storyAction(_ theme: WeeklyTheme, tone: Color, primary: Bool, onScene: Bool) -> some View {
         if theme == .spectrum {
             self.foregroundStyle(primary ? Color.storyRGB(0x111310) : .white)
-                .background(primary ? theme.tone : .white.opacity(0.1))
+                .background(primary ? tone : .white.opacity(0.1))
                 .clipShape(StoryCutCorner())
         } else if onScene {
             self.foregroundStyle(.white)

@@ -129,7 +129,7 @@ struct WeeklyStories: View {
                             held: value.time.timeIntervalSince(pressStart)))
                     })
                 .accessibilityHidden(true)
-            footer(narrow: size.width <= 360)
+            footer(tone: card.tone, narrow: size.width <= 360)
                 .padding(.bottom, wide ? 0 : 12)
         }
         .padding(safe)
@@ -159,15 +159,17 @@ struct WeeklyStories: View {
                 Button { paused.toggle() } label: {
                     StoryCircle(symbol: paused ? "play" : "pause", theme: theme)
                 }
+                .accessibilityIdentifier("weekly.story.pause")
                 .keyboardShortcut(.space, modifiers: [])
                 .accessibilityLabel(paused ? L10n.text("story.resume") : L10n.text("Pause"))
                 Button { dismiss() } label: { StoryCircle(symbol: "xmark", theme: theme) }
+                    .accessibilityIdentifier("weekly.story.close")
                     .keyboardShortcut(.cancelAction).accessibilityLabel(L10n.text("story.close"))
             }
         }.padding(.horizontal, 15).padding(.top, wide ? 7 : 14).padding(.bottom, 6)
     }
 
-    private func footer(narrow: Bool) -> some View {
+    private func footer(tone: Color, narrow: Bool) -> some View {
         HStack(spacing: 0) {
             Button { perform(.back) } label: {
                 Image(systemName: "chevron.left").frame(width: 44, height: 46).contentShape(Rectangle())
@@ -193,7 +195,7 @@ struct WeeklyStories: View {
                     Text(L10n.text("story.share")).font(theme.font(narrow ? 13 : 14, theme.apple ? .semibold : .bold))
                 }
                 .padding(.horizontal, narrow ? 11 : 16).frame(minHeight: 44)
-                .storyAction(theme, primary: true, onScene: true)
+                .storyAction(theme, tone: tone, primary: true, onScene: true)
             }
             .disabled(sharing).opacity(sharing ? 0.6 : 1)
             .accessibilityLabel(L10n.text("story.shareCurrent"))

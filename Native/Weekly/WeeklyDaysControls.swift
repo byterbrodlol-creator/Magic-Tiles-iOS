@@ -31,6 +31,7 @@ enum WeeklyPlot {
             .font(theme.font(size, slant ? .black : .bold, display: true))
             .tracking(size * (slant ? -0.036 : -0.034))
             .lineLimit(1).minimumScaleFactor(0.7)
+            .fixedSize(horizontal: false, vertical: true)
             .foregroundStyle(theme.ink)
             .padding(.leading, slant ? size * 0.05 : 0)
             .frame(height: size * 1.05)
@@ -70,6 +71,7 @@ struct WeeklyPlotPress: ButtonStyle {
 
 /// One sliding marker drives both the chart selector and the ranking selector.
 struct WeeklyPlotSegments: View {
+    @Environment(\.weeklyAccent) private var accent
     let labels: [String]
     let selection: Int
     let theme: WeeklyTheme
@@ -131,7 +133,7 @@ struct WeeklyPlotSegments: View {
 
     private func ink(_ i: Int) -> Color {
         if i != selection { return spectrum || icons ? theme.muted : WeeklyPlot.color(0xeeeef0) }
-        if spectrum { return SpectrumStyle.ink(theme.accent) }
+        if spectrum { return SpectrumStyle.ink(accent) }
         return liquid && icons ? WeeklyPlot.color(0xff9fb2) : .white
     }
 
@@ -140,7 +142,7 @@ struct WeeklyPlotSegments: View {
             let slant = 0.08 * slot / height
             SpectrumSlant(left: selection == 0 ? 0 : slant,
                           right: selection == labels.count - 1 ? 0 : slant)
-                .fill(choosingTheme ? Color.white : theme.accent)
+                .fill(choosingTheme ? Color.white : accent)
         } else if liquid {
             Capsule()
                 .fill(LinearGradient(colors: [.white.opacity(0.27), .white.opacity(0.14)],

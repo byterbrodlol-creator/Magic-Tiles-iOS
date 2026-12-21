@@ -8,6 +8,10 @@ on:
       - 'Native/OfflineOpticalCoating.swift'
       - 'Native/OfflinePlayerMotion.swift'
       - 'Native/OfflineTransportMotion.swift'
+      - 'Native/Weekly/**'
+      - 'Tests/Weekly*'
+      - 'Tests/SpectrumStatisticsTests.swift'
+      - 'Scripts/weekly-capture.sh'
       - 'Tests/SpectrumVisualFixture.swift'
       - 'Scripts/spectrum-visual-capture.sh'
       - '.github/workflows/spectrum-visual-qa.yml'
@@ -22,6 +26,10 @@ on:
       - 'Native/Spectrum*.swift'
       - 'Native/MultiplayerViews.swift'
       - 'Native/ThemeStyle.swift'
+      - 'Native/Weekly/**'
+      - 'Tests/Weekly*'
+      - 'Tests/SpectrumStatisticsTests.swift'
+      - 'Scripts/weekly-capture.sh'
       - 'Tests/SpectrumVisualFixture.swift'
       - 'Tests/SpectrumCaptureChecks.py'
       - 'Scripts/spectrum-visual-capture.sh'
@@ -34,7 +42,7 @@ permissions:
 jobs:
   native-fixture:
     runs-on: macos-latest
-    timeout-minutes: 35
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
       - name: Validate screenshot classifier

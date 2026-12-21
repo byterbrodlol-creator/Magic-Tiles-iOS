@@ -4,7 +4,7 @@ set -euo pipefail
 root="$RUNNER_TEMP/spectrum-visual"
 app="$root/SpectrumVisual.app"
 mkdir -p "$app" "$root/objects" "$root/captures"
-swiftc -swift-version 5 -parse-as-library Native/Weekly/Spectrum{History,Statistics,Backup,Week}.swift Tests/SpectrumStatisticsTests.swift -o "$root/statistics-tests"
+swiftc -swift-version 5 -parse-as-library Native/Weekly/Spectrum{History,Statistics,Backup,Week,Listener}.swift Tests/SpectrumStatisticsTests.swift -o "$root/statistics-tests"
 "$root/statistics-tests"
 swiftc -parse-as-library Native/Weekly/WeeklyDaysMath.swift Tests/WeeklyChartsTests.swift -o "$root/chart-tests"
 "$root/chart-tests"
@@ -22,7 +22,7 @@ done < Scripts/ios-swift-sources.txt
 xcrun --sdk iphonesimulator swiftc -swift-version 5 -D SPECTRUM_VISUAL_CAPTURE -parse-as-library -Onone -module-name MagicTiles -target "$target" -sdk "$sdk" -I PhononCore/include -Xlinker -lc++ "${sources[@]}" Tests/SpectrumVisualFixture.swift Tests/WeeklyVisualFixture.swift Tests/MotionArtworkVideoTests.swift "$root"/objects/*.o -o "$app/SpectrumVisual"
 bash Scripts/cloud-assets.sh "$app" iphonesimulator
 cp -R Native/Localization/*.lproj "$app/"
-cp Native/ArtistITunesBadge.png "$app/"
+cp Native/ArtistITunesBadge.png Tests/WeeklyFixture.txt "$app/"
 python3 - "$app" <<'PY'
 import math, pathlib, plistlib, struct, sys, wave
 app = pathlib.Path(sys.argv[1])
@@ -56,7 +56,7 @@ xcrun simctl bootstatus "$device" -b
 xcrun simctl status_bar "$device" override --time '9:41' --dataNetwork wifi --wifiMode active --wifiBars 3 --cellularMode active --cellularBars 4 --batteryState discharging --batteryLevel 100
 id=com.byterbrod.spectrum.visual
 xcrun simctl install "$device" "$app"
-bash Scripts/weekly-capture.sh "$device" "$id" "$root"
+bash Scripts/weekly-capture.sh "$device" "$id" "$root" primary 2>&1 | tee "$root/captures/weekly-primary.log"
 container=$(xcrun simctl get_app_container "$device" "$id" data)
 marker="$container/Documents/spectrum-visual-state.txt"
 mkdir -p "$(dirname "$marker")"
@@ -206,3 +206,5 @@ xcodebuild test -project Tests/ApplePlayerUI/Harness.xcodeproj -scheme ApplePlay
   -destination-timeout 60 -parallel-testing-enabled NO -test-timeouts-enabled YES \
   -maximum-test-execution-time-allowance 120 -derivedDataPath "$root/ui-derived" \
   -resultBundlePath "$root/captures/apple-player-interactions.xcresult"
+
+bash Scripts/weekly-capture.sh "$device" "$id" "$root" additional 2>&1 | tee "$root/captures/weekly-devices.log"

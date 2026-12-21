@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct WeeklySkipSummary: View {
+    @Environment(\.weeklyAccent) private var accent
     let week: SpectrumWeek
     let theme: WeeklyTheme
     @Environment(\.accessibilityReduceMotion) private var reduced
@@ -42,7 +43,7 @@ struct WeeklySkipSummary: View {
                 Text(L10n.text("Weekly skip summary")).font(theme.font(17, .bold, display: true))
                     .textCase(theme.apple ? nil : .uppercase)
                     .frame(minHeight: 48).accessibilityAddTraits(.isHeader)
-            }.tint(theme.accent)
+            }.tint(accent)
         }
         .padding(.horizontal, theme.apple ? 15 : 0)
         .weeklyMaterial(theme, radius: theme.radius, fill: theme.apple ? theme.panel : .clear)
@@ -71,7 +72,7 @@ struct WeeklySkipSummary: View {
             Spacer(minLength: 0)
             Text(verbatim: order == 1 ? "×" + WeeklyText.count(item.count) :
                 seconds(order == 2 ? item.average : item.fastest))
-                .font(.subheadline.bold()).monospacedDigit().foregroundStyle(theme.accent)
+                .font(.subheadline.bold()).monospacedDigit().foregroundStyle(accent)
         }
         .frame(minHeight: 55)
         .overlay(alignment: .bottom) { Rectangle().fill(theme.line).frame(height: 1) }

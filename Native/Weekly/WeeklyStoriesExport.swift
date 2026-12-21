@@ -44,7 +44,7 @@ private struct WeeklyStoryPoster: View {
                     sleeve(card.cover, 169, 282, 195, 0)
                 } else {
                     sleeve(card.back ?? card.cover, 136, 273, 175, -17)
-                    WeeklyRecord(tone: theme.tone, printLayout: true)
+                    WeeklyRecord(tone: card.tone, printLayout: true)
                         .frame(width: 188, height: 188).position(x: 238, y: 280)
                     sleeve(card.cover, 155, 282, 182, -9)
                 }
@@ -125,7 +125,7 @@ private struct WeeklyStoryPoster: View {
     }
 
     private func section(_ y: CGFloat) -> some View {
-        text(card.label.uppercased(), y, 12, .bold, theme.tone, 314)
+        text(card.label.uppercased(), y, 12, .bold, card.tone, 314)
     }
 
     private func heading(_ y: CGFloat, _ size: CGFloat, _ width: CGFloat) -> some View {
@@ -150,9 +150,9 @@ private struct WeeklyStoryPoster: View {
             let h = CGFloat(card.values[i]) * 164 / CGFloat(max(1, card.values[card.best]))
             let best = i == card.best
             RoundedRectangle(cornerRadius: spectrum ? 0 : classic ? 4 : 9, style: .circular)
-                .fill(best ? theme.tone : .white.opacity(0.44))
+                .fill(best ? card.tone : .white.opacity(0.44))
                 .frame(width: 33, height: h).position(x: x, y: 411 - h / 2)
-            text(WeeklyText.days[i], 430, 12, .semibold, best ? theme.tone : secondary, 36, x: x)
+            text(WeeklyText.days[i], 430, 12, .semibold, best ? card.tone : secondary, 36, x: x)
         }
     }
 
@@ -160,12 +160,12 @@ private struct WeeklyStoryPoster: View {
         RoundedRectangle(cornerRadius: radius * 0.78, style: .circular)
             .fill(Color.storyRGB(0x08080b).opacity(0.48))
             .frame(width: 324, height: 60).position(x: 180, y: y)
-        text(row.position, y, 13, .bold, theme.tone, 25, x: 39)
+        text(row.position, y, 13, .bold, card.tone, 25, x: 39)
         StoryPhoto(image: row.image).frame(width: 42, height: 42)
             .clipShape(RoundedRectangle(cornerRadius: radius * 0.39))
             .position(x: 79, y: y)
         text(row.title, y - 9, 14, .bold, ink, 143, x: 183.5, align: .leading)
         text(row.subtitle, y + 10, 12, .medium, secondary, 143, x: 183.5, align: .leading)
-        text(row.time, y, 13, .bold, theme.tone, 65, x: 295.5, align: .trailing)
+        text(row.time, y, 13, .bold, card.tone, 65, x: 295.5, align: .trailing)
     }
 }

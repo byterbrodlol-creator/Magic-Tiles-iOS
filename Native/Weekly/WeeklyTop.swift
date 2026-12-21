@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct WeeklyTop: View {
+    @Environment(\.weeklyAccent) private var accent
     let week: SpectrumWeek
     let previous: SpectrumWeek
     let theme: WeeklyTheme
@@ -83,7 +84,7 @@ struct WeeklyTop: View {
                         .font(.system(size: 10, weight: .bold)).frame(width: 11)
                 }
             }
-            .foregroundStyle(active ? theme.accent : theme.muted)
+            .foregroundStyle(active ? accent : theme.muted)
             .frame(minWidth: 44, minHeight: 44, alignment: .trailing).contentShape(Rectangle())
         }
         .buttonStyle(WeeklyPlotPress(motion: motion))
@@ -141,7 +142,7 @@ struct WeeklyTop: View {
                     Image(systemName: expanded ? "chevron.up" : "chevron.down")
                         .font(.system(size: 11, weight: .semibold)).frame(width: 15)
                 }
-                .font(theme.font(13, .semibold)).foregroundStyle(theme.accent)
+                .font(theme.font(13, .semibold)).foregroundStyle(accent)
                 .frame(maxWidth: .infinity, minHeight: 52).contentShape(Rectangle())
             }
             .buttonStyle(WeeklyPlotPress(motion: motion))
@@ -172,7 +173,7 @@ struct WeeklyTop: View {
                     .frame(width: rankWidth, alignment: .leading)
                     trackInfo(row, subtitle: subtitle)
                         .overlay(alignment: .bottomLeading) {
-                            WeeklyRankMeter(fraction: fraction, color: theme.accent, index: index,
+                            WeeklyRankMeter(fraction: fraction, color: accent, index: index,
                                             ready: visible, motion: motion)
                         }
                     number(row.plays, width: playsWidth, active: sort == .plays)
@@ -326,6 +327,7 @@ private struct WeeklyRowArrival: ViewModifier {
 }
 
 private struct WeeklyRankDetails: View {
+    @Environment(\.weeklyAccent) private var accent
     let item: SpectrumRank
     let category: Int
     let week: SpectrumWeek
@@ -365,7 +367,7 @@ private struct WeeklyRankDetails: View {
                         GeometryReader { geo in
                             let fraction = CGFloat(item.byDay[i]) / CGFloat(max(1, peak))
                             theme.line.overlay(alignment: .leading) {
-                                theme.accent.frame(width: geo.size.width * fraction)
+                                accent.frame(width: geo.size.width * fraction)
                             }
                         }.frame(height: 4)
                         Text(verbatim: String(item.byDay[i])).font(theme.font(12, .bold))

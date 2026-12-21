@@ -32,13 +32,14 @@ struct WeeklyTicket: View {
     }
 
     var body: some View {
+        let tone = week.tone
         VStack(spacing: 0) {
             TimelineView(.animation(paused: !animating)) { context in
                 let t = animating ? max(0, context.date.timeIntervalSince(began)) : 1
                 let phase = 1 - pow(max(0, 1 - t / 0.63), 4)
                 let value = Double(from) + Double(target - from) * phase
                 let amount = progress < 1 && motion ? Double(week.total) * min(1, Double(progress) * 1.35) : value
-                main(minutes: Int(amount.rounded()), elapsed: t)
+                main(minutes: Int(amount.rounded()), elapsed: t, tone: tone)
             }
             .contentShape(Rectangle())
             .simultaneousGesture(DragGesture(minimumDistance: 12).onEnded { value in
@@ -75,7 +76,7 @@ struct WeeklyTicket: View {
         }
     }
 
-    private func main(minutes: Int, elapsed: Double) -> some View {
+    private func main(minutes: Int, elapsed: Double, tone: Color) -> some View {
         GeometryReader { geo in
             let side = geo.size.width * 0.26
             VStack(alignment: .leading, spacing: 0) {
@@ -93,13 +94,14 @@ struct WeeklyTicket: View {
                     unit(WeeklyText.text("min"))
                 }
                 .lineLimit(1).minimumScaleFactor(0.55)
+                .fixedSize(horizontal: false, vertical: true)
                 .frame(height: fontSize * 1.12).padding(.top, hours ? 14 : 9).padding(.bottom, hours ? 11 : 5)
                 .accessibilityElement(children: .ignore).accessibilityLabel(WeeklyText.time(week.total))
                 delta.frame(height: 19)
             }
             .padding(.leading, padding).padding(.top, compact ? (landscape ? 12 : 16) : theme.glass ? 22 : 17)
             .frame(width: geo.size.width * 0.61, alignment: .leading)
-            WeeklyReel(front: front, back: back, theme: theme, tone: theme.tone, elapsed: elapsed, story: false)
+            WeeklyReel(front: front, back: back, theme: theme, tone: tone, elapsed: elapsed, story: false)
                 .frame(width: side, height: side)
                 .position(x: geo.size.width * 0.786, y: mainHeight * 0.5 + side * 0.04)
         }.frame(height: mainHeight).clipped()
@@ -107,7 +109,7 @@ struct WeeklyTicket: View {
 
     private func digits(_ string: String) -> some View {
         Text(verbatim: string).font(theme.font(fontSize, .heavy, display: true))
-            .monospacedDigit().tracking(-fontSize * 0.045)
+            .tracking(-fontSize * (theme.apple ? 0.052 : 0.045))
     }
     private func unit(_ string: String) -> some View {
         Text(verbatim: string).font(theme.font(fontSize * 0.35, .bold, display: true)).tracking(-0.6)
@@ -153,10 +155,11 @@ struct WeeklyTicket: View {
                 }
                 .font(theme.font(compact ? 12 : 13, .bold)).lineLimit(1).minimumScaleFactor(0.68)
                 .foregroundStyle(theme == .classic ? theme.accent : .white)
-                .padding(.horizontal, compact ? 10 : 13).frame(minHeight: 44)
+                .padding(.horizontal, compact ? 10 : 15).frame(minHeight: 44)
                 .weeklyMaterial(theme, radius: theme.apple ? 24 : 0, fill: theme.apple ? theme.accent.opacity(0.16) : color, interactive: true)
                 .clipShape(WeeklyCut(cut: theme.apple ? 0 : 11))
-            }.disabled(week.track.isEmpty).opacity(week.track.isEmpty ? 0.55 : 1)
+            }.accessibilityIdentifier("weekly.story")
+                .disabled(week.track.isEmpty).opacity(week.track.isEmpty ? 0.55 : 1)
         }
         .padding(.horizontal, landscape ? 10 : compact ? 12 : 16)
         .padding(.vertical, landscape ? 8 : theme.apple ? 13 : 10)

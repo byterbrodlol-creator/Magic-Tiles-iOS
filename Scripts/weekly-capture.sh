@@ -2,7 +2,7 @@
 # Called by spectrum-visual-capture.sh after signing/installing the shared app.
 set -euo pipefail
 
-python3 - "$1" "$2" "$3" <<'PY'
+python3 - "$1" "$2" "$3" "$4" <<'PY'
 import hashlib
 import json
 import os
@@ -14,15 +14,19 @@ import subprocess
 import sys
 import time
 
-primary, bundle, root = sys.argv[1:]
+primary, bundle, root, phase = sys.argv[1:]
 out = Path(root) / "captures" / "weekly"
 out.mkdir(parents=True, exist_ok=True)
 app = Path(root) / "SpectrumVisual.app"
 
 def sim(*args, timeout=30, check=True, env=None):
     cmd = ["xcrun", "simctl", *map(str, args)]
-    return subprocess.run(cmd, check=check, timeout=timeout, env=env, text=True,
-                          stdout=subprocess.PIPE).stdout.strip()
+    try:
+        return subprocess.run(cmd, check=check, timeout=timeout, env=env, text=True,
+                              stdout=subprocess.PIPE).stdout.strip()
+    except (subprocess.TimeoutExpired, subprocess.CalledProcessError) as error:
+        print(f"::error::simctl {args[0]} failed on {args[1]} ({error})", flush=True)
+        raise
 
 def verify_exports(directory):
     target = out / "exports"
@@ -50,7 +54,7 @@ def capture(device, role):
     print(sim("launch", "--terminate-running-process", device, bundle,
               "-MT.interfaceLanguage", "ru", env=env), flush=True)
     seen = set()
-    deadline = time.monotonic() + 55
+    deadline = time.monotonic() + 100
     while True:
         if error.exists():
             raise RuntimeError(error.read_text())
@@ -70,34 +74,39 @@ def capture(device, role):
         seen.add(token)
         ready.unlink()
         deadline = time.monotonic() + 35
-    assert len(seen) == (66 if role == "iphone" else 18), seen
+    assert len(seen) == (81 if role == "iphone" else 18), seen
     if role == "iphone":
         verify_exports(directory / "weekly-exports")
     print(f"Captured {len(seen)} native weekly screens on {role}", flush=True)
 
-try:
-    capture(primary, "iphone")
-finally:
-    sim("terminate", primary, bundle, check=False)
+if phase == "primary":
+    try:
+        capture(primary, "iphone")
+    finally:
+        sim("terminate", primary, bundle, check=False)
+    sys.exit(0)
 
-# Keep the original CI simulator and its installation untouched. Only boot
-# secondary devices if they are available in this Xcode runtime.
+# The shared runner is memory-constrained. Finish the player and gesture
+# checks before booting a tablet. Never run two simulator OSes concurrently.
+assert phase == "additional"
+sim("shutdown", primary, timeout=90, check=False)
 devices = json.loads(sim("list", "devices", "available", "-j"))["devices"]
 runtime = next(key for key, items in devices.items() if any(d["udid"] == primary for d in items))
 pool = [d for d in devices[runtime] if d["udid"] != primary and d["state"] == "Shutdown"]
 for role, pattern in [("ipad", r"iPad"), ("compact", r"iPhone (SE|1[23] mini|1[67]e)")]:
-    target = next((d for d in pool if re.search(pattern, d["name"])), None)
+    choices = [d for d in pool if re.search(pattern, d["name"])]
+    target = min(choices, key=lambda d: ("mini" not in d["name"], "Pro" in d["name"]), default=None)
     if not target:
         print(f"::notice::No {role} simulator installed for {runtime}")
         continue
     device = target["udid"]
     print(f"Weekly capture on {target['name']}", flush=True)
-    sim("boot", device)
     try:
-        sim("bootstatus", device, "-b", timeout=140)
-        sim("install", device, app, timeout=60)
+        sim("bootstatus", device, "-b", timeout=330)
+        sim("install", device, app, timeout=90)
+        sim("status_bar", device, "override", "--time", "9:41", "--batteryLevel", "100", check=False)
         capture(device, role)
     finally:
-        sim("terminate", device, bundle, check=False)
-        sim("shutdown", device, check=False)
+        # Shutdown terminates the app, even if installation never finished.
+        sim("shutdown", device, timeout=90, check=False)
 PY

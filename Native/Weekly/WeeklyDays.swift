@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct WeeklyDays: View {
+    @Environment(\.weeklyAccent) private var accent
     let week: SpectrumWeek
     let previous: SpectrumWeek
     let theme: WeeklyTheme
@@ -73,7 +74,7 @@ struct WeeklyDays: View {
                 Spacer(minLength: 0)
                 HStack(spacing: 4) {
                     Text(verbatim: WeeklyPlot.time(minutes, hours: hours))
-                        .font(theme.font(13, .bold)).foregroundStyle(theme.accent)
+                        .font(theme.font(13, .bold)).foregroundStyle(accent)
                     if compare {
                         let delta = minutes - previous.minutes[day]
                         Text(verbatim: "(\(WeeklyPlot.delta(delta)))")
@@ -97,6 +98,7 @@ struct WeeklyDays: View {
 }
 
 private struct WeeklyDayTable: View {
+    @Environment(\.weeklyAccent) private var accent
     let week: SpectrumWeek
     let previous: SpectrumWeek
     @Binding var day: Int
@@ -117,7 +119,7 @@ private struct WeeklyDayTable: View {
                     row(WeeklyText.days[i], WeeklyPlot.time(week.minutes[i], hours: hours),
                         String(week.dayPlays[i]), WeeklyPlot.delta(week.minutes[i] - previous.minutes[i]))
                         .font(theme.font(13, .medium))
-                        .foregroundStyle(day == i ? theme.accent : theme.ink)
+                        .foregroundStyle(day == i ? accent : theme.ink)
                         .frame(height: 41).contentShape(Rectangle())
                         .overlay(alignment: .top) { theme.line.frame(height: 1) }
                 }
@@ -166,6 +168,7 @@ private struct WeeklyDayTable: View {
 }
 
 private struct WeeklyDayRing: View {
+    @Environment(\.weeklyAccent) private var accent
     let week: SpectrumWeek
     let theme: WeeklyTheme
     @Binding var day: Int
@@ -181,7 +184,7 @@ private struct WeeklyDayRing: View {
             ? [0xf3cc8f, 0xf493a9, 0xccabfb, 0x9ab8ff, 0x76d5dc, 0xdcf8a5, 0x86d9a5]
             : [0xffa076, 0xf5ce78, 0x63d9bd, 0x65baff, 0xa39bff, 0xff5377, 0xfb93ca]
         var palette = rgb.map(WeeklyPlot.color)
-        if theme == .spectrum { palette[5] = theme.accent }
+        if theme == .spectrum { palette[5] = accent }
         return palette
     }
 

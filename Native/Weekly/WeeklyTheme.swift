@@ -15,7 +15,6 @@ extension MusicAppearance {
     var base: Color { pick(0x111310, 0, 0x09090d) }
     var line: Color { Color.white.opacity(apple ? 0.125 : 0.102) }
     var accent: Color { pick(0xdcf8a5, 0xff526f, 0xff8098) }
-    var tone: Color { pick(0xdcf8a5, 0xdcf8a5, 0xdcf8a5) }
     var radius: CGFloat { glass ? 27 : apple ? 16 : 0 }
 
     func pad(_ width: CGFloat, landscape: Bool) -> CGFloat {
@@ -27,12 +26,48 @@ extension MusicAppearance {
     }
 }
 
+extension SpectrumWeek {
+    // The mockup assigns one of four colors to each artist. Use a stable
+    // bucket across launches, devices and changes of the leading track.
+    var tone: Color {
+        let name = artist.first?.name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
+        guard !name.isEmpty else { return WeeklyTheme.spectrum.accent }
+        let palette = [0xffc3d5, 0xdcf8a5, 0xffd58c, 0x9fe8cf]
+        let digest = SHA256.hash(data: Data(("weekly:" + name).utf8))
+        let index = digest.withUnsafeBytes { Int($0[0]) % palette.count }
+        return WeeklyPlot.color(palette[index])
+    }
+
+    func accent(for theme: WeeklyTheme) -> Color {
+        theme.apple ? theme.accent : tone
+    }
+}
+
+private enum WeeklyAccentKey: EnvironmentKey {
+    static let defaultValue = WeeklyTheme.spectrum.accent
+}
+
+extension EnvironmentValues {
+    var weeklyAccent: Color {
+        get { self[WeeklyAccentKey.self] }
+        set { self[WeeklyAccentKey.self] = newValue }
+    }
+}
+
 extension View {
     @ViewBuilder func weeklyMaterial(_ theme: WeeklyTheme, radius: CGFloat, fill: Color, interactive: Bool = false) -> some View {
         let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
         if #available(iOS 26, *), theme.glass && !UIAccessibility.isReduceTransparencyEnabled {
             self.background(fill.opacity(0.35), in: shape)
                 .glassEffect(.regular.interactive(interactive), in: shape)
+                .overlay {
+                    shape.fill(LinearGradient(colors: [.white.opacity(0.105), .white.opacity(0.018)],
+                                              startPoint: .topLeading, endPoint: .bottomTrailing))
+                        .overlay(shape.strokeBorder(LinearGradient(colors: [.white.opacity(0.33), .white.opacity(0.10)],
+                                                                   startPoint: .top, endPoint: .bottom),
+                                                    lineWidth: 0.85))
+                        .allowsHitTesting(false)
+                }
         } else {
             self.background(theme.glass ? Color(white: 0.13) : fill, in: shape)
         }
@@ -74,10 +109,10 @@ enum WeeklyText {
         formatter.calendar = calendar
         let same = calendar.isDate(start, equalTo: end, toGranularity: .month)
         let ru = L10n.baseLanguage(L10n.locale.identifier) == "ru"
-        formatter.dateFormat = ru ? (same ? "d" : "d MMMM") : "MMMM d"
+        formatter.dateFormat = ru ? (same ? "d" : "d MMM") : "MMMM d"
         let left = formatter.string(from: start)
-        formatter.dateFormat = ru ? "d MMMM" : (same ? "d" : "MMMM d")
-        return left + "–" + formatter.string(from: end)
+        formatter.dateFormat = ru ? (same ? "d MMMM" : "d MMM") : (same ? "d" : "MMMM d")
+        return left + (same ? "–" : " – ") + formatter.string(from: end)
     }
 }
 

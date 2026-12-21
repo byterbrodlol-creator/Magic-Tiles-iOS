@@ -161,6 +161,7 @@ private struct WeeklyCells: View {
 /// A single animation clock drives all 168 cells. Each cell has the same spring,
 /// with a delay of 12 ms per column and 23 ms per day.
 private struct WeeklyHourCanvas: View, Animatable {
+    @Environment(\.weeklyAccent) private var accent
     let levels: [Double]
     let metrics: WeeklyHourGrid
     let theme: WeeklyTheme
@@ -174,7 +175,6 @@ private struct WeeklyHourCanvas: View, Animatable {
 
     var body: some View {
         let base = WeeklyPlot.color(theme.apple ? 0x312b34 : 0x272826)
-        let accent = theme.accent
         let radius: CGFloat = theme.glass ? 3 : 2
         return Canvas { context, _ in
             context.translateBy(x: 3, y: 3)

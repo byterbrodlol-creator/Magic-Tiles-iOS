@@ -1,4 +1,5 @@
 import XCTest
+import Foundation
 
 final class ApplePlayerUITests: XCTestCase {
     @MainActor private lazy var app = XCUIApplication(bundleIdentifier: "com.byterbrod.spectrum.visual")
@@ -22,6 +23,40 @@ final class ApplePlayerUITests: XCTestCase {
     @MainActor func testLiquidInteractions() throws {
         if #unavailable(iOS 26) { throw XCTSkip("Liquid Glass requires iOS 26.") }
         exercise("Apple Music Liquid Glass")
+    }
+
+    @MainActor func testWeeklyHandleContinuity() {
+        app.launchEnvironment["SPECTRUM_QA_CASE"] = "weekly"
+        app.launchEnvironment["WEEKLY_DEVICE"] = "interaction"
+        app.launchArguments = ["-MT.offlinePlayer.appearance", "Spectrum",
+                               "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launch()
+        defer { app.terminate() }
+        let handle = control("weekly.handle")
+        waitForHittable(handle, timeout: 30)
+        let origin = handle.frame.midY
+        let close = control("weekly.close")
+        func pull(_ y: CGFloat) {
+            let from = handle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            from.press(forDuration: 0.15, thenDragTo: from.withOffset(CGVector(dx: 0, dy: y)))
+        }
+        pull(120)
+        waitForHittable(close)
+        XCTAssertGreaterThan(handle.frame.midY, origin)
+        pull(-140)
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "exists == false"), object: close)], timeout: 5), .completed)
+        let deadline = Date().addingTimeInterval(5)
+        while abs(handle.frame.midY - origin) > 3 && Date() < deadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        }
+        XCTAssertEqual(handle.frame.midY, origin, accuracy: 3)
+        waitForHittable(handle)
+        handle.tap()
+        waitForHittable(close)
+        close.tap()
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "exists == false"), object: close)], timeout: 5), .completed)
     }
 
     @MainActor func testSpectrumShuffle() {

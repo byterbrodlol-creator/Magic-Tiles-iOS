@@ -51,14 +51,24 @@ import SwiftUI
     }
 
     #if SPECTRUM_VISUAL_CAPTURE
-    func fixture(_ value: SpectrumWeek, _ prior: SpectrumWeek) {
-        week = value
-        previous = prior
-        first = prior.start
-        current = value.start
-        day = value.best
+    private var samples = [Date: SpectrumWeek]()
+    func fixture(_ weeks: [SpectrumWeek], index: Int) {
+        samples = Dictionary(uniqueKeysWithValues: weeks.map { ($0.start, $0) })
+        week = weeks[index]
+        previous = weeks[index - 1]
+        first = weeks[0].start
+        current = weeks[weeks.count - 1].start
+        day = week.best
     }
     #endif
+
+    func loadedWeek(_ date: Date) -> SpectrumWeek? {
+        #if SPECTRUM_VISUAL_CAPTURE
+        if let sample = samples[date] { return sample }
+        #endif
+        if date == week.start { return week }
+        return date == previous.start ? previous : nil
+    }
 }
 
 enum WeeklyPreference {
@@ -110,6 +120,7 @@ struct WeeklyReport: View {
                 }
                 .padding(.horizontal, pad).padding(.bottom, 76)
             }
+            .clipped()
             .onChange(of: week.start) { _ in
                 proxy.scrollTo("start", anchor: .top)
                 UIAccessibility.post(notification: .announcement, argument: WeeklyText.range(week.start) + ", " + WeeklyText.time(week.total))
@@ -123,6 +134,7 @@ struct WeeklyReport: View {
             }
         }
         .foregroundStyle(theme.ink).buttonStyle(.plain)
+        .environment(\.weeklyAccent, week.accent(for: theme))
         .fullScreenCover(isPresented: $story, onDismiss: { frozen = nil }) {
             WeeklyStories(week: frozen ?? week, previous: model.previous, theme: theme,
                           name: name, avatar: avatar, hours: hours, compare: compare, motion: motion)
@@ -221,6 +233,7 @@ struct WeeklyPicker: View {
     private var span: Int { max(0, (SpectrumDates.day(model.current) - SpectrumDates.day(model.first)) / 7) }
 
     var body: some View {
+        let accent = model.week.accent(for: theme)
         ZStack(alignment: .bottom) {
             Color.black.opacity(0.58).ignoresSafeArea().onTapGesture(perform: close)
             VStack(spacing: 12) {
@@ -240,15 +253,22 @@ struct WeeklyPicker: View {
                                 if model.week.start != date { model.refresh(select: date) }
                             } label: {
                                 WeeklyPickerRow(date: date, checked: date == model.week.start, theme: theme,
-                                                known: date == model.week.start ? model.week :
-                                                    date == model.previous.start ? model.previous : nil)
+                                                accent: accent, known: model.loadedWeek(date))
                             }.accessibilityAddTraits(date == model.week.start ? .isSelected : [])
                             Divider()
                         }
                     }
-                }.frame(maxHeight: min(475, CGFloat(span + 1) * 70))
-            }.padding(18).weeklyMaterial(theme, radius: theme.radius, fill: theme.panel)
-                .padding(12)
+                }.frame(maxHeight: min(475, CGFloat(span + 1) * 63))
+            }.padding(.horizontal, theme.apple ? 18 : 16)
+                .padding(.top, 16).padding(.bottom, 22)
+                .weeklyMaterial(theme, radius: theme.apple ? 26 : 0,
+                                fill: theme.apple ? theme.panel : WeeklyPlot.color(0x1b1e19))
+                .overlay(alignment: .top) {
+                    if !theme.apple { accent.frame(height: 2) }
+                }
+                .background(alignment: .bottom) {
+                    theme.panel.frame(height: 26).ignoresSafeArea(edges: .bottom)
+                }
         }.buttonStyle(.plain).foregroundStyle(theme.ink)
             .accessibilityAction(.escape, close)
     }
@@ -258,21 +278,25 @@ private struct WeeklyPickerRow: View {
     let date: Date
     let checked: Bool
     let theme: WeeklyTheme
+    let accent: Color
     let known: SpectrumWeek?
     @State private var artist = ""
     @State private var id: UUID?
     @State private var time = ""
     var body: some View {
         HStack(spacing: 12) {
-            WeeklyArt(id: id).frame(width: 44, height: 44).clipShape(RoundedRectangle(cornerRadius: theme.apple ? 6 : 0))
+            WeeklyArt(id: id).frame(width: 42, height: 42).clipShape(RoundedRectangle(cornerRadius: theme.apple ? 6 : 0))
             VStack(alignment: .leading, spacing: 4) {
                 let year = Calendar(identifier: .gregorian).component(.year, from: date)
-                Text(WeeklyText.range(date) + " · \(String(year))").font(.subheadline.bold())
+                let currentYear = Calendar(identifier: .gregorian).component(.year, from: Date())
+                Text(WeeklyText.range(date) + (year == currentYear ? "" : " · \(String(year))"))
+                    .font(.subheadline.bold())
+                    .foregroundStyle(checked ? accent : theme.ink)
                 Text(time + (artist.isEmpty ? "" : " · " + artist)).font(.caption).foregroundStyle(theme.muted)
             }.lineLimit(1).minimumScaleFactor(0.75)
             Spacer()
-            if checked { Image(systemName: "checkmark").foregroundStyle(theme.accent) }
-        }.frame(height: 68).contentShape(Rectangle())
+            if checked { Image(systemName: "checkmark").foregroundStyle(accent) }
+        }.frame(height: 62).contentShape(Rectangle())
         .task(id: date) {
             let summary: SpectrumWeek?
             if let known { summary = known }
