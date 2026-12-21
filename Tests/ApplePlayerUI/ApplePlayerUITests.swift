@@ -90,6 +90,14 @@ final class ApplePlayerUITests: XCTestCase {
                 XCTAssertEqual(button.frame.midY, original.midY, accuracy: 1)
             }
         }
+        if #available(iOS 26, *), choices[2].isSelected {
+            let mini = control("apple-player-open")
+            waitForHittable(mini)
+            let shot = XCTAttachment(screenshot: app.screenshot())
+            shot.name = "Liquid Glass settings with floating mini player"
+            shot.lifetime = .keepAlways
+            add(shot)
+        }
         // Do not leak the changed theme to other launch scenarios.
         choices[0].tap()
     }

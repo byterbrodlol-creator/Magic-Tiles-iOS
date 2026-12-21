@@ -211,11 +211,14 @@ struct OfflineArrowShape: Shape {
                         if skin.apple { appleCategories } else { categories }
                     } else { detail }
                 }.id(page).transition(reduced ? .identity : .opacity.combined(with: .offset(x: 12)))
-            }.padding(16).buttonStyle(.plain)
+            }
+            .padding(16).buttonStyle(.plain)
+            // Liquid Glass floats above the scrolling settings, not above an
+            // empty band. Inset the end of the content, not the viewport.
+            .padding(.bottom, skin.glass ? dockInset : 0)
         }
         .id(page)
-        // Keep the scrolling rows and their hit targets above the floating player.
-        .clipped().padding(.bottom, dockInset)
+        .clipped().padding(.bottom, skin.glass ? 0 : dockInset)
         .background {
             (page == "root" ? skin.base : (skin.apple ? Color(uiColor: .systemGroupedBackground) : SpectrumStyle.base)).ignoresSafeArea()
         }
