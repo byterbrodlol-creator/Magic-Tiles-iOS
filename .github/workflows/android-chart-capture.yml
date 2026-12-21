@@ -2,7 +2,7 @@ name: Android rhythm chart capture (offline QA)
 
 on:
   push:
-    branches: ['android/chart-capture-qa']
+    branches: ['android/chart-capture-qa', 'android/chart-adaptive-qa']
     paths: ['android/**', '.github/workflows/android-chart-capture.yml']
   workflow_dispatch:
     inputs:
@@ -38,6 +38,17 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17433207338/zip" > "$RUNNER_TEMP/ios-inputs.zip"
           python3 android/qa/charts/prepare_chart_inputs.py "$RUNNER_TEMP/ios-inputs.zip" "$RUNNER_TEMP/chart-inputs"
           python3 -B -m unittest discover -s android/qa/charts -v
+      - name: Fetch digest-pinned native Swift raw chart reference for the narrow gap probe
+        if: github.ref_name == 'android/chart-adaptive-qa'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17487483455/zip" > "$RUNNER_TEMP/ios-raw.zip"
+          (cd "$RUNNER_TEMP" && printf '%s  ios-raw.zip\n' 8f0d97eeb1764f68b267502090735e8bcddee3ea0815db0dbc80f75ce0963cdb | sha256sum -c)
+          unzip -q "$RUNNER_TEMP/ios-raw.zip" -d "$RUNNER_TEMP/ios-raw"
+          (cd "$RUNNER_TEMP/ios-raw" && sha256sum -c SHA256SUMS)
+          cmp "$RUNNER_TEMP/ios-raw/inputs.json" "$RUNNER_TEMP/chart-inputs/inputs.json"
       - name: Download selected genuine iOS VION artifact, if supplied
         if: inputs.ios_reference_run != ''
         uses: actions/download-artifact@v4
@@ -98,6 +109,12 @@ jobs:
         run: |
           bash android/qa/charts/run_android_capture.sh android/app/build/outputs/apk/debug/app-debug.apk \
             android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk "$RUNNER_TEMP/chart-inputs" "$RUNNER_TEMP/chart-device"
+      - name: Compare all twenty recorded raw Adaptive maps bit-for-bit
+        if: github.ref_name == 'android/chart-adaptive-qa'
+        run: |
+          python3 android/qa/charts/probe_raw_adaptive_gap.py "$RUNNER_TEMP/chart-inputs/inputs.json" \
+            "$RUNNER_TEMP/ios-raw/ios-raw-chart-capture.json" "$RUNNER_TEMP/chart-device/android-chart-capture.json" \
+            "$RUNNER_TEMP/chart-device/raw-adaptive-gap-probe.json"
       - name: Compare with the pinned iOS reference when available
         if: inputs.ios_reference_run != ''
         run: |

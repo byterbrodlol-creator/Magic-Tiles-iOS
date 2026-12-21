@@ -25,7 +25,7 @@ import kotlin.math.roundToLong
     private val context get()=InstrumentationRegistry.getInstrumentation().targetContext
     private val manifestId="e07a2c285e634eeea2bf9cfe3c03776a412dbaa0"
     private val phonon="phonon-abi2-analysis4-generator5-"
-    private val adaptive="android-spectral-adaptive-v1"
+    private val adaptive="android-spectral-adaptive-v1-swift-gap"
     private fun hash(file:File):String {
         val d=MessageDigest.getInstance("SHA-256")
         file.inputStream().use{stream->val b=ByteArray(65536);while(true){val n=stream.read(b);if(n<0)break;d.update(b,0,n)}}

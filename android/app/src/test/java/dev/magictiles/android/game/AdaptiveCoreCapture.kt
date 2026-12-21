@@ -21,7 +21,7 @@ internal object AdaptiveCoreCapture {
             for(d in Difficulty.entries){
                 val notes=AdaptiveChart.generate(analysis.attacks,analysis.duration,d)
                 val stream=notes.joinToString(",","[","]"){n->"""{"id":${n.id},"time":${n.time},"lane":${n.lane},"hold":${n.hold},"chord":${n.chord},"slide":0,"scrollSpeed":${n.speed},"height":0.225,"bends":${n.bends}}"""}
-                cases+="""{"fixture":"$name","audioSha256":"$sha","ingress":"f32-core","engine":"Adaptive","actualBackend":"Android spectral core","revision":"android-spectral-adaptive-v1","difficulty":"${d.title}","seed":null,"notes":$stream}"""
+                cases+="""{"fixture":"$name","audioSha256":"$sha","ingress":"f32-core","engine":"Adaptive","actualBackend":"Android spectral core","revision":"android-spectral-adaptive-v1-swift-gap","difficulty":"${d.title}","seed":null,"notes":$stream}"""
             }
         }
         File(args[0]).writeText("""{"schema":"magic-chart-capture/v1","platform":"android","referenceCommit":"e07a2c285e634eeea2bf9cfe3c03776a412dbaa0","cases":${cases.joinToString(",","[","]")}}""")
