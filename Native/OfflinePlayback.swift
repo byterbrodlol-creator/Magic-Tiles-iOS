@@ -62,6 +62,7 @@ final class OfflinePlaybackClock: ObservableObject {
         deck = nil
         let wrapped = queue.upcoming.isEmpty
         guard let id = queue.advance(automatic: true), id == pending.target else { audio.stop(); return false }
+        listening.finish(.transition)
         if wrapped && smartShuffle { rebuildMix() }
         trimDiscoveries()
         load(id, autoplay: true, continuing: audio)
@@ -87,6 +88,21 @@ final class OfflinePlaybackClock: ObservableObject {
 
     private weak var game: Game?
     private let playback = GamePlayback()
+    private let listening = SpectrumListener()
+
+    private func recordStart() {
+        guard let song = track else { return }
+        let source: String
+        if archiveRecording != nil { source = "archive" }
+        else if cloud != nil { source = "cloud" }
+        else if isWavePick(song.id) { source = "smartShuffle" }
+        else { source = "library" }
+        listening.play(SpectrumMedia(song, duration: duration), source: source) { [weak self] in
+            guard let self else { return 0 }
+            if self.archiveRecording != nil || self.cloud != nil { return self.archivePlayback.time }
+            return self.playback.player?.currentTime ?? self.clock.time
+        }
+    }
     private let nowPlaying = OfflineNowPlaying()
     private weak var waveSession: WaveSession?
     private var smartSession: WaveSession?
@@ -109,6 +125,7 @@ final class OfflinePlaybackClock: ObservableObject {
         savedPicks.removeAll()
         smartSeen.removeAll()
         if replaceCurrent {
+            listening.finish(.stop)
             if let local = queue.current ?? queue.order.first { select(local, source: queue.order, autoplay: wasPlaying) }
             else { stop() }
         } else { rebuildMix() }
@@ -320,6 +337,7 @@ final class OfflinePlaybackClock: ObservableObject {
 
     func select(_ id: UUID, source: [UUID]? = nil, autoplay: Bool = true) {
         guard track(id) != nil else { return }
+        if archiveRecording != nil || queue.current != id { listening.finish(.selection) }
         leaveArchive()
         if queue.current == id && source == nil && playback.player != nil {
             if autoplay { resume() }
@@ -335,9 +353,15 @@ final class OfflinePlaybackClock: ObservableObject {
 
     func skip(_ direction: Int, automatic: Bool = false) {
         if archiveRecording != nil {
-            if !automatic, let id = queue.current { let play = artworkPlaying; leaveArchive(); load(id, autoplay: play) }
+            if !automatic, let id = queue.current {
+                listening.finish(direction > 0 ? .next : .previous)
+                let play = artworkPlaying
+                leaveArchive()
+                load(id, autoplay: play)
+            }
             return
         }
+        if automatic { listening.finish(.natural, position: duration > 0 ? duration : nil) }
         let wasPlaying = playing || pendingAutoplay || automatic
         let old = queue.current
         let newCycle = direction > 0 && queue.upcoming.isEmpty
@@ -345,6 +369,7 @@ final class OfflinePlaybackClock: ObservableObject {
             if automatic { pause() }
             return
         }
+        if !automatic { listening.finish(direction > 0 ? .next : .previous) }
         if newCycle && smartShuffle && old != id { rebuildMix() }
         trimDiscoveries()
         if old == id, playback.player != nil {
@@ -367,6 +392,7 @@ final class OfflinePlaybackClock: ObservableObject {
     }
 
     private func load(_ id: UUID, autoplay: Bool, continuing: AVAudioPlayer? = nil) {
+        listening.finish(.stop)
         cancelLoad()
         playback.player?.stop()
         playback.player = nil
@@ -450,7 +476,7 @@ final class OfflinePlaybackClock: ObservableObject {
                 if success {
                     if let deck = self.deck, self.commitTransition(deck) { return }
                     self.skip(1, automatic: true)
-                } else { self.pause(); self.error = "Offline playback failed" }
+                } else { self.listening.finish(.failure); self.pause(); self.error = "Offline playback failed" }
             }
         }
         if continuing {
@@ -458,6 +484,7 @@ final class OfflinePlaybackClock: ObservableObject {
             // reactivate the audio session when promoting it.
             clock.time = audio.currentTime
             playing = true
+            recordStart()
             remember(played: true)
             prefetchNext()
             publishNowPlaying()
@@ -475,6 +502,7 @@ final class OfflinePlaybackClock: ObservableObject {
         case .status(let status): cloudStatus = status
         case .failure(let message):
             let position = clock.time
+            listening.finish(.failure)
             pause()
             clock.time = position
             remember()
@@ -488,6 +516,7 @@ final class OfflinePlaybackClock: ObservableObject {
                 if existing.metadata?.artwork == true { info.metadata.artwork = true }
             }
             guard let updated = game?.updateCloudSong(song,info:info) else { return }
+            listening.update(SpectrumMedia(updated, duration: duration))
             if let peaks = info.peaks { seekPeaks = peaks }
             let cover = SongLibrary.displayCoverURL(updated)
             loadAccent { ThemeStyle.coverPalette(cover).accent }
@@ -507,6 +536,7 @@ final class OfflinePlaybackClock: ObservableObject {
                     if self.playing { self.skip(1,automatic:true) }
                 case .failed:
                     let intent = self.pendingAutoplay || self.playing
+                    self.listening.pause()
                     self.stopClock()
                     if self.cloud?.fallback() == true {
                         self.pendingAutoplay = intent
@@ -519,6 +549,7 @@ final class OfflinePlaybackClock: ObservableObject {
 
     func openArchive(_ recording: ArchiveRecording) {
         guard recording.canStream, let source = recording.media else { return }
+        listening.finish(archiveRecording?.id == recording.id ? .stop : .selection)
         endDiscovery()
         cancelLoad()
         stopClock()
@@ -553,6 +584,7 @@ final class OfflinePlaybackClock: ObservableObject {
             ownsAudioSession = true
             archivePlayback.play(volume: Float(min(1, max(0, GamePreferences.volume))))
             playing = true; artworkPlaying = true; error = nil
+            recordStart()
             nowPlaying.activate(player: self)
             publishNowPlaying()
             startClock()
@@ -567,6 +599,7 @@ final class OfflinePlaybackClock: ObservableObject {
         case .ready(let realDuration):
             loading = false
             if let realDuration { duration = realDuration }
+            if let archiveSong { listening.update(SpectrumMedia(archiveSong, duration: duration)) }
             let length = duration
             publishNowPlaying()
             archiveLyrics?.cancel()
@@ -578,10 +611,12 @@ final class OfflinePlaybackClock: ObservableObject {
                 self.archiveSong = song
             }
         case .ended:
+            listening.finish(.natural)
             pause()
             clock.time = duration
             publishNowPlaying()
         case .failed:
+            listening.finish(.failure)
             pause()
             loading = false
             error = "Archive playback unavailable"
@@ -590,6 +625,7 @@ final class OfflinePlaybackClock: ObservableObject {
 
     func returnToLocal() {
         let resume = artworkPlaying
+        listening.finish(.selection)
         leaveArchive()
         if let id = queue.current { load(id, autoplay: resume) }
         else { stop() }
@@ -666,6 +702,7 @@ final class OfflinePlaybackClock: ObservableObject {
             if deck == nil { audio.volume = outputLevel }
             if audio.currentTime >= audio.duration { audio.currentTime = 0 }
             guard audio.play() else { artworkPlaying = false; error = "Offline playback failed"; return }
+            recordStart()
             error = nil; playing = true; artworkPlaying = true
             if let deck { deck.resume() } else { refreshDeck() }
             requestDiscovery()
@@ -683,6 +720,7 @@ final class OfflinePlaybackClock: ObservableObject {
     }
 
     func pause() {
+        listening.pause()
         deck?.pause()
         artworkPlaying = false
         pendingAutoplay = false
@@ -703,12 +741,14 @@ final class OfflinePlaybackClock: ObservableObject {
     private func applySeek(_ value: Double, persist: Bool) {
         guard value.isFinite else { return }
         let time = max(0, min(duration, value))
+        if persist { listening.seek(to: time) }
         if archiveRecording != nil || cloud != nil { archivePlayback.seek(time) } else { playback.player?.currentTime = time }
         clock.time = time
         if persist && !loading && !pendingAutoplay { remember() }
         publishNowPlaying()
     }
     func stop() {
+        listening.finish(.stop)
         waveSession?.onExit(); setWaveSession(nil)
         endDiscovery()
         pause(); cancelLoad(); leaveArchive()
@@ -723,6 +763,7 @@ final class OfflinePlaybackClock: ObservableObject {
     }
     /// Keep audio alive during locking/backgrounding. Only the UI clock sleeps.
     func setForeground(_ value: Bool) {
+        listening.checkpoint()
         foreground = value
         smartSession?.setForeground(value)
         if value { requestDiscovery() }

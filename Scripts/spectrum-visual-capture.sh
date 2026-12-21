@@ -4,6 +4,12 @@ set -euo pipefail
 root="$RUNNER_TEMP/spectrum-visual"
 app="$root/SpectrumVisual.app"
 mkdir -p "$app" "$root/objects" "$root/captures"
+swiftc -swift-version 5 -parse-as-library Native/Weekly/Spectrum{History,Statistics,Backup,Week}.swift Tests/SpectrumStatisticsTests.swift -o "$root/statistics-tests"
+"$root/statistics-tests"
+swiftc -parse-as-library Native/Weekly/WeeklyDaysMath.swift Tests/WeeklyChartsTests.swift -o "$root/chart-tests"
+"$root/chart-tests"
+swiftc -parse-as-library Native/Weekly/WeeklyStoriesTiming.swift Tests/WeeklyStoriesTimingTests.swift -o "$root/story-tests"
+"$root/story-tests"
 sdk=$(xcrun --sdk iphonesimulator --show-sdk-path)
 target="$(uname -m)-apple-ios16.0-simulator"
 for source in PhononCore/src/*.cpp; do
@@ -13,7 +19,7 @@ sources=()
 while IFS= read -r source; do
   if [[ "$source" != Native/MagicTiles.swift ]]; then sources+=("$source"); fi
 done < Scripts/ios-swift-sources.txt
-xcrun --sdk iphonesimulator swiftc -swift-version 5 -D SPECTRUM_VISUAL_CAPTURE -parse-as-library -Onone -module-name MagicTiles -target "$target" -sdk "$sdk" -I PhononCore/include -Xlinker -lc++ "${sources[@]}" Tests/SpectrumVisualFixture.swift Tests/MotionArtworkVideoTests.swift "$root"/objects/*.o -o "$app/SpectrumVisual"
+xcrun --sdk iphonesimulator swiftc -swift-version 5 -D SPECTRUM_VISUAL_CAPTURE -parse-as-library -Onone -module-name MagicTiles -target "$target" -sdk "$sdk" -I PhononCore/include -Xlinker -lc++ "${sources[@]}" Tests/SpectrumVisualFixture.swift Tests/WeeklyVisualFixture.swift Tests/MotionArtworkVideoTests.swift "$root"/objects/*.o -o "$app/SpectrumVisual"
 bash Scripts/cloud-assets.sh "$app" iphonesimulator
 cp -R Native/Localization/*.lproj "$app/"
 cp Native/ArtistITunesBadge.png "$app/"
@@ -50,6 +56,7 @@ xcrun simctl bootstatus "$device" -b
 xcrun simctl status_bar "$device" override --time '9:41' --dataNetwork wifi --wifiMode active --wifiBars 3 --cellularMode active --cellularBars 4 --batteryState discharging --batteryLevel 100
 id=com.byterbrod.spectrum.visual
 xcrun simctl install "$device" "$app"
+bash Scripts/weekly-capture.sh "$device" "$id" "$root"
 container=$(xcrun simctl get_app_container "$device" "$id" data)
 marker="$container/Documents/spectrum-visual-state.txt"
 mkdir -p "$(dirname "$marker")"

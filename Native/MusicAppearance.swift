@@ -51,32 +51,16 @@ extension View {
 
 struct MusicAppearanceChoices: View {
     @AppStorage(MusicAppearance.key) private var choice = MusicAppearance.spectrum
-    let accent: Color
+    @AppStorage(WeeklyPreference.motion) private var animate = true
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @Environment(\.verticalSizeClass) private var vertical
     var body: some View {
-        VStack(spacing: 0) {
-            ForEach(MusicAppearance.allCases, id: \.self) { item in
-                Button {
-                    choice = item
-                } label: {
-                    HStack(spacing: 12) {
-                        Image(systemName: item.glass ? "circle.hexagongrid" : item.apple ? "music.note" : "waveform")
-                            .foregroundStyle(accent).frame(width: 26)
-                        Text(verbatim: item.rawValue).font(.body).minimumScaleFactor(0.8)
-                        Spacer(minLength: 0)
-                        if !item.supported { Text(verbatim: "iOS 26+").font(.caption) }
-                        else if choice.effective == item { Image(systemName: "checkmark").foregroundStyle(accent) }
-                    }.frame(minHeight: 50).padding(.horizontal, 12).contentShape(Rectangle())
-                }.disabled(!item.supported).opacity(item.supported ? 1 : 0.55)
-                .accessibilityAddTraits(choice.effective == item ? .isSelected : [])
-                if item != .liquid { Divider().padding(.leading, 50) }
-            }
-        }.background {
-            if choice.effective.apple {
-                Color(uiColor: .secondarySystemGroupedBackground)
-                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-            } else {
-                SpectrumStyle.surface
-            }
+        let options = MusicAppearance.allCases
+        WeeklyPlotSegments(labels: ["Spectrum", "iOS 18", "iOS 26"],
+                           selection: options.firstIndex(of: choice.effective) ?? 0,
+                           theme: choice.effective, icons: false, landscape: vertical == .compact,
+                           motion: animate && !reduced, choosingTheme: true) { index in
+            if options[index].supported { choice = options[index] }
         }
     }
 }

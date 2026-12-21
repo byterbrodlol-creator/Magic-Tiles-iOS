@@ -17,7 +17,9 @@ import AVFoundation
     var body: some Scene {
         WindowGroup {
             Group {
-                if scenario == "artist-album-empty" {
+                if scenario == "weekly" {
+                    WeeklyVisualFixture()
+                } else if scenario == "artist-album-empty" {
                     ArtistAlbumVisualFixture(game: game)
                 } else if ready && scenario.hasPrefix("telegram-") {
                     telegramCards
@@ -44,7 +46,7 @@ import AVFoundation
                     Text(failed ? "Fixture audio import failed" : "Loading fixture")
                 }
             }
-            .task { if scenario != "artist-album-empty", !ready && !failed { await prepare() } }
+            .task { if scenario != "weekly", scenario != "artist-album-empty", !ready && !failed { await prepare() } }
         }
     }
 

@@ -157,6 +157,7 @@ struct SmartWaveItem: Identifiable {
     private static let bufferLimit: Int64 = 100 * 1024 * 1024
     private static let spareSpace: Int64 = 32 * 1024 * 1024
     private let audio = InternetArchivePlayback()
+    private let listening = SpectrumListener()
     private var radio = WavePersonalization()
     private var sources: [String: WavePersonalization.Source] = [:]
     private var reasons: [String: String] = [:]
@@ -495,6 +496,7 @@ struct SmartWaveItem: Identifiable {
     }
 
     func setForeground(_ value: Bool) {
+        listening.checkpoint()
         foreground = value
         if value {
             startClock()
@@ -548,6 +550,7 @@ struct SmartWaveItem: Identifiable {
     }
 
     func pause() {
+        listening.pause()
         samplePlayback()
         wantPlayback = false
         playing = false
@@ -608,6 +611,7 @@ struct SmartWaveItem: Identifiable {
 
     func seek(_ seconds: Double) {
         guard active != nil, seconds.isFinite, duration > 0 else { return }
+        listening.seek(to: max(0, min(seconds, duration)))
         if elapsed - seconds >= 5 { radio.rewound = true }
         evidence.markSeek()
         settleAfterSeek = ProcessInfo.processInfo.systemUptime + 0.6
@@ -638,6 +642,15 @@ struct SmartWaveItem: Identifiable {
             }
             audio.play(volume: Float(min(1, max(0, GamePreferences.volume))))
             playing = true
+            if let item = active {
+                let song = item.song
+                let media = SpectrumMedia(trackID: savedID(song) ?? playbackRevision,
+                    fingerprint: item.digest ?? "wave:" + key(song), title: song.title,
+                    artist: song.artist, album: song.album ?? "", duration: duration,
+                    year: song.releaseYear.map { String($0) } ?? "", genre: song.genre ?? "",
+                    origin: "Wave", hasArtwork: item.cover != nil || song.artwork != nil)
+                listening.play(media, source: "wave") { [weak self] in self?.audio.time ?? 0 }
+            }
             samplePlayback()
             onPlaybackChanged?()
         } catch {
@@ -687,6 +700,13 @@ struct SmartWaveItem: Identifiable {
     }
 
     private func releaseActive(keepAsPrevious: Bool, reason: WavePlaybackEvidence.End) {
+        switch reason {
+        case .natural: listening.finish(.natural)
+        case .userSkip: listening.finish(.next)
+        case .userChange: listening.finish(keepAsPrevious ? .selection : .previous)
+        case .contextChange: listening.finish(.stop)
+        case .unavailable: listening.finish(.failure)
+        }
         finishBehavior(reason)
         settleExploration(allowQualifiedPlayback: reason != .unavailable)
         audioFeatureTask?.cancel()

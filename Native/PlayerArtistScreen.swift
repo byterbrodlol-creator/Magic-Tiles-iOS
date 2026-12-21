@@ -469,6 +469,9 @@ import ImageIO
         var item: ArtistPortraitImage?
         if let url = result?.thumbnail?.source, ArtistPortraitImage.isWikimedia(url) {
             item = await ArtistPortraitImage.fetch(url)
+            if let item, !Task.isCancelled {
+                await WeeklyArtwork.storePortrait(UIImage(cgImage: item.photo), named: name)
+            }
         }
         if item == nil, !Task.isCancelled,
            let url = local.lazy.compactMap(SongLibrary.displayCoverURL).first {

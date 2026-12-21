@@ -35,6 +35,7 @@ def configure(plist, env):
         "CFBundleTypeName": "Spectrum backup", "CFBundleTypeRole": "Viewer",
         "LSHandlerRank": "Owner", "LSItemContentTypes": [name],
     })
+    plist["NSPhotoLibraryAddUsageDescription"] = "Save your weekly music story to Photos."
     plist["NSLocalNetworkUsageDescription"] = "Read music from your selected NAS or WebDAV server."
     for service in OAUTH_SERVICES:
         value = env.get(f"MT_{service.upper()}_CLIENT_ID", "").strip()
