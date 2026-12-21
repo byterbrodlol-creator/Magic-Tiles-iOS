@@ -27,7 +27,10 @@ import dev.magictiles.android.model.Track
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
-@Composable internal fun ArtistProfile(name:String,local:List<Track>,onPlay:(List<Track>,Int)->Unit,related:(String)->Unit){
+@Composable internal fun ArtistProfile(
+    name:String,local:List<Track>,onPlay:(List<Track>,Int)->Unit,
+    related:(String)->Unit,onSources:()->Unit,localRow:@Composable (Track,Int)->Unit
+){
     val l=libraryLabels(); val ctx=LocalContext.current;val lang=LocalConfiguration.current.locales[0].language
     var loading by rememberSaveable(name){mutableStateOf(false)}
     var optIn by rememberSaveable(name){mutableStateOf(false)}
@@ -37,6 +40,7 @@ import kotlinx.coroutines.launch
     var album by remember(name){mutableStateOf<List<ArtistSong>?>(null)}
     var showAll by rememberSaveable(name){mutableStateOf(false)}
     var preview by remember(name){mutableStateOf<ArtistSong?>(null)}
+    var importSong by remember(name){mutableStateOf<ArtistSong?>(null)}
     var error by remember(name){mutableStateOf("")}
     LaunchedEffect(name,attempt,optIn){if(optIn){
         loading=true;error=""
@@ -48,14 +52,13 @@ import kotlinx.coroutines.launch
     }
     fun store(url:String){runCatching{ctx.startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(url)))}.onFailure{error=l("Could not open link")}}
     fun choose(song:ArtistSong){
-        val idx=local.indexOfFirst{it.title.trim().equals(song.title.trim(),true)&&it.artist.trim().equals(song.artist.trim(),true)}
-        if(idx>=0)onPlay(local,idx)
-        else if(song.sample!=null&&song.store!=null)preview=song else song.store?.let(::store)
+        val idx=local.indexOfFirst{artistAudioMatches(song,it.title,it.artist,it.durationMs)}
+        if(idx>=0)onPlay(local,idx)else preview=song
     }
     LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(bottom=32.dp)){
         if(local.isNotEmpty()){
             item{Text(l("In your library"),Modifier.padding(vertical=8.dp),fontWeight=FontWeight.Bold)}
-            itemsIndexed(local,key={_,t->t.id}){i,t->LibRow(t.title,t.album,art=t,onClick={onPlay(local,i)})}
+            itemsIndexed(local,key={_,t->t.id}){i,t->localRow(t,i)}
         }
         if(!optIn || error.isNotEmpty() || fetched?.failed==true)item{Column(Modifier.padding(vertical=12.dp)){
             Text(l("The online artist profile looks up this artist on iTunes, Wikipedia and Deezer."),style=MaterialTheme.typography.bodySmall)
@@ -82,16 +85,17 @@ import kotlinx.coroutines.launch
             if(!loading&&!info.failed&&info.songs.isEmpty()&&info.releases.isEmpty()&&info.bio.isNullOrEmpty())item {Text(l("No results"),Modifier.padding(vertical=12.dp))}
         }
     }
-    release?.let{selected->if(preview==null)AlertDialog(onDismissRequest={release=null},title={Text(selected.title)},text={
+    release?.let{selected->if(preview==null&&importSong==null)AlertDialog(onDismissRequest={release=null},title={Text(selected.title)},text={
         if(album==null)LinearProgressIndicator(Modifier.fillMaxWidth())else LazyColumn(Modifier.heightIn(max=450.dp)){
             if(album.orEmpty().isEmpty())item{Text(error.ifEmpty{l("No results")})}
             items(album.orEmpty(),key={it.id}){s->LibRow(s.title,s.artist,Icons.Filled.MusicNote,onClick={choose(s)})}
         }
     },confirmButton={TextButton(onClick={release=null}){Text(l("Close"))}})}
-    preview?.let{song->ArtistPreview(song,close={preview=null},visit={song.store?.let(::store)})}
+    preview?.let{song->ArtistPreview(song,close={preview=null},visit={song.store?.let(::store)},download={preview=null;importSong=song})}
+    importSong?.let{song->ArtistImportDialog(song,close={importSong=null},onSources={importSong=null;onSources()})}
 }
 
-@Composable private fun ArtistPreview(song:ArtistSong,close:()->Unit,visit:()->Unit){
+@Composable private fun ArtistPreview(song:ArtistSong,close:()->Unit,visit:()->Unit,download:()->Unit){
     val l=libraryLabels();val ctx=LocalContext.current;val owner=LocalLifecycleOwner.current
     val audio=remember(ctx){ctx.getSystemService(Context.AUDIO_SERVICE) as AudioManager}
     val attrs=remember{AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build()}
@@ -103,11 +107,11 @@ import kotlinx.coroutines.launch
         owner.lifecycle.addObserver(obs);onDispose{owner.lifecycle.removeObserver(obs);stop();audio.abandonAudioFocusRequest(focus)}}
     AlertDialog(onDismissRequest=close,title={Text(song.title)},text={Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
         Text(song.artist)
-        Button(onClick={
+        if(song.sample!=null)Button(onClick={
             if(playing||loading){stop();audio.abandonAudioFocusRequest(focus)}
             else if(audio.requestAudioFocus(focus)==AudioManager.AUDIOFOCUS_REQUEST_GRANTED) {
                 val p=MediaPlayer();player=p;loading=true;failed=false
-                try {p.setAudioAttributes(attrs);p.setDataSource(song.sample!!)
+                try {p.setAudioAttributes(attrs);p.setDataSource(song.sample)
                     p.setOnPreparedListener{mp->if(mp===player){loading=false;playing=true;mp.start()}}
                     p.setOnCompletionListener{stop();audio.abandonAudioFocusRequest(focus)}
                     p.setOnErrorListener{_,_,_-> failed=true;stop();audio.abandonAudioFocusRequest(focus);true}
@@ -117,7 +121,8 @@ import kotlinx.coroutines.launch
         }){Text(l(if(playing||loading)"Pause" else "Preview"))}
         if(loading)LinearProgressIndicator(Modifier.fillMaxWidth())
         if(failed)Text(l("Track unavailable"),color=MaterialTheme.colorScheme.error)
-        Text(l("Artist preview courtesy"),style=MaterialTheme.typography.bodySmall)
-        Image(painterResource(R.drawable.artist_itunes_badge),"iTunes ↗",Modifier.width(130.dp).height(44.dp).clickable(onClick=visit))
+        if(song.sample!=null)Text(l("Artist preview courtesy"),style=MaterialTheme.typography.bodySmall)
+        TextButton(onClick=download){ Text(l("Artist download")) }
+        if(song.store!=null)Image(painterResource(R.drawable.artist_itunes_badge),"iTunes ↗",Modifier.width(130.dp).height(44.dp).clickable(onClick=visit))
     }},confirmButton={TextButton(onClick=close){Text(l("Close"))}})
 }

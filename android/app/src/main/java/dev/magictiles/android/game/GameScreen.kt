@@ -102,10 +102,10 @@ fun GameScreen(onMusic:()->Unit) {
             try {
                 val customDifficulty=custom?.firstOrNull()?.let { tile -> Difficulty.entries.minBy{abs(it.speed-tile.speed)} }
                 if(customDifficulty!=null) difficulty=customDifficulty
-                val imported=if(custom==null) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                    VionDocuments.load(context,track,difficulty,draft=false)?.first?.normalized()
-                } else null
                 val engine=stylePrefs.getString("engine","Adaptive")
+                val imported=if(custom==null) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    VionDocuments.load(context,track,difficulty,draft=false,slot=if(engine in setOf("Phonon","Phonon 3"))"Phonon" else "Adaptive")?.first?.normalized()
+                } else null
                 val usePhonon=engine in setOf("Phonon","Phonon 3") && custom==null && imported==null
                 val matching=previous?.takeIf{it.track.id==track.id&&it.track.uri==track.uri}
                 val phonon=if(usePhonon) {
@@ -258,7 +258,8 @@ fun GameScreen(onMusic:()->Unit) {
 @Composable
 internal fun PlayingGame(song:GameSelection,tiles:List<Tile>,difficulty:Difficulty,haptic:Boolean,latency:Double,
                         stagePause:Boolean,best:Int,onResult:(Result)->Unit,onExit:()->Unit,
-                        match:MatchStart?=null,onMatchStats:(JSONObject,Boolean)->Unit={_,_->}) {
+                        match:MatchStart?=null,onMatchStats:(JSONObject,Boolean)->Unit={_,_->},
+                        matchHud:(@Composable ()->Unit)?=null) {
     val context=LocalContext.current
     val lifecycle=LocalLifecycleOwner.current.lifecycle
     val style=remember{context.getSharedPreferences("interface",0)}
@@ -482,6 +483,7 @@ internal fun PlayingGame(song:GameSelection,tiles:List<Tile>,difficulty:Difficul
             } else LinearProgressIndicator(progress={run.progress.toFloat()},color=palette.accent,modifier=Modifier.fillMaxWidth(.65f))
             Text(run.score.toString(),fontSize=54.sp,fontWeight=FontWeight.Black,color=Color.White)
             Text(if(run.combo>1) "${run.combo} COMBO" else "BEST ${max(shownBest,run.score)}",color=Gold)
+            matchHud?.invoke()
             if(run.shield>0) Text("SHIELD",color=Color.White)
             if(run.clock-run.feedbackTime in 0.0..0.55) Text(run.feedback,color=Gold,fontWeight=FontWeight.Bold)
         }

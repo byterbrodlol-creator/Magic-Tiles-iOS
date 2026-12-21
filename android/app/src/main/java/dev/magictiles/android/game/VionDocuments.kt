@@ -103,17 +103,34 @@ internal data class VionImport(val folder:File,val audio:File,val cover:File?,va
 internal object VionDocuments {
     private val hash=Regex("[0-9a-f]{64}")
     private fun safeKey(name:String)=VionEnvelope.hex(MessageDigest.getInstance("SHA-256").digest(name.toByteArray()))
-    private fun store(c:Context,id:String,d:Difficulty,draft:Boolean):AtomicFile {
+    private fun store(c:Context,id:String,d:Difficulty,draft:Boolean,slot:String?=null):AtomicFile {
+        require(slot in setOf(null,"Adaptive","Phonon"))
         val base=File(c.filesDir,"VionMaps").apply{mkdirs()}
-        return AtomicFile(File(base,safeKey(id)+"-"+d.name+if(draft)".draft" else ".chart"))
+        return AtomicFile(File(base,safeKey(id)+"-"+d.name+(slot?.let{"-"+it}?:"")+if(draft)".draft" else ".chart"))
     }
-    fun save(c:Context,t:Track,m:StudioMap,lyrics:String,draft:Boolean) {
-        val json=JSONObject().put("map",m.json(t.id,t.durationMs/1000.0)).put("lyrics",lyrics)
-        val f=store(c,t.id,m.mode,draft);val data=json.toString().toByteArray();require(data.size<=VionEnvelope.MAX_HEADER)
-        synchronized(this){val stream=f.startWrite();try{stream.write(data);f.finishWrite(stream)} catch(e:Throwable){f.failWrite(stream);throw e}}
+    private fun saveRaw(f:AtomicFile,json:JSONObject,keep:()->Boolean={true}) {
+        val data=json.toString().toByteArray();require(data.size<=VionEnvelope.MAX_HEADER)
+        synchronized(this){if(!keep())return;val stream=f.startWrite();try{stream.write(data);f.finishWrite(stream)} catch(e:Throwable){f.failWrite(stream);throw e}}
     }
-    fun load(c:Context,t:Track,d:Difficulty,draft:Boolean):Pair<StudioMap,String>? {
-        val f=store(c,t.id,d,draft);if(!f.baseFile.exists())return null
+    fun save(c:Context,t:Track,m:StudioMap,lyrics:String,draft:Boolean,slot:String?=null,keep:()->Boolean={true}) {
+        saveRaw(store(c,t.id,m.mode,draft,slot),JSONObject().put("map",m.json(t.id,t.durationMs/1000.0)).put("lyrics",lyrics),keep)
+    }
+    fun restore(c:Context,fp:String,map:StudioMap,raw:JSONObject,lyrics:String,slot:String,exact:Boolean) {
+        val target=store(c,fp,map.mode,false,slot)
+        synchronized(this){if(exact||!target.baseFile.isFile)saveRaw(target,JSONObject().put("map",raw).put("lyrics",lyrics))}
+    }
+    fun archived(c:Context,t:Track,d:Difficulty,slot:String):JSONObject? {
+        val scoped=store(c,t.id,d,false,slot)
+        val f=if(scoped.baseFile.isFile)scoped else store(c,t.id,d,false).takeIf{slot=="Adaptive"}?:return null
+        if(!f.baseFile.isFile)return null
+        require(f.baseFile.length()<=VionEnvelope.MAX_HEADER)
+        return JSONObject(synchronized(this){f.readFully()}.toString(Charsets.UTF_8)).getJSONObject("map")
+    }
+    fun load(c:Context,t:Track,d:Difficulty,draft:Boolean,slot:String?=null):Pair<StudioMap,String>? {
+        val primary=store(c,t.id,d,draft)
+        val scoped=if(draft)primary else store(c,t.id,d,false,slot?:"Adaptive")
+        val f=if(scoped.baseFile.isFile)scoped else primary
+        if(!f.baseFile.exists())return null
         require(f.baseFile.length()<=VionEnvelope.MAX_HEADER)
         val j=JSONObject(synchronized(this){f.readFully()}.toString(Charsets.UTF_8))
         return StudioMap.read(j.getJSONObject("map"),t.id,t.durationMs/1000.0,false) to j.optString("lyrics")
@@ -132,13 +149,45 @@ internal object VionDocuments {
         return try{r.setDataSource(file.path);require(r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO)=="yes"){"No audio track"}
             (r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()?:0)/1000.0}finally{r.release()}
     }
-    private fun depthGuard(bytes:ByteArray){
+    private fun strictObject(bytes:ByteArray):JSONObject {
         var depth=0;var quoted=false;var escaped=false
         for(b in bytes){val ch=b.toInt().toChar()
             if(quoted){if(escaped)escaped=false else if(ch=='\\')escaped=true else if(ch=='"')quoted=false}
             else when(ch){'"'->quoted=true;'[','{'->{depth++;require(depth<=24){"Too many nested values"}};']','}'->depth--}
         }
         require(depth==0 && !quoted){"Invalid manifest"}
+        val text=Charsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes)).toString()
+        android.util.JsonReader(StringReader(text)).use{j->j.isLenient=false;j.beginObject()
+            while(j.hasNext()){j.nextName();j.skipValue()};j.endObject();require(j.peek()==android.util.JsonToken.END_DOCUMENT)}
+        return JSONObject(text)
+    }
+    /** A chart-only sidecar contains no audio, art or signature. Authentication concerns the .vion envelope only. */
+    fun decodeSidecar(data:ByteArray,fingerprint:String,duration:Double,mode:Difficulty):StudioMap{
+        require(hash.matches(fingerprint)){"Import the original audio as a local library track first."}
+        require(data.size in 1..8_000_000){"Chart exceeds the sidecar size limit."}
+        val map=StudioMap.read(strictObject(data),fingerprint,duration,true)
+        require(map.mode==mode){"Chart difficulty does not match."}
+        map.issue(duration)?.let{error(it)}
+        return map.copy(notes=map.normalized())
+    }
+    fun encodeSidecar(map:StudioMap,fingerprint:String,duration:Double):ByteArray {
+        require(hash.matches(fingerprint)){"Import the original audio as a local library track first."}
+        map.issue(duration)?.let{error(it)}
+        return map.json(fingerprint,duration).toString().toByteArray().also{require(it.size<=8_000_000){"Chart exceeds the sidecar size limit."}}
+    }
+    suspend fun readSidecar(c:Context,t:Track,mode:Difficulty,uri:Uri):StudioMap=withContext(Dispatchers.IO){
+        val out=ByteArrayOutputStream()
+        requireNotNull(c.contentResolver.openInputStream(uri)).use{copy(it,out,8_000_000L)}
+        decodeSidecar(out.toByteArray(),t.id,t.durationMs/1000.0,mode)
+    }
+    suspend fun writeSidecar(c:Context,t:Track,map:StudioMap,uri:Uri)=withContext(Dispatchers.IO){
+        val data=encodeSidecar(map,t.id,t.durationMs/1000.0)
+        requireNotNull(c.contentResolver.openOutputStream(uri,"wt")).use{it.write(data)}
+    }
+    /** The lock is also used by save(): no AtomicFile writer and delete can overlap. */
+    @Synchronized fun clear(c:Context,t:Track,mode:Difficulty,draft:Boolean,slot:String?=null){
+        val targets=if(slot==null)listOf(store(c,t.id,mode,draft)) else listOf(store(c,t.id,mode,draft,slot),store(c,t.id,mode,draft))
+        targets.forEach{file->file.delete();check(!file.baseFile.exists()){"Could not remove the chart."}}
     }
     suspend fun inspect(c:Context,uri:Uri):VionImport=withContext(Dispatchers.IO){
         val folder=File(c.cacheDir,"vion-"+UUID.randomUUID()).apply{check(mkdirs())}
@@ -147,11 +196,8 @@ internal object VionDocuments {
             c.contentResolver.openInputStream(uri)!!.use{src->file.outputStream().use{copy(src,it,VionEnvelope.MAX_SIZE)}}
             val verified=VionEnvelope.verify(file)
             RandomAccessFile(file,"r").use{r->
-                r.seek(12);val header=ByteArray(verified.manifestLength);r.readFully(header);depthGuard(header)
-                val text=Charsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(header)).toString()
-                android.util.JsonReader(StringReader(text)).use{j->j.isLenient=false;j.beginObject()
-                    while(j.hasNext()){j.nextName();j.skipValue()};j.endObject();require(j.peek()==android.util.JsonToken.END_DOCUMENT)}
-                val m=JSONObject(text);if(!m.isNull("theme"))m.getJSONObject("theme");if(!m.isNull("lyricsEdited"))m.boolField("lyricsEdited")
+                r.seek(12);val header=ByteArray(verified.manifestLength);r.readFully(header)
+                val m=strictObject(header);if(!m.isNull("theme"))m.getJSONObject("theme");if(!m.isNull("lyricsEdited"))m.boolField("lyricsEdited")
                 val fp=m.stringField("fingerprint");val dur=m.numberField("duration")
                 val audioSize=m.intField("audioBytes");val coverSize=m.intField("coverBytes")
                 val ext=m.stringField("audioExtension")

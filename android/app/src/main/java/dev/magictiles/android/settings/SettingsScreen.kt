@@ -41,7 +41,7 @@ internal class Skin(a:Appearance){
 @Composable internal fun Title(s:String,size:Int=20){val k=skin();Text(tr(s),color=k.ink,fontSize=size.sp,fontWeight=FontWeight.Bold)}
 @Composable internal fun Hint(s:String){Text(tr(s),color=skin().muted,fontSize=13.sp,lineHeight=18.sp)}
 @Composable internal fun Choice(text:String,detail:String="",onClick:()->Unit){val k=skin();Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(k.radius)).background(k.panel).clickable(onClick=onClick).heightIn(min=50.dp).padding(horizontal=14.dp,vertical=7.dp),verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){Text(tr(text),color=k.ink,fontSize=16.sp);if(detail.isNotEmpty())Hint(detail)};Text("›",color=k.muted,fontSize=24.sp)}}
-@Composable private fun prefBool(p:SharedPreferences,key:String,init:Boolean):MutableState<Boolean>{
+@Composable internal fun prefBool(p:SharedPreferences,key:String,init:Boolean):MutableState<Boolean>{
     val v=remember(key){mutableStateOf(p.getBoolean(key,init))}
     DisposableEffect(p,key){val l=SharedPreferences.OnSharedPreferenceChangeListener{_,s->if(s==key)v.value=p.getBoolean(key,init)};p.registerOnSharedPreferenceChangeListener(l);onDispose{p.unregisterOnSharedPreferenceChangeListener(l)}}
     return v
@@ -58,47 +58,79 @@ internal class Skin(a:Appearance){
         Row{labels.forEachIndexed{i,s->Box(Modifier.weight(1f).height(44.dp).selectable(selected==i,role=Role.RadioButton){change(i)},contentAlignment=Alignment.Center){Text(tr(s),fontSize=13.sp,fontWeight=FontWeight.SemiBold,maxLines=1,color=if(!k.apple && selected==i)Color.Black else k.ink)}}}
     }
 }
-@Composable private fun ProfileBanner(profile:JSONObject?,onClick:()->Unit,modifier:Modifier=Modifier,avatarBounds:(Offset,Float)->Unit){
+@Composable private fun ProfileBanner(profile:JSONObject?,onClick:()->Unit,modifier:Modifier=Modifier,avatarHidden:Boolean=false,avatarBounds:(Offset,Float)->Unit){
     val k=skin();val shape=RoundedCornerShape(if(k.glass)32.dp else k.radius)
     Box(modifier.fillMaxWidth().height(168.dp).clip(shape).background(Brush.linearGradient(listOf(Color(0xff393939),Color(0xff101010),Color.Black))).border(1.dp,Color.White.copy(alpha=.2f),shape).clickable(onClick=onClick)){
         if(!k.apple||k.glass)Canvas(Modifier.matchParentSize()){val rnd=java.util.Random(305);repeat(36){drawCircle(Color.White.copy(alpha=(.15f+.55f*rnd.nextFloat())),.5.dp.toPx()+rnd.nextFloat(),Offset(rnd.nextFloat()*size.width,rnd.nextFloat()*size.height))};repeat(10){i->val path=Path().apply{moveTo(size.width*.12f,size.height*(1.1f+i*.006f));cubicTo(size.width*.35f,size.height*.52f,size.width*.72f,size.height*.87f,size.width,size.height*(.16f+i*.025f))};drawPath(path,Color.LightGray.copy(alpha=.1f),style=androidx.compose.ui.graphics.drawscope.Stroke(.7.dp.toPx()))}}
         Row(Modifier.matchParentSize().padding(16.dp),verticalAlignment=Alignment.CenterVertically){
-            if(k.apple&&!k.glass){Box(Modifier.onGloballyPositioned{avatarBounds(it.positionInRoot(),it.size.width.toFloat())}){Avatar(profile,82)};Spacer(Modifier.width(14.dp))}
+            if(k.apple&&!k.glass){Box(Modifier.onGloballyPositioned{avatarBounds(it.positionInRoot(),it.size.width.toFloat())}.graphicsLayer{alpha=if(avatarHidden)0f else 1f}){Avatar(profile,82)};Spacer(Modifier.width(14.dp))}
             Column(Modifier.weight(1f)){if(!k.apple)Hint("Player profile");Text(profile?.optString("nickname")?:tr("Profile"),color=Color.White,fontWeight=FontWeight.Bold,fontSize=29.sp,maxLines=1);profile?.let{Hint("@"+it.optString("username"))};Spacer(Modifier.height(10.dp));Text(tr("My profile")+" ↗",color=if(k.apple&&!k.glass)k.accent else Color.White,fontWeight=FontWeight.SemiBold)}
-            if(!k.apple||k.glass)Box(Modifier.onGloballyPositioned{avatarBounds(it.positionInRoot(),it.size.width.toFloat())}){Avatar(profile,88)}
+            if(!k.apple||k.glass)Box(Modifier.onGloballyPositioned{avatarBounds(it.positionInRoot(),it.size.width.toFloat())}.graphicsLayer{alpha=if(avatarHidden)0f else 1f}){Avatar(profile,88)}
         }
     }
 }
-@Composable fun SettingsScreen(onAppearance:(Appearance)->Unit,onSources:()->Unit,onRecapVisibility:(Boolean)->Unit={},onGuide:()->Unit={},onLanguage:(String)->Unit={}){
+@Composable fun SettingsScreen(onAppearance:(Appearance)->Unit,onSources:()->Unit,onRecapVisibility:(Boolean)->Unit={},onGuide:()->Unit={},onLanguage:(String)->Unit={},contentBottomPadding:Dp=0.dp){
     val ctx=LocalContext.current;val k=skin();val ap=LocalAppearance.current
     val p=remember{ctx.getSharedPreferences("magic.settings",Context.MODE_PRIVATE)}
     val a=remember{AccountClient.get(ctx)};val profile by a.profile.collectAsState()
     LaunchedEffect(Unit){runCatching{a.initialize()}}
     var page by rememberSaveable{mutableStateOf("Settings")};var open by rememberSaveable{mutableStateOf(false)}
-    DisposableEffect(open,page){onRecapVisibility(open||page=="Profile");onDispose{onRecapVisibility(false)}}
     val anim by prefBool(p,"weeklyMotion",true)
     val reduced=Settings.Global.getFloat(ctx.contentResolver,Settings.Global.ANIMATOR_DURATION_SCALE,1f)==0f
     val motion=anim&&!reduced
+    val progress=remember{Animatable(if(open)1f else 0f)}
+    var dragFraction by remember{mutableStateOf<Float?>(null)}
+    var pullDistance by remember{mutableFloatStateOf(0f)}
+    var pullWasOpen by remember{mutableStateOf(false)}
+    val dragging=dragFraction!=null
+    LaunchedEffect(open,motion,dragging){
+        if(!dragging)progress.animateTo(if(open)1f else 0f,if(!motion)snap() else
+            spring(dampingRatio=1f,stiffness=if(open&&k.glass)260f else if(open)330f else 590f,visibilityThreshold=.001f))
+    }
+    val u=dragFraction?:progress.value
+    val hideDock=page=="Profile"||open||u>0f
+    val visibility by rememberUpdatedState(onRecapVisibility)
+    SideEffect{visibility(hideDock)}
+    DisposableEffect(Unit){onDispose{visibility(false)}}
     if(page=="Profile"){AccountPage{page="Settings"};return}
-    val scope=rememberCoroutineScope();val progress=remember{Animatable(if(open)1f else 0f)}
-    LaunchedEffect(open,motion){progress.animateTo(if(open)1f else 0f,if(!motion)snap() else tween(if(open)400 else 255,easing=FastOutSlowInEasing))}
-    val u=progress.value
-    var rawEdge by remember{mutableStateOf(240.dp)}
     val density=LocalDensity.current
     BackHandler(enabled=open||page!="Settings"){if(open)open=false else page="Settings"}
-    var rootOffset by remember{mutableStateOf(Offset.Zero)};var face by remember{mutableStateOf(Offset.Zero)};var faceSize by remember{mutableFloatStateOf(88f)}
+    var rawEdge by remember{mutableStateOf<Dp?>(null)}
+    var rootOffset by remember{mutableStateOf(Offset.Zero)}
+    var face by remember{mutableStateOf<Offset?>(null)}
+    var faceSize by remember{mutableFloatStateOf(0f)}
     BoxWithConstraints(Modifier.fillMaxSize().background(k.base).onGloballyPositioned{rootOffset=it.positionInRoot()}){
-        val edge=rawEdge.coerceAtMost((maxHeight-50.dp).coerceAtLeast(0.dp));val end=(maxHeight-47.dp).coerceAtLeast(0.dp)
+        val measured=rawEdge?:0.dp
+        val edge=measured.coerceIn(0.dp,(maxHeight-70.dp).coerceAtLeast(0.dp))
+        val end=(maxHeight-47.dp).coerceAtLeast(0.dp)
+        val fade=(((u-.10f)/.9f).coerceIn(0f,1f)).let{it*it*(3f-2f*it)}
         val startAt=edge+(end-edge)*u
+        val reportReady=u>=.999f && !dragging && open
+        val front=page=="Settings"&&u>0f
+        val span=(end-edge).value.coerceAtLeast(1f)
+        val drag=Modifier.draggable(
+            orientation=Orientation.Vertical,
+            state=rememberDraggableState{px->
+                val dy=with(density){px.toDp().value};pullDistance+=dy
+                dragFraction=((dragFraction?:progress.value)+dy/span).coerceIn(0f,1f)
+            },
+            onDragStarted={pullDistance=0f;pullWasOpen=open;dragFraction=progress.value;progress.stop()},
+            onDragStopped={pxPerSecond->
+                val fraction=dragFraction?:progress.value
+                val speed=with(density){pxPerSecond.toDp().value}
+                val target=weeklyPullTarget(pullWasOpen,pullDistance,speed,span,fraction)
+                progress.snapTo(fraction);open=target;dragFraction=null
+            },
+        )
         val rootScroll=rememberScrollState()
         key(page){
             val sc=if(page=="Settings")rootScroll else rememberScrollState()
-            Column(Modifier.fillMaxSize().graphicsLayer{alpha=1f-u}.then(if(open)Modifier.clearAndSetSemantics{} else Modifier).verticalScroll(sc,enabled=!open).padding(horizontal=16.dp,vertical=10.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+            Column(Modifier.fillMaxSize().graphicsLayer{alpha=1f-(fade*1.45f).coerceAtMost(1f)}.then(if(front)Modifier.clearAndSetSemantics{} else Modifier).verticalScroll(sc,enabled=!front).padding(start=16.dp,end=16.dp,top=10.dp,bottom=10.dp+contentBottomPadding),verticalArrangement=Arrangement.spacedBy(8.dp)){
                 if(page!="Settings")TextButtonCompat("‹  "+tr("Back")){page="Settings"}
                 if(!k.apple)Hint("MAGIC TILES / SPECTRUM")
                 Title(page,if(page=="Settings")34 else 28)
                 if(page=="Settings"){
-                    ProfileBanner(profile,{page="Profile"},Modifier.onGloballyPositioned{c->rawEdge=with(density){(c.positionInRoot().y-rootOffset.y+c.size.height).toDp()}}){xy,sz->face=xy;faceSize=sz}
+                    ProfileBanner(profile,{page="Profile"},Modifier.onGloballyPositioned{c->rawEdge=with(density){(c.positionInRoot().y-rootOffset.y+c.size.height).toDp()}},avatarHidden=front&&face!=null){xy,sz->face=xy;faceSize=sz}
                     Spacer(Modifier.height(44.dp));TextButtonCompat(tr("Appearance")+"  ›"){page="Appearance"}
                     Segments(Appearance.entries.map{it.label},ap.ordinal,{onAppearance(Appearance.entries[it])},motion)
                     Spacer(Modifier.height(4.dp));Title("Weekly music statistics",18)
@@ -112,30 +144,50 @@ internal class Skin(a:Appearance){
                 Spacer(Modifier.height(28.dp))
             }
         }
-        if(u>0f) {
-            Box(Modifier.matchParentSize().clickable(remember{MutableInteractionSource()},indication=null){}.clearAndSetSemantics{})
-            val top=edge+(0.dp-edge)*u
-            Column(Modifier.fillMaxWidth().offset(y=top).height((startAt-top).coerceAtLeast(1.dp)).clipToBounds().background(k.base).graphicsLayer{alpha=u}){
-                WeeklyPanel(profile,p,{open=false})
+        if(front) {
+            val shield=Modifier.matchParentSize().clickable(remember{MutableInteractionSource()},indication=null){}.clearAndSetSemantics{}
+            if(reportReady)Box(shield)
+            val top=edge*(1f-fade)
+            val corner=k.radius*(1f-fade)
+            val inset=16.dp*(1f-fade)
+            Box(Modifier.matchParentSize().background(k.base.copy(alpha=fade)).clearAndSetSemantics{})
+            Column(Modifier.fillMaxWidth().padding(horizontal=inset).offset(y=top)
+                .height((startAt-top).coerceAtLeast(1.dp))
+                .clip(RoundedCornerShape(corner)).background(k.base)
+                .graphicsLayer{alpha=fade}
+                .then(if(!reportReady)Modifier.clearAndSetSemantics{}else Modifier)){
+                WeeklyPanel(profile,p,{open=false},systemMotionAllowed=!reduced,headerDrag=drag)
             }
-            val blend=u*u*(3f-2f*u);val startFace=face-rootOffset
-            val ax=with(density){startFace.x.toDp()}*(1f-blend)+14.dp*blend;val ay=with(density){startFace.y.toDp()}*(1f-blend)+(top+13.dp)*blend
-            val diameter=(with(density){faceSize.toDp()}*(1f-blend)+35.dp*blend).value.roundToInt()
-            Box(Modifier.offset(x=ax,y=ay).graphicsLayer{alpha=if(u<.04f)u/.04f else 1f}.clearAndSetSemantics{}){Avatar(profile,diameter.coerceAtLeast(1))}
+            face?.let{original->
+                val originalSize=(with(density){faceSize.toDp()}).value.coerceAtLeast(1f)
+                val first=original-rootOffset
+                val xCentre=with(density){first.x.toDp().value}+originalSize/2
+                val yCentre=with(density){first.y.toDp().value}+originalSize/2
+                val endX=31.5f
+                val endY=30.5f
+                val x=xCentre+(endX-xCentre)*fade-originalSize/2
+                val y=yCentre+(endY-yCentre)*fade-originalSize/2
+                val factor=(originalSize+(35f-originalSize)*fade)/originalSize
+                Box(Modifier.offset(x=x.dp,y=y.dp).graphicsLayer{scaleX=factor;scaleY=factor}
+                    .clearAndSetSemantics{}){Avatar(profile,originalSize.roundToInt())}
+            }
+            if(!reportReady)Box(shield)
         }
-        if(page=="Settings"&&(edge>0.dp||open)){
-            val h=if(k.apple)132.dp else 148.dp
-            val w=h+((if(k.apple)96.dp else 74.dp)-h)*u
-            val shape=RoundedCornerShape(topStart=(18*u).dp,topEnd=(18*u).dp,bottomStart=if(k.apple)21.dp else (18*u).dp,bottomEnd=if(k.apple)21.dp else (18*u).dp)
+        if(page=="Settings"&&(front||(rawEdge!=null&&measured in 0.dp..maxHeight))){
+            val startWidth=if(k.apple)132.dp else 148.dp
+            val w=startWidth+((if(k.apple)96.dp else 74.dp)-startWidth)*fade
+            val shape=RoundedCornerShape(topStart=(18*fade).dp,topEnd=(18*fade).dp,
+                bottomStart=if(k.apple)21.dp else (18*fade).dp,bottomEnd=if(k.apple)21.dp else (18*fade).dp)
             Box(Modifier.align(Alignment.TopCenter).offset(y=startAt).size(width=148.dp,height=48.dp)
                 .semantics{contentDescription=if(open)"Close recap handle" else "Open recap"}
-                .clickable{open=!open}.draggable(orientation=Orientation.Vertical,state=rememberDraggableState{dy->
-                    val span=with(density){(end-edge).toPx()}.coerceAtLeast(1f);scope.launch{progress.snapTo((progress.value+dy/span).coerceIn(0f,1f))}
-                },onDragStopped={v->val target=if(abs(v)>250)v>0 else progress.value>=.5f;open=target;scope.launch{progress.animateTo(if(target)1f else 0f,if(motion)tween(240)else snap())}}),
+                .clickable{open=!open}.then(drag),
                 contentAlignment=Alignment.TopCenter){
-                Box(Modifier.offset(y=(15*u).dp).size(w,(44-24*u).dp).background(Color.White,shape),contentAlignment=Alignment.Center){
-                    Column(horizontalAlignment=Alignment.CenterHorizontally){if(u<.8f)Text("≋  "+tr("Recap")+"  ⌄",color=Color.Black.copy(alpha=(1-u/.8f).coerceAtLeast(0f)),fontWeight=FontWeight.Bold,fontSize=14.sp,maxLines=1)
-                        Box(Modifier.width(34.dp).height(3.dp).background(Color.DarkGray,CircleShape))}
+                val height=(44-24*fade).dp
+                Box(Modifier.offset(y=(12*fade).dp).size(w,height).clip(shape).background(Color.White)){
+                    Text("≋  "+tr("Recap")+"  ⌄",Modifier.align(Alignment.TopCenter).offset(y=(7-5*fade).dp)
+                        .graphicsLayer{alpha=(1f-fade/.75f).coerceAtLeast(0f)},color=Color.Black,fontWeight=FontWeight.Bold,fontSize=14.sp,maxLines=1)
+                    Box(Modifier.align(Alignment.TopCenter).offset(y=(31-22.5f*fade).dp)
+                        .width((34+10*fade).dp).height(3.dp).background(Color.DarkGray,CircleShape))
                 }
             }
         }

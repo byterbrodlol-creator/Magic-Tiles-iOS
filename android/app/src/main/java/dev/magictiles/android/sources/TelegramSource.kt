@@ -280,8 +280,13 @@ internal class TelegramSource private constructor(private val ctx:Context) {
     }
     /** Result token belongs to this verified private bot, not the manual browser's result set. */
     data class WaveOption(val room:Long,val sender:Long,val query:Long,val result:String,val title:String,val artist:String,val seconds:Int)
-    suspend fun waveSuggestions(handle:String,query:String):List<WaveOption> = withContext(Dispatchers.IO){
-        mutex.withLock{
+    suspend fun waveSuggestions(handle:String,query:String):List<WaveOption> =
+        inlineAudioSuggestions(handle,query,30..480,distinct=true)
+    /** User-authorized artist lookup preserves competing versions for ambiguity checks. */
+    suspend fun artistSuggestions(handle:String,query:String):List<WaveOption> =
+        inlineAudioSuggestions(handle,query,1..3600,distinct=false)
+    private suspend fun inlineAudioSuggestions(handle:String,query:String,durationRange:IntRange,distinct:Boolean):List<WaveOption> =
+        withContext(Dispatchers.IO){mutex.withLock{
             require(dev.magictiles.android.wave.WaveRank.validQuery(query))
             val (room,sender)=resolveBot(handle);ensureActive()
             val inline=call(T.GetInlineQueryResults(sender,room,null,query.trim(),""))
@@ -295,13 +300,17 @@ internal class TelegramSource private constructor(private val ctx:Context) {
                     }
                     else->null
                 }
-            }.filter{dev.magictiles.android.wave.WaveRank.validQuery(it.title)&&dev.magictiles.android.wave.WaveRank.validQuery(it.artist)&&(it.seconds==0||it.seconds in 30..480)}
-                .distinctBy{dev.magictiles.android.wave.WaveRank.identity(it.title,it.artist)}.take(16)
-        }
-    }
+            }.filter{dev.magictiles.android.wave.WaveRank.validQuery(it.title)&&dev.magictiles.android.wave.WaveRank.validQuery(it.artist)&&(it.seconds==0||it.seconds in durationRange)}
+                .let{results->if(distinct)results.distinctBy{dev.magictiles.android.wave.WaveRank.identity(it.title,it.artist)}.take(16) else results}
+        }}
     /** Post one chosen suggestion, then accept only fresh permitted audio from that bot matching its exact title and artist. */
-    suspend fun waveResolve(handle:String,selected:WaveOption):TgAudio?=withContext(Dispatchers.IO){
-        mutex.withLock{
+    suspend fun waveResolve(handle:String,selected:WaveOption):TgAudio?=
+        resolveInlineAudio(handle,selected,30..480,null)
+    suspend fun artistResolve(handle:String,selected:WaveOption,account:String):TgAudio?=
+        resolveInlineAudio(handle,selected,1..3600,account)
+    private suspend fun resolveInlineAudio(handle:String,selected:WaveOption,durationRange:IntRange,account:String?):TgAudio?=
+        withContext(Dispatchers.IO){mutex.withLock{
+            if(account!=null)require(lastBot()==handle&&waveAccountIdentity()==account){"Telegram account or bot changed"}
             val (room,sender)=resolveBot(handle);require(room==selected.room&&sender==selected.sender)
             val last=call(T.GetChatHistory(room,0,0,1,false)).messages.orEmpty().maxOfOrNull{it.id}?:0
             ensureActive()
@@ -311,15 +320,14 @@ internal class TelegramSource private constructor(private val ctx:Context) {
                 while(match==null){
                     delay(1100)
                     match=call(T.GetChatHistory(room,0,0,40,false)).messages.orEmpty().asSequence().filter{TgRules.accepts(room,sender,last,it)}
-                        .mapNotNull(TgRules::audio).filter{a->a.duration in 30..480&&(selected.seconds==0||kotlin.math.abs(a.duration-selected.seconds)<=12)
+                        .mapNotNull(TgRules::audio).filter{a->a.duration in durationRange&&(selected.seconds==0||kotlin.math.abs(a.duration-selected.seconds)<=12)
                         &&dev.magictiles.android.wave.WaveRank.norm(a.title)==dev.magictiles.android.wave.WaveRank.norm(selected.title)
                         &&dev.magictiles.android.wave.WaveRank.norm(a.artist)==dev.magictiles.android.wave.WaveRank.norm(selected.artist)}.firstOrNull()
                 }
                 match
             }
             result
-        }
-    }
+        }}
     /** Does not send a message or inline query. Inspect only the explicitly selected bot. */
     suspend fun waveHistory(handle:String):List<TgAudio> = withContext(Dispatchers.IO){
         val (room,sender)=resolveBot(handle);val out=LinkedHashMap<Long,TgAudio>();var cursor=0L
@@ -338,15 +346,23 @@ internal class TelegramSource private constructor(private val ctx:Context) {
             transfer(a,false,room,sender,0)
         }
     }
+    /** Re-check source, account, permission and the selected audio before importing to private storage. */
+    suspend fun artistDownload(handle:String,a:TgAudio,account:String):Track=withContext(Dispatchers.IO){mutex.withLock{
+        require(lastBot()==handle&&waveAccountIdentity()==account){"Telegram account or bot changed"}
+        val (room,sender)=resolveBot(handle)
+        require(room==a.chatId){"Source account changed"}
+        transfer(a,true,room,sender,0,strictMetadata=true)
+    }}
     suspend fun download(a:TgAudio,persist:Boolean=true):Track=withContext(Dispatchers.IO){
         mutex.withLock {
             require(state.value.audios.contains(a) && chat!=0L){"Search again before importing"}
             transfer(a,persist,chat,bot,baseline)
         }
     }
-    private suspend fun transfer(a:TgAudio,persist:Boolean,room:Long,sender:Long,after:Long):Track {
+    private suspend fun transfer(a:TgAudio,persist:Boolean,room:Long,sender:Long,after:Long,strictMetadata:Boolean=false):Track {
             val m=call(T.GetMessage(room,a.message));val fresh=TgRules.audio(m)?:error("This audio cannot be saved")
             require((TgRules.accepts(room,sender,after,m)||(room==chat && m.chatId==room && m.id==selectedSent && m.isOutgoing && m.viaBotUserId==sender && m.sendingState==null))&&fresh.file==a.file&&(a.key.isEmpty()||fresh.key==a.key)){"Source audio changed"}
+            if(strictMetadata)require(fresh.title==a.title&&fresh.artist==a.artist&&fresh.duration==a.duration){"Recording metadata changed"}
             val props=call(T.GetMessageProperties(room,a.message));require(props.canBeSaved&&!props.hasProtectedContentByCurrentUser&&!props.hasProtectedContentByOtherUser){"Protected audio cannot be imported"}
             activeFile=a.file
             _state.update{it.copy(busy=true,fraction=if(a.bytes>0)0f else null)}
@@ -359,8 +375,14 @@ internal class TelegramSource private constructor(private val ctx:Context) {
                 require(activeFile==a.file){"Download cancelled"}
                 val file=File(f.local.path).canonicalFile
                 require(file.path.startsWith(media.canonicalPath+File.separator) && file.isFile && file.length() in 1..TgRules.maxAudio && (f.size==0L || file.length()==f.size)){"Incomplete download"}
-                if(persist) LibraryStore.get(ctx).importFile(Uri.fromFile(file),a.filename.ifBlank{file.name}).also{ LibraryStore.get(ctx).setOrigin(it.id,"Telegram") }
-                else Track(id="telegram:$room:${a.message}",title=a.title,artist=a.artist,uri=Uri.fromFile(file).toString(),durationMs=((m.content as? T.MessageAudio)?.audio?.duration?:0)*1000L)
+                if(persist){
+                    val library=LibraryStore.get(ctx)
+                    val name=a.filename.ifBlank{file.name}
+                    val track=if(strictMetadata)library.importVerifiedFile(Uri.fromFile(file),name,a.title,a.artist,a.duration*1000L)
+                    else library.importFile(Uri.fromFile(file),name)
+                    library.setOrigin(track.id,"Telegram")
+                    track
+                } else Track(id="telegram:$room:${a.message}",title=a.title,artist=a.artist,uri=Uri.fromFile(file).toString(),durationMs=((m.content as? T.MessageAudio)?.audio?.duration?:0)*1000L)
             }finally{cancelDownload();_state.update{it.copy(busy=false,fraction=null)}}
     }
     companion object {

@@ -31,7 +31,7 @@ class LibraryStore private constructor(private val context: Context) {
         }
     }
 
-    private val helper = object : SQLiteOpenHelper(context, "music-library.db", null, 3) {
+    private val helper = object : SQLiteOpenHelper(context, "music-library.db", null, 4) {
         override fun onConfigure(db: SQLiteDatabase) { db.setForeignKeyConstraintsEnabled(true) }
         override fun onCreate(db: SQLiteDatabase) {
             db.execSQL("""CREATE TABLE tracks(id TEXT PRIMARY KEY NOT NULL,title TEXT NOT NULL,artist TEXT NOT NULL,
@@ -39,6 +39,7 @@ class LibraryStore private constructor(private val context: Context) {
                 favorite INTEGER NOT NULL DEFAULT 0,lyrics TEXT,added INTEGER NOT NULL,position INTEGER NOT NULL,
                 managed INTEGER NOT NULL DEFAULT 0,customArt TEXT,motion TEXT)""")
             db.execSQL("CREATE TABLE sources(track TEXT PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE, origin TEXT NOT NULL,credit TEXT)")
+            db.execSQL("CREATE TABLE spectrum_track(track TEXT PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE,state TEXT NOT NULL)")
             db.execSQL("CREATE INDEX track_order ON tracks(position,id)")
             db.execSQL("CREATE TABLE folders(id INTEGER PRIMARY KEY,name TEXT NOT NULL,parent INTEGER REFERENCES folders(id) ON DELETE SET NULL)")
             db.execSQL("CREATE TABLE lists(id INTEGER PRIMARY KEY,name TEXT NOT NULL,source TEXT UNIQUE,folder INTEGER REFERENCES folders(id) ON DELETE SET NULL)")
@@ -46,9 +47,10 @@ class LibraryStore private constructor(private val context: Context) {
             db.execSQL("CREATE INDEX list_order ON entries(list,position)")
         }
         override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-            require(oldVersion in 1..2 && newVersion==3)
+            require(oldVersion in 1..3 && newVersion==4)
             if(oldVersion<2)db.execSQL("CREATE TABLE sources(track TEXT PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE, origin TEXT NOT NULL,credit TEXT)")
             if(oldVersion<3)db.execSQL("ALTER TABLE tracks ADD COLUMN motion TEXT")
+            db.execSQL("CREATE TABLE spectrum_track(track TEXT PRIMARY KEY REFERENCES tracks(id) ON DELETE CASCADE,state TEXT NOT NULL)")
         }
     }
     private val revision = MutableStateFlow(0L)
@@ -90,7 +92,12 @@ class LibraryStore private constructor(private val context: Context) {
     }
     suspend fun upsert(tracks: List<Track>) = write { tracks.forEach { save(it,false) } }
     suspend fun importFile(uri: Uri): Track = importFile(uri,null)
-    suspend fun importFile(uri: Uri, displayName: String?): Track = withContext(Dispatchers.IO) {
+    suspend fun importFile(uri: Uri, displayName: String?): Track = importAudio(uri,displayName,null)
+    /** Content validation still uses Android's decoder; saved user edits win on duplicates. */
+    internal suspend fun importVerifiedFile(uri:Uri,displayName:String,title:String,artist:String,durationMs:Long):Track =
+        importAudio(uri,displayName,VerifiedAudioLabel(title,artist,durationMs))
+    private data class VerifiedAudioLabel(val title:String,val artist:String,val durationMs:Long)
+    private suspend fun importAudio(uri:Uri,displayName:String?,verified:VerifiedAudioLabel?):Track = withContext(Dispatchers.IO){
         val file = stageAudio(context,uri,displayName)
         try {
             write {
@@ -102,7 +109,13 @@ class LibraryStore private constructor(private val context: Context) {
                     if(!repair) return@write prior
                 }
                 // Validate and read metadata before moving any file into the managed library.
-                val (track, cover) = file.readMetadata()
+                val (decoded, cover) = file.readMetadata()
+                val track=if(verified==null)decoded else {
+                    require(verified.title.isNotBlank()&&verified.artist.isNotBlank()&&
+                        verified.durationMs in 1..3_600_000L&&decoded.durationMs>0&&
+                        kotlin.math.abs(decoded.durationMs-verified.durationMs)<=12_000){"Downloaded recording does not match the catalog duration"}
+                    decoded.copy(title=verified.title,artist=verified.artist)
+                }
                 val target = file.target
                 try {
                     check(file.staged.renameTo(target)) { "Could not save audio on this device" }
@@ -199,6 +212,55 @@ class LibraryStore private constructor(private val context: Context) {
         if(prior!=null)execSQL("UPDATE lists SET name=? WHERE id=?",arrayOf(validName(name),id))
         members(id,trackIds,clear=true);id
     }
+    /** Restore by stable archive identity, not title. Existing native list/folder IDs are retained. */
+    internal suspend fun restoreCollection(sourceKey:String, knownId:Long?, name:String, ids:List<String>, exact:Boolean):Long=write {
+        val bySource=rawQuery("SELECT id FROM lists WHERE source=?",arrayOf(sourceKey)).use{if(it.moveToFirst())it.getLong(0) else null}
+        val byId=knownId?.let{id->rawQuery("SELECT id FROM lists WHERE id=?",arrayOf(id.toString())).use{if(it.moveToFirst())it.getLong(0) else null}}
+        val id=bySource?:byId?:insertOrThrow("lists",null,ContentValues().apply{put("source",sourceKey);put("name",validName(name))})
+        val old=if(exact)emptyList() else rawQuery("SELECT track FROM entries WHERE list=? ORDER BY position",arrayOf(id.toString())).rows{getString(0)}
+        if(exact)execSQL("UPDATE lists SET name=? WHERE id=?",arrayOf(validName(name),id))
+        members(id,ids+old,clear=true)
+        id
+    }
+    internal suspend fun restoreAdded(id:String,added:Long) = write {
+        execSQL("UPDATE tracks SET added=? WHERE id=?",arrayOf(added,id))
+    }
+    internal suspend fun restorePortableTrack(id:String,value:String)=write {
+        execSQL("INSERT OR REPLACE INTO spectrum_track VALUES(?,?)",arrayOf(id,value))
+    }
+    internal suspend fun portableTracks():Map<String,String> = read {
+        rawQuery("SELECT track,state FROM spectrum_track",null).rows{getString(0) to getString(1)}.toMap()
+    }
+    internal suspend fun storedArt(id:String):Pair<String?,String?> = read {
+        rawQuery("SELECT art,customArt FROM tracks WHERE id=?",arrayOf(id)).use{if(it.moveToFirst())it.stringAt(0) to it.stringAt(1) else null to null}
+    }
+    /** The archive already verified content digest and image bounds; do not resize/recompress migrated art. */
+    internal suspend fun restoreArt(id:String,cover:File?,custom:File?) = withContext(Dispatchers.IO) {
+        val folder=mediaFolder(context)
+        val incoming=mutableListOf<File>()
+        fun durable(file:File?)=file?.let {
+            val to=File.createTempFile("spectrum-cover-",".img",folder)
+            incoming+=to
+            file.copyTo(to,overwrite=true)
+            Uri.fromFile(to).toString()
+        }
+        try {
+            val art=durable(cover);val override=durable(custom)
+            val previous=write {
+                val old=rawQuery("SELECT art,customArt,motion FROM tracks WHERE id=?",arrayOf(id)).use{cursor->
+                    require(cursor.moveToFirst())
+                    listOfNotNull(cursor.stringAt(0).takeIf{art!=null},cursor.stringAt(1).takeIf{override!=null&&cursor.isNull(2)})
+                }
+                execSQL("UPDATE tracks SET art=COALESCE(?,art),customArt=CASE WHEN motion IS NULL THEN COALESCE(?,customArt) ELSE customArt END WHERE id=?",
+                    arrayOf(art,override,id))
+                old
+            }
+            // Only archive-managed custom/regular copies are replaced here. Do not remove other artwork owned by library importers.
+            discardManaged(previous.filter{Uri.parse(it).lastPathSegment?.startsWith("spectrum-cover-")==true},folder)
+            if(override!=null && storedArt(id).second!=override)incoming.last().delete()
+        }catch(e:Throwable){incoming.forEach(File::delete);throw e}
+        Unit
+    }
     suspend fun addToPlaylist(id: Long,trackIds: List<String>) = write { members(id,trackIds) }
     suspend fun removeFromPlaylist(id: Long,trackId: String) = write { delete("entries","list=? AND track=?",arrayOf(id.toString(),trackId)); Unit }
     suspend fun renamePlaylist(id: Long,name: String) = write { execSQL("UPDATE lists SET name=? WHERE id=?",arrayOf(validName(name),id)) }
@@ -219,14 +281,27 @@ class LibraryStore private constructor(private val context: Context) {
         execSQL("UPDATE folders SET parent=? WHERE parent=?",arrayOf(parent,id))
         delete("folders","id=?",key); Unit
     }
-    suspend fun shiftTrack(id:String,delta:Int) = write {
-        val ordered = rawQuery("SELECT id FROM tracks ORDER BY position,id",null).rows{getString(0)}.toMutableList()
-        val at = ordered.indexOf(id)
-        if(at>=0) {
-            val dest=(at+delta).coerceIn(0,ordered.lastIndex)
-            ordered.removeAt(at); ordered.add(dest,id)
-            ordered.forEachIndexed{i,key->execSQL("UPDATE tracks SET position=? WHERE id=?",arrayOf(i,key))}
+    /** Move inside the observed scope without moving any tracks hidden by the view. */
+    suspend fun moveVisibleTrack(id:String,target:String,visible:Set<String>,playlistId:Long?=null) = write {
+        val scope=playlistId?.let{arrayOf(it.toString())}
+        val table=if(scope==null)"tracks" else "entries"
+        val column=if(scope==null)"id" else "track"
+        val where=if(scope==null) "" else "WHERE list=?"
+        val rows=rawQuery("SELECT $column,position FROM $table $where ORDER BY position,$column",scope).rows{getString(0) to getLong(1)}
+        val ordered=rows.map{it.first}
+        val moved=moveLibraryItem(ordered,visible,id,target)
+        if(moved!=ordered){
+            val suffix=if(scope==null)"" else " AND list=?"
+            compileStatement("UPDATE $table SET position=? WHERE $column=?$suffix").use{statement->
+                if(playlistId!=null)statement.bindLong(3,playlistId)
+                moved.forEachIndexed{i,key->
+                    if(key!=ordered[i]){
+                        statement.bindLong(1,rows[i].second);statement.bindString(2,key);statement.executeUpdateDelete()
+                    }
+                }
+            }
         }
+        Unit
     }
     /** A synced deletion must not erase the device's retained audio or a cloud provider's originals. */
     suspend fun forgetMetadata(id:String) = write { delete("tracks","id=?",arrayOf(id));Unit }

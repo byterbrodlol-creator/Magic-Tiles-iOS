@@ -47,42 +47,44 @@ internal object GameLooks {
         listOf(colors(a),colors(b),colors(card),colors(panel),colors(screen))+rows
     )
     private val customKey="game.looks.v1"
+    fun decode(j:JSONObject):SavedGameLook {
+        val id=j.getString("id");require(UUID.fromString(id).toString().equals(id,true))
+        val name=j.getString("name")
+        require(name.isNotBlank()&&name.codePointCount(0,name.length)<=60)
+        val rows=j.getJSONArray("colors")
+        require(rows.length()==13)
+        val out=(0 until 13).map{i->
+            val v=rows.getJSONArray(i)
+            require(if(i<5)v.length()==1 else v.length() in 2..(if(i==7)5 else 4))
+            (0 until v.length()).map{k->
+                val n=v.getLong(k);require(n in 0..0xFFFFFFFF)
+                Color(((n and 255) shl 24) or (n ushr 8))
+            }
+        }
+        return SavedGameLook(id.uppercase(java.util.Locale.ROOT),name,GamePalette(out))
+    }
     fun all(context:Context):List<SavedGameLook> {
         val raw=context.getSharedPreferences("interface",0).getString(customKey,null)?:return emptyList()
-        return runCatching{
+        return runCatching {
             val a=JSONArray(raw)
-            (0 until min(40,a.length())).mapNotNull{idx->
-                runCatching {
-                    val j=a.getJSONObject(idx);val id=j.getString("id");UUID.fromString(id);val name=j.getString("name")
-                    require(name.isNotBlank()&&name.length<=60)
-                    val rows=j.getJSONArray("colors")
-                    require(rows.length()==13)
-                    val out=(0 until 13).map{i->
-                        val v=rows.getJSONArray(i)
-                        require(if(i<5)v.length()==1 else v.length() in 2..(if(i==7)5 else 4))
-                        (0 until v.length()).map{k->
-                            val n=v.getLong(k);require(n in 0..0xFFFFFFFF)
-                            Color(((n and 255) shl 24) or (n ushr 8))
-                        }
-                    }
-                    SavedGameLook(id,name,GamePalette(out))
-                }.getOrNull()
-            }.distinctBy{it.id}
+            (0 until min(40,a.length())).mapNotNull{idx->runCatching{decode(a.getJSONObject(idx))}.getOrNull()}.distinctBy{it.id}
         }.getOrDefault(emptyList())
     }
-    fun save(context:Context,looks:List<SavedGameLook>) {
-        require(looks.size<=40&&looks.map{it.id}.distinct().size==looks.size)
+    fun encoded(looks:List<SavedGameLook>):JSONArray {
+        require(looks.size<=40&&looks.map{it.id.uppercase(java.util.Locale.ROOT)}.distinct().size==looks.size)
         fun byte(x:Float)=(x.coerceIn(0f,1f)*255).roundToLong()
-        val a=JSONArray(looks.map{l->
+        return JSONArray(looks.map{l->
             val stops=JSONArray(l.palette.stops.map{row->
                 JSONArray(row.map{c->byte(c.red)*0x1000000+byte(c.green)*0x10000+byte(c.blue)*0x100+byte(c.alpha)})
             })
             JSONObject().put("id",l.id).put("name",l.name).put("colors",stops)
         })
-        context.getSharedPreferences("interface",0).edit().putString(customKey,a.toString()).apply()
+    }
+    fun save(context:Context,looks:List<SavedGameLook>) {
+        context.getSharedPreferences("interface",0).edit().putString(customKey,encoded(looks).toString()).apply()
     }
     fun resolve(name:String,custom:List<SavedGameLook>,adaptive:Color?=null):GamePalette {
-        custom.firstOrNull{"Custom:${it.id}"==name}?.let{return it.palette}
+        custom.firstOrNull{"Custom:${it.id}".equals(name,true)}?.let{return it.palette}
         return when(name) {
             "Glass"->palette(0xFFBABAFF,0xFF7830F5,0xFF1B1F29,0xFF212436,0xFF121424,
                 colors(0xFFA1B8E6,0xFF918ACC,0xFF7AACD4),colors(0xFF303052,0xFF1F2942,0xFF121424),

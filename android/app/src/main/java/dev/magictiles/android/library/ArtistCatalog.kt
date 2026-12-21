@@ -8,7 +8,10 @@ import java.net.URI
 import java.net.URL
 import java.util.Locale
 
-internal data class ArtistSong(val id:Long,val artistId:Long,val title:String,val artist:String,val album:String,val store:String?,val sample:String?)
+internal data class ArtistSong(
+    val id:Long,val artistId:Long,val title:String,val artist:String,val album:String,
+    val store:String?,val sample:String?,val durationMs:Long=0
+)
 internal data class ArtistRelease(val id:Long,val title:String,val year:String,val count:Int)
 internal data class ArtistInfo(val songs:List<ArtistSong>,val releases:List<ArtistRelease>,val bio:String?,val wiki:String?,val related:List<String>,val failed:Boolean)
 internal object ArtistCatalog {
@@ -37,7 +40,8 @@ internal object ArtistCatalog {
         val id=optLong("trackId");val aid=optLong("artistId");val title=optString("trackName");val artist=optString("artistName")
         if(id<=0||aid<=0||title.isBlank()||artist.isBlank()||optString("wrapperType")!="track"||optString("kind","song")!="song")return null
         val store=storeURL(optString("trackViewUrl"),id)
-        return ArtistSong(id,aid,title,artist,optString("collectionName"),store, if(store==null)null else safe(optString("previewUrl")){it.endsWith(".itunes.apple.com")}?.toASCIIString())
+        return ArtistSong(id,aid,title,artist,optString("collectionName"),store, if(store==null)null else safe(optString("previewUrl")){it.endsWith(".itunes.apple.com")}?.toASCIIString(),
+            optLong("trackTimeMillis").takeIf{it in 1000..3_600_000L}?:0)
     }
     internal suspend fun album(id:Long):List<ArtistSong>{
         require(id>0)

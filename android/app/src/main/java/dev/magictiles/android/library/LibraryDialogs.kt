@@ -77,7 +77,11 @@ import dev.magictiles.android.model.Track
                     if(credit.isNotEmpty())Text(credit,style=MaterialTheme.typography.bodySmall)
                     Art(t,Modifier.size(82.dp))
                     Row { TextButton(onClick={coverPicker.launch(arrayOf("image/*","video/*"))}){Text(l("Change cover"))};TextButton(onClick={perform{store.setCover(id,null)}}){Text(l("Restore cover"))} }
-                    Input(l("Title"),title){title=it};Input(l("Artist"),artist){artist=it};Input(l("Album"),album){album=it};Input(l("Genre"),genre){genre=it};Input(l("Year"),year){year=it.filter(Char::isDigit).take(4)}
+                    Input(l("Title"),title){title=it};Input(l("Artist"),artist){artist=it}
+                    if(artist.isBlank()||artist==l("Unknown artist")||artist=="Unknown artist")splitLibraryCredit(title)?.let{(who,what)->
+                        TextButton(onClick={artist=who;title=what}){Text(l("Split artist & title"))}
+                    }
+                    Input(l("Album"),album){album=it};Input(l("Genre"),genre){genre=it};Input(l("Year"),year){year=it.filter(Char::isDigit).take(4)}
                     Text(l("Online lookup sends the title, artist, album and duration to the selected service."),style=MaterialTheme.typography.bodySmall)
                     Row { TextButton(enabled=!busy,onClick={lookup{
                         val result=MetadataLookup.cover(ctx,title,artist,album,t.durationMs)

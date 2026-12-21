@@ -33,6 +33,7 @@ internal data class SocialRoomEntry(val code:String?=null,val notice:String?=nul
 @Composable
 internal fun MatchScreen(tracks:List<Track>,difficulty:Difficulty,haptics:Boolean,latency:Double,socialEntry:SocialRoomEntry?=null,onBack:()->Unit) {
     val context=LocalContext.current
+    val shareTitle=tr("Share room code")
     val scope=rememberCoroutineScope()
     val rooms=remember{MatchRooms(context,scope)}
     val store=remember{LibraryStore.get(context)}
@@ -41,6 +42,7 @@ internal fun MatchScreen(tracks:List<Track>,difficulty:Difficulty,haptics:Boolea
     var mode by remember{mutableStateOf(MatchMode.SCORE)}
     var pickSong by remember{mutableStateOf(false)}
     var feedback by remember{mutableStateOf("")}
+    var confirmLeave by remember{mutableStateOf(false)}
     val accounts=remember{AccountClient.get(context)}
     var showFriends by remember{mutableStateOf(false)}
     var friends by remember{mutableStateOf(emptyList<org.json.JSONObject>())}
@@ -80,8 +82,12 @@ internal fun MatchScreen(tracks:List<Track>,difficulty:Difficulty,haptics:Boolea
         onDispose{rooms.close();rtc.removeJavascriptInterface("MagicRtc");rtc.destroy()}
     }
     fun leave(){
-        if(rooms.inRoom)rooms.close() else onBack()
+        if(rooms.inRoom)confirmLeave=true else onBack()
     }
+    if(confirmLeave)AlertDialog(onDismissRequest={confirmLeave=false},title={Text(tr("Leave this room?"))},
+        text={if(rooms.host)Text(tr("Leaving as host closes the room."))},confirmButton={TextButton(onClick={
+            confirmLeave=false;rooms.close()
+        }){Text(tr("Leave Room"))}},dismissButton={TextButton(onClick={confirmLeave=false}){Text(tr("Cancel"))}})
     BackHandler { leave() }
     Box(Modifier.fillMaxSize()) {
         AndroidView(factory={rtc},modifier=Modifier.size(1.dp))
@@ -90,8 +96,8 @@ internal fun MatchScreen(tracks:List<Track>,difficulty:Difficulty,haptics:Boolea
             key(match.round) {
                 val m=match.material
                 val song=remember(m){GameSelection(m.track,TrackAnalysis(m.offer.duration,emptyList(),null),m.notes)}
-                PlayingGame(song,m.notes,m.offer.difficulty,haptics,latency,false,0,{},onExit={rooms.close()},
-                    match=match,onMatchStats=rooms::submitStats)
+                PlayingGame(song,m.notes,m.offer.difficulty,haptics,latency,false,0,{},onExit={confirmLeave=true},
+                    match=match,onMatchStats=rooms::submitStats,matchHud={MatchHud(rooms.members,m.offer,rooms.player,rooms.connected)})
             }
         } else {
             Column(Modifier.fillMaxSize().safeDrawingPadding().padding(20.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
@@ -108,10 +114,22 @@ internal fun MatchScreen(tracks:List<Track>,difficulty:Difficulty,haptics:Boolea
                         Button(onClick={rooms.create(code)},enabled=code.length==6&&!rooms.busy){Text("Join room")}
                     }
                 } else {
-                    Text("Room ${rooms.code}",style=MaterialTheme.typography.titleLarge)
+                    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){
+                        Text("Room ${rooms.code}",style=MaterialTheme.typography.titleLarge)
+                        TextButton(enabled=rooms.code.length==6,onClick={
+                            val send=android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain")
+                                .putExtra(android.content.Intent.EXTRA_TEXT,"Magic Tiles · "+rooms.code)
+                            context.startActivity(android.content.Intent.createChooser(send,shareTitle))
+                        }){Text(tr("Share code"))}
+                    }
                     rooms.offer?.let{Text("${it.title} · ${it.artist} · ${it.mode.label}")}
+                    val offered=rooms.offer
+                    val finalLines=if(rooms.phase=="results"&&offered!=null)
+                        MatchStandings.order(rooms.members.map(MatchLine::from),offered.mode,offered::countFor,true) else emptyList()
                     LazyColumn(Modifier.weight(1f,fill=false)) {
-                        items(rooms.members,key={it.optString("id")}){member->
+                        if(finalLines.isNotEmpty()&&offered!=null){
+                            items(finalLines,key={it.id}){line->MatchResultCard(line,offered,mine=line.id==rooms.player)}
+                        } else items(rooms.members,key={it.optString("id")}){member->
                             val id=member.optString("id")
                             val stats=member.optJSONObject("stats")
                             val details=when{
@@ -171,7 +189,7 @@ internal fun MatchScreen(tracks:List<Track>,difficulty:Difficulty,haptics:Boolea
                     }
                     if(rooms.phase=="results"&&rooms.host)Button(onClick=rooms::rematch){Text("Rematch")}
                     if(rooms.phase=="match")Text("Waiting for synchronized start…")
-                    TextButton(onClick=rooms::close){Text("Leave room")}
+                    TextButton(onClick={confirmLeave=true}){Text("Leave room")}
                 }
                 if(rooms.busy)LinearProgressIndicator(Modifier.fillMaxWidth())
                 if(rooms.status.isNotBlank())Text(rooms.status)

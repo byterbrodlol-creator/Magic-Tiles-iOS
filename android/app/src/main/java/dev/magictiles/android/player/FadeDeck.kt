@@ -3,7 +3,6 @@ package dev.magictiles.android.player
 import android.content.Context
 import android.content.SharedPreferences
 import android.media.MediaMetadataRetriever
-import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import androidx.media3.common.*
@@ -46,7 +45,6 @@ internal class FadeDeck(
     }
     private val level get()=prefs.getFloat("volume",1f).coerceIn(0f,1f)
     init {prefs.registerOnSharedPreferenceChangeListener(prefsListener)}
-    private fun local(uri:Uri?)=uri!=null && uri.scheme in setOf("content","file","android.resource") && uri.authority!=context.packageName+".cloud"
     private fun locator(m:MediaItem)=m.requestMetadata.mediaUri ?: m.localConfiguration?.uri
     private fun currentPair(p:Player):Pair<String,String>?{
         if(!prefs.getBoolean("crossfade",false)||p.repeatMode==Player.REPEAT_MODE_ONE)return null
@@ -54,7 +52,8 @@ internal class FadeDeck(
         val next=p.nextMediaItemIndex
         if(next !in 0 until p.mediaItemCount || next==p.currentMediaItemIndex)return null
         val to=p.getMediaItemAt(next)
-        return if(!from.mediaId.startsWith("wave-temp:") && !to.mediaId.startsWith("wave-temp:") && local(locator(from)) && local(locator(to)) && from.mediaId!=to.mediaId) from.mediaId to to.mediaId else null
+        fun local(item:MediaItem)=supportsLocalCrossfade(locator(item)?.toString().orEmpty(),item.mediaId,context.packageName)
+        return if(local(from) && local(to) && from.mediaId!=to.mediaId) from.mediaId to to.mediaId else null
     }
     private fun clear(){
         handler.removeCallbacks(update);job?.cancel();job=null

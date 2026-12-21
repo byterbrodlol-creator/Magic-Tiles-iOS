@@ -42,6 +42,27 @@ import java.util.UUID
             store.deleteTrack(a.id); assertEquals(listOf(b.id),store.observePlaylists().first().first{it.id==imported}.trackIds)
         }finally{store.deletePlaylist(local);imported?.let{store.deletePlaylist(it)};store.deleteFolder(child);store.deleteFolder(folder);store.deleteTrack(a.id);store.deleteTrack(b.id)}
     }
+    @Test fun filteredOrderAndPlaylistOrderArePersistentAndIndependent()=runBlocking{
+        val store=LibraryStore.get(context)
+        val seed=UUID.randomUUID().toString()
+        val inputs=("abcd").map{Track(seed+it,it.toString(),"Test",uri="file:///not-accessed-"+it)}
+        val (a,gap,b,c)=inputs.map{it.id}
+        val ids=inputs.map{it.id}.toSet()
+        var playlistId:Long?=null
+        try{
+            store.upsert(inputs)
+            store.forgetMetadata(gap) // leave an actual sparse SQL position behind
+            playlistId=store.savePlaylist(seed,listOf(c,b,a))
+            store.moveVisibleTrack(a,c,setOf(a,c))
+            assertEquals(listOf(c,b,a),store.observeTracks().first().map{it.id}.filter{it in ids})
+            store.moveVisibleTrack(a,b,ids,playlistId)
+            assertEquals(listOf(c,a,b),store.observePlaylists().first().first{it.id==playlistId}.trackIds)
+            assertEquals(listOf(c,b,a),store.observeTracks().first().map{it.id}.filter{it in ids})
+        }finally{
+            playlistId?.let{store.deletePlaylist(it)}
+            ids.forEach{store.forgetMetadata(it)}
+        }
+    }
     @Test fun privateCopyOfActualAudioDeduplicatesAndSurvivesSourceLoss()=runBlocking{
         val store=LibraryStore.get(context);val source=File(context.cacheDir,UUID.randomUUID().toString()+".wav")
         val samples=ShortArray(8000){if(it%10==0)1 else 0}
@@ -52,7 +73,10 @@ import java.util.UUID
         source.writeBytes(buf.array())
         var id:String?=null
         try {
-            val t=store.importFile(Uri.fromFile(source),"Local fixture.wav");id=t.id;assertEquals("Local fixture",t.title);assertTrue(t.durationMs in 900L..1100L)
+            val wrongDuration=runCatching{store.importVerifiedFile(Uri.fromFile(source),"Local fixture.wav","Fixture exact","Synthetic artist",44_000)}.exceptionOrNull()
+            assertTrue(wrongDuration is IllegalArgumentException)
+            val t=store.importVerifiedFile(Uri.fromFile(source),"Local fixture.wav","Fixture exact","Synthetic artist",1000);id=t.id
+            assertEquals("Fixture exact",t.title);assertEquals("Synthetic artist",t.artist);assertTrue(t.durationMs in 900L..1100L)
             assertEquals(t.id,store.importFile(Uri.fromFile(source)).id)
             val copy=File(Uri.parse(t.uri).path!!);assertNotEquals(source,copy);assertArrayEquals(source.readBytes(),copy.readBytes())
             assertTrue(source.delete());assertTrue(copy.isFile);store.deleteTrack(t.id);assertFalse(copy.exists())

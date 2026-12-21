@@ -16,22 +16,23 @@ import java.io.File
 
 @Composable internal fun BackupPanel(){
     val c=LocalContext.current;val scope=rememberCoroutineScope()
-    var versions by remember{mutableStateOf(emptyList<File>())};var withAudio by remember{mutableStateOf(false)};var notice by remember{mutableStateOf("")}
+    var versions by remember{mutableStateOf(emptyList<File>())};var withAudio by remember{mutableStateOf(false)};var withStats by remember{mutableStateOf(false)};var notice by remember{mutableStateOf("")}
     var busy by remember{mutableStateOf(false)};var work by remember{mutableStateOf<Job?>(null)};var restore by remember{mutableStateOf<Uri?>(null)}
     fun run(block:suspend ()->Unit){if(busy)return;busy=true;work=scope.launch{try{block()}catch(e:CancellationException){notice="Cancelled"}catch(e:Exception){notice=e.message?:"Backup operation failed"}finally{busy=false;versions=SpectrumBackup.versions(c)}}}
     LaunchedEffect(Unit){versions=withContext(Dispatchers.IO){SpectrumBackup.versions(c)}}
     val export=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")){uri->if(uri!=null)run{
         withContext(Dispatchers.IO){val f=File.createTempFile("spectrum-",".part",c.cacheDir)
-            try{SpectrumBackup.export(c,f,withAudio);c.contentResolver.openOutputStream(uri,"wt")?.use{out->f.inputStream().use{it.copyTo(out)}}?:error("Could not write destination")}finally{f.delete()}}
+            try{SpectrumBackup.export(c,f,withAudio,withStats);c.contentResolver.openOutputStream(uri,"wt")?.use{out->f.inputStream().use{it.copyTo(out)}}?:error("Could not write destination")}finally{f.delete()}}
         notice="Export complete"
     }}
     val pick=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->restore=uri}
     LazyColumn(contentPadding=PaddingValues(bottom=32.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
-        item{Text("Spectrum backups",style=MaterialTheme.typography.headlineMedium);Text("Back up local tracks, edits, covers, favorites, lyrics, and ordered playlists. Metadata only by default. Archives are not encrypted; use a private destination.")}
+        item{Text("Spectrum backups",style=MaterialTheme.typography.headlineMedium);Text("Back up local tracks, playlists, album collections, covers, lyrics, custom charts and themes. Weekly listening history uses its own ZIP in Settings. Archives are not encrypted.")}
         if(notice.isNotEmpty())item{Text(notice)}
         item{Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){Switch(withAudio,{withAudio=it},enabled=!busy);Text(" Include local audio")}}
+        item{Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){Switch(withStats,{withStats=it},enabled=!busy);Text(" Include local game history")}}
         if(busy)item{LinearProgressIndicator(Modifier.fillMaxWidth());TextButton(onClick={work?.cancel()}){Text("Cancel")}}
-        item{Button(onClick={run{SpectrumBackup.save(c,withAudio);notice="Saved on this device"}},enabled=!busy){Text("Save a version")}}
+        item{Button(onClick={run{SpectrumBackup.save(c,withAudio,includeStats=withStats);notice="Saved on this device"}},enabled=!busy){Text("Save a version")}}
         item{OutlinedButton(onClick={export.launch("MagicTiles.spectrum")},enabled=!busy){Text("Export with Files")}}
         item{OutlinedButton(onClick={pick.launch(arrayOf("*/*"))},enabled=!busy){Text("Restore from Files")}}
         items(versions,key={it.name}){f->OutlinedCard(onClick={restore=Uri.fromFile(f)},modifier=Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){Text(f.name);Text("${f.length()/1024} KiB",style=MaterialTheme.typography.bodySmall)}}}

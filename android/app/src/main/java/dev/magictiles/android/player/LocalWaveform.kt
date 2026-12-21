@@ -13,14 +13,15 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.nio.ByteOrder
-import kotlin.math.abs
-import kotlin.math.max
-import kotlin.math.sqrt
 
 internal object LocalWaveform {
-    private val cache=LruCache<String,FloatArray>(12)
-    suspend fun load(context:Context,source:String):FloatArray? = withContext(Dispatchers.IO){
-        cache.get(source)?.let { return@withContext it }
+    private data class Key(val uri:String,val bins:Int)
+    private val cache=object:LruCache<Key,FloatArray>(160*1024){
+        override fun sizeOf(key:Key,value:FloatArray)=value.size*4+128
+    }
+    suspend fun load(context:Context,source:String,binCount:Int=96):FloatArray? = withContext(Dispatchers.IO){
+        val bucket=Key(source,binCount.coerceIn(1,8192))
+        cache.get(bucket)?.let { return@withContext it }
         val uri=Uri.parse(source)
         if(uri.scheme !in setOf("content","file","android.resource")) return@withContext null
         val ex=MediaExtractor()
@@ -36,8 +37,8 @@ internal object LocalWaveform {
             decoder=codec;codec.configure(format,null,null,0);codec.start()
             var channels=format.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceAtLeast(1)
             var rate=format.getInteger(MediaFormat.KEY_SAMPLE_RATE).coerceAtLeast(1)
-            var floatPcm=false
-            val info=MediaCodec.BufferInfo();val bins=DoubleArray(96);val counts=IntArray(96)
+            var encoding=AudioFormat.ENCODING_PCM_16BIT
+            val info=MediaCodec.BufferInfo();val samples=WaveformAccumulator(duration,bucket.bins)
             var eosIn=false;var eosOut=false;var stalled=0
             while(!eosOut && stalled<1200){
                 currentCoroutineContext().ensureActive()
@@ -56,30 +57,46 @@ internal object LocalWaveform {
                 if(out==MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
                     val f=codec.outputFormat
                     channels=f.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceAtLeast(1);rate=f.getInteger(MediaFormat.KEY_SAMPLE_RATE).coerceAtLeast(1)
-                    floatPcm=f.containsKey(MediaFormat.KEY_PCM_ENCODING) && f.getInteger(MediaFormat.KEY_PCM_ENCODING)==AudioFormat.ENCODING_PCM_FLOAT
+                    if(f.containsKey(MediaFormat.KEY_PCM_ENCODING))encoding=f.getInteger(MediaFormat.KEY_PCM_ENCODING)
                 } else if(out>=0){
-                    val data=codec.getOutputBuffer(out)?.order(ByteOrder.nativeOrder())
-                    if(data!=null) {
-                        val bytes=if(floatPcm)4 else 2
-                        val frames=info.size/(channels*bytes)
-                        for(frame in 0 until frames step 8) {
-                            val bin=((info.presentationTimeUs+frame*1_000_000L/rate)*bins.size/duration).toInt().coerceIn(bins.indices)
-                            val base=info.offset+frame*channels*bytes
-                            for(c in 0 until channels){
-                                val v=if(floatPcm)data.getFloat(base+c*bytes).toDouble() else data.getShort(base+c*bytes)/32768.0
-                                if(v.isFinite()){bins[bin]+=v*v;counts[bin]++}
+                    try {
+                        val data=codec.getOutputBuffer(out)?.order(ByteOrder.nativeOrder())
+                        if(data!=null && info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG==0) {
+                            if(channels !in 1..32 || rate !in 8000..384000)return@withContext null
+                            val bytes=when(encoding){
+                                AudioFormat.ENCODING_PCM_8BIT->1
+                                AudioFormat.ENCODING_PCM_16BIT->2
+                                21->3 // PCM24 packed, runtime may report it on Android 12+
+                                AudioFormat.ENCODING_PCM_FLOAT,22->4
+                                else->return@withContext null
+                            }
+                            require(info.offset>=0 && info.size>=0 && info.offset<=data.limit()-info.size)
+                            val frames=info.size/(channels*bytes)
+                            for(frame in 0 until frames step 8) {
+                                val time=info.presentationTimeUs+frame*1_000_000L/rate
+                                val start=info.offset+frame*channels*bytes
+                                for(c in 0 until channels){
+                                    val at=start+c*bytes
+                                    val v=when(encoding){
+                                        AudioFormat.ENCODING_PCM_FLOAT->data.getFloat(at).toDouble()
+                                        AudioFormat.ENCODING_PCM_8BIT->((data.get(at).toInt() and 255)-128)/128.0
+                                        21->{val lo=data.get(at).toInt() and 255;val mid=data.get(at+1).toInt() and 255;val hi=data.get(at+2).toInt()
+                                            ((hi shl 16) or (mid shl 8) or lo)/8388608.0}
+                                        22->data.getInt(at)/2147483648.0
+                                        else->data.getShort(at)/32768.0
+                                    }
+                                    samples.sample(time,v)
+                                }
                             }
                         }
-                    }
-                    eosOut=(info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM)!=0
-                    codec.releaseOutputBuffer(out,false);progress=true
+                        eosOut=(info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM)!=0
+                    } finally {codec.releaseOutputBuffer(out,false)}
+                    progress=true
                 }
                 stalled=if(progress)0 else stalled+1
             }
-            if(!eosOut || counts.sum()==0) return@withContext null
-            val rms=FloatArray(bins.size){i->sqrt(bins[i]/counts[i].coerceAtLeast(1)).toFloat()}
-            val peak=(rms.maxOrNull() ?: 0f).coerceAtLeast(0.001f)
-            FloatArray(rms.size){rms[it]/peak}.also{cache.put(source,it)}
+            if(!eosOut)return@withContext null
+            samples.finish()?.also{cache.put(bucket,it)}
         } catch(e:CancellationException){throw e} catch(_:Exception){null} finally {runCatching{decoder?.stop()};runCatching{decoder?.release()};ex.release()}
     }
 }

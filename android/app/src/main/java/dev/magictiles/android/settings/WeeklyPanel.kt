@@ -1,99 +1,197 @@
 package dev.magictiles.android.settings
+
 import android.content.SharedPreferences
+import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
-import androidx.compose.foundation.shape.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.*
 import androidx.compose.ui.draw.*
-import androidx.compose.ui.geometry.*
 import androidx.compose.ui.graphics.*
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
+import coil.compose.AsyncImage
+import dev.magictiles.android.library.LibraryStore
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import org.json.JSONObject
 import java.time.*
-import java.time.format.*
+import java.time.format.DateTimeFormatter
 import java.util.Locale
+import java.util.UUID
 import kotlin.math.*
 
-internal fun interval(d:LocalDate):String {val f=DateTimeFormatter.ofPattern("d MMM",Locale.getDefault());return d.format(f)+" – "+d.plusDays(6).format(f)}
-internal fun dayName(i:Int,full:Boolean=false):String=DayOfWeek.of(i+1).getDisplayName(if(full)TextStyle.FULL else TextStyle.SHORT,Locale.getDefault())
-@Composable private fun displayTime(sec:Double,hours:Boolean):String{val m=(sec/60).roundToInt();return if(hours && m>=60)"${m/60} "+tr("hr")+" ${m%60} "+tr("min") else "$m "+tr("min")}
-@Composable internal fun WeeklyPanel(profile:JSONObject?,prefs:SharedPreferences,close:()->Unit){
+internal fun interval(d:LocalDate,locale:Locale=Locale.getDefault()):String {
+    val end=d.plusDays(6);val ru=locale.language=="ru"
+    val same=d.month==end.month
+    fun date(day:LocalDate,pattern:String)=day.format(DateTimeFormatter.ofPattern(pattern,locale))
+    val l=date(d,if(ru)if(same)"d" else "d MMM" else "MMMM d")
+    val r=date(end,if(ru)if(same)"d MMMM" else "d MMM" else if(same)"d" else "MMMM d")
+    return l+(if(same)"–" else " – ")+r
+}
+private val shortDays=listOf("Mon","Tue","Wed","Thu","Fri","Sat","Sun")
+private val longDays=listOf("Monday","Tuesday","Wednesday","Thursday","Friday","Saturday","Sunday")
+@Composable internal fun weeklyDay(i:Int,full:Boolean=false):String=tr((if(full)longDays else shortDays)[i])
+internal fun dayName(i:Int,full:Boolean=false):String=DayOfWeek.of(i+1).getDisplayName(
+    if(full)java.time.format.TextStyle.FULL else java.time.format.TextStyle.SHORT,Locale.getDefault())
+@Composable internal fun displayTime(sec:Double,hours:Boolean):String=displayMinutes((sec/60).roundToInt(),hours)
+@Composable internal fun displayMinutes(m:Int,hours:Boolean):String {
+    val n=abs(m);val hr=n/60;val min=n%60
+    return (if(m<0)"−" else "")+if(hours&&hr>0)"$hr "+tr("hr")+(if(min>0)" $min "+tr("min") else "") else "$n "+tr("min")
+}
+@Composable internal fun weeklyFormat(key:String,vararg value:Any):String {
+    val locale=LocalConfiguration.current.locales[0]
+    return String.format(locale,tr(key).replace("%lld","%d").replace("%@","%s"),*value)
+}
+@Composable internal fun weeklyDelta(minutes:Int):String=if(minutes==0)"—" else (if(minutes>0)"+" else "")+displayMinutes(minutes,false)
+@Composable internal fun weekLabel(date:LocalDate)=interval(date,LocalConfiguration.current.locales[0])
+
+internal fun coverKey(id:String):String = runCatching { UUID.fromString(id) }
+    .getOrElse { UUID.nameUUIDFromBytes(id.toByteArray(Charsets.UTF_8)) }.toString()
+@Composable internal fun WeeklyArt(uri:String?, side:Dp, round:Boolean=false) {
+    val k=skin()
+    val shape=if(round)RoundedCornerShape(50) else RoundedCornerShape(if(k.apple)6.dp else 0.dp)
+    Box(Modifier.size(side).clip(shape).background(Brush.linearGradient(listOf(k.panel,k.base))),contentAlignment=Alignment.Center){
+        if(uri!=null)AsyncImage(uri,null,Modifier.fillMaxSize(),contentScale=ContentScale.Crop)
+        else Text("♫",color=k.muted,fontWeight=FontWeight.Bold)
+    }
+}
+@Composable internal fun WeeklyPanel(profile:JSONObject?,prefs:SharedPreferences,close:()->Unit,systemMotionAllowed:Boolean=true,headerDrag:Modifier=Modifier) {
     val k=skin();val ctx=LocalContext.current;val store=remember{HistoryStore.get(ctx)}
-    val now=monday()
-    var startDay by rememberSaveable{mutableLongStateOf(now.toEpochDay())};val start=LocalDate.ofEpochDay(startDay)
-    var first by remember{mutableStateOf(now)}
-    var week by remember{mutableStateOf(WeekBuilder(start).build())};var previous by remember{mutableStateOf(WeekBuilder(start.minusWeeks(1)).build())}
-    var picker by remember{mutableStateOf(false)};var story by remember{mutableStateOf<WeekReport?>(null)}
-    val revision by store.version.collectAsState();var err by remember{mutableStateOf(false)};var retry by remember{mutableIntStateOf(0)}
-    val comparison=prefs.getBoolean("weeklyCompare",true);val h=prefs.getBoolean("weeklyHours",false)
-    LaunchedEffect(start,revision,retry){try{week=store.report(start);previous=store.report(start.minusWeeks(1));first=store.first()?:now;err=false}catch(e:Exception){if(e is kotlinx.coroutines.CancellationException)throw e;err=true}}
-    Row(Modifier.fillMaxWidth().height(62.dp).padding(horizontal=14.dp),verticalAlignment=Alignment.CenterVertically){Spacer(Modifier.size(35.dp));Spacer(Modifier.width(10.dp));Column(Modifier.weight(1f)){Text(profile?.optString("nickname")?:tr("Profile"),color=k.ink,fontWeight=FontWeight.Bold,maxLines=1);Hint("Recap")};IconButton(onClick=close,modifier=Modifier.semantics{contentDescription="Close recap"}){Text("×",color=k.ink,fontSize=30.sp)}}
-    key(start){Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal=14.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
-        Row(verticalAlignment=Alignment.CenterVertically){TextButton(onClick={startDay-=7},enabled=start>first){Text("‹")};TextButton(onClick={picker=true},modifier=Modifier.weight(1f)){Text(interval(start),color=k.ink,fontWeight=FontWeight.Bold)};TextButton(onClick={startDay+=7},enabled=start<now){Text("›")}}
-        if(err)Choice("Retry loading listening history"){retry++}
-        WeeklyTicket(week,previous,comparison,h,prefs.getBoolean("weeklyMotion",true),{offset->val next=start.plusWeeks(offset.toLong());if(next in first..now)startDay=next.toEpochDay()},{story=week})
-        if(week.plays==0)Hint("No listening time this week")
-        DailyPanel(week,previous,comparison,h);HourlyPanel(week,h);RankingPanel(week,previous,comparison,h);SkipPanel(week)
-        Spacer(Modifier.height(20.dp))
-    }}
-    if(picker)AlertDialog(onDismissRequest={picker=false},title={Text(tr("Choose week"))},text={
-        val count=((now.toEpochDay()-first.toEpochDay()).coerceAtLeast(0)/7+1).toInt()
-        LazyColumn(Modifier.heightIn(max=400.dp)){items(count){i->val date=now.minusWeeks(i.toLong());TextButton(onClick={startDay=date.toEpochDay();picker=false}){Text(interval(date)+(if(date==start)"   ✓"else ""))}}}
-    },confirmButton={TextButton(onClick={picker=false}){Text(tr("Close"))}})
-    story?.let{WeeklyStories(it){story=null}}
-}
-@Composable private fun DailyPanel(w:WeekReport,p:WeekReport,compare:Boolean,h:Boolean){
-    var style by rememberSaveable{mutableIntStateOf(1)};var d by rememberSaveable{mutableIntStateOf(0)};val k=skin()
-    Title("Weekly by day");Segments(listOf("Weekly graph","Weekly ring","Weekly table"),style,{style=it})
-    if(style==0){
-        Row(Modifier.fillMaxWidth().height(130.dp),verticalAlignment=Alignment.Bottom, horizontalArrangement=Arrangement.spacedBy(4.dp)){repeat(7){i->
-            val max=max(1.0,max(w.days.maxOrNull()?:1.0,if(compare)p.days.maxOrNull()?:1.0 else 0.0))
-            Column(Modifier.fillMaxHeight().weight(1f).clickable{d=i},verticalArrangement=Arrangement.Bottom,horizontalAlignment=Alignment.CenterHorizontally){
-                Row(Modifier.weight(1f),verticalAlignment=Alignment.Bottom){if(compare)Box(Modifier.width(6.dp).fillMaxHeight((p.days[i]/max).toFloat().coerceIn(.005f,1f)).background(k.muted.copy(alpha=.55f)));Box(Modifier.width(16.dp).fillMaxHeight((w.days[i]/max).toFloat().coerceIn(.005f,1f)).background(if(i==d)k.ink else k.accent))}
-                Text(dayName(i),color=k.muted,fontSize=10.sp)
-            }
-        }}
-    }else if(style==1){
-        val sum=w.days.sum()
-        Row(verticalAlignment=Alignment.CenterVertically, horizontalArrangement=Arrangement.spacedBy(14.dp)){
-            Canvas(Modifier.size(138.dp).pointerInput(w){detectTapGestures{pt->if(sum>0){val angle=(Math.toDegrees(atan2((pt.y-size.height/2).toDouble(),(pt.x-size.width/2).toDouble()))+450)%360;var acc=0.0;w.days.forEachIndexed{i,v->if(angle>=acc&&angle<acc+v/sum*360)d=i;acc+=v/sum*360}}}}){val inx=12.dp.toPx();val ring=Size(size.width-2*inx,size.height-2*inx);var angle=-90f;drawArc(k.panel,0f,360f,false,Offset(inx,inx),ring,style=Stroke(16.dp.toPx()));w.days.forEachIndexed{i,v->if(sum>0&&v>0){val a=(v/sum*360).toFloat();drawArc(if(i==d)k.ink else k.accent.copy(alpha=.35f+.09f*i),angle,max(0f,a-2f),false,Offset(inx,inx),ring,style=Stroke(16.dp.toPx()));angle+=a}}}
-            Column{repeat(7){i->Text(dayName(i)+"  "+displayTime(w.days[i],h),Modifier.clickable{d=i},color=if(d==i)k.accent else k.muted,fontSize=12.sp)}}
+    var now by remember{mutableStateOf(monday())}
+    LaunchedEffect(Unit){while(true){delay(30_000);now=monday()}}
+    var requested by rememberSaveable{mutableStateOf<Long?>(null)}
+    val desired=requested?.let(LocalDate::ofEpochDay)?:now
+    var page by remember{mutableStateOf<WeekPage?>(null)}
+    var direction by remember{mutableIntStateOf(0)}
+    var picker by remember{mutableStateOf(false)}
+    var story by remember{mutableStateOf<WeekReport?>(null)}
+    val revision by store.version.collectAsState()
+    var err by remember{mutableStateOf(false)}
+    var retry by remember{mutableIntStateOf(0)}
+    val comparison by prefBool(prefs,"weeklyCompare",true)
+    val hours by prefBool(prefs,"weeklyHours",false)
+    val animate by prefBool(prefs,"weeklyMotion",true)
+    val motion=animate&&systemMotionAllowed
+    val library by LibraryStore.get(ctx).observeTracks().collectAsState(initial=emptyList())
+    val art=remember(library){library.mapNotNull{t->t.artworkUri?.let{coverKey(t.id) to it}}.toMap()}
+    LaunchedEffect(desired,now,revision,retry){
+        try {
+            val result=store.page(desired,now)
+            direction=page?.week?.first?.let{result.week.first.compareTo(it).sign}?:0
+            page=result
+            if(requested!=null && result.week.first!=desired)requested=if(result.week.first==now)null else result.week.first.toEpochDay()
+            err=false
+        } catch(e:Exception) {
+            if(e is CancellationException)throw e
+            err=true
         }
-    }else{repeat(7){i->Row(Modifier.fillMaxWidth().clickable{d=i}){Text(dayName(i),Modifier.weight(1f),color=k.ink);Text(displayTime(w.days[i],h),color=k.ink);Text("  ·  ${w.dailyPlays[i]}",color=k.muted);if(compare)Text("  Δ ${((w.days[i]-p.days[i])/60).roundToInt()}",color=k.muted)}}}
-    Hint(dayName(d,true)+" · "+displayTime(w.days[d],h)+" · ${w.dailyPlays[d]} "+tr("Weekly starts"))
-}
-@Composable private fun HourlyPanel(w:WeekReport,h:Boolean){
-    val k=skin();var cell by rememberSaveable{mutableIntStateOf(0)};val peak=w.grid.maxOf{it.maxOrNull()?:0.0}.coerceAtLeast(1.0)
-    Title("Weekly by hour")
-    Canvas(Modifier.fillMaxWidth().height(112.dp).semantics{contentDescription="7 day, 24 hour listening heatmap"}.pointerInput(w){detectTapGestures{p->cell=((p.y*7/size.height).toInt().coerceIn(0,6)*24+(p.x*24/size.width).toInt().coerceIn(0,23))}}){val wd=size.width/24;val ht=size.height/7;for(d in 0..6)for(hr in 0..23){val v=w.grid[d][hr]/peak;drawRoundRect(if(d*24+hr==cell)k.ink else if(v>0)k.accent.copy(alpha=(.22+.78*v).toFloat())else k.panel,Offset(wd*hr+1,ht*d+1),Size(max(1f,wd-2),max(1f,ht-2)),CornerRadius(2f,2f))}}
-    Row(verticalAlignment=Alignment.CenterVertically){TextButtonCompat("‹"){cell=(cell+167)%168};Column(Modifier.weight(1f)){Hint(dayName(cell/24)+" · %02d:00".format(cell%24)+" · "+displayTime(w.grid[cell/24][cell%24],h))};TextButtonCompat("›"){cell=(cell+1)%168}}
-    Hint(tr("Weekly peak hour")+" · %02d:00".format(w.peakHour))
-}
-@Composable private fun RankingPanel(w:WeekReport,prev:WeekReport,compare:Boolean,h:Boolean){
-    val k=skin();var tab by rememberSaveable{mutableIntStateOf(0)};var metric by rememberSaveable{mutableIntStateOf(0)};var desc by rememberSaveable{mutableStateOf(true)};var all by rememberSaveable{mutableStateOf(false)};var detail by rememberSaveable{mutableStateOf("")}
-    Title("Weekly top");Segments(listOf("Tracks","Weekly artists","Albums"),tab,{tab=it;all=false;detail=""})
-    Row{listOf("Weekly sort time","Weekly sort plays").forEachIndexed{i,s->TextButtonCompat(tr(s)+(if(i==metric)if(desc)" ↓"else " ↑"else "")){if(metric==i)desc=!desc else{metric=i;desc=true}}}}
-    fun ranked(v:WeekReport):List<TopEntry>{val l=when(tab){0->v.tracks;1->v.artists;else->v.albums};return l.sortedWith(compareBy<TopEntry>{(if(metric==0)it.seconds else it.plays.toDouble())*(if(desc)-1 else 1)}.thenByDescending{if(metric==0)it.plays.toDouble()else it.seconds}.thenBy{it.id})}
-    val rows=ranked(w);val positions=if(compare&&desc)ranked(prev).mapIndexed{i,r->r.id to i}.toMap()else emptyMap()
-    rows.take(if(all)rows.size else 5).forEachIndexed{i,r->Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(k.radius)).background(k.panel).clickable{detail=if(detail==r.id)""else r.id}.padding(12.dp)){
-        Row{Text("${i+1}   ",color=k.accent,fontWeight=FontWeight.Bold);Column(Modifier.weight(1f)){Text(r.title.ifBlank{"—"},color=k.ink,maxLines=2);Hint(r.subtitle)};Text(if(metric==0)displayTime(r.seconds,h)else r.plays.toString(),color=k.muted)}
-        if(detail==r.id){Hint("${r.plays} "+tr("Weekly starts")+" · "+dayName(r.days.indices.maxByOrNull{r.days[it]}?:0));if(compare&&desc)Hint(positions[r.id]?.let{"Δ ${it-i}"}?:tr("Weekly new"))}
-    }}
-    if(rows.size>5)TextButtonCompat(if(all)tr("Weekly collapse")else tr("Weekly show all").replace("%lld",rows.size.toString())){all=!all}
-}
-@Composable private fun SkipPanel(w:WeekReport){
-    var expanded by rememberSaveable{mutableStateOf(false)};var tab by rememberSaveable{mutableIntStateOf(0)}
-    Choice("Weekly skip summary"," ${w.skips.sumOf{it.count}}"){expanded=!expanded}
-    if(expanded){if(w.skips.isEmpty())Hint("Weekly no skips")else{Segments(listOf("Weekly fastest","Weekly frequent","Weekly average"),tab,{tab=it});val rows=when(tab){1->w.skips.sortedByDescending{it.count};2->w.skips.sortedBy{it.average};else->w.skips};rows.forEach{Hint(it.title+" · "+when(tab){1->it.count.toString();2->"%.1f s".format(it.average);else->"%.1f s".format(it.fastest)})}}}
+    }
+    fun select(date:LocalDate){requested=if(date==now)null else date.toEpochDay()}
+    val selected=page?.week?.first?:now
+    val first=page?.first?:now
+    Row(Modifier.fillMaxWidth().height(62.dp).padding(horizontal=14.dp),verticalAlignment=Alignment.CenterVertically){
+        Spacer(Modifier.width(45.dp))
+        Column(Modifier.weight(1f).fillMaxHeight().then(headerDrag),verticalArrangement=Arrangement.Center){Text(profile?.optString("nickname")?:tr("Profile"),color=k.ink,fontWeight=FontWeight.Bold,maxLines=1);Hint("Recap")}
+        IconButton(onClick=close,modifier=Modifier.semantics{contentDescription="Close recap"}){Text("×",color=k.ink,fontSize=30.sp)}
+    }
+    val scroll=rememberScrollState()
+    LaunchedEffect(selected){scroll.scrollTo(0)}
+    Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(horizontal=14.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
+        val prev=tr("Previous week");val next=tr("Next week");val choose=tr("Choose week")
+        Row(verticalAlignment=Alignment.CenterVertically) {
+            TextButton(onClick={select(selected.minusWeeks(1))},enabled=selected>first,modifier=Modifier.semantics{contentDescription=prev}){Text("‹")}
+            TextButton(onClick={picker=true},modifier=Modifier.weight(1f).semantics{contentDescription=choose}) {
+                Text(weekLabel(selected)+"  ⌄",color=k.ink,fontWeight=FontWeight.Bold)
+            }
+            TextButton(onClick={select(selected.plusWeeks(1))},enabled=selected<now,modifier=Modifier.semantics{contentDescription=next}){Text("›")}
+        }
+        if(err)Choice("Retry loading listening history"){retry++}
+        page?.let { value ->
+            val shift=remember{Animatable(0f)}
+            LaunchedEffect(selected,motion) {
+                if(motion && direction!=0){shift.snapTo(direction*32f);shift.animateTo(0f,tween(340,easing=FastOutSlowInEasing))}
+                else shift.snapTo(0f)
+            }
+            Column(Modifier.graphicsLayer{translationX=shift.value.dp.toPx();alpha=1f-abs(shift.value)/80f}) {
+                WeeklyReportContent(value.week,value.previous,comparison,hours,motion,art,{
+                    val target=selected.plusWeeks(it.toLong())
+                    if(target in first..now)select(target)
+                },{story=value.week})
+            }
+        }
+        Spacer(Modifier.height(32.dp))
+    }
+    if(picker)WeeklyPicker(store,first,now,selected,art,{picker=false},{select(it);picker=false})
+    story?.let{WeeklyStories(it,art,motion){story=null}}
 }
 
+@Composable internal fun WeeklyReportContent(
+    week:WeekReport,previous:WeekReport,compare:Boolean,hours:Boolean,motion:Boolean,
+    art:Map<String,String>,onWeek:(Int)->Unit,onStory:()->Unit,
+) {
+    BoxWithConstraints(Modifier.fillMaxWidth()){
+        val landscape=maxWidth>=600.dp
+        Column(verticalArrangement=Arrangement.spacedBy(16.dp)) {
+            if(landscape) Row(horizontalArrangement=Arrangement.spacedBy(20.dp)){
+                Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(16.dp)){
+                    WeeklyTicket(week,previous,compare,hours,motion,art,onWeek,onStory)
+                    DailyPanel(week,previous,compare,hours,motion)
+                    HourlyPanel(week)
+                }
+                Column(Modifier.weight(1f)){RankingPanel(week,previous,compare,hours,motion,art)}
+            } else {
+                WeeklyTicket(week,previous,compare,hours,motion,art,onWeek,onStory)
+                DailyPanel(week,previous,compare,hours,motion)
+                RankingPanel(week,previous,compare,hours,motion,art)
+                HourlyPanel(week)
+            }
+            if(week.plays==0)Hint("No listening time this week")
+            SkipPanel(week,art,motion)
+        }
+    }
+}
+
+@Composable private fun WeeklyPicker(store:HistoryStore,first:LocalDate,now:LocalDate,selected:LocalDate,art:Map<String,String>,close:()->Unit,select:(LocalDate)->Unit){
+    val k=skin()
+    AlertDialog(
+        onDismissRequest=close,title={Text(tr("Choose week"))},text={
+            val count=((now.toEpochDay()-first.toEpochDay()).coerceAtLeast(0)/7+1).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+            LazyColumn(Modifier.heightIn(max=405.dp)){
+                items(count){i->
+                    val date=now.minusWeeks(i.toLong())
+                    val report by produceState<WeekReport?>(null,date,store){
+                        value=try{store.report(date)}catch(e:Exception){if(e is CancellationException)throw e;null}
+                    }
+                    val chosen=date==selected
+                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable{select(date)}.semantics{this.selected=chosen}.padding(vertical=7.dp),horizontalArrangement=Arrangement.spacedBy(9.dp),verticalAlignment=Alignment.CenterVertically){
+                        WeeklyArt(report?.tracks?.firstOrNull()?.let{art[coverKey(it.artworkId)]},42.dp)
+                        Column(Modifier.weight(1f)){
+                            Text(weekLabel(date),fontWeight=FontWeight.Bold,maxLines=1,overflow=TextOverflow.Ellipsis)
+                            Text(report?.let{r->displayTime(r.totalSeconds,true)+(r.artists.firstOrNull()?.title?.takeIf{it.isNotBlank()}?.let{" · "+it}?:"")}?: " ",color=k.muted,fontSize=12.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
+                        }
+                        if(chosen)Text("✓",color=k.accent)
+                    }
+                }
+            }
+        },confirmButton={TextButton(onClick=close){Text(tr("Close"))}},
+    )
+}
+
+@Composable internal fun StatRow(label:String,value:String,tag:String?=null) {
+    val k=skin()
+    Row(Modifier.fillMaxWidth().then(if(tag==null)Modifier else Modifier.testTag(tag)).semantics(mergeDescendants=true) {},verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
+        Text(tr(label),Modifier.weight(1f),color=k.muted,fontSize=13.sp)
+        Text(value,color=k.ink,fontWeight=FontWeight.Bold,fontSize=13.sp)
+    }
+}

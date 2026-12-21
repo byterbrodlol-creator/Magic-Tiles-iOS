@@ -6,6 +6,15 @@ import androidx.compose.ui.platform.LocalConfiguration
 import dev.magictiles.android.settings.MagicStrings
 
 private val additionalRu=mapOf(
+    "Telegram will receive the track title and artist. Only an exact, saveable match will be imported." to "Бот Telegram получит название трека и имя исполнителя. Импортируется только точная версия, которую разрешено сохранить.",
+    "Checking the Telegram catalog" to "Проверка каталога Telegram",
+    "Waiting for the selected recording" to "Ожидание выбранной записи",
+    "Downloading the verified recording" to "Загрузка проверенной записи",
+    "No unambiguous saveable version was returned." to "Бот не вернул однозначную версию, которую можно сохранить.",
+    "Could not import this Telegram recording." to "Не удалось импортировать запись из Telegram.",
+    "Recording saved in your library." to "Запись сохранена в медиатеке.",
+    "Playlist order" to "Порядок плейлиста","Offline add to queue" to "Добавить в очередь","Offline play next" to "Воспроизвести следующим",
+    "Split artist & title" to "Разделить исполнителя и название",
     "The online artist profile looks up this artist on iTunes, Wikipedia and Deezer." to "Для онлайн-профиля имя исполнителя будет отправлено в iTunes, Википедию и Deezer.",
     "View artist profile" to "Открыть профиль исполнителя","Could not load catalog" to "Не удалось загрузить каталог","In your library" to "В медиатеке","Top songs" to "Популярные треки",
     "Similar artists" to "Похожие исполнители","Show less" to "Свернуть","Could not open link" to "Не удалось открыть ссылку","Change cover" to "Изменить обложку","Restore cover" to "Вернуть обложку",

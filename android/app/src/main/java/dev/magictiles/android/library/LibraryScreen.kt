@@ -24,6 +24,10 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -31,6 +35,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import dev.magictiles.android.model.*
+import dev.magictiles.android.player.supportsLocalCrossfade
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -57,7 +62,12 @@ private fun pageKey(page:String)=page.substringBefore(':')
 private fun arg(page:String)=page.substringAfter(':',"")
 private val categories=listOf("Playlists" to Icons.AutoMirrored.Filled.QueueMusic,"Artists" to Icons.Filled.Mic,"Albums" to Icons.Filled.Album,"Songs" to Icons.Filled.MusicNote,
     "Favorites" to Icons.Filled.Star,"FLAC" to Icons.Filled.GraphicEq,"Wave" to Icons.Filled.Waves,"Online" to Icons.Filled.Language)
-@Composable fun LibraryScreen(onPlay:(List<Track>,Int)->Unit,onSources:()->Unit) {
+@Composable fun LibraryScreen(
+    onPlay:(List<Track>,Int)->Unit,
+    onSources:()->Unit,
+    onEnqueue:(Track,Boolean)->Unit,
+    currentTrackId:String?
+) {
     val context=LocalContext.current
     val store=remember(context){LibraryStore.get(context)}
     val scope=rememberCoroutineScope()
@@ -119,9 +129,38 @@ private val categories=listOf("Playlists" to Icons.AutoMirrored.Filled.QueueMusi
             else -> "Local"
         })==source}
     }
-    var visible by remember { mutableStateOf(emptyList<Track>()) }
-    LaunchedEffect(base,query,sort,reverse,dates) {
-        visible = withContext(Dispatchers.Default) { projectTracks(base,query,sort,reverse,dates) }
+    val grouped = spectrum && page=="Home" && current=="Songs" && query.isBlank()
+    var projection by remember(page,current) { mutableStateOf(emptyList<Track>() to emptyList<LibrarySongItem>()) }
+    LaunchedEffect(base,query,sort,reverse,dates,grouped,lists) {
+        projection=withContext(Dispatchers.Default) {
+            val ordered=projectTracks(base,query,sort,reverse,dates)
+            ordered to groupedSongRows(ordered,if(grouped)lists else emptyList())
+        }
+    }
+    val (visible,songRows)=projection
+    // Stable media ids, not row indices: album headers/groups do not remove tracks from playback.
+    val queueIndex=remember(visible){visible.mapIndexed{i,t->t.id to i}.toMap()}
+    val orderScope=section=="Songs"||(page=="Home"&&current=="Songs"&&spectrum)||(section=="List"&&selectedList?.isAlbum==false)
+    val reorderable=remember(sort,orderScope,songRows) {
+        if(sort==TrackSort.Queue&&orderScope)songRows.filter{it.collection==null}.map{it.track.id} else emptyList()
+    }
+    val reorderSet=remember(reorderable){reorderable.toSet()}
+    val reorderIndex=remember(reorderable){reorderable.withIndex().associate{it.value to it.index}}
+    val orderList=selectedList?.id?.takeIf{section=="List"}
+    fun move(id:String,target:String){perform{store.moveVisibleTrack(id,target,reorderSet,orderList)}}
+    fun action(t:Track,key:String){
+        when(key){
+            "Favorite"->perform{store.toggleFavorite(t.id)}
+            "Offline play next"->onEnqueue(t,true)
+            "Offline add to queue"->onEnqueue(t,false)
+            "Artist"->if(section!="Artist")open("Artist:"+t.artist)
+            "Album"->open("Album:"+albumKey(t))
+            "Remove from playlist"->selectedList?.let{list->perform{store.removeFromPlaylist(list.id,t.id)}}
+            "Move up","Move down"->reorderIndex[t.id]?.let{
+                reorderable.getOrNull(it+if(key=="Move up")-1 else 1)?.let{target->move(t.id,target)}
+            }
+            else->dialog=key to t.id
+        }
     }
     val isDirectory=section=="Playlists" || section=="Folder" || spectrum&&section=="Home"&&filter=="Playlists"
     val parentId=if(section=="Folder")arg(page).toLongOrNull() else null
@@ -139,7 +178,7 @@ private val categories=listOf("Playlists" to Icons.AutoMirrored.Filled.QueueMusi
             }
             if(trackPage)Box{IconButton(onClick={sorting=true}){Icon(Icons.Filled.Sort,l("Sort"))}
                 DropdownMenu(expanded=sorting,onDismissRequest={sorting=false}){
-                    TrackSort.entries.forEach{item->DropdownMenuItem(text={Text(l(item.label))},trailingIcon={if(item==sort)Icon(Icons.Filled.Check,null)},onClick={sort=item;prefs.edit().putString("sort",item.name).apply();sorting=false})}
+                    TrackSort.entries.forEach{item->DropdownMenuItem(text={Text(l(if(item==TrackSort.Queue&&section=="List")"Playlist order" else item.label))},trailingIcon={if(item==sort)Icon(Icons.Filled.Check,null)},onClick={sort=item;prefs.edit().putString("sort",item.name).apply();sorting=false})}
                     if(sort!=TrackSort.Queue){HorizontalDivider();DropdownMenuItem(text={Text(l("Reverse order"))},trailingIcon={if(reverse)Icon(Icons.Filled.Check,null)},onClick={reverse=!reverse;prefs.edit().putBoolean("reverse",reverse).apply();sorting=false})}
                 }}
             if(page=="Home"||page=="Songs")IconButton(enabled=importing.isEmpty(),onClick={picker.launch(arrayOf("audio/*","application/ogg","audio/flac"))}){Icon(Icons.Filled.FileOpen,l("Import audio"))}
@@ -163,9 +202,15 @@ private val categories=listOf("Playlists" to Icons.AutoMirrored.Filled.QueueMusi
                 leadingIcon={Icon(Icons.Filled.Search,null)},singleLine=true)
         stateHolder.SaveableStateProvider(page){
             when{
-                section=="Artist" -> ArtistProfile(arg(page),artistGroups[arg(page)].orEmpty(),onPlay){other->open("Artist:"+other)}
+                section=="Artist" -> ArtistProfile(arg(page),visible,onPlay,related={other->open("Artist:"+other)},onSources=onSources){track,index->
+                    TrackRow(track,track.id in favorites,currentTrackId==track.id,play={onPlay(visible,index)},showArtist=false,spectrum=spectrum){key->action(track,key)}
+                }
                 section=="Wave" -> LibraryWave(tracks,favorites,onPlay,onSources)
-                else -> LazyColumn(Modifier.fillMaxSize(),contentPadding=PaddingValues(bottom=32.dp)){
+                else -> {
+                    val lazyState=rememberLazyListState()
+                    val drag=remember(page,sort,source,query){LibraryOrderDrag()}
+                    val dragModifier=libraryOrderGesture(lazyState,reorderSet,drag,::move)
+                    LazyColumn(Modifier.fillMaxSize().then(dragModifier),state=lazyState,contentPadding=PaddingValues(bottom=32.dp)){
                     if(page=="Home"&&!spectrum) {
                         items(categories,key={it.first}){(label,icon)->LibRow(l(label),icon=icon,onClick={open(label)})}
                         if(albums.isNotEmpty()){item {Text(l("Recently Added"),Modifier.padding(top=22.dp,bottom=12.dp),style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold)}
@@ -189,18 +234,25 @@ private val categories=listOf("Playlists" to Icons.AutoMirrored.Filled.QueueMusi
                             }
                         }
                         if(visible.isEmpty())item{EmptyLibrary(l(if(query.isEmpty())"No tracks" else "No results"),l(if(query.isEmpty())"Import audio or find music online." else "Try another title, artist or album."))}
-                        itemsIndexed(visible,key={_,t->t.id}){index,t->
-                            TrackRow(t,t.id in favorites,{onPlay(visible,index)},insidePlaylist=section=="List",canReorder=sort==TrackSort.Queue && section=="Songs"){action->
-                                when(action){
-                                    "Favorite"->perform{store.toggleFavorite(t.id)}
-                                    "Artist"->open("Artist:"+t.artist)
-                                    "Album"->open("Album:"+albumKey(t))
-                                    "Remove from playlist"->selectedList?.let{list->perform{store.removeFromPlaylist(list.id,t.id)}}
-                                    "Move up"->perform{store.shiftTrack(t.id,-1)};"Move down"->perform{store.shiftTrack(t.id,1)}
-                                    else->dialog=action to t.id
-                                }
+                        items(songRows,key={it.key}){row->
+                            val t=row.track
+                            val collection=row.collection
+                            if(collection!=null){
+                                LibRow(collection.name,l("Album")+" · "+collection.trackIds.size+" "+l("tracks"),art=t,
+                                    onClick={open("List:"+collection.id)})
+                            }else{
+                                val position=reorderIndex[t.id]
+                                TrackRow(t,t.id in favorites,currentTrackId==t.id,
+                                    play={queueIndex[t.id]?.let{onPlay(visible,it)}},
+                                    insidePlaylist=section=="List",grip=position!=null&&reorderable.size>1,
+                                    canMoveUp=position!=null&&position>0,
+                                    canMoveDown=position!=null&&position<reorderable.lastIndex,
+                                    spectrum=spectrum,dragging=t.id==drag.from,dropTarget=t.id==drag.to,
+                                    modifier=Modifier.animateItem(fadeInSpec=null,fadeOutSpec=null)
+                                ){key->action(t,key)}
                             }
                         }
+                    }
                     }
                 }
             }
@@ -234,19 +286,87 @@ private fun LazyListScope.albumGrid(rows:List<AlbumCard>,tap:(AlbumCard)->Unit){
         listOf("Rename","Move","Delete").forEach{item->DropdownMenuItem(text={Text(l(item))},onClick={menu=false;action(item)})}
     }}})
 }
-@Composable private fun TrackRow(t:Track,favorite:Boolean,play:()->Unit,insidePlaylist:Boolean=false,canReorder:Boolean=false,action:(String)->Unit){
-    val l=libraryLabels();var menu by remember(t.id){mutableStateOf(false)}
-    Row(Modifier.fillMaxWidth().clickable(onClick=play).heightIn(min=64.dp),horizontalArrangement=Arrangement.spacedBy(10.dp),verticalAlignment=Alignment.CenterVertically){
-        Art(t,Modifier.size(48.dp))
-        Column(Modifier.weight(1f)){Text(t.title,maxLines=1,overflow=TextOverflow.Ellipsis,fontWeight=FontWeight.SemiBold)
-            Text(t.artist,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant,maxLines=1,overflow=TextOverflow.Ellipsis)}
-        if(favorite) Icon(Icons.Filled.Star,l("Favorites"),Modifier.size(15.dp),tint=MaterialTheme.colorScheme.primary)
-        Text("%d:%02d".format(t.durationMs/60000,t.durationMs/1000%60),style=MaterialTheme.typography.labelSmall)
-        Box{ IconButton(onClick={menu=true}){Icon(Icons.Filled.MoreHoriz,l("Options"))}
-            DropdownMenu(expanded=menu,onDismissRequest={menu=false}){
-                val choices=buildList{add("Favorite");add("Add to playlist");add("Edit metadata");if(t.durationMs>0)add("Smart Crossfade");add("Artist");add("Album");if(insidePlaylist)add("Remove from playlist");if(canReorder){add("Move up");add("Move down")};add("Delete song")}
-                choices.forEach{item->DropdownMenuItem(text={Text(l(if(item=="Favorite"&&favorite)"Unfavorite" else item))},onClick={menu=false;action(item)})}
-            }}
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalFoundationApi::class)
+@Composable private fun TrackRow(
+    t:Track,favorite:Boolean,current:Boolean,play:()->Unit,insidePlaylist:Boolean=false,
+    showArtist:Boolean=true,grip:Boolean=false,canMoveUp:Boolean=false,canMoveDown:Boolean=false,
+    spectrum:Boolean=false,dragging:Boolean=false,dropTarget:Boolean=false,modifier:Modifier=Modifier,
+    action:(String)->Unit
+){
+    val l=libraryLabels()
+    val colors=MaterialTheme.colorScheme
+    val currentAction by rememberUpdatedState(action)
+    var menu by remember(t.id){mutableStateOf(false)}
+    val packageName=LocalContext.current.packageName
+    val choices=buildList {
+        add("Favorite");add("Offline play next");add("Offline add to queue");add("Add to playlist");add("Edit metadata")
+        if(t.durationMs>0 && supportsLocalCrossfade(t.uri,t.id,packageName))add("Smart Crossfade")
+        if(showArtist)add("Artist")
+        add("Album")
+        if(insidePlaylist)add("Remove from playlist")
+        if(canMoveUp)add("Move up")
+        if(canMoveDown)add("Move down")
+        add("Delete song")
     }
-    HorizontalDivider(color=MaterialTheme.colorScheme.outlineVariant.copy(alpha=.4f))
+    val textOps=buildList {
+        add("Offline play next");add("Offline add to queue");add("Add to playlist")
+        if(canMoveUp)add("Move up")
+        if(canMoveDown)add("Move down")
+    }
+    val body:@Composable ()->Unit={
+        Row(Modifier.fillMaxWidth().background(if(dropTarget) colors.primaryContainer else colors.surface)
+            .heightIn(min=64.dp),verticalAlignment=Alignment.CenterVertically){
+            if(grip)Box(Modifier.size(LibraryGripWidth),contentAlignment=Alignment.Center){
+                // TalkBack reorders through the equivalent named actions or the visible menu.
+                Icon(Icons.Default.DragHandle,null,tint=if(dragging)colors.primary else colors.onSurfaceVariant)
+            }
+            Row(Modifier.weight(1f).heightIn(min=64.dp).combinedClickable(onClick=play,
+                onClickLabel=l("Play"),onLongClickLabel=l("Edit metadata"),
+                onLongClick={currentAction("Edit metadata")}).semantics{
+                    selected=current
+                    customActions=textOps.map{key->CustomAccessibilityAction(l(key)){currentAction(key);true}}
+                },horizontalArrangement=Arrangement.spacedBy(10.dp),verticalAlignment=Alignment.CenterVertically){
+                Art(t,Modifier.size(48.dp),RoundedCornerShape(if(spectrum)0.dp else 9.dp))
+                Column(Modifier.weight(1f)){
+                    Text(t.title,maxLines=1,overflow=TextOverflow.Ellipsis,fontWeight=FontWeight.SemiBold,
+                        color=if(current)colors.primary else colors.onSurface)
+                    Text(t.artist,style=MaterialTheme.typography.bodySmall,color=colors.onSurfaceVariant,
+                        maxLines=1,overflow=TextOverflow.Ellipsis)
+                }
+                if(favorite)Icon(Icons.Default.Star,l("Favorites"),Modifier.size(15.dp),tint=colors.primary)
+                Text("%d:%02d".format(t.durationMs/60000,t.durationMs/1000%60),style=MaterialTheme.typography.labelSmall)
+            }
+            Box {
+                IconButton(onClick={menu=true}){Icon(Icons.Default.MoreHoriz,l("Options"))}
+                DropdownMenu(expanded=menu,onDismissRequest={menu=false}){
+                    choices.forEach{item->
+                        DropdownMenuItem(text={Text(l(if(item=="Favorite"&&favorite)"Unfavorite" else item))},
+                            onClick={menu=false;currentAction(item)})
+                    }
+                }
+            }
+        }
+    }
+    Column(modifier) {
+    if(spectrum){
+        val swipe=rememberSwipeToDismissBoxState(confirmValueChange={direction->
+            when(direction){
+                SwipeToDismissBoxValue.StartToEnd->currentAction("Add to playlist")
+                SwipeToDismissBoxValue.EndToStart->currentAction("Delete song") // always opens confirmation
+                SwipeToDismissBoxValue.Settled->Unit
+            }
+            false
+        })
+        SwipeToDismissBox(state=swipe, gesturesEnabled=!dragging&& !dropTarget && !menu,
+            backgroundContent={
+                val add=swipe.dismissDirection==SwipeToDismissBoxValue.StartToEnd
+                Box(Modifier.fillMaxSize().background(if(add)colors.primaryContainer else colors.errorContainer).padding(horizontal=20.dp),
+                    contentAlignment=if(add)Alignment.CenterStart else Alignment.CenterEnd){
+                    Icon(if(add)Icons.AutoMirrored.Filled.QueueMusic else Icons.Default.Delete,null,
+                        tint=if(add)colors.onPrimaryContainer else colors.onErrorContainer)
+                }
+            }){body()}
+    } else body()
+    HorizontalDivider(color=colors.outlineVariant.copy(alpha=.4f))
+    }
 }

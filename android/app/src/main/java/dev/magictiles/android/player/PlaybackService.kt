@@ -11,6 +11,7 @@ import androidx.media3.session.CommandButton
 import androidx.media3.session.SessionError
 import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionResult
+import dev.magictiles.android.MainActivity
 import dev.magictiles.android.library.LibraryStore
 import dev.magictiles.android.settings.MagicStrings
 import kotlinx.coroutines.*
@@ -123,6 +124,9 @@ class PlaybackService : MediaSessionService() {
         if(player.playbackState==Player.STATE_ENDED){ history.finish("natural",previousPosition); previousId=null }
     }
 
+    private fun appController(controller:MediaSession.ControllerInfo)=controller.uid==applicationInfo.uid
+    private fun approvedController(controller:MediaSession.ControllerInfo)=appController(controller)||controller.isTrusted
+
     override fun onCreate() {
         super.onCreate()
         history=ListeningHistory(this)
@@ -130,9 +134,9 @@ class PlaybackService : MediaSessionService() {
         restore()
         val cb = object: MediaSession.Callback {
             override fun onConnect(session: MediaSession, controller: MediaSession.ControllerInfo): MediaSession.ConnectionResult {
-                if(controller.packageName!=packageName && !controller.isTrusted) return MediaSession.ConnectionResult.reject()
+                if(!approvedController(controller)) return MediaSession.ConnectionResult.reject()
                 val base = super.onConnect(session,controller)
-                val safe=if(controller.packageName == packageName)base.availablePlayerCommands else base.availablePlayerCommands.buildUpon()
+                val safe=if(appController(controller))base.availablePlayerCommands else base.availablePlayerCommands.buildUpon()
                     .remove(Player.COMMAND_CHANGE_MEDIA_ITEMS).remove(Player.COMMAND_SET_MEDIA_ITEM).build()
                 return MediaSession.ConnectionResult.AcceptedResultBuilder(session).setAvailablePlayerCommands(safe)
                     .setAvailableSessionCommands(base.availableSessionCommands.buildUpon().add(favCommand).build()).build()
@@ -147,6 +151,12 @@ class PlaybackService : MediaSessionService() {
                     result.set(SessionResult(if(changed)SessionResult.RESULT_SUCCESS else SessionError.ERROR_UNKNOWN))
                 };return result
             }
+            override fun onPlaybackResumption(session:MediaSession,controller:MediaSession.ControllerInfo):ListenableFuture<MediaSession.MediaItemsWithStartPosition>{
+                if(!approvedController(controller))return Futures.immediateFailedFuture(SecurityException("Untrusted media controller"))
+                val bookmark=PlaybackBookmark.load(this@PlaybackService)
+                    ?: return Futures.immediateFailedFuture(IllegalStateException("No saved playback queue"))
+                return Futures.immediateFuture(MediaSession.MediaItemsWithStartPosition(bookmark.items,bookmark.index,bookmark.position))
+            }
             override fun onAddMediaItems(session: MediaSession, controller:MediaSession.ControllerInfo, mediaItems: List<MediaItem>): ListenableFuture<List<MediaItem>> {
                 val mapped=mediaItems.mapNotNull { item ->
                     val uri=item.requestMetadata.mediaUri ?: item.localConfiguration?.uri ?: return@mapNotNull null
@@ -157,11 +167,10 @@ class PlaybackService : MediaSessionService() {
             }
         }
         session=MediaSession.Builder(this,player).setCallback(cb).apply {
-            packageManager.getLaunchIntentForPackage(packageName)?.let { intent ->
-                intent.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                setSessionActivity(PendingIntent.getActivity(this@PlaybackService, 0,intent,
-                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
-            }
+            val intent=Intent(this@PlaybackService,MainActivity::class.java)
+                .setAction(OPEN_PLAYBACK_ACTION).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            setSessionActivity(PendingIntent.getActivity(this@PlaybackService,0,intent,
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
         }.build()
         fades=FadeDeck(this,{player},::buildPlayer,::promote)
         player.addListener(listener);fades.signal()
@@ -194,26 +203,20 @@ class PlaybackService : MediaSessionService() {
     override fun onGetSession(controllerInfo:MediaSession.ControllerInfo) = session
 
     private fun restore() {
-        val prefs=playerPrefs()
-        runCatching {
-            val saved=JSONArray(prefs.getString("queue","[]") ?: "[]")
-            val items=(0 until saved.length()).map { saved.getJSONObject(it).track() }.filterNot{it.id.startsWith("wave-temp:")}.map{it.toMediaItem()}
-            if(items.isNotEmpty()){
-                val index=items.indexOfFirst { it.mediaId==prefs.getString("current",null) }.coerceAtLeast(0)
-                player.setMediaItems(items,index,prefs.getLong("position",0).coerceAtLeast(0))
-                player.repeatMode=prefs.getInt("repeat",Player.REPEAT_MODE_OFF).coerceIn(0,2)
-            }
-        }
+        val bookmark=PlaybackBookmark.load(this) ?: return
+        player.setMediaItems(bookmark.items,bookmark.index,bookmark.position)
+        player.repeatMode=bookmark.repeatMode
     }
     private fun save(full:Boolean) {
         val current=player.currentMediaItem?.mediaId
         // A temporary discovery is not a permanent local file. Preserve the previous bookmark.
         if(current?.startsWith("wave-temp:")==true)return
         val at=player.currentPosition.coerceAtLeast(0); val repeat=player.repeatMode
+        val resumeUri=player.currentMediaItem?.requestMetadata?.mediaUri?.toString()
         val list= if(full) (0 until player.mediaItemCount).map { player.getMediaItemAt(it).asTrack() }.filterNot{it.id.startsWith("wave-temp:")} else null
         lastSave=SystemClock.elapsedRealtime()
         writer.execute {
-            val edit=playerPrefs().edit().putString("current",current).putLong("position",at).putInt("repeat",repeat)
+            val edit=playerPrefs().edit().putString("current",current).putLong("position",at).putInt("repeat",repeat).putString(PlaybackBookmark.LOCATOR,resumeUri)
             if(list!=null) edit.putString("queue",JSONArray().apply { list.forEach { put(it.toJson()) } }.toString())
             edit.apply()
         }

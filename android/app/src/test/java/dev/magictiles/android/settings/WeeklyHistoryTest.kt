@@ -32,5 +32,31 @@ class WeeklyHistoryTest {
         b.skip(song,12.0);b.skip(song,6.0);val w=b.build()
         assertEquals(1,w.minutes);assertEquals(2,w.plays);assertEquals(1,w.artists.size);assertEquals(2,w.tracks.size);assertEquals(40.0,w.completion,.001);assertEquals(2,w.peakDay);assertEquals(9.0,w.skips.single().average,.001)
     }
+    @Test fun weeklyRankTracksChangeAndSkipAverageIsWeightedAcrossSongs(){
+        val b=WeekBuilder(LocalDate.of(2026,1,5))
+        val other=song.copy(id="b",fingerprint="b",title="Two")
+        b.add(song,1,3,15,30.0,12.5);b.add(song,2,3,15,30.0,12.5);b.add(other,3,4,15,60.0,25.0)
+        b.skip(song,6.0);b.skip(song,12.0);b.skip(other,18.0);b.skip(other,Double.NaN)
+        val w=b.build()
+        assertEquals(2,w.artists.single().uniqueTracks)
+        assertEquals(2,w.albums.single().uniqueTracks)
+        assertEquals(87,w.peakCell)
+        assertEquals(3,w.skipCount)
+        assertEquals(6.0,w.fastestSkip!!,.001)
+        assertEquals(12.0,w.averageSkip!!,.001)
+        assertEquals(listOf("a","b"),w.skipRows(SkipOrder.Frequent).map{it.id})
+        assertEquals(listOf("a","b"),w.rankRows(0,RankOrder.Time,true).map{it.id})
+        assertEquals(listOf("b","a"),w.rankRows(0,RankOrder.Time,false).map{it.id})
+        assertEquals("b",w.dayLeader(4)?.id)
+        assertNull(w.dayLeader(2))
+    }
+    @Test fun revealSettlesShortDragsAndInterruptionsWithoutFlipping(){
+        assertFalse(weeklyPullTarget(false,3f,500f,400f,.4f))
+        assertTrue(weeklyPullTarget(false,67f,0f,400f,.17f))
+        assertTrue(weeklyPullTarget(false,17f,275f,400f,.06f))
+        assertTrue(weeklyPullTarget(true,-4f,-500f,400f,.63f))
+        assertFalse(weeklyPullTarget(true,-62f,0f,400f,.80f))
+        assertFalse(weeklyPullTarget(true,-17f,-275f,400f,.92f))
+    }
 }
 

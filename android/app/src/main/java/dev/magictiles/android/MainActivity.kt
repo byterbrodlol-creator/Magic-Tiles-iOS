@@ -32,6 +32,8 @@ import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -50,9 +52,14 @@ import java.util.Locale
 class MainActivity : ComponentActivity() {
     private var shared by mutableStateOf(listOf<Uri>())
     private var sharedType by mutableStateOf("")
+    private var notificationPlayerRequest by mutableStateOf(false)
     @Suppress("DEPRECATION")
     private fun receive(incoming: Intent?) {
         val src = incoming ?: return
+        if(src.action==OPEN_PLAYBACK_ACTION){
+            notificationPlayerRequest=true
+            return
+        }
         val type = src.type.orEmpty()
         if (!type.startsWith("audio/") && type != "application/vnd.magictiles.vion") return
         val values = when(src.action) {
@@ -74,7 +81,10 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         receive(intent)
         setContent {
-            MagicTiles()
+            MagicTiles(notificationPlayerRequest) {
+                notificationPlayerRequest = false
+                if(intent?.action==OPEN_PLAYBACK_ACTION)setIntent(Intent(this,MainActivity::class.java))
+            }
             if(shared.isNotEmpty()) IncomingDocuments(shared,sharedType) {
                 shared = emptyList(); setIntent(Intent(this, MainActivity::class.java))
             }
@@ -89,7 +99,7 @@ private val apple = darkColorScheme(primary = Color(0xffff375f), onPrimary = Col
     background = Color(0xff09090b), surface = Color(0xff242426), onSurface = Color.White,
     onBackground = Color.White, surfaceContainer = Color(0xff262629), secondary = Color(0xffbababe))
 
-@Composable internal fun MagicTiles() {
+@Composable internal fun MagicTiles(openPlayer:Boolean=false, onPlayerOpened:()->Unit={}) {
     val context = LocalContext.current
     SourceMaintenance()
     val currentConfig = LocalConfiguration.current
@@ -113,6 +123,13 @@ private val apple = darkColorScheme(primary = Color(0xffff375f), onPrimary = Col
     val selectLanguage: (String) -> Unit = { value ->
         language = value.takeIf { it == "en" || it == "ru" } ?: "system"
         prefs.edit().putString("language", language).apply()
+    }
+    LaunchedEffect(openPlayer,intro){
+        if(openPlayer && !intro){
+            overlay = ""; recapOpen = false
+            mode = "music"; tab = 1
+            onPlayerOpened()
+        }
     }
     val scenes = rememberSaveableStateHolder()
     CompositionLocalProvider(LocalConfiguration provides config, LocalAppearance provides look) {
@@ -142,25 +159,40 @@ private val apple = darkColorScheme(primary = Color(0xffff375f), onPrimary = Col
                 }, label = "game and music modes") { visibleMode ->
                     if (visibleMode == "game") scenes.SaveableStateProvider("game") {
                         GameScreen(onMusic = { tab = 1; mode = "music" })
+                    } else if (tab == 2) Box(Modifier.fillMaxSize()) {
+                        // Hiding the dock must not resize Settings in the middle of the recap morph.
+                        // Reserve the measured dock only at the end of Settings' scrollable contents.
+                        val density = LocalDensity.current
+                        var dockHeight by remember { mutableStateOf(114.dp) }
+                        scenes.SaveableStateProvider("tab:2") {
+                            SettingsScreen(onAppearance = selectAppearance, onSources = { overlay = "sources" },
+                                onRecapVisibility = { recapOpen = it }, onGuide = { overlay = "guide" },
+                                onLanguage = selectLanguage, contentBottomPadding = dockHeight)
+                        }
+                        if (!recapOpen) Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().onSizeChanged {
+                            dockHeight = with(density) { it.height.toDp() }
+                        }) {
+                            MiniPlayer(playback, onExpand = { overlay = "player" })
+                            ModeDock(tab, { tab = it }, { playback.stop(); mode = "game" }, look)
+                        }
                     } else Column(Modifier.fillMaxSize()) {
                         Box(Modifier.weight(1f)) {
                             scenes.SaveableStateProvider("tab:$tab") {
                                 when (tab) {
-                                    0 -> LibraryScreen(onPlay = onPlay, onSources = { overlay = "sources" })
-                                    1 -> PlayerScreen(playback, onClose = { tab = 0 })
-                                    2 -> SettingsScreen(onAppearance = selectAppearance, onSources = { overlay = "sources" },
-                                        onRecapVisibility = { recapOpen = it }, onGuide = { overlay = "guide" }, onLanguage = selectLanguage)
+                                    0 -> LibraryScreen(onPlay = onPlay, onSources = { overlay = "sources" },
+                                        onEnqueue = playback::enqueue, currentTrackId = playback.track?.id)
+                                    1 -> PlayerScreen(playback, onSources = { overlay = "sources" }, onClose = { tab = 0 })
                                 }
                             }
                         }
-                        if (tab != 1 && !(tab == 2 && recapOpen)) MiniPlayer(playback, onExpand = { overlay = "player" })
-                        if (!(tab == 2 && recapOpen)) ModeDock(tab, { tab = it }, { playback.stop(); mode = "game" }, look)
+                        if (tab != 1) MiniPlayer(playback, onExpand = { overlay = "player" })
+                        ModeDock(tab, { tab = it }, { playback.stop(); mode = "game" }, look)
                     }
                 }
                 if (overlay == "player" || overlay == "sources") {
                     BackHandler { overlay = "" }
                     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                        if (overlay == "player") PlayerScreen(playback, onClose = { overlay = "" })
+                        if (overlay == "player") PlayerScreen(playback, onSources = { overlay = "sources" }, onClose = { overlay = "" })
                         else SourcesScreen(onBack = { overlay = "" }, onPlay = onPlay)
                     }
                 }

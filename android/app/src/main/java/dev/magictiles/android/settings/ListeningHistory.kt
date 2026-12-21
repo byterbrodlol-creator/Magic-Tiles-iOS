@@ -66,14 +66,22 @@ internal class HistoryStore constructor(private val ctx:Context) {
             try{while(backlog.isNotEmpty()){backlog.first().invoke();backlog.removeFirst()};version.value++}catch(e:Exception){if(backlog.size>256)backlog.removeFirst();Log.w("ListeningHistory","Checkpoint deferred",e)}
         }
     }
-    suspend fun first():LocalDate?=withContext(dispatcher){open().rawQuery("SELECT MIN(day) FROM events",null).use{if(it.moveToFirst()&&!it.isNull(0)) monday(LocalDate.ofEpochDay(it.getLong(0))) else null}}
-    suspend fun report(date:LocalDate,end:LocalDate=date.plusDays(7)):WeekReport=withContext(dispatcher){
+    private fun firstLocal():LocalDate?=open().rawQuery("SELECT MIN(day) FROM events",null).use{if(it.moveToFirst()&&!it.isNull(0)) monday(LocalDate.ofEpochDay(it.getLong(0))) else null}
+    suspend fun first():LocalDate?=withContext(dispatcher){firstLocal()}
+    // Snapshot bounds, current and previous reports on the same serial SQLite worker.
+    suspend fun page(requested:LocalDate,today:LocalDate):WeekPage=withContext(dispatcher){
+        val first=(firstLocal()?:today).coerceAtMost(today)
+        val week=monday(requested).coerceIn(first,today)
+        WeekPage(first,reportLocal(week,week.plusDays(7)),reportLocal(week.minusWeeks(1),week))
+    }
+    suspend fun report(date:LocalDate,end:LocalDate=date.plusDays(7)):WeekReport=withContext(dispatcher){reportLocal(date,end)}
+    private fun reportLocal(date:LocalDate,end:LocalDate):WeekReport {
         val b=WeekBuilder(date);val cache=mutableMapOf<String,SongSnapshot>()
         open().rawQuery("""SELECT e.play,e.kind,e.day,e.hour,e.seconds,e.heard,e.percent,m.digest,m.payload FROM events e JOIN plays p ON e.play=p.id JOIN media m ON m.digest=p.digest WHERE e.day>=? AND e.day<? AND kind IN ('listen','next','previous','selection') ORDER BY stamp,play,seq""",arrayOf(date.toEpochDay().toString(),end.toEpochDay().toString())).use{c->while(c.moveToNext()){
             val m=cache.getOrPut(c.getString(7)){snapshot(c.getBlob(8))}
             if(c.getString(1)=="listen")b.add(m,c.getLong(0),LocalDate.ofEpochDay(c.getLong(2)).dayOfWeek.value-1,c.getInt(3),c.getDouble(4),if(m.duration>0) min(100.0,c.getDouble(5)*100/m.duration) else c.getDouble(6)) else b.skip(m,c.getDouble(5))
         }}
-        b.build()
+        return b.build()
     }
     suspend fun export(output:OutputStream)=withContext(dispatcher){open().close();db=null;HistoryArchive.write(path,output)}
     suspend fun restore(input:InputStream,replace:Boolean)=withContext(dispatcher){
@@ -98,9 +106,26 @@ internal class HistoryStore constructor(private val ctx:Context) {
                     if(replace){d.execSQL("DELETE FROM main.skip_reasons");d.execSQL("DELETE FROM main.events");d.execSQL("DELETE FROM main.plays");d.execSQL("DELETE FROM main.media")}
                     d.execSQL("INSERT OR IGNORE INTO main.media SELECT * FROM incoming.media")
                     d.execSQL("INSERT OR IGNORE INTO main.plays(uuid,digest,started,source) SELECT uuid,digest,started,source FROM incoming.plays")
-                    d.execSQL("""UPDATE main.plays SET digest=(SELECT i.digest FROM incoming.plays i WHERE i.uuid=main.plays.uuid) WHERE EXISTS(SELECT 1 FROM incoming.plays i WHERE i.uuid=main.plays.uuid AND i.digest<>main.plays.digest AND (SELECT COALESCE(max(seq),0) FROM incoming.events WHERE play=i.id)>=(SELECT COALESCE(max(seq),0) FROM main.events WHERE play=main.plays.id))""")
-                    d.execSQL("""INSERT OR REPLACE INTO main.events SELECT p.id,e.seq,e.kind,e.stamp,e.day,e.hour,e.zone,e.offset,e.position,e.seconds,e.heard,e.percent FROM incoming.events e JOIN incoming.plays i ON i.id=e.play JOIN main.plays p ON p.uuid=i.uuid LEFT JOIN main.events old ON old.play=p.id AND old.seq=e.seq WHERE old.play IS NULL OR (old.kind='listen' AND e.kind='listen' AND e.seconds>old.seconds)""")
-                    if(schema>=3)d.execSQL("INSERT OR IGNORE INTO main.skip_reasons SELECT p.id,r.seq,r.reason FROM incoming.skip_reasons r JOIN incoming.plays i ON i.id=r.play JOIN main.plays p ON p.uuid=i.uuid")
+                    d.execSQL("""UPDATE main.plays SET digest=(SELECT i.digest FROM incoming.plays i WHERE i.uuid=main.plays.uuid)
+                        WHERE EXISTS(SELECT 1 FROM incoming.plays i WHERE i.uuid=main.plays.uuid AND i.digest<>main.plays.digest AND
+                        (NOT EXISTS(SELECT 1 FROM main.events WHERE play=main.plays.id) OR
+                          (SELECT seq,seconds FROM incoming.events WHERE play=i.id ORDER BY seq DESC LIMIT 1)>
+                          (SELECT seq,seconds FROM main.events WHERE play=main.plays.id ORDER BY seq DESC LIMIT 1)))""")
+                    // API 26/27 use SQLite before UPSERT. Keep skip reasons attached instead of using REPLACE.
+                    d.execSQL("""INSERT OR IGNORE INTO main.events
+                        SELECT p.id,e.seq,e.kind,e.stamp,e.day,e.hour,e.zone,e.offset,e.position,e.seconds,e.heard,e.percent
+                        FROM incoming.events e JOIN incoming.plays i ON i.id=e.play JOIN main.plays p ON p.uuid=i.uuid""")
+                    d.execSQL("""UPDATE main.events SET (stamp,position,seconds,heard,percent) =
+                        (SELECT e.stamp,e.position,e.seconds,e.heard,e.percent FROM incoming.events e
+                        JOIN incoming.plays i ON i.id=e.play JOIN main.plays p ON p.uuid=i.uuid
+                        WHERE p.id=events.play AND e.seq=events.seq AND e.kind='listen')
+                        WHERE kind='listen' AND EXISTS (SELECT 1 FROM incoming.events e
+                        JOIN incoming.plays i ON i.id=e.play JOIN main.plays p ON p.uuid=i.uuid
+                        WHERE p.id=events.play AND e.seq=events.seq AND e.kind='listen' AND e.seconds>events.seconds)""")
+                    if(schema>=3)d.execSQL("""INSERT OR IGNORE INTO main.skip_reasons
+                        SELECT p.id,r.seq,r.reason FROM incoming.skip_reasons r JOIN incoming.plays i ON i.id=r.play
+                        JOIN main.plays p ON p.uuid=i.uuid JOIN main.events e ON e.play=p.id AND e.seq=r.seq
+                        WHERE e.kind = CASE r.reason WHEN 'dislike' THEN 'next' ELSE 'selection' END""")
                     d.setTransactionSuccessful()
                 }finally{d.endTransaction()}
             } finally {d.execSQL("DETACH DATABASE incoming")}

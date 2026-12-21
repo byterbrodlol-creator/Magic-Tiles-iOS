@@ -27,6 +27,30 @@ class LibraryProjectionTest {
         val singles=listOf(one.copy(album=""),two.copy(album=""))
         assertEquals(2,groupedAlbums(singles,emptyList(),emptyMap()).size)
     }
+    @Test fun onlyImportedAlbumRowsGroupAndArtistsAreNotInferred(){
+        val manual=LibraryPlaylist(6,"Manually created",listOf("b","c"))
+        val album=LibraryPlaylist(9,"Artist record",listOf("a","b"),sourceKey="spotify:album:123")
+        val spotifyMix=LibraryPlaylist(12,"A mix",listOf("c"),sourceKey="spotify:playlist:567")
+        assertEquals(listOf("collection:9","track:c"),groupedSongRows(listOf(two,three,one),listOf(manual,album,spotifyMix)).map{it.key})
+        assertEquals(one,groupedSongRows(listOf(two,three,one),listOf(album)).first().track)
+        assertEquals(listOf("track:b","track:c","track:a"),groupedSongRows(listOf(two,three,one),listOf(manual,spotifyMix)).map{it.key})
+        assertEquals(listOf("track:b","track:a"),groupedSongRows(listOf(two,one),emptyList()).map{it.key})
+    }
+    @Test fun movingInFilteredQueuePreservesHiddenSlotsAndUnknownDestinations(){
+        val all=listOf("hidden-1","a","hidden-2","b","c","hidden-3")
+        val visible=setOf("a","b","c")
+        val moved=moveLibraryItem(all,visible,"a","c")
+        assertEquals(listOf("hidden-1","b","hidden-2","c","a","hidden-3"),moved)
+        assertEquals(all,moveLibraryItem(moved,visible,"a","b"))
+        assertSame(all,moveLibraryItem(all,visible,"a","hidden-3"))
+        assertSame(all,moveLibraryItem(all,visible+"missing","a","missing"))
+    }
+    @Test fun splitMetadataCreditKeepsArtistHyphensAndTitlePunctuation(){
+        assertEquals("AC-DC" to "Back — Live",splitLibraryCredit("AC-DC - Back — Live"))
+        assertEquals("Автор" to "Песня",splitLibraryCredit("Автор — Песня"))
+        assertNull(splitLibraryCredit("AC-DC"))
+        assertNull(splitLibraryCredit("Artist - "))
+    }
     @Test fun promoStoreLinksStayBoundToMatchingRecording(){
         assertNotNull(ArtistCatalog.storeURL("https://music.apple.com/album/1?i=123",123))
         assertNull(ArtistCatalog.storeURL("https://music.apple.com/album/1?i=124",123))

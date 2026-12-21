@@ -16,8 +16,8 @@ import kotlin.math.*
 internal data class AttemptRow(val id:String,val owner:String?,val title:String,val fingerprint:String,val difficulty:String,val chartKey:String,val engine:String,val at:Long,
     val score:Int,val perfect:Int,val great:Int,val cool:Int,val misses:Int,val skipped:Int,val combo:Int,val seconds:Double,val active:Double,val completed:Boolean,
     val stars:Int,val crowns:Int,val maxRate:Double,val timing:Double,val timings:Int,val custom:Boolean,val updated:Long) {
-    val hits get()=perfect+great+cool
-    val accuracy get()=100.0*(3*perfect+2*great+cool)/(3.0*max(1,hits+misses))
+    val hits get()=perfect.toLong()+great+cool
+    val accuracy get()=100.0*(3L*perfect+2L*great+cool)/(3.0*max(1L,hits+misses))
     fun account()=JSONObject().put("id",id).put("fingerprint",fingerprint).put("difficulty",difficulty).put("chartKey",chartKey.take(100)).put("engine",engine)
         .put("score",score).put("perfect",perfect).put("great",great).put("cool",cool).put("miss",misses).put("combo",combo)
         .put("seconds",seconds.toInt().coerceIn(0,86400)).put("xpSeconds",min(seconds,active).toInt().coerceIn(0,86400))
@@ -89,10 +89,10 @@ internal class GameProgress private constructor(context:Context) {
     private val accounts=AccountClient.get(context)
     private val executor=Executors.newSingleThreadExecutor{r->Thread(r,"game-progress").apply{isDaemon=true}}.asCoroutineDispatcher()
     private val scope=CoroutineScope(SupervisorJob()+executor)
-    private val db=object:SQLiteOpenHelper(context,"game-progress.db",null,2) {
+    private val db=object:SQLiteOpenHelper(context,"game-progress.db",null,3) {
         override fun onCreate(db:SQLiteDatabase){db.execSQL("CREATE TABLE claims(id TEXT PRIMARY KEY,owner TEXT NOT NULL)");db.execSQL("CREATE TABLE attempts(id TEXT PRIMARY KEY,owner TEXT NOT NULL,started INTEGER NOT NULL,updated INTEGER NOT NULL,fingerprint TEXT NOT NULL,chart TEXT NOT NULL,custom INTEGER NOT NULL,score INTEGER NOT NULL,row TEXT NOT NULL)")
-            db.execSQL("CREATE INDEX recent_attempts ON attempts(owner,started)");db.execSQL("CREATE INDEX best_chart ON attempts(owner,fingerprint,chart,custom,score)")}
-        override fun onUpgrade(db:SQLiteDatabase,a:Int,b:Int){require(a==1&&b==2);db.execSQL("CREATE TABLE claims(id TEXT PRIMARY KEY,owner TEXT NOT NULL)")}
+            db.execSQL("CREATE TABLE portable_attempts(id TEXT PRIMARY KEY NOT NULL)");db.execSQL("CREATE INDEX recent_attempts ON attempts(owner,started)");db.execSQL("CREATE INDEX best_chart ON attempts(owner,fingerprint,chart,custom,score)")}
+        override fun onUpgrade(db:SQLiteDatabase,a:Int,b:Int){require(a in 1..2&&b==3);if(a<2)db.execSQL("CREATE TABLE claims(id TEXT PRIMARY KEY,owner TEXT NOT NULL)");db.execSQL("CREATE TABLE portable_attempts(id TEXT PRIMARY KEY NOT NULL)")}
     }
     private val revision=MutableStateFlow(0)
     fun record(row:AttemptRow,notifyAccount:Boolean){
@@ -106,13 +106,31 @@ internal class GameProgress private constructor(context:Context) {
                 runCatching{accounts.capture(row.owner,row.account())}
         }
     }
+    /** Archive attempts can be viewed locally; backup bytes cannot grant account XP or ownership. */
+    suspend fun restorePortable(rows:List<AttemptRow>):Unit = withContext(executor){
+        val d=db.writableDatabase
+        d.beginTransaction()
+        try {
+            for(row in rows) {
+                val key=arrayOf(row.id)
+                val old=d.rawQuery("SELECT updated FROM attempts WHERE id=? COLLATE NOCASE",key).use{if(it.moveToFirst())it.getLong(0) else null}
+                val imported=d.rawQuery("SELECT 1 FROM portable_attempts WHERE id=?",key).use{it.moveToFirst()}
+                if(old!=null&&(!imported||old>=row.updated))continue
+                require(row.owner==null)
+                d.execSQL("INSERT OR REPLACE INTO attempts VALUES(?,?,?,?,?,?,?,?,?)",arrayOf(row.id,"",row.at,row.updated,row.fingerprint,row.chartKey,if(row.custom)1 else 0,row.score,row.serialized().toString()))
+                d.execSQL("INSERT OR IGNORE INTO portable_attempts VALUES(?)",key)
+            }
+            d.setTransactionSuccessful()
+        }finally{d.endTransaction()}
+        revision.value++
+    }
     /** Called only after explicit guest-import consent. Claims are permanent even if sign-in changes mid-upload. */
     suspend fun transferGuest(owner:String):Int = withContext(executor){
         require(owner.isNotBlank() && accounts.profile.value?.optString("id")==owner){"Account changed"}
         val d=db.writableDatabase;var count=0
         d.beginTransaction()
         try {
-            val guest=d.rawQuery("SELECT row FROM attempts WHERE owner='' ORDER BY started",null).use{c->buildList{while(c.moveToNext())add(AttemptRow.read(JSONObject(c.getString(0))))}}
+            val guest=d.rawQuery("SELECT row FROM attempts WHERE owner='' AND NOT EXISTS(SELECT 1 FROM portable_attempts WHERE portable_attempts.id=attempts.id) ORDER BY started",null).use{c->buildList{while(c.moveToNext())add(AttemptRow.read(JSONObject(c.getString(0))))}}
             for(row in guest){
                 val next=row.copy(owner=owner)
                 d.execSQL("UPDATE attempts SET owner=?,row=? WHERE id=? AND owner=''",arrayOf(owner,next.serialized().toString(),next.id))

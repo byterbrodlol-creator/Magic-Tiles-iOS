@@ -20,6 +20,9 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.MotionDurationScale
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.draw.*
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
@@ -43,6 +46,7 @@ import dev.magictiles.android.model.*
 import dev.magictiles.android.settings.tr
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.currentCoroutineContext
 import kotlin.math.*
 
 private val White=Color.White
@@ -115,7 +119,7 @@ internal fun msLabel(ms:Long):String {
     }
 }
 
-@Composable fun PlayerScreen(controller:PlaybackController,onClose:()->Unit){
+@Composable fun PlayerScreen(controller:PlaybackController,onSources:()->Unit={},onClose:()->Unit){
     val track=controller.track
     val ctx=LocalContext.current
     val store=remember(ctx){LibraryStore.get(ctx)}
@@ -126,6 +130,7 @@ internal fun msLabel(ms:Long):String {
     var menu by remember{mutableStateOf(false)};var sleep by remember{mutableStateOf(false)}
     var playlist by remember{mutableStateOf(false)};var fade by remember{mutableStateOf(false)};var artist by rememberSaveable{mutableStateOf("")}
     val vinyl=setting("vinylStyle",true)&&appearance==Appearance.Spectrum
+    val artworkVisible=artist.isEmpty() && !menu && !fade && !sleep && !playlist
     var artColor by remember(track?.artworkUri){mutableStateOf(Color(0xff54444c))}
     val upper by animateColorAsState(if(appearance==Appearance.Spectrum) Color(0xff131418) else lerp(Color(0xff292428),artColor,.78f),label="art background")
     BackHandler { if(artist.isNotEmpty())artist="" else if(pane!=Pane.Cover)pane=Pane.Cover else onClose() }
@@ -155,7 +160,7 @@ internal fun msLabel(ms:Long):String {
                 Pane.Cover->{
                     if(compact){
                         Row(Modifier.weight(1f).fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(16.dp)){
-                            ArtworkStage(track,controller,vinyl,Modifier.fillMaxHeight().weight(.7f),onClose){artColor=it}
+                            ArtworkStage(track,controller,vinyl,artworkVisible,Modifier.fillMaxHeight().weight(.7f),onClose){artColor=it}
                             Column(Modifier.weight(1f)){
                                 TrackTitle(track,track.id in favs,{scope.launch{store.toggleFavorite(track.id)}},{menu=true},{artist=track.artist})
                                 SeekRow(controller,appearance==Appearance.Spectrum);Transport(controller,library,favs)
@@ -163,7 +168,7 @@ internal fun msLabel(ms:Long):String {
                             }
                         }
                     } else {
-                        ArtworkStage(track,controller,vinyl,Modifier.fillMaxWidth().weight(1f),onClose){artColor=it}
+                        ArtworkStage(track,controller,vinyl,artworkVisible,Modifier.fillMaxWidth().weight(1f),onClose){artColor=it}
                         TrackTitle(track,track.id in favs,{scope.launch{store.toggleFavorite(track.id)}},{menu=true},{artist=track.artist})
                         SeekRow(controller,appearance==Appearance.Spectrum)
                         Transport(controller,library,favs)
@@ -194,12 +199,21 @@ internal fun msLabel(ms:Long):String {
         if(artist.isNotEmpty())Surface(Modifier.fillMaxSize(),color=MaterialTheme.colorScheme.background){
             Column(Modifier.fillMaxSize().systemBarsPadding().padding(horizontal=16.dp)){
                 Row(verticalAlignment=Alignment.CenterVertically){IconButton(onClick={artist=""}){Icon(Icons.Default.Close,tr("Close"))};Text(artist,style=MaterialTheme.typography.titleLarge)}
-                key(artist){ArtistProfile(artist,library.filter{it.artist.equals(artist,true)},controller::play,{artist=it})}
+                key(artist){
+                    val artistTracks=library.filter{it.artist.equals(artist,true)}
+                    ArtistProfile(artist,artistTracks,controller::play,{artist=it},onSources={artist="";onSources()}){song,index->
+                        ListItem(
+                            headlineContent={Text(song.title)},
+                            supportingContent={Text(song.album.ifBlank{song.artist})},
+                            modifier=Modifier.clickable{controller.play(artistTracks,index);artist=""}
+                        )
+                    }
+                }
             }
         }
         if(menu && track!=null) AlertDialog(onDismissRequest={menu=false},title={Text(track.title)},text={Column{
             TextButton(onClick={menu=false;playlist=true}){Text(tr("Add to playlist"))}
-            if(android.net.Uri.parse(track.uri).scheme in setOf("file","content","android.resource") && controller.durationMs>=100)TextButton(onClick={menu=false;fade=true}){Text(tr("Smart Crossfade"))}
+            if(supportsLocalCrossfade(track.uri,track.id,ctx.packageName) && controller.durationMs>=100)TextButton(onClick={menu=false;fade=true}){Text(tr("Smart Crossfade"))}
             TextButton(onClick={menu=false;sleep=true}){Text(tr("Offline sleep timer"))}
             TextButton(onClick={scope.launch{store.toggleFavorite(track.id)};menu=false}){Text(tr(if(track.id in favs)"Remove from favorites" else "Add to favorites"))}
             TextButton(onClick={controller.cycleShuffle(library,favs);menu=false}){Text(tr(if(controller.shuffle==2)"Smart Shuffle" else "Offline shuffle"))}
@@ -213,7 +227,7 @@ internal fun msLabel(ms:Long):String {
     }
 }
 
-@Composable private fun ArtworkStage(track:Track,ctl:PlaybackController,vinyl:Boolean,modifier:Modifier,onClose:()->Unit,onColor:(Color)->Unit){
+@Composable private fun ArtworkStage(track:Track,ctl:PlaybackController,vinyl:Boolean,visible:Boolean,modifier:Modifier,onClose:()->Unit,onColor:(Color)->Unit){
     val motion=setting("vinylMotion",true)
     val pct by animateFloatAsState(if(vinyl&&motion&&ctl.playing).19f else 0f,label="record offset")
     var dx by remember(track.id){mutableFloatStateOf(0f)};var dy by remember(track.id){mutableFloatStateOf(0f)}
@@ -237,8 +251,7 @@ internal fun msLabel(ms:Long):String {
         if(vinyl){
             Box(Modifier.offset(x=side*pct).size(side*.94f).clip(CircleShape).background(Color(0xff15151b)),contentAlignment=Alignment.Center){
                 Canvas(Modifier.fillMaxSize()){ for(i in 4..23)drawCircle(White.copy(alpha=if(i%3==0).15f else .07f),size.minDimension*.0205f*i,style=androidx.compose.ui.graphics.drawscope.Stroke(.7.dp.toPx())) }
-                val rotation=if(ctl.playing&&motion){val infinite=rememberInfiniteTransition(label="vinyl");infinite.animateFloat(0f,360f,infiniteRepeatable(tween(4200,easing=LinearEasing)),label="label spin").value}else 0f
-                Cover(track,Modifier.fillMaxSize(.33f).rotate(rotation).clip(CircleShape))
+                VinylRotor(track,ctl.playing,motion,visible)
             }
         }
         Box(Modifier.offset(x=-side*pct*.55f).size(side).shadow(10.dp,RoundedCornerShape(if(vinyl)4.dp else 12.dp)).clip(RoundedCornerShape(if(vinyl)4.dp else 12.dp))){
@@ -247,6 +260,47 @@ internal fun msLabel(ms:Long):String {
         }
         if(ctl.buffering)CircularProgressIndicator(modifier=Modifier.size(34.dp),color=White)
     }
+}
+/**
+ * Only the label layer observes the frame clock. Grooves, artwork and controls aren't
+ * recomposed for the rotor. Suspension keeps its last phase and discards elapsed idle time.
+ */
+@Composable private fun VinylRotor(track:Track,playing:Boolean,motion:Boolean,visible:Boolean){
+    val lifecycle=LocalLifecycleOwner.current.lifecycle
+    val context=LocalContext.current
+    val resolver=context.contentResolver
+    val animatorScale=android.provider.Settings.Global.ANIMATOR_DURATION_SCALE
+    fun systemMotion()=android.provider.Settings.Global.getFloat(resolver,animatorScale,1f)>0f
+    var animationsEnabled by remember(resolver){mutableStateOf(systemMotion())}
+    DisposableEffect(resolver){
+        val obs=object:android.database.ContentObserver(android.os.Handler(android.os.Looper.getMainLooper())){
+            override fun onChange(selfChange:Boolean){animationsEnabled=systemMotion()}
+        }
+        resolver.registerContentObserver(android.provider.Settings.Global.getUriFor(animatorScale),false,obs)
+        animationsEnabled=systemMotion()
+        onDispose{resolver.unregisterContentObserver(obs)}
+    }
+    val current by lifecycle.currentStateFlow.collectAsState()
+    val shown=visible && current.isAtLeast(Lifecycle.State.RESUMED)
+    val motionProfile=remember{VinylPhase()}
+    val rotation=remember{mutableFloatStateOf(0f)}
+    LaunchedEffect(playing,motion,shown,animationsEnabled){
+        if(!shown || !motion || !animationsEnabled){motionProfile.hold();return@LaunchedEffect}
+        val durationScale=currentCoroutineContext()[MotionDurationScale]
+        var prior:Long?=null
+        while(playing || motionProfile.isMoving){
+            withFrameNanos{now->
+                val scale=durationScale?.scaleFactor ?: 1f
+                if(scale<=0f){prior=null;motionProfile.hold()}
+                else{
+                    val elapsed=prior?.let{(now-it)/1_000_000_000.0/scale} ?: 0.0
+                    rotation.floatValue=motionProfile.advance(elapsed,playing)
+                    prior=now
+                }
+            }
+        }
+    }
+    Cover(track,Modifier.fillMaxSize(.33f).graphicsLayer{rotationZ=rotation.floatValue}.clip(CircleShape))
 }
 @Composable private fun TrackTitle(t:Track,favorite:Boolean,toggle:()->Unit,more:()->Unit,openArtist:()->Unit){
     Row(Modifier.fillMaxWidth().padding(vertical=4.dp),verticalAlignment=Alignment.CenterVertically){
