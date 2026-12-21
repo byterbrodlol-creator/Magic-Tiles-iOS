@@ -1,0 +1,207 @@
+"""Install the APK on a disposable *emulator*. Exercise the real launcher UI offline.
+
+Usage: ANDROID_SERIAL=emulator-5554 python3 device_smoke.py app.apk captures
+The clean install must not contain prior user data. Never use on a personal device.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+import re
+import struct
+import subprocess
+import sys
+import time
+import tempfile
+import wave
+import xml.etree.ElementTree as ET
+
+PKG = "dev.magictiles.android"
+PNG = b"\x89PNG\r\n\x1a\n"
+
+
+class Phone:
+    def __init__(self, serial: str, dest: Path):
+        if not re.fullmatch(r"emulator-\d+", serial):
+            raise ValueError("Set ANDROID_SERIAL to a disposable Android emulator")
+        self.base = ["adb", "-s", serial]
+        self.dest = dest
+        self.names: list[str] = []
+        dest.mkdir(parents=True, exist_ok=True)
+
+    def adb(self, *args, timeout=30, check=True) -> bytes:
+        result = subprocess.run(self.base + list(args), capture_output=True, timeout=timeout)
+        if check and result.returncode:
+            raise RuntimeError(f"adb {' '.join(args)}: {result.stderr.decode(errors='replace')} {result.stdout.decode(errors='replace')}")
+        return result.stdout
+
+    def shell(self, *args, **kw) -> str:
+        return self.adb("shell", *args, **kw).decode(errors="replace").strip()
+
+    def tree(self):
+        # ui dump may briefly fail if the view hierarchy is in motion.
+        result = self.shell("uiautomator", "dump", "/data/local/tmp/magic-tiles-smoke.xml", timeout=10)
+        if "dumped to" not in result.lower():
+            raise RuntimeError("UI hierarchy not idle: " + result)
+        return ET.fromstring(self.adb("exec-out", "cat", "/data/local/tmp/magic-tiles-smoke.xml"))
+
+    def element(self, *labels, timeout=28, expect=True, packages=None):
+        packages = packages or (PKG,)
+        end = time.monotonic() + timeout
+        last = None
+        while time.monotonic() < end:
+            try:
+                last = self.tree()
+            except (ET.ParseError, RuntimeError, subprocess.TimeoutExpired):
+                time.sleep(0.3)
+                continue
+            for node in last.iter("node"):
+                if node.get("package") not in packages or node.get("enabled") != "true":
+                    continue
+                names = {part.strip() for field in ("text", "content-desc")
+                         for part in node.get(field, "").splitlines()}
+                if names.intersection(labels):
+                    return node
+            time.sleep(0.25)
+        if expect:
+            if last is not None:
+                (self.dest / "last-hierarchy.xml").write_bytes(ET.tostring(last))
+            raise AssertionError(f"Missing visible control: {labels}")
+        return None
+
+    def tap(self, *labels, **kwargs):
+        node = self.element(*labels, **kwargs)
+        bounds = re.fullmatch(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", node.get("bounds", ""))
+        if not bounds:
+            raise AssertionError(f"No bounds: {labels}")
+        l, t, r, b = map(int, bounds.groups())
+        if l >= r or t >= b:
+            raise AssertionError(f"Empty bounds: {labels}")
+        self.shell("input", "tap", str((l+r)//2), str((t+b)//2))
+        time.sleep(0.38)
+
+    def capture(self, name):
+        time.sleep(0.5)
+        image = self.adb("exec-out", "screencap", "-p")
+        if not image.startswith(PNG) or len(image) < 4000:
+            raise AssertionError("Invalid emulator PNG")
+        w, h = struct.unpack(">II", image[16:24])
+        if min(w, h) < 300:
+            raise AssertionError("Screenshot too small")
+        (self.dest / f"{name}.png").write_bytes(image)
+        self.names.append(name)
+
+    def import_and_play(self):
+        title = "Port Test Recording"
+        filename = title + ".wav"
+        # Generated click/beep tones, not bundled music or a network source.
+        with tempfile.TemporaryDirectory() as tmp:
+            sample = Path(tmp) / filename
+            rate = 16000
+            second = b"".join(struct.pack("<h", int(2200 * math.sin(2*math.pi*220*i/rate)
+                                    * (1 if i % 8000 < 2000 else .15))) for i in range(rate))
+            with wave.open(str(sample), "wb") as w:
+                w.setparams((1, 2, rate, 0, "NONE", "not compressed"))
+                w.writeframes(second * 100)
+            self.adb("push", str(sample), f"/sdcard/Download/{filename}")
+        self.shell("am", "broadcast", "-a", "android.intent.action.MEDIA_SCANNER_SCAN_FILE",
+                   "-d", "file:///sdcard/Download/Port%20Test%20Recording.wav")
+        self.tap("Import audio")
+        docs = ("com.google.android.documentsui", "com.android.documentsui")
+        if not self.element(filename, timeout=4, expect=False, packages=docs):
+            self.tap("Show roots", "Open navigation drawer", packages=docs)
+            self.tap("Downloads", packages=docs)
+        self.tap(filename, packages=docs)
+        # Multiple-file mode can either return immediately or require an Open action.
+        if self.element("OPEN", "Open", timeout=3, expect=False, packages=docs):
+            self.tap("OPEN", "Open", packages=docs)
+        self.element("Imported: 1", timeout=30)
+        self.tap(title)
+        end = time.monotonic() + 20
+        while time.monotonic() < end:
+            sessions = self.shell("dumpsys", "media_session")
+            if PKG in sessions and re.search(r"state=PlaybackState\s*\{state=(?:PLAYING(?:\(3\))?|3)\b", sessions):
+                return
+            time.sleep(.5)
+        raise AssertionError("Imported file was tapped, but Android exposes no playing media session")
+
+    def launch(self):
+        output = self.shell("am", "start", "-W", "-a", "android.intent.action.MAIN",
+                            "-c", "android.intent.category.LAUNCHER", "-p", PKG)
+        if "Status: ok" not in output or "Error:" in output:
+            raise AssertionError(f"Launcher failed: {output}")
+
+    def run(self, apk: Path):
+        if self.shell("getprop", "ro.kernel.qemu") != "1" and self.shell("getprop", "ro.boot.qemu") != "1":
+            raise ValueError("Not an emulator")
+        if self.shell("pm", "path", PKG):
+            raise ValueError("Use a fresh AVD: the test does not delete existing app data")
+        for cmd in (("cmd", "connectivity", "airplane-mode", "enable"), ("svc", "wifi", "disable"),
+                    ("svc", "data", "disable"), ("input", "keyevent", "KEYCODE_WAKEUP"),
+                    ("wm", "dismiss-keyguard")):
+            self.shell(*cmd)
+        if self.shell("settings", "get", "global", "airplane_mode_on") != "1":
+            raise AssertionError("Device is not offline")
+        self.adb("install", str(apk), timeout=120)
+        self.adb("logcat", "-c")
+        self.launch()
+        self.element("Skip introduction", "Skip")
+        self.capture("01-introduction")
+        self.tap("Skip introduction", "Skip")
+        self.element("Open music")
+        self.capture("02-game")
+        self.tap("Open music")
+        self.tap("Open library")
+        self.element("Import audio")
+        self.import_and_play()
+        self.capture("03-library")
+        self.tap("Wave")
+        self.element("Discover a new recording")
+        self.capture("03b-wave-offline")
+        self.tap("Open player")
+        self.element("Port Test Recording")
+        self.capture("04-player")
+        self.tap("Open settings")
+        self.element("Open recap")
+        self.capture("05-settings")
+        for index, theme in enumerate(("Spectrum", "iOS 18", "iOS 26"), start=1):
+            self.tap(theme)
+            self.tap("Open recap")
+            self.element("Close recap")
+            self.capture(f"0{index+5}-recap-{theme.lower().replace(' ', '-')}")
+            self.tap("Close recap")
+            self.element("Open recap")
+        # Fresh process after onboarding: tab may or may not persist by design.
+        self.shell("am", "force-stop", PKG)
+        self.launch()
+        self.element("Open music", "Open library", "Open player", "Open settings")
+        self.capture("09-relaunch")
+        crashes = self.adb("logcat", "-b", "crash", "-d").decode(errors="replace")
+        if f"Process: {PKG}," in crashes:
+            raise AssertionError("App crash; see crash-buffer.txt")
+        (self.dest / "smoke.json").write_text(json.dumps({
+            "apk_sha256": hashlib.sha256(apk.read_bytes()).hexdigest(),
+            "device": self.shell("getprop", "ro.product.model"),
+            "api": self.shell("getprop", "ro.build.version.sdk"),
+            "locale": self.shell("getprop", "persist.sys.locale") or self.shell("getprop", "ro.product.locale"),
+            "offline": True, "imported_and_played": "generated WAV through SAF and Android media session",
+            "screens": self.names, "status": "pass"
+        }, indent=2))
+
+
+if __name__ == "__main__":
+    inp, dest = map(Path, sys.argv[1:])
+    phone = Phone(os.environ.get("ANDROID_SERIAL", ""), dest)
+    try:
+        phone.run(inp)
+    except Exception:
+        try:
+            phone.capture("FAILURE")
+            (dest / "crash-buffer.txt").write_bytes(phone.adb("logcat", "-b", "crash", "-d"))
+            (dest / "last-hierarchy.xml").write_bytes(ET.tostring(phone.tree()))
+        except Exception as diagnostic_error:
+            print("Additional diagnostic failed:", diagnostic_error, file=sys.stderr)
+        raise

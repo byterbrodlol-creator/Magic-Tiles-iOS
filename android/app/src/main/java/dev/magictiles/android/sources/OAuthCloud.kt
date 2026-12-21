@@ -1,0 +1,107 @@
+package dev.magictiles.android.sources
+
+import android.content.Context
+import android.net.Uri
+import net.openid.appauth.*
+import okhttp3.*
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONObject
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.CompletableFuture
+
+internal object OAuthCloud {
+    private const val DRIVE="https://www.googleapis.com/drive/v3/files"
+    private const val DISK="https://cloud-api.yandex.net/v1/disk/resources"
+    private const val BOX="https://api.dropboxapi.com/2/files/"
+    const val GDRIVE_SCOPE="https://www.googleapis.com/auth/drive.readonly"
+    private fun config(kind:String)=when(kind){
+        "Dropbox"->AuthorizationServiceConfiguration(Uri.parse("https://www.dropbox.com/oauth2/authorize"),Uri.parse("https://api.dropboxapi.com/oauth2/token"))
+        "Yandex Disk"->AuthorizationServiceConfiguration(Uri.parse("https://oauth.yandex.com/authorize"),Uri.parse("https://oauth.yandex.com/token"))
+        else->error("Unsupported authorization")
+    }
+    fun request(kind:String,id:String):AuthorizationRequest {
+        require(id.matches(Regex("[A-Za-z0-9._-]{3,160}"))){"Enter the registered public client ID"}
+        val b=AuthorizationRequest.Builder(config(kind),id,ResponseTypeValues.CODE,Uri.parse("dev.magictiles.android.oauth://callback/"+if(kind=="Dropbox")"dropbox" else "yandex"))
+        if(kind=="Dropbox")b.setScopes("files.metadata.read","files.content.read").setAdditionalParameters(mapOf("token_access_type" to "offline"))
+        else b.setScopes("cloud_api:disk.read")
+        return b.build()
+    }
+    /** Called on a worker, never blocks the UI thread. AppAuth validates state and handles PKCE. */
+    fun exchange(c:Context,response:AuthorizationResponse):JSONObject{
+        val service=AuthorizationService(c)
+        try{
+            val tokens=CompletableFuture<TokenResponse>()
+            service.performTokenRequest(response.createTokenExchangeRequest()){result,e->if(result!=null)tokens.complete(result) else tokens.completeExceptionally(IllegalStateException("Authorization exchange failed (${e?.code})"))}
+            val auth=AuthState(response,null);auth.update(tokens.get(45,TimeUnit.SECONDS),null)
+            return JSONObject().put("auth",auth.jsonSerializeString())
+        }finally{service.dispose()}
+    }
+    private fun token(store:CloudStore,s:CloudSlot):String=synchronized(this){
+        val data=JSONObject(store.vault.get(s.id)?:error("Reconnect this account"))
+        if(s.kind=="Google Drive")return@synchronized data.getString("token")
+        val auth=AuthState.jsonDeserialize(data.getString("auth"))
+        if(!auth.needsTokenRefresh)return@synchronized auth.accessToken?:error("Reconnect this account")
+        val service=AuthorizationService(store.appContext)
+        try{
+            val fresh=CompletableFuture<String>()
+            auth.performActionWithFreshTokens(service){token,_,_->if(token!=null)fresh.complete(token) else fresh.completeExceptionally(IllegalStateException("Reconnect this account"))}
+            val value=fresh.get(45,TimeUnit.SECONDS);store.vault.put(s.id,data.put("auth",auth.jsonSerializeString()).toString());value
+        }finally{service.dispose()}
+    }
+    private fun auth(kind:String,t:String,raw:String,args:Map<String,String> = emptyMap(),post:JSONObject?=null):Request{
+        val url=raw.toHttpUrl().newBuilder().apply{args.forEach{(k,v)->addQueryParameter(k,v)}}.build()
+        return Request.Builder().url(url).header("Authorization",(if(kind=="Yandex Disk")"OAuth " else "Bearer ")+t)
+            .apply{if(post!=null)post(post.toString().toRequestBody("application/json".toMediaType()))}.build()
+    }
+    private fun json(request:Request):JSONObject=CloudTransport.http.newCall(request).execute().use{r->
+        require(r.isSuccessful){if(r.code==401 || r.code==403)"Reconnect this account in Sources" else "Cloud request failed (${r.code})"}
+        val body=r.body?:error("Empty response");require(body.contentLength()<=16*1024*1024){"Response too large"}
+        val bytes=body.source();require(!bytes.request(16L*1024*1024+1)){"Response too large"};JSONObject(bytes.readUtf8())
+    }
+    fun identity(kind:String,token:String):String=when(kind){
+        "Google Drive"->json(auth(kind,token,"https://www.googleapis.com/drive/v3/about",mapOf("fields" to "user(permissionId)"))).getJSONObject("user").getString("permissionId")
+        else->error("Unsupported provider")
+    }
+    fun list(store:CloudStore,s:CloudSlot,key:String):List<CloudEntry>{
+        val token=token(store,s);val result=ArrayList<CloudEntry>();var cursor="";val visited=HashSet<String>();var offset=0
+        do{
+            require(visited.add(cursor)){"Invalid cloud pagination"}
+            when(s.kind){
+                "Google Drive"->{
+                    val args=mutableMapOf("q" to "'"+key.replace("\\","\\\\").replace("'","\\'")+"' in parents and trashed=false","fields" to "nextPageToken,files(id,name,mimeType,size,version)","pageSize" to "1000")
+                    if(cursor.isNotEmpty())args["pageToken"]=cursor
+                    val obj=json(auth(s.kind,token,DRIVE,args));val rows=obj.getJSONArray("files")
+                    for(i in 0 until rows.length()){val a=rows.getJSONObject(i);result+=CloudEntry(a.getString("id"),a.getString("name"),a.optLong("size",-1),a.getString("mimeType")=="application/vnd.google-apps.folder",a.optString("version"))}
+                    cursor=obj.optString("nextPageToken")
+                }
+                "Yandex Disk"->{
+                    val obj=json(auth(s.kind,token,DISK,mapOf("path" to key,"offset" to offset.toString(),"limit" to "500"))).getJSONObject("_embedded")
+                    val rows=obj.getJSONArray("items")
+                    for(i in 0 until rows.length()){val a=rows.getJSONObject(i);result+=CloudEntry(a.getString("path"),a.getString("name"),a.optLong("size",-1),a.getString("type")=="dir",a.optString("modified"))}
+                    offset+=rows.length();cursor=if(rows.length()>0 && offset<obj.getInt("total"))offset.toString() else ""
+                }
+                "Dropbox"->{
+                    val first=cursor.isEmpty();val req=if(first)JSONObject().put("path",key).put("recursive",false).put("limit",1000) else JSONObject().put("cursor",cursor)
+                    val obj=json(auth(s.kind,token,BOX+if(first)"list_folder" else "list_folder/continue",post=req));val rows=obj.getJSONArray("entries")
+                    for(i in 0 until rows.length()){val a=rows.getJSONObject(i);if(a.optString(".tag")!="deleted")result+=CloudEntry(a.getString("id"),a.getString("name"),a.optLong("size",-1),a.getString(".tag")=="folder",a.optString("rev"))}
+                    cursor=if(obj.optBoolean("has_more"))obj.getString("cursor") else ""
+                }
+                else->error("Unknown provider")
+            };require(result.size<=50000){"Folder too large"}
+        }while(cursor.isNotEmpty())
+        return result
+    }
+    fun read(store:CloudStore,s:CloudSlot,e:CloudEntry,start:Long,length:Int):ByteArray{
+        val t=token(store,s)
+        val q=when(s.kind){
+            "Google Drive"->auth(s.kind,t,DRIVE.toHttpUrl().newBuilder().addPathSegment(e.key).build().toString(),mapOf("alt" to "media"))
+            else->{
+                val link=if(s.kind=="Dropbox")json(auth(s.kind,t,BOX+"get_temporary_link",post=JSONObject().put("path",e.key))).getString("link")
+                    else json(auth(s.kind,t,DISK+"/download",mapOf("path" to e.key))).getString("href")
+                val u=link.toHttpUrl();require(u.isHttps&&u.username.isEmpty()&&u.password.isEmpty()){"Invalid download URL"};Request.Builder().url(u).build()
+            }
+        };return CloudTransport.range(q,start,length,e.size)
+    }
+}

@@ -1,0 +1,511 @@
+package dev.magictiles.android.game
+
+import android.net.Uri
+import android.os.SystemClock
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.exoplayer.ExoPlayer
+import coil.compose.AsyncImage
+import dev.magictiles.android.library.LibraryStore
+import dev.magictiles.android.model.Track
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import org.json.JSONArray
+import org.json.JSONObject
+import kotlin.math.*
+
+private val Gold=Color(0xFFFFCB60)
+private val Ink=Color(0xFF0D0B13)
+private val panel=RoundedCornerShape(24.dp)
+internal data class GameSelection(val track:Track,val analysis:TrackAnalysis,val custom:List<Tile>?=null,val phonon:PhononResult?=null) { val engine get()=if(phonon!=null) "Phonon" else "Adaptive" }
+internal data class Result(val track:String,val difficulty:String,val score:Int,val combo:Int,val misses:Int,val lap:Int)
+@Composable
+fun GameScreen(onMusic:()->Unit) {
+    val context=LocalContext.current
+    val store=remember{LibraryStore.get(context)}
+    val stream=remember{store.observeTracks()}
+    val tracks by stream.collectAsState(emptyList())
+    val prefs=remember{ context.getSharedPreferences("rhythm-game",0) }
+    val scope=rememberCoroutineScope()
+    val stylePrefs=remember{context.getSharedPreferences("interface",0)}
+    var look by remember{mutableStateOf(stylePrefs.getString("theme","Classic")?:"Classic")}
+    var customLooks by remember{mutableStateOf(GameLooks.all(context))}
+    var lookDialog by remember{mutableStateOf(false)}
+    var beatPulse by remember{mutableStateOf(prefs.getBoolean("beatPulse",true))}
+    var lyricsWave by remember{mutableStateOf(prefs.getBoolean("lyricsWave",true))}
+    LaunchedEffect(context){runCatching{dev.magictiles.android.settings.AccountClient.get(context).initialize()}}
+    var difficulty by remember{mutableStateOf(runCatching{Difficulty.valueOf(prefs.getString("difficulty","NORMAL")!!)}.getOrDefault(Difficulty.NORMAL))}
+    var selected by remember{mutableStateOf<GameSelection?>(null)}
+    var running by remember{mutableStateOf(false)}
+    var showSongs by remember{mutableStateOf(false)}
+    var showProgress by remember{mutableStateOf(false)}
+    var showOptions by remember{mutableStateOf(false)}
+    var showMatch by remember{mutableStateOf(false)}
+    var showVion by remember{mutableStateOf(false)}
+    var status by remember{mutableStateOf<String?>(null)}
+    var loading by remember{mutableStateOf<Track?>(null)}
+    var progress by remember{mutableFloatStateOf(0f)}
+    var job by remember{mutableStateOf<Job?>(null)}
+    var latency by remember{mutableFloatStateOf(prefs.getFloat("latency",0f))}
+    var haptics by remember{mutableStateOf(prefs.getBoolean("haptics",true))}
+    var stagePause by remember{mutableStateOf(prefs.getBoolean("stagePause",true))}
+    fun choose(track:Track,custom:List<Tile>?=null) {
+        val previous=selected
+        job?.cancel()
+        showSongs=false;status=null;loading=track;progress=0f
+        job=scope.launch {
+            try {
+                val customDifficulty=custom?.firstOrNull()?.let { tile -> Difficulty.entries.minBy{abs(it.speed-tile.speed)} }
+                if(customDifficulty!=null) difficulty=customDifficulty
+                val imported=if(custom==null) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    VionDocuments.load(context,track,difficulty,draft=false)?.first?.normalized()
+                } else null
+                val usePhonon=stylePrefs.getString("engine","Adaptive")=="Phonon" && custom==null && imported==null
+                val matching=previous?.takeIf{it.track.id==track.id&&it.track.uri==track.uri}
+                val phonon=if(usePhonon) matching?.phonon ?: PhononEngine.analyze(context,track){progress=it} else null
+                val analysis=if(phonon!=null) TrackAnalysis(phonon.duration,emptyList(),phonon.bpm)
+                    else matching?.analysis?.takeIf{matching.phonon==null} ?: AdaptiveAudio.analyze(context,Uri.parse(track.uri)){progress=it}
+                if(analysis.attacks.isEmpty() && custom==null && imported==null && phonon?.chart(difficulty).isNullOrEmpty())
+                    error("No playable attacks were detected in this audio.")
+                selected=GameSelection(track,analysis,custom?:imported,phonon)
+                if(phonon!=null && !phonon.hybrid) status="Phonon DSP analysis (neural model unavailable)."
+            } catch(e:CancellationException){throw e}
+            catch(e:Exception){status=e.localizedMessage?:"Could not analyze the song"}
+            finally {if(kotlinx.coroutines.currentCoroutineContext()[Job]?.isCancelled!=true) loading=null}
+        }
+    }
+    val import=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->
+        if(uri!=null) scope.launch {
+            try {choose(store.importFile(uri))}
+            catch(e:CancellationException){throw e}
+            catch(e:Exception){status=e.localizedMessage?:"Could not import audio"}
+        }
+    }
+    val song=selected
+    var artTone by remember{mutableStateOf<Color?>(null)}
+    LaunchedEffect(song?.track?.artworkUri,look){
+        artTone=null
+        val cover=song?.track?.artworkUri ?: return@LaunchedEffect
+        if(look !in listOf("Adaptive","Profile Adaptive"))return@LaunchedEffect
+        val image=coil.request.ImageRequest.Builder(context).data(cover).size(28).allowHardware(false).build()
+        val result=coil.Coil.imageLoader(context).execute(image)
+        val bitmap=(result.drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap
+        artTone=bitmap?.let(GameLooks::artwork)
+    }
+    val palette=remember(look,customLooks,artTone){GameLooks.resolve(look,customLooks,artTone)}
+    if(running && song!=null) {
+        val notes=remember(song,difficulty){song.custom ?: song.phonon?.chart(difficulty) ?: AdaptiveChart.generate(song.analysis.attacks,song.analysis.duration,difficulty)}
+        if(notes.isNotEmpty()){
+            PlayingGame(song,notes,difficulty,haptics,latency.toDouble()/1000,stagePause,
+                best=0,onResult={},onExit={running=false})
+            return
+        }
+        SideEffect {running=false;status="No tiles for this song"}
+    }
+    if(showProgress){GameProgressScreen{showProgress=false};return}
+    if(showMatch){MatchScreen(tracks,difficulty,haptics,latency/1000.0){showMatch=false};return}
+    if(showVion) {
+        VionScreen(tracks,onClose={showVion=false},onPlay={track,tiles->showVion=false;choose(track,tiles)})
+        return
+    }
+    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(palette.menu))) {
+        Canvas(Modifier.fillMaxSize()) {
+            drawCircle(palette.accent.copy(alpha=.20f), size.width*.7f, Offset(size.width*.85f,size.height*.12f))
+            drawCircle(palette.deep.copy(alpha=.14f), size.width*.58f, Offset(0f,size.height*.7f))
+        }
+        Column(Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(horizontal=20.dp).padding(top=8.dp,bottom=10.dp),
+            verticalArrangement=Arrangement.spacedBy(14.dp)) {
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
+                TextButton(onClick=onMusic,modifier=Modifier.semantics{contentDescription="Open music"}) {
+                    Icon(Icons.Default.MusicNote,null,tint=Gold)
+                    Spacer(Modifier.width(6.dp));Text("Music",color=Color.White)
+                }
+                IconButton(onClick={showOptions=true}){Icon(Icons.Default.Settings,"Game settings",tint=Color.White)}
+            }
+            Text("MAGIC TILES",fontWeight=FontWeight.Black,fontSize=35.sp,color=Color.White)
+            Text("Play your music",color=Color.White.copy(alpha=.65f))
+            ElevatedCard(colors=CardDefaults.elevatedCardColors(containerColor=palette.card),shape=panel,
+                modifier=Modifier.fillMaxWidth().clickable{showSongs=true}) {
+                Row(Modifier.fillMaxWidth().padding(16.dp),verticalAlignment=Alignment.CenterVertically){
+                    val art=song?.track?.artworkUri
+                    if(art!=null) AsyncImage(art,null,modifier=Modifier.size(58.dp).clip(RoundedCornerShape(12.dp)))
+                    else Box(Modifier.size(58.dp).background(Color(0xFF3B2E50),RoundedCornerShape(12.dp)),contentAlignment=Alignment.Center){Icon(Icons.Default.MusicNote,null,tint=Gold)}
+                    Column(Modifier.weight(1f).padding(horizontal=12.dp)){
+                        Text(song?.track?.title?:"Choose your song",color=Color.White,fontWeight=FontWeight.Bold,maxLines=1,overflow=TextOverflow.Ellipsis)
+                        Text(song?.track?.artist?:"MP3, WAV, M4A",color=Color.White.copy(alpha=.6f),maxLines=1)
+                    }
+                    Icon(Icons.Default.ChevronRight,null,tint=Color.White)
+                }
+            }
+            Row(horizontalArrangement=Arrangement.spacedBy(5.dp)) {
+                Difficulty.entries.forEach{d->
+                    FilterChip(selected=difficulty==d,enabled=loading==null,onClick={if(difficulty!=d){difficulty=d;prefs.edit().putString("difficulty",d.name).apply();song?.let{choose(it.track)}}},
+                        label={Text(d.title,maxLines=1)},modifier=Modifier.weight(1f))
+                }
+            }
+            if(loading!=null) {
+                val animated by animateFloatAsState(progress,label="song analysis")
+                Text("Analyzing ${loading?.title}",color=Color.White,maxLines=1)
+                LinearProgressIndicator(progress={animated},modifier=Modifier.fillMaxWidth(),color=Gold)
+                TextButton(onClick={job?.cancel();loading=null}){Text("Cancel",color=Color.White)}
+            }
+            Button(onClick={if(song==null) showSongs=true else running=true},enabled=loading==null,
+                colors=ButtonDefaults.buttonColors(containerColor=Gold,contentColor=Ink),modifier=Modifier.fillMaxWidth().height(56.dp)) {
+                Icon(Icons.Default.PlayArrow,null);Spacer(Modifier.width(6.dp));Text("Play",fontWeight=FontWeight.Black)
+            }
+            if(status!=null) Text(status.orEmpty(),color=Color(0xFFFFABA3))
+            Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                OutlinedButton(onClick={showVion=true},modifier=Modifier.weight(1f)){Text("VION Studio",color=Color.White)}
+                OutlinedButton(onClick={showProgress=true},modifier=Modifier.weight(1f)){Text("Progress",color=Color.White)}
+            }
+            OutlinedButton(onClick={showMatch=true},modifier=Modifier.fillMaxWidth()){Text("Multiplayer",color=Color.White)}
+        }
+    }
+    if(showSongs){
+        AlertDialog(onDismissRequest={showSongs=false},title={Text("Choose your song")},text={
+            Column {
+                TextButton(onClick={showSongs=false;import.launch(arrayOf("audio/*"))}){Text("Import audio")}
+                if(tracks.isEmpty()) Text("Your music library is empty.")
+                else LazyColumn(Modifier.heightIn(max=320.dp)){
+                    items(tracks,key={it.id}){track->ListItem(headlineContent={Text(track.title)},supportingContent={Text(track.artist)},
+                        modifier=Modifier.clickable{choose(track)})}
+                }
+            }
+        },confirmButton={TextButton(onClick={showSongs=false}){Text("Close")}})
+    }
+    if(lookDialog)GameLookDialog(context,look,set={key->
+        look=key;customLooks=GameLooks.all(context);stylePrefs.edit().putString("theme",key).apply()
+    },close={lookDialog=false})
+    if(showOptions){
+        AlertDialog(onDismissRequest={showOptions=false},title={Text("Game settings")},text={
+            Column(Modifier.heightIn(max=450.dp).verticalScroll(rememberScrollState())){
+                Text("Latency correction: ${latency.roundToInt()} ms")
+                Slider(value=latency,onValueChange={latency=it},onValueChangeFinished={prefs.edit().putFloat("latency",latency).apply()},valueRange=-250f..350f)
+                TextButton(onClick={showOptions=false;lookDialog=true}){Text("Game theme")}
+                Text("Chart engine")
+                Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                    PhononChoice { selected?.let { choose(it.track) } }
+                }
+                ListItem(headlineContent={Text("Beat pulse")},trailingContent={Switch(beatPulse,{beatPulse=it;prefs.edit().putBoolean("beatPulse",it).apply()})})
+                ListItem(headlineContent={Text("Background lyrics")},trailingContent={Switch(lyricsWave,{lyricsWave=it;prefs.edit().putBoolean("lyricsWave",it).apply()})})
+                ListItem(headlineContent={Text("Vibration")},trailingContent={Switch(haptics,{haptics=it;prefs.edit().putBoolean("haptics",it).apply()})})
+                ListItem(headlineContent={Text("Pause between stages")},trailingContent={Switch(stagePause,{stagePause=it;prefs.edit().putBoolean("stagePause",it).apply()})})
+            }
+        },confirmButton={TextButton(onClick={showOptions=false}){Text("Done")}})
+    }
+}
+
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+@Composable
+internal fun PlayingGame(song:GameSelection,tiles:List<Tile>,difficulty:Difficulty,haptic:Boolean,latency:Double,
+                        stagePause:Boolean,best:Int,onResult:(Result)->Unit,onExit:()->Unit,
+                        match:MatchStart?=null,onMatchStats:(JSONObject,Boolean)->Unit={_,_->}) {
+    val context=LocalContext.current
+    val lifecycle=LocalLifecycleOwner.current.lifecycle
+    val style=remember{context.getSharedPreferences("interface",0)}
+    val localOptions=remember{context.getSharedPreferences("rhythm-game",0)}
+    val look=remember{style.getString("theme","Classic")?:"Classic"}
+    val spectrum=remember{style.getString("style","Spectrum")!="Legacy"}
+    val beatPulse=remember{localOptions.getBoolean("beatPulse",true)}
+    var gameTone by remember{mutableStateOf<Color?>(null)}
+    val palette=remember(look,gameTone){GameLooks.resolve(look,GameLooks.all(context),gameTone)}
+    var lyrics by remember{mutableStateOf<List<dev.magictiles.android.player.LyricLine>>(emptyList())}
+    LaunchedEffect(song){
+        if(look in listOf("Adaptive","Profile Adaptive")){
+            val cover=song.track.artworkUri
+            if(cover!=null) {
+                val request=coil.request.ImageRequest.Builder(context).data(cover).size(28).allowHardware(false).build()
+                gameTone=(coil.Coil.imageLoader(context).execute(request).drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap?.let(GameLooks::artwork)
+            }
+        }
+        if(localOptions.getBoolean("lyricsWave",true)) {
+            val text=match?.material?.lyrics ?: LibraryStore.get(context).lyrics(song.track.id)
+            lyrics=text?.let(dev.magictiles.android.player.LyricTimeline::parse).orEmpty().filter{it.at!=null}
+        }
+    }
+    val feedback=LocalHapticFeedback.current
+    val media=remember(song){ExoPlayer.Builder(context).build().apply{
+        setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_GAME).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(),true)
+        setHandleAudioBecomingNoisy(true)
+        setMediaItem(MediaItem.fromUri(song.track.uri));prepare()
+    }}
+    var run by remember(song){mutableStateOf(GameRun(tiles,song.analysis.duration,match?.material?.offer?.mode))}
+    var tick by remember{mutableIntStateOf(0)}
+    var mode by remember{mutableStateOf(if(match==null) "ready" else "playing")}
+    var lastMatchState by remember{mutableStateOf("playing")}
+    var lastMatchProgress by remember{mutableDoubleStateOf(0.0)}
+    var error by remember{mutableStateOf<String?>(null)}
+    var startAt by remember{mutableDoubleStateOf(match?.at?:0.0)}
+    var tailAt by remember{mutableDoubleStateOf(0.0)}
+    var pausedAt by remember{mutableDoubleStateOf(0.0)}
+    var countdown by remember{mutableIntStateOf(0)}
+    var pausedFrom by remember{mutableStateOf("playing")}
+    val clock=remember{SmoothClock()}
+    val matchClock=remember(match){AttemptClock()}
+    val progressStore=remember(context){GameProgress.get(context)}
+    val accountClient=remember(context){dev.magictiles.android.settings.AccountClient.get(context)}
+    val chartKey by produceState("",tiles,difficulty,song.engine,match){value=if(match==null)kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default){
+        ProgressRules.chartKey(tiles,difficulty,song.engine,when{song.engine!="Phonon"->"2";song.custom!=null->"p1";song.phonon?.hybrid==true->"p3";else->"p2"})
+    } else ""}
+    var attempt by remember(song){mutableStateOf<GameAttempt?>(null)}
+    var savedWall by remember(song){mutableDoubleStateOf(0.0)}
+    val localBest by remember(progressStore,song.track.id,chartKey,attempt?.owner){progressStore.best(attempt?.owner,song.track.id,chartKey)}.collectAsState(0)
+    val shownBest=if(match!=null||song.custom!=null)0 else localBest
+    var lastHost=remember{0.0}
+    fun host()=SystemClock.elapsedRealtimeNanos()/1e9
+    fun sendMatch(state:String,event:Boolean=false){
+        if(match==null) return
+        val progress=max(lastMatchProgress,if(state=="finished")1.0 else (run.clock/song.analysis.duration).coerceIn(0.0,1.0))
+        lastMatchProgress=progress
+        if(state!=lastMatchState || event) lastMatchState=state
+        onMatchStats(json("score" to run.score,"combo" to run.combo,"perfect" to run.perfect,"great" to run.great,
+            "cool" to run.cool,"miss" to run.misses,"progress" to progress,"state" to state,"continues" to run.continues,"xpSeconds" to min(matchClock.active,song.analysis.duration).toInt().coerceIn(0,1800)),event)
+    }
+    fun checkpoint(completedLap:Boolean=false,notifyAccount:Boolean=true){
+        if(match==null)attempt?.snapshot(run,completedLap)?.let{progressStore.record(it,notifyAccount)}
+    }
+    fun result(completedLap:Boolean=false){checkpoint(completedLap);onResult(Result(song.track.title,difficulty.title,run.score,run.maxCombo,run.misses,run.lap))}
+    fun restart(){
+        checkpoint();attempt=null;savedWall=0.0;media.pause();media.seekTo(0);media.setPlaybackSpeed(1f)
+        run=GameRun(tiles,song.analysis.duration,match?.material?.offer?.mode);mode="ready";countdown=0;tailAt=0.0;tick++
+    }
+    fun begin(){
+        if(match==null)attempt=GameAttempt(song.track.title,song.track.id,difficulty,song.engine,chartKey,song.custom!=null,accountClient.profile.value?.optString("id")?.takeIf{it.isNotBlank()})
+        media.seekTo(0);media.setPlaybackSpeed(run.rate.toFloat())
+        startAt=host()+1.3;tailAt=0.0;mode="playing"
+    }
+    fun pause(){
+        if(mode!="playing"||match!=null) return
+        checkpoint();attempt?.clock?.interrupt();pausedFrom=mode;pausedAt=host();mode="paused";media.pause();run.releaseAll();tick++
+    }
+    fun resume(){
+        startAt+=host()-pausedAt
+        if(tailAt>0) tailAt+=host()-pausedAt
+        clock.reset(media.currentPosition/1000.0,host())
+        mode=pausedFrom
+        if(startAt<=host() && tailAt==0.0) media.play()
+    }
+    fun revive(){
+        run.continueRun();if(match==null)resume() else sendMatch("playing",true);tick++
+    }
+    fun leave(){
+        if(match==null && mode!="ready") checkpoint()
+        onExit()
+    }
+    val pauseRef by rememberUpdatedState(::pause)
+    DisposableEffect(media,lifecycle){
+        val obs=LifecycleEventObserver{_,event->if(event==Lifecycle.Event.ON_STOP) pauseRef()}
+        val listener=object:Player.Listener{override fun onPlayerError(e:PlaybackException){error=e.localizedMessage?:e.errorCodeName}}
+        media.addListener(listener);lifecycle.addObserver(obs)
+        onDispose{lifecycle.removeObserver(obs);media.removeListener(listener);media.release()}
+    }
+    BackHandler { if(mode=="playing" && match==null) pause() else leave() }
+    LaunchedEffect(media) {
+        while(true) withFrameNanos {
+            val now=host()
+            val dt=if(lastHost<=0) 0.0 else (now-lastHost).coerceIn(0.0,.10)
+            lastHost=now
+            if(mode!="playing") return@withFrameNanos
+            val t=when {
+                now<startAt -> (now-startAt)*run.rate
+                media.playbackState==Player.STATE_ENDED -> {
+                    if(tailAt==0.0)tailAt=now
+                    song.analysis.duration+(now-tailAt)*run.rate
+                }
+                !media.playWhenReady -> {
+                    if(match!=null && now-startAt>.07)media.seekTo(((now-startAt)*1000).toLong().coerceIn(0L,(song.analysis.duration*1000).toLong()))
+                    clock.reset(media.currentPosition/1000.0,now);media.play();media.currentPosition/1000.0
+                }
+                media.isPlaying -> clock.advance(media.currentPosition/1000.0,now,run.rate)
+                else -> media.currentPosition/1000.0
+            }
+            if(run.lap>=2 && abs(media.playbackParameters.speed-run.rate)>=.012) media.setPlaybackSpeed(run.rate.toFloat())
+            countdown=ceil(startAt-now-1.3).toInt().coerceIn(0,3)
+            val active=attempt
+            if(match!=null)matchClock.advance(now,dt,inRealPlay=now>=startAt && !run.failed && tailAt==0.0,playingAudio=media.isPlaying && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED),held=run.hasValidHold)
+            if(match==null && active!=null){
+                active.clock.advance(now,dt,inRealPlay=now>=startAt && !run.failed && tailAt==0.0,playingAudio=media.isPlaying && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED),held=run.hasValidHold)
+                if(active.clock.wall-savedWall>=20){checkpoint(notifyAccount=false);savedWall=active.clock.wall}
+            }
+            val oldScore=run.score
+            run.step(t-latency*run.rate,dt)
+            if(haptic && run.score>oldScore) feedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            if(match!=null){
+                if(now>=startAt){
+                    if(run.failed&&lastMatchState=="playing") {
+                        if(match.material.offer.mode==MatchMode.SURVIVAL) {sendMatch("eliminated",true);mode="roundDone";media.pause()}
+                        else sendMatch("continue",true)
+                    } else if(t>song.analysis.duration+2.6 || (tailAt>0 && run.visible().isEmpty())) {
+                        sendMatch("finished",true);mode="roundDone";media.pause()
+                    } else sendMatch(if(run.failed)"continue" else "playing")
+                }
+            } else if(run.failed) {
+                pausedAt=now;pausedFrom="playing";mode="failed";media.pause();result()
+            } else if(t>song.analysis.duration+2.6 || (tailAt>0 && run.visible().isEmpty())) {
+                result(completedLap=true);run.nextLap();media.pause();media.seekTo(0);media.setPlaybackSpeed(run.rate.toFloat())
+                startAt=now+1.3+if(stagePause && run.lap<=2) 3.0 else 0.0
+                tailAt=0.0
+            }
+            tick++
+        }
+    }
+    Box(Modifier.fillMaxSize().background(Ink)) {
+        Canvas(Modifier.fillMaxSize().pointerInput(run){
+            awaitPointerEventScope {
+                while(true) {
+                    val event=awaitPointerEvent()
+                    if(mode!="playing"||countdown>0||(match!=null && host()<startAt)) continue
+                    event.changes.forEach{c->
+                        val x=c.position.x/size.width.toDouble();val y=c.position.y/size.height.toDouble()
+                        val oldScore=run.score;val priorContacts=run.contacts
+                        when {
+                            c.pressed&&!c.previousPressed->run.down(c.id.value,x,y,(SystemClock.uptimeMillis()-c.uptimeMillis)/1000.0)
+                            !c.pressed&&c.previousPressed->run.up(c.id.value)
+                            c.pressed->run.move(c.id.value,x,y)
+                        }
+                        if(run.contacts>priorContacts){if(match==null)attempt?.clock?.touch(host()) else matchClock.touch(host())}
+                        if(haptic && run.score>oldScore) feedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        c.consume()
+                    }
+                    if(match==null && run.failed && mode=="playing") {pausedAt=host();pausedFrom="playing";mode="failed";media.pause();result()}
+                    tick++
+                }
+            }
+        }) {
+            @Suppress("UNUSED_VARIABLE") val frame=tick
+            val width=size.width;val height=size.height
+            var pulse=0.0
+            if(beatPulse && run.clock>=0 && song.analysis.attacks.isNotEmpty()){
+                val events=song.analysis.attacks
+                val at=events.binarySearchBy(run.clock){it.time}.let{if(it<0)-it-2 else it}
+                if(at in events.indices){val hit=events[at];val age=(run.clock-hit.time)/run.rate
+                    if(age in 0.0..0.24) pulse=(hit.strength*.55+hit.bass*.28+hit.beatWeight*.17)*exp(-age*14)
+                }
+            }
+            drawRect(Brush.verticalGradient(palette.board.map{lerp(it,palette.accent,(pulse*.28).toFloat())}))
+            if(pulse>.02)drawCircle(palette.accent.copy(alpha=(pulse*.20).toFloat()),width*.55f,Offset(width*.5f,height*.6f))
+            for(i in 1..3) drawLine(Color.White.copy(alpha=.17f),Offset(width*i/4,0f),Offset(width*i/4,height),1.dp.toPx())
+            drawLine(Gold.copy(alpha=.35f),Offset(0f,height*.72f),Offset(width,height*.72f),1.dp.toPx())
+            if(mode!="ready"&&countdown==0) for(tile in run.visible()) {
+                val top=tile.top(run.clock).toFloat()*height
+                val bottom=tile.bottom(run.clock).toFloat()*height
+                val points=max(2,tile.bends.size)
+                val p=Path().apply{
+                    for(i in 0 until points){
+                        val f=i.toDouble()/(points-1);val x=width*tile.x(f).toFloat()-width/8+1
+                        val y=bottom+(top-bottom)*f.toFloat()
+                        if(i==0) moveTo(x,y) else lineTo(x,y)
+                    }
+                    for(i in points-1 downTo 0){
+                        val f=i.toDouble()/(points-1);lineTo(width*tile.x(f).toFloat()+width/8-1,bottom+(top-bottom)*f.toFloat())
+                    }
+                    close()
+                }
+                val stops=when{tile.id==run.failedNote->listOf(Color(0xFFCB4057),Color(0xFF7E1233));tile.bends.isNotEmpty()->palette.slide
+                    tile.hold>0->palette.longTile;else->palette.tile}
+                drawPath(p,Brush.verticalGradient(stops,startY=top,endY=bottom))
+                val fill=run.held(tile.id)
+                if(fill!=null)clipPath(p){
+                    val f=(bottom+(top-bottom)*fill.toFloat()).coerceIn(0f,height)
+                    drawRect(Brush.verticalGradient(if(tile.bends.isEmpty())palette.hold else palette.slideFill),
+                        topLeft=Offset(0f,f),size=androidx.compose.ui.geometry.Size(width,(bottom.coerceAtMost(height)-f).coerceAtLeast(0f)))
+                }
+                drawPath(p,Color.White.copy(alpha=.35f),style=androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx()))
+                if(tile.hold>0) {
+                    val f=run.held(tile.id)?.toFloat()?:.15f
+                    drawCircle(Gold.copy(alpha=.8f),4.dp.toPx(),Offset(width*tile.x(f.toDouble()).toFloat(),bottom+(top-bottom)*f))
+                }
+            }
+        }
+        val refresh=tick
+        if(refresh>=0) Column(Modifier.align(Alignment.TopCenter).safeDrawingPadding().padding(14.dp),horizontalAlignment=Alignment.CenterHorizontally){
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){
+                if(match==null)IconButton(onClick={pause()}){Icon(Icons.Default.Pause,"Pause",tint=Color.White)} else Spacer(Modifier.size(48.dp))
+                Text(match?.material?.offer?.mode?.label?:run.stage,color=Gold,letterSpacing=3.sp,fontWeight=FontWeight.Black)
+                IconButton(onClick={leave()}){Icon(Icons.Default.Close,"Exit game",tint=Color.White)}
+            }
+            if(spectrum) Row(horizontalArrangement=Arrangement.spacedBy(10.dp)) {
+                repeat(6){index->
+                    val active=((run.progress*6+1e-8).toInt()>index)
+                    Text(if(index<3)"★" else "♛",color=if(active)Gold else Color.White.copy(alpha=.35f),fontSize=22.sp)
+                }
+            } else LinearProgressIndicator(progress={run.progress.toFloat()},color=palette.accent,modifier=Modifier.fillMaxWidth(.65f))
+            Text(run.score.toString(),fontSize=54.sp,fontWeight=FontWeight.Black,color=Color.White)
+            Text(if(run.combo>1) "${run.combo} COMBO" else "BEST ${max(shownBest,run.score)}",color=Gold)
+            if(run.shield>0) Text("SHIELD",color=Color.White)
+            if(run.clock-run.feedbackTime in 0.0..0.55) Text(run.feedback,color=Gold,fontWeight=FontWeight.Bold)
+        }
+        if(refresh>=0 && lyrics.isNotEmpty() && run.clock>=0 && mode=="playing") {
+            val index=dev.magictiles.android.player.LyricTimeline.active(lyrics,(run.clock*1000).toLong())
+            lyrics.getOrNull(index)?.let{line->Text(line.text,Modifier.align(Alignment.BottomCenter).safeDrawingPadding().padding(horizontal=20.dp,vertical=42.dp),
+                color=Color.White.copy(alpha=.60f),maxLines=2,fontSize=20.sp,fontWeight=FontWeight.Bold,
+                textAlign=androidx.compose.ui.text.style.TextAlign.Center)}
+        }
+        when {
+            mode=="ready" -> Box(Modifier.align(Alignment.Center)){
+                Button(onClick={begin()},enabled=chartKey.isNotEmpty(),colors=ButtonDefaults.buttonColors(containerColor=Gold,contentColor=Ink)){Text("Start",fontWeight=FontWeight.Black)}
+            }
+            mode=="failed" || mode=="paused" || error!=null -> Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha=.62f)),contentAlignment=Alignment.Center){
+                Card(Modifier.fillMaxWidth().padding(24.dp),shape=panel,colors=CardDefaults.cardColors(containerColor=Color(0xFF241A30))) {
+                    Column(Modifier.fillMaxWidth().padding(24.dp),horizontalAlignment=Alignment.CenterHorizontally){
+                        Text(error?:if(mode=="failed") "MISS" else "Paused",color=Gold,fontSize=28.sp,fontWeight=FontWeight.Black)
+                        Text(song.track.title,color=Color.White,maxLines=1)
+                        Text("Score ${run.score}  ·  Best ${max(shownBest,run.score)}",color=Color.White)
+                        if(error==null) Button(onClick={if(mode=="failed") revive() else resume()}){Text(if(mode=="failed") "Continue" else "Resume")}
+                        TextButton(onClick={error=null;restart()}){Text("Retry",color=Gold)}
+                        TextButton(onClick={leave()}){Text("Exit",color=Color.White)}
+                    }
+                }
+            }
+            mode=="roundDone" -> Text("Waiting for results…",modifier=Modifier.align(Alignment.Center),color=Gold,fontSize=28.sp)
+            match!=null && run.failed && lastMatchState=="continue" -> Button(onClick={revive()},modifier=Modifier.align(Alignment.Center)){Text("Continue · −50")}
+            match!=null && host()<startAt -> Text(max(1,ceil(startAt-host()).toInt()).toString(),modifier=Modifier.align(Alignment.Center),color=Gold,fontSize=72.sp,fontWeight=FontWeight.Black)
+            countdown>0 -> Text(countdown.toString(),modifier=Modifier.align(Alignment.Center),color=Gold,fontSize=72.sp,fontWeight=FontWeight.Black)
+        }
+    }
+}

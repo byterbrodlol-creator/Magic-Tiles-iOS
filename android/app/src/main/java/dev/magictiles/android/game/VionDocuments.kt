@@ -1,0 +1,218 @@
+package dev.magictiles.android.game
+
+import android.content.Context
+import android.graphics.BitmapFactory
+import android.media.MediaMetadataRetriever
+import android.net.Uri
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.AtomicFile
+import dev.magictiles.android.library.LibraryStore
+import dev.magictiles.android.model.Track
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.*
+import java.security.KeyPairGenerator
+import java.security.KeyStore
+import java.security.MessageDigest
+import java.security.interfaces.ECPublicKey
+import java.security.spec.ECGenParameterSpec
+import java.util.UUID
+import kotlin.math.*
+
+internal data class Tempo(val time:Double,val bpm:Double)
+internal data class StudioMap(val mode:Difficulty,val notes:List<Tile>,val tempo:List<Tempo> = emptyList(),
+    val origin:String="manual",val edits:Int?=0,val imported:Boolean=false,val engine:String?=null,val edited:Boolean?=false) {
+    fun json(fingerprint:String,duration:Double):JSONObject {
+        val provenance=JSONObject().put("origin",origin).put("imported",imported)
+        edits?.let{provenance.put("editCount",it)};engine?.let{provenance.put("engine",it)};edited?.let{provenance.put("wasEdited",it)}
+        return JSONObject().put("version",1).put("fingerprint",fingerprint).put("mode",mode.title).put("duration",duration)
+            .put("provenance",provenance).put("tempo",JSONArray().apply{tempo.forEach{put(JSONObject().put("time",it.time).put("bpm",it.bpm))}})
+            .put("notes",JSONArray().apply{notes.forEachIndexed{i,n->put(JSONObject().put("id",i).put("time",n.time)
+                .put("lane",n.lane).put("hold",n.hold).put("chord",n.chord).put("slide",0).put("bends",JSONArray(n.bends))
+                .put("scrollSpeed",mode.speed).put("height",.225))}})
+    }
+    fun normalized()=notes.sortedWith(compareBy<Tile>{it.time}.thenBy{it.lane}).mapIndexed{i,n->n.copy(id=i,speed=mode.speed)}
+    fun issue(duration:Double):String? {
+        if(notes.isEmpty())return "No playable notes"
+        if(notes.size>30000 || duration !in .001..86400.0)return "Invalid note ID or timing"
+        if(tempo.size>2048 || tempo.any{!it.time.isFinite() || it.time !in 0.0..duration || it.bpm !in 20.0..400.0} ||
+            tempo.zipWithNext().any{(a,b)->a.time>=b.time})return "Invalid tempo map"
+        val rows=normalized().groupBy{it.time}.values.toList()
+        for((i,row) in rows.withIndex()){
+            for(n in row){
+                if(!n.time.isFinite() || !n.hold.isFinite() || n.time<0 || n.hold<0 || n.time+n.hold>duration+.001)return "Invalid note ID or timing"
+                if(n.lane !in 0..3 || n.bends.size==1 || n.bends.size>64 || n.bends.any{!it.isFinite() || n.lane+it !in 0.0..3.0}) return "Slide exits the board"
+                if(n.bends.isNotEmpty() && n.hold<=0)return "Slide without a hold"
+            }
+            if(row.size>2 || row.size==1 && row.first().chord)return "Invalid simultaneous row"
+            if(row.size==2){val a=row[0];val b=row[1];if(!a.chord || !b.chord || abs(a.lane-b.lane)!=2 || a.hold!=b.hold || a.bends!=b.bends)return "Illegal double pattern"}
+            if(i>0){val prev=rows[i-1]
+                if(prev.any{p->row.any{p.lane==it.lane}})return "Repeated lane in adjacent rows"
+                if(row.first().time-prev.first().time-prev.first().hold<=(.225+1e-8)/mode.speed)return "Overlapping tile rows"
+                if(row.size==2 && prev.size==2 && (row.first().hold<=0 || prev.first().hold<=0))return "Consecutive short double rows"
+            }
+        }
+        return null
+    }
+    fun snap(time:Double,division:Int,bpm:Double=120.0):Double {
+        if(division==0)return time
+        val point=tempo.lastOrNull{it.time<=time}?:Tempo(0.0,bpm.coerceIn(20.0,400.0))
+        val interval=240/point.bpm/division
+        return min(tempo.firstOrNull{it.time>time}?.time?:Double.MAX_VALUE,point.time+round((time-point.time)/interval)*interval)
+    }
+    companion object {
+        fun read(o:JSONObject,fp:String,duration:Double,fromFile:Boolean):StudioMap {
+            require(o.getInt("version")==1 && o.getString("fingerprint")==fp && abs(o.getDouble("duration")-duration)<.1){"Incompatible chart"}
+            val mode=Difficulty.entries.first{it.title==o.getString("mode")}
+            val n=o.getJSONArray("notes");require(n.length()<=30000)
+            val notes=(0 until n.length()).map{i->val item=n.getJSONObject(i)
+                val b=item.getJSONArray("bends");require(b.length()<=64)
+                val offsets=(0 until b.length()).map{b.getDouble(it)}.ifEmpty{item.getInt("slide").takeIf{it!=0}?.let{listOf(0.0,it.toDouble())}.orEmpty()}
+                Tile(i,item.getDouble("time"),item.getInt("lane"),item.getDouble("hold"),mode.speed,offsets,item.getBoolean("chord"))
+            }
+            val t=o.optJSONArray("tempo")?:JSONArray();require(t.length()<=2048)
+            val tempo=(0 until t.length()).map{val p=t.getJSONObject(it);Tempo(p.getDouble("time"),p.getDouble("bpm"))}
+            val p=o.optJSONObject("provenance");val origin=p?.getString("origin")?:"unknown"
+            val engine=p?.takeIf{!it.isNull("engine")}?.getString("engine")
+            val count=p?.takeIf{!it.isNull("editCount")}?.getInt("editCount")
+            val edited=p?.takeIf{!it.isNull("wasEdited")}?.getBoolean("wasEdited")
+            require(origin in setOf("generated","manual","unknown") && (engine==null || engine in setOf("Classic","Adaptive","Phonon")) &&
+                (count==null || count in 0..1000000001) && !(edited==false && (count?:0)>0)){"Invalid chart provenance"}
+            return StudioMap(mode,notes,tempo,origin,count,fromFile || p?.optBoolean("imported")==true,engine,edited)
+        }
+    }
+}
+
+internal data class VionImport(val folder:File,val audio:File,val cover:File?,val header:JSONObject,
+    val signer:String?,val maps:List<StudioMap>) { fun clean(){folder.deleteRecursively()} }
+
+internal object VionDocuments {
+    private val hash=Regex("[0-9a-f]{64}")
+    private fun safeKey(name:String)=VionEnvelope.hex(MessageDigest.getInstance("SHA-256").digest(name.toByteArray()))
+    private fun store(c:Context,id:String,d:Difficulty,draft:Boolean):AtomicFile {
+        val base=File(c.filesDir,"VionMaps").apply{mkdirs()}
+        return AtomicFile(File(base,safeKey(id)+"-"+d.name+if(draft)".draft" else ".chart"))
+    }
+    fun save(c:Context,t:Track,m:StudioMap,lyrics:String,draft:Boolean) {
+        val json=JSONObject().put("map",m.json(t.id,t.durationMs/1000.0)).put("lyrics",lyrics)
+        val f=store(c,t.id,m.mode,draft);val data=json.toString().toByteArray();require(data.size<=VionEnvelope.MAX_HEADER)
+        synchronized(this){val stream=f.startWrite();try{stream.write(data);f.finishWrite(stream)} catch(e:Throwable){f.failWrite(stream);throw e}}
+    }
+    fun load(c:Context,t:Track,d:Difficulty,draft:Boolean):Pair<StudioMap,String>? {
+        val f=store(c,t.id,d,draft);if(!f.baseFile.exists())return null
+        require(f.baseFile.length()<=VionEnvelope.MAX_HEADER)
+        val j=JSONObject(synchronized(this){f.readFully()}.toString(Charsets.UTF_8))
+        return StudioMap.read(j.getJSONObject("map"),t.id,t.durationMs/1000.0,false) to j.optString("lyrics")
+    }
+    private fun copy(input:InputStream,output:OutputStream,max:Long,sha:MessageDigest?=null):Long {
+        val buf=ByteArray(65536);var count=0L
+        while(true){val n=input.read(buf);if(n<0)break;count+=n;require(count<=max){"File is too large"};output.write(buf,0,n);sha?.update(buf,0,n)}
+        return count
+    }
+    private fun readPart(r:RandomAccessFile,file:File,size:Int,sha:MessageDigest?=null){file.outputStream().buffered().use{out->
+        val buf=ByteArray(65536);var remaining=size
+        while(remaining>0){val n=minOf(remaining,buf.size);r.readFully(buf,0,n);out.write(buf,0,n);sha?.update(buf,0,n);remaining-=n}
+    }}
+    private fun duration(file:File):Double {
+        val r=MediaMetadataRetriever()
+        return try{r.setDataSource(file.path);require(r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO)=="yes"){"No audio track"}
+            (r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()?:0)/1000.0}finally{r.release()}
+    }
+    private fun depthGuard(bytes:ByteArray){
+        var depth=0;var quoted=false;var escaped=false
+        for(b in bytes){val ch=b.toInt().toChar()
+            if(quoted){if(escaped)escaped=false else if(ch=='\\')escaped=true else if(ch=='"')quoted=false}
+            else when(ch){'"'->quoted=true;'[','{'->{depth++;require(depth<=24){"Too many nested values"}};']','}'->depth--}
+        }
+        require(depth==0 && !quoted){"Invalid manifest"}
+    }
+    suspend fun inspect(c:Context,uri:Uri):VionImport=withContext(Dispatchers.IO){
+        val folder=File(c.cacheDir,"vion-"+UUID.randomUUID()).apply{check(mkdirs())}
+        try{
+            val file=File(folder,"input.vion")
+            c.contentResolver.openInputStream(uri)!!.use{src->file.outputStream().use{copy(src,it,VionEnvelope.MAX_SIZE)}}
+            val verified=VionEnvelope.verify(file)
+            RandomAccessFile(file,"r").use{r->
+                r.seek(12);val header=ByteArray(verified.manifestLength);r.readFully(header);depthGuard(header)
+                val m=JSONObject(header.toString(Charsets.UTF_8));val fp=m.getString("fingerprint");val dur=m.getDouble("duration")
+                val audioSize=m.getInt("audioBytes");val coverSize=m.getInt("coverBytes")
+                val ext=m.getString("audioExtension")
+                require(m.getInt("version")==verified.version && hash.matches(fp) && dur.isFinite() && dur>0 && dur<=86400 &&
+                    audioSize in 1..VionEnvelope.MAX_AUDIO && coverSize in 0..VionEnvelope.MAX_COVER &&
+                    verified.end==12L+header.size+audioSize+coverSize && ext.matches(Regex("[a-z0-9]{1,10}")))
+                require(m.getString("title").let{it.isNotBlank() && it.toByteArray().size<=1024} && m.getString("artist").toByteArray().size<=1024 &&
+                    m.getString("lyrics").toByteArray().size<=1000000)
+                if(!m.isNull("bpm"))require(m.getDouble("bpm")>0 && m.getDouble("bpm")<=1000)
+                m.optJSONObject("theme")?.let{theme->
+                    UUID.fromString(theme.getString("id"));require(theme.getString("name").let{it.isNotBlank() && it.length<=60})
+                    val colors=theme.getJSONArray("colors");require(colors.length()==13)
+                    for(i in 0 until 13){val group=colors.getJSONArray(i);require(group.length() in (if(i<5)1..1 else if(i==7)2..5 else 2..4))
+                        for(j in 0 until group.length())require(group.getLong(j) in 0..0xffffffffL)}
+                }
+                val all=m.getJSONArray("charts");require(all.length() in 1..4)
+                val maps=(0 until all.length()).map{StudioMap.read(all.getJSONObject(it),fp,dur,true).also{map->map.issue(dur)?.let{error(it)}}}
+                require(maps.map{it.mode}.distinct().size==maps.size)
+                val audio=File(folder,"track.$ext");val digest=MessageDigest.getInstance("SHA-256");readPart(r,audio,audioSize,digest)
+                require(VionEnvelope.hex(digest.digest())==fp && abs(duration(audio)-dur)<.15){"Audio duration or fingerprint differs"}
+                val cover=if(coverSize>0)File(folder,"cover").also{f->readPart(r,f,coverSize);val opts=BitmapFactory.Options().apply{inJustDecodeBounds=true}
+                    BitmapFactory.decodeFile(f.path,opts);require(opts.outWidth>0 && opts.outHeight>0){"Invalid artwork"}} else null
+                VionImport(folder,audio,cover,m,verified.signer,maps)
+            }
+        } catch(e:Throwable){folder.deleteRecursively();throw e}
+    }
+    suspend fun install(c:Context,p:VionImport):Track=withContext(Dispatchers.IO){
+        val store=LibraryStore.get(c);val fp=p.header.getString("fingerprint")
+        require(store.findTrack(fp)==null){"This audio is already in your library"}
+        val track=store.importFile(Uri.fromFile(p.audio),p.audio.name)
+        try{
+            val cover=p.cover?.let{val dst=File(File(c.filesDir,"LibraryMedia"),fp+".vion-cover");it.copyTo(dst,true);Uri.fromFile(dst).toString()}
+            val t=track.copy(title=p.header.getString("title"),artist=p.header.getString("artist"),artworkUri=cover?:track.artworkUri)
+            store.upsert(listOf(t));val lyrics=p.header.getString("lyrics");store.setLyrics(fp,lyrics)
+            p.maps.forEach{save(c,t,it,lyrics,false)}
+            val receipt=c.getSharedPreferences("vion.receipts",Context.MODE_PRIVATE)
+            receipt.edit().putString(fp,p.signer?:"unsigned legacy").putString("$fp.theme",p.header.optJSONObject("theme")?.toString()).apply()
+            t
+        } catch(e:Throwable){store.deleteTrack(track.id);throw e}
+    }
+    @Synchronized private fun key():KeyStore.PrivateKeyEntry {
+        val alias="MagicTiles.Vion.Signing.v2"
+        val ks=KeyStore.getInstance("AndroidKeyStore").apply{load(null)}
+        if(!ks.containsAlias(alias)){
+            val gen=KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC,"AndroidKeyStore")
+            gen.initialize(KeyGenParameterSpec.Builder(alias,KeyProperties.PURPOSE_SIGN or KeyProperties.PURPOSE_VERIFY)
+                .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1")).setDigests(KeyProperties.DIGEST_SHA256).build())
+            gen.generateKeyPair()
+        }
+        return ks.getEntry(alias,null) as KeyStore.PrivateKeyEntry
+    }
+    suspend fun export(c:Context,t:Track,maps:List<StudioMap>,lyrics:String,uri:Uri)=withContext(Dispatchers.IO){
+        require(maps.size in 1..4 && maps.distinctBy{it.mode}.size==maps.size)
+        val inputUri=Uri.parse(t.uri);require(inputUri.scheme in setOf("file","content")){"Download this track first"}
+        val dir=File(c.cacheDir,"vion-"+UUID.randomUUID()).apply{check(mkdirs())}
+        try{
+            val audio=File(dir,"audio");val digest=MessageDigest.getInstance("SHA-256")
+            c.contentResolver.openInputStream(inputUri)!!.use{src->audio.outputStream().use{copy(src,it,VionEnvelope.MAX_AUDIO.toLong(),digest)}}
+            val dur=duration(audio);require(dur>0 && dur<=86400);val fp=VionEnvelope.hex(digest.digest())
+            val ext=inputUri.lastPathSegment?.substringAfterLast('.', "")?.lowercase()?.takeIf{it.matches(Regex("[a-z0-9]{1,10}"))}
+                ?: android.webkit.MimeTypeMap.getSingleton().getExtensionFromMimeType(c.contentResolver.getType(inputUri))?:"m4a"
+            val cover=t.artworkUri?.let{Uri.parse(it)}?.takeIf{it.scheme in setOf("file","content")}?.let{art->File(dir,"cover").also{dst->
+                c.contentResolver.openInputStream(art)?.use{src->dst.outputStream().use{copy(src,it,VionEnvelope.MAX_COVER.toLong())}}}}
+            require(t.title.isNotBlank() && t.title.toByteArray().size<=1024 && t.artist.toByteArray().size<=1024 && lyrics.toByteArray().size<=1000000)
+            val header=JSONObject().put("version",2).put("title",t.title).put("artist",t.artist).put("fingerprint",fp)
+                .put("duration",dur).put("audioExtension",ext).put("audioBytes",audio.length()).put("coverBytes",cover?.length()?:0).put("lyrics",lyrics)
+                .put("lyricsEdited",true).put("charts",JSONArray().apply{maps.forEach{m->m.issue(dur)?.let{error(it)};put(m.json(fp,dur))}})
+            c.getSharedPreferences("vion.receipts",0).getString(t.id+".theme",null)?.let{header.put("theme",JSONObject(it))}
+            val bytes=header.toString().toByteArray();require(bytes.size<=VionEnvelope.MAX_HEADER)
+            val out=File(dir,"signed.vion");DataOutputStream(out.outputStream().buffered()).use{s->
+                s.writeBytes("VION0002");s.writeInt(bytes.size);s.write(bytes);audio.inputStream().use{it.copyTo(s)};cover?.takeIf{it.exists()}?.inputStream()?.use{it.copyTo(s)}
+            }
+            val k=key();VionEnvelope.seal(out,k.privateKey,k.certificate.publicKey as ECPublicKey)
+            VionEnvelope.verify(out)
+            requireNotNull(c.contentResolver.openOutputStream(uri,"wt")).use{s->out.inputStream().use{it.copyTo(s)}}
+            Unit
+        }finally{dir.deleteRecursively()}
+    }
+}

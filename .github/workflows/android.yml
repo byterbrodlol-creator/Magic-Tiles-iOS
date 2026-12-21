@@ -1,0 +1,125 @@
+name: Native Android APK and device checks
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: ['android/**', 'Native/**', 'PhononCore/**', '.github/workflows/android.yml']
+  push:
+    branches: [main, 'android/**']
+    paths: ['android/**', 'Native/**', 'PhononCore/**', '.github/workflows/android.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Install native Android build tools
+        run: '"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018" "cmake;3.22.1"'
+      - name: Validate maintained iOS reference inventory
+        run: python3 android/qa/parity_inventory.py
+      - name: Build native APK, run unit tests and Android lint
+        working-directory: android
+        run: gradle --stacktrace --console=plain :app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest :app:lintDebug
+      - name: Verify the signed, installable test APK
+        working-directory: android
+        shell: bash
+        run: |
+          set -eu
+          apk=app/build/outputs/apk/debug/app-debug.apk
+          "${ANDROID_HOME}/build-tools/35.0.0/apksigner" verify --verbose "$apk"
+          mkdir -p dist
+          cp "$apk" dist/Magic-Tiles-Android-debug.apk
+          cd dist
+          sha256sum Magic-Tiles-Android-debug.apk > SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Magic-Tiles-Android-debug
+          path: android/dist/
+          if-no-files-found: error
+          compression-level: 0
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-instrumentation-fixture
+          path: android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-test-and-lint-reports
+          path: |
+            android/app/build/reports/
+            android/app/build/test-results/
+
+  offline-device:
+    needs: package
+    runs-on: ubuntu-latest
+    timeout-minutes: 28
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: Magic-Tiles-Android-debug
+          path: ${{ runner.temp }}/android-apk
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-instrumentation-fixture
+          path: ${{ runner.temp }}/android-tests
+      - name: Provision clean Android 15 phone
+        shell: bash
+        run: |
+          set -eu
+          sudo chmod a+rw /dev/kvm
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+          sdkmanager --install 'emulator' 'platform-tools' 'system-images;android-35;google_apis;x86_64'
+          echo no | avdmanager create avd --name port-check --package 'system-images;android-35;google_apis;x86_64' --device pixel_6
+          emulator -avd port-check -port 5554 -no-window -no-boot-anim -no-snapshot -no-audio -gpu swiftshader_indirect > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          booted=0
+          for i in {1..120}; do
+            if [[ "$(adb -s emulator-5554 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]]; then booted=1; break; fi
+            sleep 3
+          done
+          test "$booted" = 1 || { tail -100 "$RUNNER_TEMP/emulator.log"; exit 1; }
+      - name: Launch actual APK offline and inspect native screens
+        env:
+          ANDROID_SERIAL: emulator-5554
+        run: |
+          (cd "$RUNNER_TEMP/android-apk" && sha256sum -c SHA256SUMS)
+          python3 android/qa/device_smoke.py "$RUNNER_TEMP/android-apk/Magic-Tiles-Android-debug.apk" "$RUNNER_TEMP/port-captures"
+      - name: Execute Android instrumentation against the same installed APK
+        env:
+          ANDROID_SERIAL: emulator-5554
+        shell: bash
+        run: |
+          set -euo pipefail
+          adb install "$RUNNER_TEMP/android-tests/app-debug-androidTest.apk"
+          adb shell am instrument -w -r dev.magictiles.android.test/androidx.test.runner.AndroidJUnitRunner | tee "$RUNNER_TEMP/port-captures/instrumentation.txt"
+          grep -Eq '^OK \([1-9][0-9]* tests?\)' "$RUNNER_TEMP/port-captures/instrumentation.txt"
+          ! grep -Eq 'INSTRUMENTATION_FAILED|FAILURES!!!|Process crashed' "$RUNNER_TEMP/port-captures/instrumentation.txt"
+      - name: Device evidence (not a full parity certificate)
+        uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-native-ui-captures
+          path: |
+            ${{ runner.temp }}/port-captures/
+            ${{ runner.temp }}/emulator.log
+          if-no-files-found: warn
