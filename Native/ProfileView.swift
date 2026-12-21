@@ -104,7 +104,11 @@ struct ProfileView: View {
         }.modifier(ProfileArrival())
     }
     @ViewBuilder private func profileStatistics(_ profile:AccountProfile)->some View {
-        overview(profile)
+        if publicPreview && !privateControls {
+            overview(profile)
+        } else {
+            overview(profile).weeklyBanner()
+        }
         if let s=accounts.stats{
         if publicPreview && !privateControls{ProfileSummary(stats:s,accent:accent)}else{stats(s)}
         }
@@ -165,6 +169,7 @@ struct ProfileView: View {
     private func profileOverview(_ profile:AccountProfile)->some View {
         VStack(alignment:.leading,spacing:16){
             profileStatistics(profile)
+            if !publicPreview || privateControls { WeeklyPersonal() }
             profilePublicControls
             profilePrivateControls
         }.transition(.offset(x:-18,y:0).combined(with:.opacity))
@@ -173,7 +178,17 @@ struct ProfileView: View {
         if let profile=accounts.profile{
             if editing{editor.transition(.offset(x:18,y:0).combined(with:.opacity))}
             else{profileOverview(profile)}
-        }else{entry.modifier(ProfileArrival(delay:0.04))}
+        }else{
+            profileGuest
+            entry.modifier(ProfileArrival(delay:0.04))
+        }
+    }
+    private var profileGuest: some View {
+        HStack {
+            Text(L10n.text("Weekly music statistics")).font(.headline)
+            Spacer()
+            ProfileAvatar(symbol: "music.note", size: 52).weeklyFace()
+        }.padding(16).background(SpectrumStyle.surface).weeklyBanner()
     }
     @ViewBuilder private var profileScroll:some View {
         if SpectrumStyle.enabled{
@@ -228,6 +243,7 @@ struct ProfileView: View {
     private var profileSurface:some View {
         profileScroll
             .background{profileBackground}
+            .weeklyReveal(profile: accounts.profile, enabled: !editing && (!publicPreview || privateControls))
             .accessibilityHidden(viewingAvatar || securityPage)
             .allowsHitTesting(!viewingAvatar && !securityPage)
             .onPreferenceChange(AvatarPhotoSourceKey.self){if !viewingAvatar{avatarPhotoFrame=$0}}
@@ -420,6 +436,7 @@ struct ProfileView: View {
                 }.frame(maxWidth:.infinity,alignment:.leading).layoutPriority(1)
                 Button{showAvatar(true)}label:{
                     ProfileAvatar(symbol:activeAvatar,jpeg:activePhoto,size:112,nickname:p.nickname,accountID:p.id)
+                        .weeklyFace()
                         .avatarPhotoSource()
                         .background(GeometryReader{geo in Color.clear.preference(key:ProfileDestinationKey.self,value:geo.frame(in:.global))})
                         .padding(5).background{ProfileAvatarRing(accent:activeAppearance.accent(palette),progress:phase)}
@@ -439,6 +456,7 @@ struct ProfileView: View {
         VStack(spacing:9){
             Button{showAvatar(true)}label:{
                 ProfileAvatar(symbol:activeAvatar,jpeg:activePhoto,size:112,nickname:p.nickname,accountID:p.id)
+                        .weeklyFace()
                     .background(GeometryReader{geo in Color.clear.preference(key:ProfileDestinationKey.self,value:geo.frame(in:.global))})
                     .padding(5).background{ProfileAvatarRing(accent:activeAppearance.accent(palette),progress:reduced ? 1:(entranceProgress ?? 1))}
                     .opacity(heroInFlight ? 0:1)

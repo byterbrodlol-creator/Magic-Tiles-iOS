@@ -2,3 +2,4 @@
 "Vion track" = "Трек Vion";
 "NSLocalNetworkUsageDescription" = "Доступ к музыке на выбранном вами NAS или сервере WebDAV.";
 "Spectrum backup" = "Резервная копия Spectrum";
+"NSPhotoLibraryAddUsageDescription" = "Сохранение кадра итогов недели в Фото.";

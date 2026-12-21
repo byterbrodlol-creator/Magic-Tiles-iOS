@@ -1,4 +1,5 @@
 import XCTest
+import Foundation
 
 final class ApplePlayerUITests: XCTestCase {
     @MainActor private lazy var app = XCUIApplication(bundleIdentifier: "com.byterbrod.spectrum.visual")
@@ -22,6 +23,83 @@ final class ApplePlayerUITests: XCTestCase {
     @MainActor func testLiquidInteractions() throws {
         if #unavailable(iOS 26) { throw XCTSkip("Liquid Glass requires iOS 26.") }
         exercise("Apple Music Liquid Glass")
+    }
+
+    @MainActor func testWeeklyHandleContinuity() { exerciseWeeklyHandle("Spectrum") }
+    @MainActor func testWeeklyClassicHandleContinuity() { exerciseWeeklyHandle("Apple Music Classic") }
+    @MainActor func testWeeklyLiquidHandleContinuity() throws {
+        if #unavailable(iOS 26) { throw XCTSkip("Liquid Glass requires iOS 26.") }
+        exerciseWeeklyHandle("Apple Music Liquid Glass")
+    }
+
+    @MainActor private func exerciseWeeklyHandle(_ appearance: String) {
+        app.launchEnvironment["SPECTRUM_QA_CASE"] = "weekly"
+        app.launchEnvironment["WEEKLY_DEVICE"] = "interaction"
+        app.launchArguments = ["-MT.offlinePlayer.appearance", appearance,
+                               "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launch()
+        defer { app.terminate() }
+        let handle = control("weekly.handle")
+        waitForHittable(handle, timeout: 30)
+        XCTAssertLessThanOrEqual(handle.frame.width, 149)
+        XCTAssertLessThanOrEqual(handle.frame.height, 49)
+        let origin = handle.frame.midY
+        let close = control("weekly.close")
+        @MainActor func pull(_ y: CGFloat) {
+            let from = handle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            from.press(forDuration: 0.15, thenDragTo: from.withOffset(CGVector(dx: 0, dy: y)))
+        }
+        pull(120)
+        waitForHittable(close)
+        XCTAssertGreaterThan(handle.frame.midY, origin)
+        XCTAssertLessThanOrEqual(handle.frame.width, 149)
+        XCTAssertLessThanOrEqual(handle.frame.height, 49)
+        XCTAssertFalse(close.frame.intersects(handle.frame))
+        pull(-140)
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "exists == false"), object: close)], timeout: 5), .completed)
+        let deadline = Date().addingTimeInterval(5)
+        while abs(handle.frame.midY - origin) > 3 && Date() < deadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        }
+        XCTAssertEqual(handle.frame.midY, origin, accuracy: 3)
+        waitForHittable(handle)
+        handle.tap()
+        waitForHittable(close)
+        close.tap()
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "exists == false"), object: close)], timeout: 5), .completed)
+    }
+
+    @MainActor func testWeeklySettingsThemeLabelsKeepTheirPosition() {
+        app.launchEnvironment["SPECTRUM_QA_CASE"] = "settings"
+        app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launch()
+        defer { app.terminate() }
+
+        let choices = (0..<3).map { control("music.appearance.\($0)") }
+        waitForHittable(choices[0], timeout: 30)
+        let startingFrames = choices.map { $0.frame }
+        for choice in choices where choice.isEnabled {
+            waitForHittable(choice)
+            choice.tap()
+            let selected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "selected == true"), object: choice)
+            XCTAssertEqual(XCTWaiter.wait(for: [selected], timeout: 5), .completed, app.debugDescription)
+            for (button, original) in zip(choices, startingFrames) {
+                XCTAssertEqual(button.frame.midX, original.midX, accuracy: 1)
+                XCTAssertEqual(button.frame.midY, original.midY, accuracy: 1)
+            }
+        }
+        if #available(iOS 26, *), choices[2].isSelected {
+            let mini = control("apple-player-open")
+            waitForHittable(mini)
+            let shot = XCTAttachment(screenshot: app.screenshot())
+            shot.name = "Liquid Glass settings with floating mini player"
+            shot.lifetime = .keepAlways
+            add(shot)
+        }
+        // Do not leak the changed theme to other launch scenarios.
+        choices[0].tap()
     }
 
     @MainActor func testSpectrumShuffle() {
@@ -116,6 +194,12 @@ final class ApplePlayerUITests: XCTestCase {
         expectPosition(5...7) // Paused 15 s fixture.
         point(rail, 0.08).tap()
         expectPosition(0...2)
+        // Pulling straight up is neither a seek nor a waveform shortcut.
+        let verticalStart = point(rail, 0.8)
+        verticalStart.press(forDuration: 0.12, thenDragTo: verticalStart.withOffset(.init(dx: 0, dy: -45)),
+                            withVelocity: .slow, thenHoldForDuration: 0.1)
+        expectPosition(0...2)
+        XCTAssertTrue(rail.isHittable)
 
         let volume = control("apple-player-volume")
         waitForHittable(volume)

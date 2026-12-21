@@ -311,7 +311,8 @@ extension PlayerArtistImports {
                         collectionAudio = try await session.collectAudio(offer) { audio in
                             self.progressText = L10n.text("Artist waiting for album") + " \(audio.count)/\(offer.card.count)"
                             self.collectionRows = audio.enumerated().map { position, track in
-                                var row = TelegramCollectionRow(id: position, title: track.title, artist: track.artist)
+                                var row = TelegramCollectionRow(id: position, title: track.title, artist: track.artist,
+                                                                messageID: track.messageID)
                                 if let existing = saved[track.fileID] {
                                     row.state = .saved
                                     row.cover = existing.cover

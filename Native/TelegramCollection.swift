@@ -102,4 +102,22 @@ struct TelegramCollectionRow: Identifiable {
     var cover: Data?
     var state: State = .waiting
     var fingerprint: String?
+    var messageID: Int64? = nil
+
+    enum PresentationID: Hashable { case message(Int64), position(Int) }
+    var presentationID: PresentationID { messageID.map(PresentationID.message) ?? .position(id) }
+}
+
+extension TelegramCollectionRow {
+    /// Include file progress between completed tracks, but do not reach 100%
+    /// until all expected tracks have been saved into the library.
+    static func transferFraction(_ rows: [Self], saved: Int, total: Int?) -> Double? {
+        guard let total, total > 0 else { return nil }
+        if saved >= total { return 1 }
+        let current = rows.compactMap { row -> Double? in
+            guard case .downloading(let fraction) = row.state, fraction.isFinite else { return nil }
+            return min(1, max(0, fraction))
+        }.max() ?? 0
+        return min(1.0.nextDown, (Double(max(0, saved)) + current) / Double(total))
+    }
 }

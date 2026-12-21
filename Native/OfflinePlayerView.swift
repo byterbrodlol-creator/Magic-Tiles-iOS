@@ -10,6 +10,9 @@ import AVFoundation
     var embeddedTab: Binding<Int>? = nil
     var gameplayAudioActive = false
     var reportAccent: ((Color) -> Void)? = nil
+    var weeklyProfile: AccountProfile?
+    var openWeeklyProfile: (CGRect) -> Void = { _ in }
+    @State private var weeklyTravel: CGFloat = 0
     @State private var artistName: String?
     @State private var artistPath: [String] = []
     @StateObject private var artistImports = PlayerArtistImports()
@@ -140,7 +143,8 @@ import AVFoundation
                 if settingsVisible {
                     OfflinePlayerSettings(player: player, theme: $theme, vinylStyle: $vinylStyle, vinylMotion: $vinylMotion,
                         accent: accent, sleepMinutes: player.sleepMinutes, setSleep: player.setSleep, close: hideSettings,
-                        embedded: embeddedTab != nil || skin.apple, dockInset: skin.apple ? chromeHeight : 0, openTelegram: { telegram = true }, openCloud: { cloudSettings = true })
+                        embedded: embeddedTab != nil || skin.apple, dockInset: skin.apple ? chromeHeight : 0, openTelegram: { telegram = true }, openCloud: { cloudSettings = true },
+                        weeklyProfile: weeklyProfile, openWeeklyProfile: openWeeklyProfile)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .allowsHitTesting(!appleExpanded && artistName == nil)
                         .accessibilityHidden(appleExpanded || artistName != nil)
@@ -149,6 +153,7 @@ import AVFoundation
             }
         }.background((skin.apple ? Color.black : playerBackground).ignoresSafeArea()).foregroundStyle(OfflinePlayerPalette.text)
             .preferredColorScheme(.dark)
+            .onPreferenceChange(WeeklyTravel.self) { weeklyTravel = $0 }
             .onAppear { player.attach(game); reportAccent?(visibleDockAccent) }
             .onChange(of: playbackVolume) { player.setVolume($0) }
             .onChange(of: visibleDockAccent) { color in
@@ -224,7 +229,9 @@ import AVFoundation
             restoreBar: { compactDock = false }, artist: { name in
                 withAnimation(reduced ? nil : .spring(response: 0.41, dampingFraction: 0.93)) { artistName = name }
             }, exit: close, telegram: { telegram = true })
-            .allowsHitTesting(artistName == nil).accessibilityHidden(artistName != nil)
+            .offset(y: weeklyTravel * (chromeHeight + 40))
+            .allowsHitTesting(artistName == nil && weeklyTravel == 0)
+            .accessibilityHidden(artistName != nil || weeklyTravel > 0)
             .zIndex(5)
     }
 

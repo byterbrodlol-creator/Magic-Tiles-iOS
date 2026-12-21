@@ -143,6 +143,8 @@ struct OfflineArrowShape: Shape {
     var dockInset: CGFloat = 0
     var openTelegram: () -> Void = {}
     var openCloud: () -> Void = {}
+    var weeklyProfile: AccountProfile?
+    var openWeeklyProfile: (CGRect) -> Void = { _ in }
     @AppStorage("MT.startupMode") private var startup = "game"
     @AppStorage("MT.volume") private var volume = 1.0
     @AppStorage("MT.vibration") private var vibration = 1.0
@@ -189,19 +191,38 @@ struct OfflineArrowShape: Shape {
                         }
                     }
                     Spacer(minLength: 0)
-                }.padding(.bottom, 8)
+                }.frame(minHeight: page == "root" ? 64 : nil, alignment: .bottomLeading)
+                    .padding(.bottom, 8)
                 Group {
                     if page == "root" {
+                        WeeklyBanner(profile: weeklyProfile, theme: skin, open: openWeeklyProfile)
+                        Button { navigate("appearance") } label: {
+                            HStack {
+                                Text(L10n.text("Appearance"))
+                                Image(systemName: "chevron.right")
+                            }
+                            .font(.system(size: skin.glass ? 17 : 12, weight: .semibold))
+                            .textCase(skin.glass ? nil : .uppercase)
+                            .tracking(skin.apple ? 0.2 : 1.4).foregroundStyle(skin.muted)
+                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
+                        }
+                        MusicAppearanceChoices()
+                        WeeklySettings(theme: skin)
                         if skin.apple { appleCategories } else { categories }
                     } else { detail }
                 }.id(page).transition(reduced ? .identity : .opacity.combined(with: .offset(x: 12)))
-            }.padding(16).buttonStyle(.plain)
+            }
+            .padding(16).buttonStyle(.plain)
+            // Liquid Glass floats above the scrolling settings, not above an
+            // empty band. Inset the end of the content, not the viewport.
+            .padding(.bottom, skin.glass ? dockInset : 0)
         }
-        // Keep the scrolling rows and their hit targets above the floating player.
-        .clipped().padding(.bottom, dockInset)
+        .id(page)
+        .clipped().padding(.bottom, skin.glass ? 0 : dockInset)
         .background {
-            (skin.apple ? Color(uiColor: .systemGroupedBackground) : SpectrumStyle.base).ignoresSafeArea()
+            (page == "root" ? skin.base : (skin.apple ? Color(uiColor: .systemGroupedBackground) : SpectrumStyle.base)).ignoresSafeArea()
         }
+        .weeklyReveal(profile: weeklyProfile, enabled: page == "root")
     }
 
     private func navigate(_ destination: String) {
@@ -214,7 +235,6 @@ struct OfflineArrowShape: Shape {
     @ViewBuilder private var categories: some View {
         Group {
             heading("Personalize")
-            category("appearance", "Appearance", "Player style and themes")
             category("lyrics", "Lyrics", "Sync to word timestamps")
             heading("Playback")
             crossfadeCategory
@@ -235,8 +255,6 @@ struct OfflineArrowShape: Shape {
     private var appleCategories: some View {
         VStack(alignment: .leading, spacing: 18) {
             appleSection("Personalize") {
-                category("appearance", "Appearance", "Player style and themes")
-                settingsDivider
                 category("lyrics", "Lyrics", "Sync to word timestamps")
             }
             appleSection("Playback") {
@@ -322,7 +340,6 @@ struct OfflineArrowShape: Shape {
         case "crossfade":
             crossfadeSettings
         case "appearance":
-            MusicAppearanceChoices(accent: accent)
             if skin.apple {
                 switchRow("Show progress in mini player", value: $miniProgress)
                     .accessibilityIdentifier("apple-mini-progress-toggle")

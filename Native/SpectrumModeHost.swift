@@ -18,6 +18,7 @@ import SwiftUI
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage(MusicAppearance.key) private var appearance = MusicAppearance.spectrum
     private var skin: MusicAppearance { appearance.effective }
+    @State private var weeklyTravel: CGFloat = 0
     @State private var mountedMusic = false
     @State private var progress: CGFloat = 0
     @State private var transitioning = false
@@ -57,8 +58,13 @@ import SwiftUI
                     },
                     onSwitchMode: { switchMode(to: !musicMode) }
                 )
+                .padding(.bottom, musicMode ? -66 * weeklyTravel : 0)
+                .opacity(musicMode ? 1 - Double(weeklyTravel) : 1)
+                .allowsHitTesting(weeklyTravel == 0)
+                .accessibilityHidden(weeklyTravel > 0)
             }
         }
+        .onPreferenceChange(WeeklyTravel.self) { weeklyTravel = $0 }
         // Gameplay owns its entire vertical viewport, including the notch and
         // home-indicator areas. Expanding only the hosted scene is too late:
         // the GeometryReader above clips to the host's layout bounds.

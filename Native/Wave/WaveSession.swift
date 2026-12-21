@@ -157,6 +157,7 @@ struct SmartWaveItem: Identifiable {
     private static let bufferLimit: Int64 = 100 * 1024 * 1024
     private static let spareSpace: Int64 = 32 * 1024 * 1024
     private let audio = InternetArchivePlayback()
+    private let listening = SpectrumListener()
     private var radio = WavePersonalization()
     private var sources: [String: WavePersonalization.Source] = [:]
     private var reasons: [String: String] = [:]
@@ -192,7 +193,7 @@ struct SmartWaveItem: Identifiable {
         if choice == .later || choice == .tired {
             explicitFeedback = true
             // Temporary feedback is not a permanent skip or an exploration failure.
-            advance(reason: .userChange)
+            advance(reason: .userChange, action: choice == .later ? .later : .tired)
         }
     }
 
@@ -495,6 +496,7 @@ struct SmartWaveItem: Identifiable {
     }
 
     func setForeground(_ value: Bool) {
+        listening.checkpoint()
         foreground = value
         if value {
             startClock()
@@ -548,6 +550,7 @@ struct SmartWaveItem: Identifiable {
     }
 
     func pause() {
+        listening.pause()
         samplePlayback()
         wantPlayback = false
         playing = false
@@ -563,9 +566,9 @@ struct SmartWaveItem: Identifiable {
 
     func next() { advance(reason: .userSkip) }
 
-    private func advance(reason: WavePlaybackEvidence.End) {
+    private func advance(reason: WavePlaybackEvidence.End, action: SpectrumAction? = nil) {
         guard entered else { return }
-        releaseActive(keepAsPrevious: reason != .unavailable, reason: reason)
+        releaseActive(keepAsPrevious: reason != .unavailable, reason: reason, action: action)
         needsItem = true
         takeNext()
         requestFill()
@@ -576,7 +579,7 @@ struct SmartWaveItem: Identifiable {
         guard entered, let index = buffer.firstIndex(where: { $0.song.id == id }),
               !isBlocked(buffer[index].song), reachable || buffer[index].file != nil else { return }
         let item = buffer.remove(at: index)
-        releaseActive(keepAsPrevious: true, reason: .userSkip)
+        releaseActive(keepAsPrevious: true, reason: .userSkip, action: .selection)
         publishBuffer()
         // Selecting a concrete queue row or cover is an explicit Play action.
         wantPlayback = true
@@ -608,6 +611,7 @@ struct SmartWaveItem: Identifiable {
 
     func seek(_ seconds: Double) {
         guard active != nil, seconds.isFinite, duration > 0 else { return }
+        listening.seek(to: max(0, min(seconds, duration)))
         if elapsed - seconds >= 5 { radio.rewound = true }
         evidence.markSeek()
         settleAfterSeek = ProcessInfo.processInfo.systemUptime + 0.6
@@ -638,6 +642,16 @@ struct SmartWaveItem: Identifiable {
             }
             audio.play(volume: Float(min(1, max(0, GamePreferences.volume))))
             playing = true
+            if let item = active {
+                let song = item.song
+                let media = SpectrumMedia(trackID: savedID(song) ?? playbackRevision,
+                    fingerprint: item.digest ?? "wave:" + key(song), title: song.title,
+                    artist: song.artist, album: song.album ?? "", duration: duration,
+                    year: song.releaseYear.map { String($0) } ?? "", genre: song.genre ?? "",
+                    origin: "Wave", hasArtwork: item.cover != nil || song.artwork != nil)
+                if let cover = item.cover { WeeklyArtwork.retain(cover.url, for: media.trackID) }
+                listening.play(media, source: "wave") { [weak self] in self?.audio.time ?? 0 }
+            }
             samplePlayback()
             onPlaybackChanged?()
         } catch {
@@ -686,7 +700,15 @@ struct SmartWaveItem: Identifiable {
         onPlaybackChanged?()
     }
 
-    private func releaseActive(keepAsPrevious: Bool, reason: WavePlaybackEvidence.End) {
+    private func releaseActive(keepAsPrevious: Bool, reason: WavePlaybackEvidence.End,
+                               action: SpectrumAction? = nil) {
+        switch reason {
+        case .natural: listening.finish(.natural)
+        case .userSkip: listening.finish(action ?? .next)
+        case .userChange: listening.finish(action ?? (keepAsPrevious ? .selection : .previous))
+        case .contextChange: listening.finish(.stop)
+        case .unavailable: listening.finish(.failure)
+        }
         finishBehavior(reason)
         settleExploration(allowQualifiedPlayback: reason != .unavailable)
         audioFeatureTask?.cancel()
@@ -1433,7 +1455,7 @@ struct SmartWaveItem: Identifiable {
         pool.removeAll { isBlocked($0) }
         if let prior, isBlocked(prior.song) { self.prior = nil }
         publishBuffer()
-        next()
+        advance(reason: .userSkip, action: .dislike)
     }
 }
 

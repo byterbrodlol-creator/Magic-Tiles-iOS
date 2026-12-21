@@ -271,8 +271,8 @@ workflows:
             </dict>
           </dict></array>
           <key>LSSupportsOpeningDocumentsInPlace</key><true/>
-          <key>CFBundleVersion</key><string>163</string>
-          <key>CFBundleShortVersionString</key><string>0.45.11</string>
+          <key>CFBundleVersion</key><string>164</string>
+          <key>CFBundleShortVersionString</key><string>0.45.12</string>
           <key>NSSpeechRecognitionUsageDescription</key><string>Recognize lyrics from your imported audio locally when you request it.</string>
           <key>MinimumOSVersion</key><string>16.0</string>
           <key>LSRequiresIPhoneOS</key><true/>
@@ -291,13 +291,13 @@ workflows:
           python3 Scripts/configure-telegram-app.py Payload/MagicTiles.app/Info.plist
           python3 Scripts/configure-cloud-app.py Payload/MagicTiles.app/Info.plist
           plutil -lint Payload/MagicTiles.app/Info.plist
-          zip -qry Magic-Tiles-0.45.11.ipa Payload
-          unzip -t Magic-Tiles-0.45.11.ipa
-          python3 Scripts/check-ios-localization.py --ipa Magic-Tiles-0.45.11.ipa
-          du -h Magic-Tiles-0.45.11.ipa
+          zip -qry Magic-Tiles-0.45.12.ipa Payload
+          unzip -t Magic-Tiles-0.45.12.ipa
+          python3 Scripts/check-ios-localization.py --ipa Magic-Tiles-0.45.12.ipa
+          du -h Magic-Tiles-0.45.12.ipa
           du -sh Payload/MagicTiles.app
     artifacts:
-      - Magic-Tiles-0.45.11.ipa
+      - Magic-Tiles-0.45.12.ipa
       - .codemagic-work/phonon3-artifact/validation.json
       - .codemagic-work/phonon3-artifact/compiled-sha256.txt
       - .codemagic-work/phonon3-artifact/compiled-size-kib.txt
