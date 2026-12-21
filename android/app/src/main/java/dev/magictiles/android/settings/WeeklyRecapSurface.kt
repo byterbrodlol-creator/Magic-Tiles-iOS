@@ -50,7 +50,9 @@ internal data class WeeklyDoorway(
     val dragging=reveal.drag!=null
     fun currentFrame()=reveal.presentation(progress,appliedEpoch)
     fun update(next:WeeklyRevealState){reveal=next;savedOpen=next.command.open}
-    fun closeRecap(){update(reveal.settle(false,currentFrame()))}
+    // Compose can treat two unbound local function references as equal even
+    // when disabling/re-enabling the doorway re-created their state delegates.
+    val closeRecap:()->Unit={update(reveal.settle(false,currentFrame()))}
     LaunchedEffect(command,motion,dragging,k.glass,enabled){
         if(!dragging&&enabled){
             if(appliedEpoch!=command.epoch){
@@ -73,7 +75,7 @@ internal data class WeeklyDoorway(
     val open=enabled&&command.open
     val travel by rememberUpdatedState(onTravel)
     SideEffect{travel(open||u>0f,u)}
-    BackHandler(enabled=enabled&&reveal.ownsBack(u),onBack=::closeRecap)
+    BackHandler(enabled=enabled&&reveal.ownsBack(u),onBack=closeRecap)
     val density=LocalDensity.current
     var rawBanner by remember{mutableStateOf<Rect?>(null)}
     var rootOffset by remember{mutableStateOf(Offset.Zero)}
@@ -125,7 +127,7 @@ internal data class WeeklyDoorway(
                 }
             }
             Box(Modifier.offset(x=metrics.inset.dp).width(metrics.width.dp)){
-                WeeklyRecapHeader(k,metrics.width.dp,metrics.padding.dp,metrics.headerFade,reportReady,drag,::closeRecap)
+                WeeklyRecapHeader(k,metrics.width.dp,metrics.padding.dp,metrics.headerFade,reportReady,drag,closeRecap)
             }
             val endX=metrics.inset+metrics.padding+18f
             val endY=32f

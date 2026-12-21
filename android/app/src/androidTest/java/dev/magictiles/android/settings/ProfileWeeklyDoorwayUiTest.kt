@@ -101,6 +101,14 @@ class ProfileWeeklyDoorwayUiTest {
     private fun dateIs(date:LocalDate){compose.onNodeWithContentDescription(label("Choose week")).assert(hasText(reportDate(date)))}
     private fun back(){compose.runOnIdle{compose.activity.onBackPressedDispatcher.onBackPressed()}}
     private fun tick(ms:Long){compose.mainClock.advanceTimeBy(ms);compose.waitForIdle()}
+    private fun backFromSettingsRecap(){
+        compose.runOnIdle { assertEquals("Unexpected root Back before recap dismissal",0,rootBacks.get()) }
+        back()
+        compose.runOnIdle { assertEquals("The visible recap, not the root, owns Back",0,rootBacks.get()) }
+        settingsHandle().assertContentDescriptionEquals("Open recap").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Close recap").assertDoesNotExist()
+        compose.runOnIdle { assertFalse("Settings dock must return after recap closes",dockHidden.get()) }
+    }
     @After fun deleteFixture(){compose.activity.deleteSharedPreferences(prefName)}
 
     @Test fun guestAndSettingsUseOneProductionReportButKeepIndependentSelectedWeeks(){
@@ -109,7 +117,7 @@ class ProfileWeeklyDoorwayUiTest {
         dateIs(monday)
         compose.onNodeWithContentDescription(label("Previous week")).performClick()
         dateIs(monday.minusWeeks(1))
-        back()
+        backFromSettingsRecap()
         labelled("My profile").performClick()
         labelled("Weekly music statistics").assertIsDisplayed()
         for(theme in Appearance.entries){
@@ -125,16 +133,26 @@ class ProfileWeeklyDoorwayUiTest {
         overlay().assertDoesNotExist()
         settingsHandle().performClick()
         dateIs(monday.minusWeeks(1))
+        backFromSettingsRecap()
+        assertTrue(pageReads.get()>=6)
+    }
+
+    @Test fun ios26SettingsBackClosesAfterTheDoorwayIsReenabledWithoutAProfilePortal(){
+        mount(signed=false)
+        compose.runOnIdle{look.value=Appearance.IOS26}
+        settingsHandle().performClick()
+        dateIs(monday)
+        backFromSettingsRecap()
+        labelled("Appearance").performClick()
+        settingsHandle().assertDoesNotExist()
         back()
-        // Back dispatch is synchronous, but the dock callback is published by a
-        // subsequent Compose SideEffect. Check the actual closed UI after idle.
-        settingsHandle().assertContentDescriptionEquals("Open recap").assertIsDisplayed()
-        compose.onNodeWithContentDescription("Close recap").assertDoesNotExist()
-        compose.runOnIdle {
-            assertFalse("Settings dock must return after recap closes",dockHidden.get())
-            assertEquals(0,rootBacks.get())
-            assertTrue(pageReads.get()>=6)
-        }
+        compose.runOnIdle { assertEquals("Appearance Back belongs to Settings",0,rootBacks.get()) }
+        settingsHandle().assertIsDisplayed().performClick()
+        dateIs(monday)
+        compose.onNodeWithContentDescription("Close recap").performClick()
+        settingsHandle().assertContentDescriptionEquals("Open recap").assertIsDisplayed().performClick()
+        dateIs(monday)
+        backFromSettingsRecap()
     }
 
     @Test fun signedProfileGestureBackAndPickerEachOwnTheirDismissal(){

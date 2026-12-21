@@ -93,6 +93,7 @@ case "$lane" in
         "$pkg.library.LibraryRecentHistoryTest#onlyActualPlayedStartsAndResumesBecomeRecent"
         "$pkg.player.ApplePlayerActionsTest#appleMiniLongPressAndPlayerOverflowShareActionsAndQueuePlayNextMovesRealSession"
         "$pkg.settings.ProfileWeeklyDoorwayUiTest#guestAndSettingsUseOneProductionReportButKeepIndependentSelectedWeeks"
+        "$pkg.settings.ProfileWeeklyDoorwayUiTest#ios26SettingsBackClosesAfterTheDoorwayIsReenabledWithoutAProfilePortal"
         "$pkg.player.PlaybackThreadOwnershipTest#connectedSnapshotUpdatesFromIoKeepQueueOrderAndNoWritesAfterRelease"
       )
       printf -v selection '%s,' "${cases[@]}"
@@ -101,7 +102,8 @@ case "$lane" in
     fi
     adb shell am instrument -w -r "${suite[@]}" "$pkg.test/androidx.test.runner.AndroidJUnitRunner" | tee "$capture/instrumentation.txt"
     if [[ "$lane" == art-targeted ]]; then
-      grep -Eq '^OK \(4 tests\)[[:space:]]*$' "$capture/instrumentation.txt"
+      summary="OK (${#cases[@]} tests)"
+      tr -d '\r' < "$capture/instrumentation.txt" | grep -Fx "$summary"
       python3 - "$capture/instrumentation.txt" "${cases[@]}" <<'PY_STATUS'
 import sys
 from pathlib import Path
