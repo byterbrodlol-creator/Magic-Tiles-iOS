@@ -77,7 +77,7 @@ fun GameScreen(onMusic:()->Unit) {
     var customLooks by remember{mutableStateOf(GameLooks.all(context))}
     var lookDialog by remember{mutableStateOf(false)}
     var beatPulse by remember{mutableStateOf(prefs.getBoolean("beatPulse",true))}
-    var lyricsWave by remember{mutableStateOf(prefs.getBoolean("lyricsWave",true))}
+    var lyricsWave by remember{mutableStateOf(prefs.getBoolean("lyricsWave",false))}
     LaunchedEffect(context){runCatching{dev.magictiles.android.settings.AccountClient.get(context).initialize()}}
     var difficulty by remember{mutableStateOf(runCatching{Difficulty.valueOf(prefs.getString("difficulty","NORMAL")!!)}.getOrDefault(Difficulty.NORMAL))}
     var selected by remember{mutableStateOf<GameSelection?>(null)}
@@ -105,10 +105,23 @@ fun GameScreen(onMusic:()->Unit) {
                 val imported=if(custom==null) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                     VionDocuments.load(context,track,difficulty,draft=false)?.first?.normalized()
                 } else null
-                val usePhonon=stylePrefs.getString("engine","Adaptive")=="Phonon" && custom==null && imported==null
+                val engine=stylePrefs.getString("engine","Adaptive")
+                val usePhonon=engine in setOf("Phonon","Phonon 3") && custom==null && imported==null
                 val matching=previous?.takeIf{it.track.id==track.id&&it.track.uri==track.uri}
-                val phonon=if(usePhonon) matching?.phonon ?: PhononEngine.analyze(context,track){progress=it} else null
-                val analysis=if(phonon!=null) TrackAnalysis(phonon.duration,emptyList(),phonon.bpm)
+                val phonon=if(usePhonon) {
+                    val base=matching?.phonon?.takeIf{it.neuralSeparation==(engine=="Phonon 3")}
+                    if(base!=null)base else if(engine=="Phonon 3"){
+                        val mix=PhononEngine.analyze(context,track){progress=it*.30f}
+                        if(!DemucsStems.available(context)){
+                            status="Phonon 3 is unavailable here. Using Phonon 2."
+                            mix
+                        } else try {
+                            DemucsStems.analyze(context,track){progress=.30f+it*.70f}.fuse(mix)
+                        } catch(e:CancellationException){throw e}
+                        catch(e:Exception){status="Stem analysis couldn't complete. Using Phonon 2.";mix}
+                    }else PhononEngine.analyze(context,track){progress=it}
+                } else null
+                val analysis=if(phonon!=null) phonon.gameAnalysis()
                     else matching?.analysis?.takeIf{matching.phonon==null} ?: AdaptiveAudio.analyze(context,Uri.parse(track.uri)){progress=it}
                 if(analysis.attacks.isEmpty() && custom==null && imported==null && phonon?.chart(difficulty).isNullOrEmpty())
                     error("No playable attacks were detected in this audio.")
@@ -234,6 +247,7 @@ fun GameScreen(onMusic:()->Unit) {
                 ListItem(headlineContent={Text("Beat pulse")},trailingContent={Switch(beatPulse,{beatPulse=it;prefs.edit().putBoolean("beatPulse",it).apply()})})
                 ListItem(headlineContent={Text("Background lyrics")},trailingContent={Switch(lyricsWave,{lyricsWave=it;prefs.edit().putBoolean("lyricsWave",it).apply()})})
                 ListItem(headlineContent={Text("Vibration")},trailingContent={Switch(haptics,{haptics=it;prefs.edit().putBoolean("haptics",it).apply()})})
+                GameFxSettings()
                 ListItem(headlineContent={Text("Pause between stages")},trailingContent={Switch(stagePause,{stagePause=it;prefs.edit().putBoolean("stagePause",it).apply()})})
             }
         },confirmButton={TextButton(onClick={showOptions=false}){Text("Done")}})
@@ -263,7 +277,7 @@ internal fun PlayingGame(song:GameSelection,tiles:List<Tile>,difficulty:Difficul
                 gameTone=(coil.Coil.imageLoader(context).execute(request).drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap?.let(GameLooks::artwork)
             }
         }
-        if(localOptions.getBoolean("lyricsWave",true)) {
+        if(localOptions.getBoolean("lyricsWave",false)) {
             val text=match?.material?.lyrics ?: LibraryStore.get(context).lyrics(song.track.id)
             lyrics=text?.let(dev.magictiles.android.player.LyricTimeline::parse).orEmpty().filter{it.at!=null}
         }
@@ -290,7 +304,7 @@ internal fun PlayingGame(song:GameSelection,tiles:List<Tile>,difficulty:Difficul
     val progressStore=remember(context){GameProgress.get(context)}
     val accountClient=remember(context){dev.magictiles.android.settings.AccountClient.get(context)}
     val chartKey by produceState("",tiles,difficulty,song.engine,match){value=if(match==null)kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default){
-        ProgressRules.chartKey(tiles,difficulty,song.engine,when{song.engine!="Phonon"->"2";song.custom!=null->"p1";song.phonon?.hybrid==true->"p3";else->"p2"})
+        ProgressRules.chartKey(tiles,difficulty,song.engine,when{song.engine!="Phonon"->"2";song.custom!=null->"p1";song.phonon?.neuralSeparation==true->"p3";else->"p2"})
     } else ""}
     var attempt by remember(song){mutableStateOf<GameAttempt?>(null)}
     var savedWall by remember(song){mutableDoubleStateOf(0.0)}
@@ -378,7 +392,7 @@ internal fun PlayingGame(song:GameSelection,tiles:List<Tile>,difficulty:Difficul
             if(match!=null){
                 if(now>=startAt){
                     if(run.failed&&lastMatchState=="playing") {
-                        if(match.material.offer.mode==MatchMode.SURVIVAL) {sendMatch("eliminated",true);mode="roundDone";media.pause()}
+                        if(match.material.offer.mode in setOf(MatchMode.SURVIVAL,MatchMode.ENSEMBLE)) {sendMatch("eliminated",true);mode="roundDone";media.pause()}
                         else sendMatch("continue",true)
                     } else if(t>song.analysis.duration+2.6 || (tailAt>0 && run.visible().isEmpty())) {
                         sendMatch("finished",true);mode="roundDone";media.pause()
@@ -395,6 +409,7 @@ internal fun PlayingGame(song:GameSelection,tiles:List<Tile>,difficulty:Difficul
         }
     }
     Box(Modifier.fillMaxSize().background(Ink)) {
+        GameVisualBackdrop(song.analysis,palette,look,lyrics,{run.clock},{run.rate},{tick},mode=="playing",beatPulse,Modifier.fillMaxSize())
         Canvas(Modifier.fillMaxSize().pointerInput(run){
             awaitPointerEventScope {
                 while(true) {
@@ -419,16 +434,6 @@ internal fun PlayingGame(song:GameSelection,tiles:List<Tile>,difficulty:Difficul
         }) {
             @Suppress("UNUSED_VARIABLE") val frame=tick
             val width=size.width;val height=size.height
-            var pulse=0.0
-            if(beatPulse && run.clock>=0 && song.analysis.attacks.isNotEmpty()){
-                val events=song.analysis.attacks
-                val at=events.binarySearchBy(run.clock){it.time}.let{if(it<0)-it-2 else it}
-                if(at in events.indices){val hit=events[at];val age=(run.clock-hit.time)/run.rate
-                    if(age in 0.0..0.24) pulse=(hit.strength*.55+hit.bass*.28+hit.beatWeight*.17)*exp(-age*14)
-                }
-            }
-            drawRect(Brush.verticalGradient(palette.board.map{lerp(it,palette.accent,(pulse*.28).toFloat())}))
-            if(pulse>.02)drawCircle(palette.accent.copy(alpha=(pulse*.20).toFloat()),width*.55f,Offset(width*.5f,height*.6f))
             for(i in 1..3) drawLine(Color.White.copy(alpha=.17f),Offset(width*i/4,0f),Offset(width*i/4,height),1.dp.toPx())
             drawLine(Gold.copy(alpha=.35f),Offset(0f,height*.72f),Offset(width,height*.72f),1.dp.toPx())
             if(mode!="ready"&&countdown==0) for(tile in run.visible()) {
@@ -479,12 +484,6 @@ internal fun PlayingGame(song:GameSelection,tiles:List<Tile>,difficulty:Difficul
             Text(if(run.combo>1) "${run.combo} COMBO" else "BEST ${max(shownBest,run.score)}",color=Gold)
             if(run.shield>0) Text("SHIELD",color=Color.White)
             if(run.clock-run.feedbackTime in 0.0..0.55) Text(run.feedback,color=Gold,fontWeight=FontWeight.Bold)
-        }
-        if(refresh>=0 && lyrics.isNotEmpty() && run.clock>=0 && mode=="playing") {
-            val index=dev.magictiles.android.player.LyricTimeline.active(lyrics,(run.clock*1000).toLong())
-            lyrics.getOrNull(index)?.let{line->Text(line.text,Modifier.align(Alignment.BottomCenter).safeDrawingPadding().padding(horizontal=20.dp,vertical=42.dp),
-                color=Color.White.copy(alpha=.60f),maxLines=2,fontSize=20.sp,fontWeight=FontWeight.Bold,
-                textAlign=androidx.compose.ui.text.style.TextAlign.Center)}
         }
         when {
             mode=="ready" -> Box(Modifier.align(Alignment.Center)){

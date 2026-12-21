@@ -44,6 +44,7 @@ import dev.magictiles.android.model.*
 import dev.magictiles.android.player.*
 import dev.magictiles.android.settings.SettingsScreen
 import dev.magictiles.android.sources.SourcesScreen
+import dev.magictiles.android.sources.SourceMaintenance
 import java.util.Locale
 
 class MainActivity : ComponentActivity() {
@@ -90,6 +91,7 @@ private val apple = darkColorScheme(primary = Color(0xffff375f), onPrimary = Col
 
 @Composable internal fun MagicTiles() {
     val context = LocalContext.current
+    SourceMaintenance()
     val currentConfig = LocalConfiguration.current
     val prefs = remember { context.getSharedPreferences("interface", Context.MODE_PRIVATE) }
     var language by rememberSaveable { mutableStateOf(prefs.getString("language", "system") ?: "system") }

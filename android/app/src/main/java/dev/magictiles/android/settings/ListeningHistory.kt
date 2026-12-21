@@ -47,14 +47,16 @@ internal class HistoryStore constructor(private val ctx:Context) {
     private val backlog=ArrayDeque<()->Unit>()
     fun write(t:ListenTimeline,rows:List<Slice>,generationAtPlay:Int) {
         if(rows.isEmpty())return
+        val immutable=t.media
         worker.execute {
             backlog.addLast {
                 if(generationAtPlay==generation.get()) {
-                    val d=open();val media=t.media.json();val key=MessageDigest.getInstance("SHA-256").digest(media).hex
+                    val d=open();val media=immutable.json();val key=MessageDigest.getInstance("SHA-256").digest(media).hex
                     d.beginTransaction()
                     try {
                         d.execSQL("INSERT OR IGNORE INTO media VALUES(?,?)",arrayOf(key,media))
                         d.execSQL("INSERT OR IGNORE INTO plays(uuid,digest,started,source) VALUES(?,?,?,?)",arrayOf(t.session,key,t.started/1000.0,"android"))
+                        d.execSQL("UPDATE plays SET digest=? WHERE uuid=? AND digest<>?",arrayOf(key,t.session,key))
                         val q="INSERT OR REPLACE INTO events VALUES((SELECT id FROM plays WHERE uuid=?),?,?,?,?,?,?,?,?,?,?,?)"
                         rows.forEach{e->d.execSQL(q,arrayOf(t.session,e.sequence,e.kind,e.stamp/1000.0,e.localDay,e.hour,e.zone,e.offset,e.position,e.seconds,e.heard,e.percent))}
                         d.setTransactionSuccessful()
@@ -121,6 +123,9 @@ class ListeningHistory(context:Context) {
             timeline=ListenTimeline(SongSnapshot(track.id,track.title,track.artist,track.album,durationMs.coerceAtLeast(track.durationMs).coerceAtLeast(0)/1000.0,track.genre,track.year.takeIf{it>0}?.toString()?:"",!track.artworkUri.isNullOrEmpty()),m.stamp)
             id=track.id;active=true;submit("start",m);return
         }
+        // Network streams can learn their duration and metadata after playback has already started.
+        timeline?.let{t->val m=t.media;val duration=maxOf(durationMs,track.durationMs)/1000.0
+            t.media=m.copy(title=track.title,artist=track.artist,album=track.album,duration=if(duration>0)duration else m.duration,genre=track.genre,year=track.year.takeIf{it>0}?.toString()?:"",artwork=!track.artworkUri.isNullOrEmpty())}
         if(!active&&!playing)return
         submit(if(playing==active)"listen" else if(playing)"resume" else "pause",m);active=playing
     }

@@ -65,9 +65,8 @@ Source-level expectations can be inspected with `parity_inventory.py --list`. De
 
 The public Wave screen uses the selected, verified Telegram music bot. Read-only history,
 automatic bot queries/posts, MusicBrainz lookups and ListenBrainz neighbors have distinct
-controls, off initially. The JVM suite exercises 9 offline cases (catalog identities, hard
-exclusions, heard-interval accounting, duration, mood, three-artist readiness, query validation
-arm-budgeted Thompson exploration and curated recording coverage). It does not certify external provider replies on a phone.
-The implementation currently does not reproduce the entire iOS adaptive policy: Phonon-backed acoustic analysis, debug replay and rich personalization
-directives still need cross-platform fixtures. Android's system transport/lock screen is an
+controls, off initially. The JVM suite exercises 11 offline cases (catalog identities, hard
+exclusions, heard-interval accounting, duration, mood, three-artist readiness, query validation, temporary feedback,
+arm-budgeted Thompson exploration, measured acoustic features on synthetic PCM and curated recording coverage). It does not certify external provider replies on a phone.
+The implementation currently does not reproduce the entire iOS adaptive policy: optional Phonon stem/tempo-cache enrichment, debug replay and the complete session-neighbor/time-of-day adjustments still need cross-platform fixtures. Android's system transport/lock screen is an
 equivalent integration, not the iOS visual asset.

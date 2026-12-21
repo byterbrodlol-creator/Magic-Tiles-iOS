@@ -7,10 +7,19 @@ import dev.magictiles.android.sources.TgAudio
 import kotlinx.coroutines.*
 
 internal data class ReadyWave(val song:WSong,val audio:TgAudio,val track:Track,val arm:Arm,val contextMood:Mood)
-internal class WaveDiscovery(ctx:Context,private val profile:WaveProfile){
+internal class WaveDiscovery(private val ctx:Context,private val profile:WaveProfile){
     private val source=TelegramSource.get(ctx)
     private val metadata=WaveMetadata(ctx)
     private val budget=mutableListOf<Arm>()
+    private val later=mutableSetOf<String>()
+    private var reference:List<Double>?=null
+    fun directive(choice:Directive,s:WSong){
+        val tags=WaveDirectives.keys(choice,s)
+        if(choice==Directive.Later)later+=tags else profile.direct(tags,System.currentTimeMillis())
+        if(choice==Directive.Sound)reference=profile.sound(s.fileKey)
+    }
+    fun resetSession(){later.clear();budget.clear();reference=null}
+
     private val starts=listOf("Daft Punk","Sade","The Beatles","Massive Attack","Björk","The Cure","Marvin Gaye","Stevie Wonder","Radiohead")
     private fun TgAudio.song()=WSong("telegram:$chatId:$message",title,artist,duration,key)
     private fun annotated(s:WSong):WSong {
@@ -65,7 +74,14 @@ internal class WaveDiscovery(ctx:Context,private val profile:WaveProfile){
                 songs[s.id]=metadata.enrich(s)}
         }
         stage("Ranking on this device")
-        val plan=withContext(Dispatchers.Default){WaveRank.plan(songs.values.toList(),known,blocked,recent,feedback,anchors,mood,System.currentTimeMillis(),activeArtist,true)}
+        val plan=withContext(Dispatchers.Default){
+            val soundSeeds=(listOfNotNull(reference)+feedback.asReversed().filter{it.weight>0}.mapNotNull{profile.sound(it.song.fileKey)}).take(5)
+            val acoustic=if(soundSeeds.isEmpty())emptyMap() else songs.values.mapNotNull{s->
+                profile.sound(s.fileKey)?.let{vec->soundSeeds.mapNotNull{soundSimilarity(it,vec)}.maxOrNull()}?.let{s.id to it}
+            }.toMap()
+            val d=profile.directives();val at=System.currentTimeMillis()
+            val changes=songs.mapValues{(_,s)->WaveDirectives.adjustment(s,d,later.toSet(),feedback,at)}
+            WaveRank.plan(songs.values.toList(),known,blocked,recent,feedback,anchors,mood,System.currentTimeMillis(),activeArtist,true,acoustic,changes)}
         val artists=reserved.map{WaveRank.artist(it.song.artist)}.toMutableSet();var tried=0;var prepared=0
         val positiveArtists=anchors.map(WaveRank::artist).toSet()
         val positiveGenres=(feedback.filter{it.weight>0}.map{it.song.genre}+library.filter{it.id in favorites}.map{it.genre}).map(WaveRank::norm).toSet()
@@ -87,6 +103,9 @@ internal class WaveDiscovery(ctx:Context,private val profile:WaveProfile){
             if(clip.durationMs !in 30_000..480_000)continue
             currentCoroutineContext().ensureActive();if(!profile.flag("history"))return
             emit(ReadyWave(actual,a,clip.copy(id="wave-temp:"+actual.id,genre=actual.genre,year=actual.year),arm,mood))
+            if(actual.fileKey.isNotEmpty()&&profile.sound(actual.fileKey)==null){
+                WaveProbe.measure(ctx,android.net.Uri.parse(clip.uri))?.let{profile.sound(actual.fileKey,it)}
+            }
             if(!byUser){budget+=arm;if(budget.size>4)budget.removeAt(0)}
             artists+=artist;if(++prepared>=slots.coerceIn(1,3))break
         }

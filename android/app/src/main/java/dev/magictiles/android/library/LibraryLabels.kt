@@ -12,6 +12,8 @@ private val additionalRu=mapOf(
     "Online lookup sends the title, artist, album and duration to the selected service." to "Для поиска в выбранный сервис отправляются название, исполнитель, альбом и длительность.",
     "iTunes cover" to "Обложка iTunes","LRCLIB lyrics" to "Текст LRCLIB","Import text or LRC" to "Импорт TXT / LRC",
     "Filter by source" to "Отбор по источнику","All sources" to "Все источники","Local" to "Локальные","Archive" to "Архив","Cloud" to "Облако",
+    "On-device transcription uses a locally installed speech model. No audio is uploaded." to "Распознавание выполняется установленной на устройстве речевой моделью. Аудио не отправляется в сеть.",
+    "Recognizing lyrics locally" to "Распознавание на устройстве","Review the draft before saving." to "Проверьте черновик перед сохранением.","Recognize lyrics locally" to "Распознать текст на устройстве","Synchronize lyrics locally" to "Синхронизировать текст на устройстве",
     "Music library" to "Медиатека","Playlists" to "Плейлисты","Artists" to "Исполнители","Albums" to "Альбомы","Songs" to "Треки","Favorites" to "Избранное","Wave" to "Волна",
     "Recently Added" to "Недавно добавленные","Title" to "Название","Artist" to "Исполнитель","Album" to "Альбом","Genre" to "Жанр","Year" to "Год",
     "Queue" to "Очередь","Date added" to "Дата добавления","Duration" to "Длительность","Reverse order" to "Обратный порядок",

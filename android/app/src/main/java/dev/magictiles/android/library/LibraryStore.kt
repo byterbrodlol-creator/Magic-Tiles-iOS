@@ -130,6 +130,7 @@ class LibraryStore private constructor(private val context: Context) {
         rawQuery("SELECT track,origin,credit FROM sources",null).rows{getString(0) to LibraryOrigin(getString(1),stringAt(2))}.toMap()
     }}.distinctUntilChanged()
     suspend fun origin(id:String):LibraryOrigin?=read{rawQuery("SELECT origin,credit FROM sources WHERE track=?",arrayOf(id)).use{if(it.moveToFirst()) LibraryOrigin(it.getString(0),it.stringAt(1)) else null}}
+    suspend fun setFavorite(id:String,value:Boolean)=write { execSQL("UPDATE tracks SET favorite=? WHERE id=?",arrayOf(if(value)1 else 0,id)) }
     suspend fun toggleFavorite(trackId: String) = write { execSQL("UPDATE tracks SET favorite=1-favorite WHERE id=?",arrayOf(trackId)) }
     suspend fun lyrics(trackId: String): String? = read { rawQuery("SELECT lyrics FROM tracks WHERE id=?",arrayOf(trackId)).use { if(it.moveToFirst()) it.stringAt(0) else null } }
     suspend fun setLyrics(trackId: String,text: String?) = write { execSQL("UPDATE tracks SET lyrics=? WHERE id=?",arrayOf(text,trackId)) }
@@ -190,6 +191,14 @@ class LibraryStore private constructor(private val context: Context) {
         val old = rawQuery("SELECT track FROM entries WHERE list=? ORDER BY position",arrayOf(id.toString())).rows {getString(0)}
         members(id,trackIds+old,clear=true); id
     }
+    suspend fun replaceCollection(sourceKey:String,name:String,trackIds:List<String>):Long=write {
+        require(sourceKey.isNotBlank())
+        val key=arrayOf(sourceKey)
+        val prior=rawQuery("SELECT id FROM lists WHERE source=?",key).use{if(it.moveToFirst())it.getLong(0) else null}
+        val id=prior?:insertOrThrow("lists",null,ContentValues().apply{put("source",sourceKey);put("name",validName(name))})
+        if(prior!=null)execSQL("UPDATE lists SET name=? WHERE id=?",arrayOf(validName(name),id))
+        members(id,trackIds,clear=true);id
+    }
     suspend fun addToPlaylist(id: Long,trackIds: List<String>) = write { members(id,trackIds) }
     suspend fun removeFromPlaylist(id: Long,trackId: String) = write { delete("entries","list=? AND track=?",arrayOf(id.toString(),trackId)); Unit }
     suspend fun renamePlaylist(id: Long,name: String) = write { execSQL("UPDATE lists SET name=? WHERE id=?",arrayOf(validName(name),id)) }
@@ -219,6 +228,8 @@ class LibraryStore private constructor(private val context: Context) {
             ordered.forEachIndexed{i,key->execSQL("UPDATE tracks SET position=? WHERE id=?",arrayOf(i,key))}
         }
     }
+    /** A synced deletion must not erase the device's retained audio or a cloud provider's originals. */
+    suspend fun forgetMetadata(id:String) = write { delete("tracks","id=?",arrayOf(id));Unit }
     suspend fun deleteTrack(trackId: String) = withContext(Dispatchers.IO) {
         val paths = write {
             val files = rawQuery("SELECT uri,art,customArt,managed,motion FROM tracks WHERE id=?",arrayOf(trackId)).use { c ->

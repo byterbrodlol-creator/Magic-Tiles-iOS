@@ -101,7 +101,7 @@ internal class MatchRooms(private val context:Context,private val scope:Coroutin
                 val access=account.tokenFor(AccountClient.SERVER)
                 val route=AccountClient.SERVER+"/v2/rooms"+if(code==null) "" else "/$code/join"
                 val request=Request.Builder().url(route).header("Authorization","Bearer $access")
-                    .post(json("v" to 1,"chartFormat" to 1,"relay" to 1,"invitation" to invitation).toString().toRequestBody("application/json".toMediaType())).build()
+                    .post(json("v" to 1,"chartFormat" to 4,"relay" to 1,"invitation" to invitation).toString().toRequestBody("application/json".toMediaType())).build()
                 val j=withContext(Dispatchers.IO){
                     http.newCall(request).execute().use{r->
                         val b=JSONObject(r.peekBody(128*1024).string())
@@ -175,12 +175,21 @@ internal class MatchRooms(private val context:Context,private val scope:Coroutin
                 val staged=pending
                 if(host && staged!=null && next?.id==staged.offer.id){
                     files?.let{if(it!==staged)it.close()};files=staged;pending=null
-                    material=withContext(Dispatchers.IO){staged.material(context)}
+                    material=withContext(Dispatchers.IO){staged.material(context,player)}
                     busy=false;status="Song and map verified."
                 }
                 if(files?.offer?.id!=next?.id){
                     files?.close();files=null;material=null;receiving=false;timeout?.cancel();transfer=null;rtc?.command("","closeAll","",ice)
-                    if(next!=null&&!host)files=MatchFiles.guest(context,next)
+                    if(next!=null&&!host){
+                        val f=MatchFiles.guest(context,next)
+                        files=f
+                        val library=dev.magictiles.android.library.LibraryStore.get(context)
+                        val existing=library.findTrack(next.parts.getValue(2).sha)
+                        if(existing!=null){
+                            withContext(Dispatchers.IO){runCatching{f.importAudio(context,android.net.Uri.parse(existing.uri))}}
+                            progress=f.fraction().toFloat()
+                        }
+                    }
                 }
                 if(material!=null && phase=="lobby" && me?.optBoolean("loaded")==false) announceLoaded()
                 if(receiving && transfer==null && phase=="lobby") beginTransfer()
@@ -243,9 +252,21 @@ internal class MatchRooms(private val context:Context,private val scope:Coroutin
         val revision=generation
         scope.launch{
             try {
-                val analysis=AdaptiveAudio.analyze(context,android.net.Uri.parse(track.uri)){}
-                val notes=AdaptiveChart.generate(analysis.attacks,analysis.duration,d)
-                val staged=withContext(Dispatchers.IO){MatchFiles.host(context,track,d,mode,analysis,notes,lyrics)}
+                val roster=members.map{it.optString("id")}.sorted()
+                val stemmed=if(mode==MatchMode.ENSEMBLE){
+                    check(roster.size in 2..4 && members.all{it.optInt("maxChartFormat",1)>=4}){"Ensemble requires 2–4 compatible players."}
+                    DemucsStems.analyze(context,track){}
+                } else null
+                val phonon=if(stemmed==null && context.getSharedPreferences("interface",0).getString("engine","Adaptive")=="Phonon"){
+                    check(members.all{it.optInt("maxChartFormat",1)>=2}){"Every player needs a Phonon-compatible build."}
+                    PhononEngine.analyze(context,track){}
+                }else if(stemmed!=null)PhononEngine.analyze(context,track){} else null
+                val analysis=phonon?.gameAnalysis() ?: AdaptiveAudio.analyze(context,android.net.Uri.parse(track.uri)){}
+                val assigned=stemmed?.let{s->EnsemblePlanner.assign(s.active.associateWith{s.chart(setOf(it),d)},roster){s.chart(it,d)}}.orEmpty()
+                val notes=assigned.firstOrNull()?.notes ?: phonon?.chart(d) ?: AdaptiveChart.generate(analysis.attacks,analysis.duration,d)
+                if(assigned.isNotEmpty())check(roster==members.map{it.optString("id")}.sorted()){"Players changed. Prepare Ensemble again."}
+                val staged=withContext(Dispatchers.IO){MatchFiles.host(context,track,d,mode,analysis,notes,lyrics,
+                    engine=if(phonon!=null) "Phonon" else "Adaptive",assigned=assigned)}
                 if(revision!=generation||!connected){staged.close();return@launch}
                 pending?.close();pending=staged
                 send("song",json("song" to staged.offer.json()))
@@ -301,7 +322,7 @@ internal class MatchRooms(private val context:Context,private val scope:Coroutin
             transfer=null;timeout?.cancel()
             scope.launch{
                 try {
-                    val m=withContext(Dispatchers.IO){f.material(context)}
+                    val m=withContext(Dispatchers.IO){f.material(context,player)}
                     if(f!==files||!receiving)return@launch
                     material=m;receiving=false;progress=1f;announceLoaded();status="Song and map verified."
                 }catch(e:CancellationException){throw e}
@@ -361,6 +382,40 @@ internal class MatchRooms(private val context:Context,private val scope:Coroutin
         if(receiving)send("relayCancel",json("song" to files?.offer?.id))
         receiving=false;transfer=null;timeout?.cancel();relay=false
         rtc?.command(room?.optString("host").orEmpty(),"reset","",ice)
+    }
+    fun importManual(uri:android.net.Uri,metadata:Boolean){
+        val f=files?:return
+        if(host||busy||receiving||phase!="lobby")return
+        val revision=generation
+        busy=true
+        scope.launch{
+            try {
+                withContext(Dispatchers.IO){
+                    if(metadata)f.importMetadata(context,uri) else f.importAudio(context,uri)
+                }
+                if(revision!=generation||f!==files)return@launch
+                progress=f.fraction().toFloat()
+                if(f.next()==null) {
+                    material=withContext(Dispatchers.IO){f.material(context,player)}
+                    status="Song and map verified.";announceLoaded()
+                }else status=if(metadata)"Match metadata verified. Import the original audio." else "Original audio verified. Import the match metadata."
+            }catch(e:CancellationException){throw e}
+            catch(e:Exception){status=e.localizedMessage?:"Could not verify the manual match files."}
+            finally{if(revision==generation)busy=false}
+        }
+    }
+    fun exportManual(uri:android.net.Uri){
+        val f=files?:return
+        if(!host||busy||material==null)return
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO){
+                    checkNotNull(context.contentResolver.openOutputStream(uri,"wt")).bufferedWriter().use{it.write(f.metadata())}
+                }
+                status="Match metadata exported. Share it together with the original audio."
+            }catch(e:CancellationException){throw e}
+            catch(e:Exception){status=e.localizedMessage?:"Could not export match metadata."}
+        }
     }
     fun savedUri()=material?.track?.uri
     private fun startIfReady(){

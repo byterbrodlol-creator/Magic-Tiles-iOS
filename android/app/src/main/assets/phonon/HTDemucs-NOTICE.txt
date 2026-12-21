@@ -1,0 +1,4 @@
+Optional extended build: HTDemucs (Meta Platforms, MIT). See Demucs-LICENSE.txt.
+Model conversion: ipsilondev/htdemucs-onnx, revision e4093f015babb1dab72eab47c93a3c4f77fd8f4c (MIT).
+Native input 1×2×343980, output 1×4×2×343980, channel order drums, bass, other, vocals.
+See android/scripts/prepare-phonon3.py for the fixed artifact hash. The Android app does not download the model.

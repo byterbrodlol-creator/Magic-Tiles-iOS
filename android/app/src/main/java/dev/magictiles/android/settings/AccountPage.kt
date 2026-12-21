@@ -73,7 +73,7 @@ private fun safePhoto(ctx:Context,uri:Uri):String {
         val me=profile
         if(me==null){
             var flow by rememberSaveable{mutableIntStateOf(0)};var user by remember{mutableStateOf("")};var pass by remember{mutableStateOf("")};var nick by remember{mutableStateOf("")};var recovery by remember{mutableStateOf("")};var importGuest by remember{mutableStateOf(false)}
-            LocalGameSummary()
+            LocalGameSummary();WeeklyPersonal()
             Segments(listOf("Sign in","Register","Recover"),flow,{flow=it;pass="";recovery=""})
             Field("Username",user){user=it};if(flow==1){Field("Nickname",nick){nick=it};Sw("Import local progress",importGuest){importGuest=it}}
             if(flow==2)Field("Recovery code",recovery,true){recovery=it}
@@ -84,7 +84,7 @@ private fun safePhoto(ctx:Context,uri:Uri):String {
             val obj=selectedUser!!;val who=obj.optJSONObject("profile")?:JSONObject()
             ProfileIdentity(who);ProfileStats(obj.optJSONObject("stats"))
         }else when(sub){
-            "Profile"->{ProfileIdentity(me);ProfileStats(sync?.optJSONObject("stats"));LocalGameSummary()
+            "Profile"->{ProfileIdentity(me);ProfileStats(sync?.optJSONObject("stats"));LocalGameSummary();WeeklyPersonal()
                 for(s in listOf("Edit profile","Friends","Notifications","Security"))Choice(s){sub=s}
                 Choice("Sync now"){run{GameProgress.get(ctx).drainClaims(me.getString("id"));client.sync()}}
                 val history=sync?.optJSONArray("matches").items();if(history.isNotEmpty()){Title("Recent matches",16);history.take(10).forEach{m->Hint(m.optString("difficulty")+" · "+m.optInt("score")+" · #"+m.optInt("place"))}}
@@ -171,3 +171,23 @@ private fun safePhoto(ctx:Context,uri:Uri):String {
     confirm?.let{(s,body)->var reason by remember{mutableStateOf("other")};AlertDialog(onDismissRequest={confirm=null},title={Text(tr(s.replaceFirstChar{it.uppercase()}))},text={if(s=="report")Column{listOf("name","avatar","harassment","other").forEach{r->TextButtonCompat((if(reason==r)"✓ "else "")+r){reason=r}}}},confirmButton={TextButton(onClick={if(s=="report")body.put("reason",reason);confirm=null;action(s,body)}){Text(tr("Confirm"))}},dismissButton={TextButton(onClick={confirm=null}){Text(tr("Cancel"))}})}
 }
 
+
+/** Private device listening history is never attached to a visitor profile or sent to account sync. */
+@Composable private fun WeeklyPersonal(){
+    val ctx=LocalContext.current;val history=remember{HistoryStore.get(ctx)}
+    val revision by history.version.collectAsState();var rows by remember{mutableStateOf(emptyList<TopEntry>())}
+    val stream=remember{LibraryStore.get(ctx).observeTracks()};val tracks by stream.collectAsState(initial=emptyList())
+    LaunchedEffect(revision){try{rows=history.report(monday()).tracks.take(3)}catch(e:Exception){if(e is CancellationException)throw e;rows=emptyList()}}
+    if(rows.isNotEmpty()){
+        Title("Latest week",18)
+        rows.forEach{r->
+            Row(Modifier.fillMaxWidth().padding(vertical=4.dp),verticalAlignment=Alignment.CenterVertically){
+                val art=tracks.firstOrNull{it.id==r.id}?.artworkUri
+                if(art!=null)coil.compose.AsyncImage(art,null,modifier=Modifier.size(44.dp),contentScale=ContentScale.Crop)
+                else Box(Modifier.size(44.dp).background(skin().panel),contentAlignment=Alignment.Center){Text("♫",color=skin().accent)}
+                Spacer(Modifier.width(10.dp));Column(Modifier.weight(1f)){Text(r.title,color=skin().ink,maxLines=1);Hint(r.subtitle)}
+                Hint((r.seconds/60).roundToInt().toString()+" "+tr("min"))
+            }
+        }
+    }
+}

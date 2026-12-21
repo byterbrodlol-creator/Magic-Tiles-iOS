@@ -1,9 +1,11 @@
 #include <jni.h>
 #include "phonon.h"
 #include <cstdint>
+#include <cstddef>
 #include <vector>
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 
 namespace {
 struct State {
@@ -41,8 +43,8 @@ extern "C" JNIEXPORT jdouble JNICALL J(finish)(JNIEnv* env,jobject,jlong h){
         s->events.resize(n);ph_copy_events(s->core,s->events.data(),n);return ph_bpm(s->core);
     }catch(...){error(env,"Insufficient memory for Phonon events");return 0;}
 }
-extern "C" JNIEXPORT jlongArray JNICALL J(chart)(JNIEnv* env,jobject,jlong h,jint level,jdouble speed,jlong seed,jlong duration){
-    try{auto* s=get(h);if(!s||level<0||level>3||duration<=0){error(env,"Invalid chart parameters");return nullptr;}
+static jlongArray makeChart(JNIEnv* env,State* s,jint level,jdouble speed,jlong seed,jlong duration){
+    try{if(!s||level<0||level>3||duration<=0){error(env,"Invalid chart parameters");return nullptr;}
         int n=static_cast<int>(s->events.size()),cap=std::min(n*2,120000);
         PhChartOptions o{level,speed,.225,static_cast<uint64_t>(seed)};
         std::vector<PhNote> notes(cap);
@@ -57,4 +59,30 @@ extern "C" JNIEXPORT jlongArray JNICALL J(chart)(JNIEnv* env,jobject,jlong h,jin
         }
         if(!packed.empty())env->SetLongArrayRegion(output,0,count*6,packed.data());return output;
     }catch(...){error(env,"Insufficient memory for Phonon chart");return nullptr;}
+}
+
+extern "C" JNIEXPORT jlongArray JNICALL J(chart)(JNIEnv* env,jobject,jlong h,jint level,jdouble speed,jlong seed,jlong duration){
+    return makeChart(env,get(h),level,speed,seed,duration);
+}
+// Android ABIs are little-endian. Copy the fields, not native padding. Events stay local.
+static_assert(offsetof(PhEvent,voices)==56, "Unexpected shared C ABI");
+extern "C" JNIEXPORT jbyteArray JNICALL J(events)(JNIEnv* env,jobject,jlong h){
+    try{auto* s=get(h);if(!s){error(env,"Missing event map");return nullptr;}
+        std::vector<jbyte> bytes(s->events.size()*60);
+        for(size_t i=0;i<s->events.size();++i)std::memcpy(bytes.data()+i*60,&s->events[i],60);
+        auto out=env->NewByteArray(bytes.size());if(out && !bytes.empty())env->SetByteArrayRegion(out,0,bytes.size(),bytes.data());return out;
+    }catch(...){error(env,"Event map allocation failed");return nullptr;}
+}
+extern "C" JNIEXPORT jlongArray JNICALL J(chartWithEvents)(JNIEnv* env,jobject,jbyteArray bytes,jint level,jdouble speed,jlong seed,jlong duration){
+    try{if(!bytes){error(env,"Missing event map");return nullptr;}
+        int n=env->GetArrayLength(bytes);if(n%60 || n>450000*60){error(env,"Invalid event map");return nullptr;}
+        State state;state.events.resize(n/60);
+        jbyte* buf=env->GetByteArrayElements(bytes,nullptr);if(!buf)return nullptr;
+        bool valid=true;
+        for(int i=0;i<n/60;i++){auto& e=state.events[i];std::memcpy(&e,buf+i*60,60);
+            if(e.time_us<0||e.duration_us<0||e.type<0||e.type>9||!std::isfinite(e.confidence)||!std::isfinite(e.importance)||!std::isfinite(e.intensity)||!std::isfinite(e.beat_phase))valid=false;}
+        env->ReleaseByteArrayElements(bytes,buf,JNI_ABORT);
+        if(!valid){error(env,"Invalid event values");return nullptr;}
+        return makeChart(env,&state,level,speed,seed,duration);
+    }catch(...){error(env,"Could not restore event map");return nullptr;}
 }

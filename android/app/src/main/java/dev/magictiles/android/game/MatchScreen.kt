@@ -3,6 +3,8 @@ package dev.magictiles.android.game
 import android.net.Uri
 import android.webkit.WebView
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -69,6 +71,9 @@ internal fun MatchScreen(tracks:List<Track>,difficulty:Difficulty,haptics:Boolea
             TextButton(onClick={invite(friend.getString("id"))}){Text(friend.optString("nickname")+"  @"+friend.optString("username"))}
         }}
     },confirmButton={TextButton(onClick={showFriends=false}){Text(tr("Close"))}})
+    val importAudio=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){it?.let{u->rooms.importManual(u,false)}}
+    val importMap=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){it?.let{u->rooms.importManual(u,true)}}
+    val exportMap=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")){it?.let(rooms::exportManual)}
     val rtc=remember{WebView(context)}
     DisposableEffect(rooms,rtc){
         rooms.attachRtc(rtc);rooms.init()
@@ -127,16 +132,26 @@ internal fun MatchScreen(tracks:List<Track>,difficulty:Difficulty,haptics:Boolea
                                 inviteBusy=true
                                 scope.launch{try{friends=accounts.social("snapshot",json("playing" to false)).optJSONArray("people").objects().filter{it.optString("relationship")=="friend"&&it.optString("presence")=="Online"&&rooms.members.none{m->m.optString("id")==it.optString("id")}};showFriends=true}catch(e:Exception){feedback=e.localizedMessage.orEmpty()}finally{inviteBusy=false}}
                             }){Text(tr("Invite friends"))}
-                            Row(horizontalArrangement=Arrangement.spacedBy(4.dp)) {
-                                MatchMode.entries.forEach{m->FilterChip(selected=m==mode,onClick={mode=m},label={Text(m.label)})}
+                            MatchMode.entries.chunked(2).forEach{options->
+                                Row(horizontalArrangement=Arrangement.spacedBy(4.dp)) {
+                                    options.forEach{m->FilterChip(selected=m==mode,onClick={mode=m},label={Text(m.label)},
+                                        enabled=m!=MatchMode.ENSEMBLE||DemucsStems.available(context))}
+                                }
                             }
                             Button(onClick={pickSong=true},enabled=!rooms.busy&&rooms.connected){Text("Choose shared song")}
+                            if(rooms.material!=null)TextButton(onClick={exportMap.launch("Magic-Tiles-match.json")}){Text("Export match metadata")}
                         }
                         if(!rooms.host && rooms.offer!=null && rooms.material==null){
                             if(rooms.receiving){
                                 LinearProgressIndicator(progress={rooms.progress},modifier=Modifier.fillMaxWidth())
                                 TextButton(onClick=rooms::stopTransfer){Text("Cancel transfer")}
-                            } else Button(onClick=rooms::download,enabled=rooms.connected){Text("Receive song")}
+                            } else {
+                                Button(onClick=rooms::download,enabled=rooms.connected){Text("Receive song")}
+                                Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                                    TextButton(onClick={importAudio.launch(arrayOf("audio/*"))},enabled=!rooms.busy){Text("Import audio")}
+                                    TextButton(onClick={importMap.launch(arrayOf("application/json","application/octet-stream"))},enabled=!rooms.busy){Text("Import match metadata")}
+                                }
+                            }
                         }
                         if(rooms.material!=null){
                             val ready=rooms.me?.optBoolean("ready")==true

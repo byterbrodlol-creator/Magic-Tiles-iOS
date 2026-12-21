@@ -40,12 +40,13 @@ fun SourcesScreen(onBack:()->Unit,onPlay:(List<Track>,Int)->Unit){
     var section by rememberSaveable{mutableStateOf("Sources")};var kind by rememberSaveable{mutableStateOf("Files")}
     var slotId by rememberSaveable{mutableStateOf("")};var name by rememberSaveable{mutableStateOf("")}
     var slots by remember{mutableStateOf(emptyList<CloudSlot>())};var tracks by remember{mutableStateOf(emptyList<Track>())}
+    var writeAccount by rememberSaveable{mutableStateOf("")};var writeIntent by remember{mutableStateOf<CloudSlot?>(null)}
     var filter by rememberSaveable{mutableStateOf("")};var notice by remember{mutableStateOf("")};var busy by remember{mutableStateOf(false)}
     var job by remember{mutableStateOf<Job?>(null)}
     fun run(block:suspend ()->Unit){if(busy)return;busy=true;notice="";job=scope.launch{try{block()}catch(t:Throwable){if(t !is CancellationException)notice=t.message?:"Source unavailable"}finally{busy=false}}}
     suspend fun refresh(){slots=withContext(Dispatchers.IO){store.slots()}}
     suspend fun show(s:CloudSlot){slotId=s.id;tracks=withContext(Dispatchers.IO){store.tracks(s)};filter="";section="Account"}
-    fun back(){job?.cancel();notice="";section=when(section){"Sources"->{onBack();return};"Connect"->"Add a source";"Account","Add a source","Telegram"->"Sources";else->"Sources"}}
+    fun back(){job?.cancel();notice="";section=when(section){"Sources"->{onBack();return};"Connect"->"Add a source";"Source folders","Remote backups"->"Account";"Account","Add a source","Telegram"->"Sources";else->"Sources"}}
     BackHandler(onBack={back()})
     LaunchedEffect(Unit){refresh();if(section=="Account")slots.find{it.id==slotId}?.let{show(it)}}
     val pick=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()){uri->if(uri!=null)run{
@@ -58,25 +59,53 @@ fun SourcesScreen(onBack:()->Unit,onPlay:(List<Track>,Int)->Unit){
         if(r!=null)run{
             val s=withContext(Dispatchers.IO){
                 val expected=when(r.request.redirectUri.lastPathSegment){"dropbox"->"Dropbox";"yandex"->"Yandex Disk";else->error("Invalid provider callback")}
-                val secret=OAuthCloud.exchange(ctx,r);store.connect(name.ifBlank{expected},expected,"",secret=secret)
-            };refresh();show(s)
-        }else notice="Sign-in cancelled or unavailable"
+                val secret=OAuthCloud.exchange(ctx,r);val id=writeAccount
+                if(id.isNotBlank()){
+                    val existing=store.slot(id)?:error("Source disconnected");require(existing.kind==expected)
+                    val old=JSONObject(store.vault.get(id)?:error("Reconnect this account"));val uid=old.optString("principal")
+                    require(uid.isNotBlank()&&uid==secret.optString("principal")){"Use the same cloud account; access was not changed"}
+                    require(secret.optBoolean("write")){"Write access was not granted"}
+                    store.vault.put(id,secret.toString());store.enableWrite(existing);existing
+                } else store.connect(name.ifBlank{expected},expected,"",secret=secret)
+            };writeAccount="";refresh();show(s)
+        }else {writeAccount="";notice="Sign-in cancelled or unavailable"}
     }
-    fun acceptGoogle(token:String?){if(token==null){notice="Google Drive did not grant access";return};run{
+    fun acceptGoogle(token:String?,grants:List<String>){if(token==null){notice="Google Drive did not grant access";return};run{
         val s=withContext(Dispatchers.IO){
             val account=OAuthCloud.identity("Google Drive",token)
             val prev=store.slots().firstOrNull{it.kind=="Google Drive"&&it.endpoint==account}
-            val data=JSONObject().put("token",token)
-            if(prev!=null){store.vault.put(prev.id,data.toString());prev}else store.connect(name.ifBlank{"Google Drive"},"Google Drive",account,secret=data)
-        };refresh();show(s)
+            val allowed="https://www.googleapis.com/auth/drive.file" in grants
+            if(writeAccount.isNotBlank())require(prev!=null&&prev.id==writeAccount&&allowed){"Use the same Google account and approve file creation"}
+            val data=JSONObject().put("token",token).put("write",allowed).put("expires",System.currentTimeMillis()+45*60*1000L)
+            if(prev!=null){store.vault.put(prev.id,data.toString());if(writeAccount.isNotBlank())store.enableWrite(prev);prev}else store.connect(name.ifBlank{"Google Drive"},"Google Drive",account,secret=data)
+        };writeAccount="";refresh();show(s)
     }}
     val google=rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()){result->
         if(result.resultCode==Activity.RESULT_OK && result.data!=null)
-            try{acceptGoogle(Identity.getAuthorizationClient(ctx).getAuthorizationResultFromIntent(result.data).accessToken)}catch(_:Exception){notice="Google Drive sign-in failed"}
-        else notice="Google sign-in cancelled"
+            try{Identity.getAuthorizationClient(ctx).getAuthorizationResultFromIntent(result.data).let{acceptGoogle(it.accessToken,it.grantedScopes)}}catch(_:Exception){notice="Google Drive sign-in failed"}
+        else {writeAccount="";notice="Google sign-in cancelled"}
+    }
+    fun beginGoogle(write:Boolean){
+        val activity=ctx.activity()
+        if(activity==null){notice="Google authorization unavailable";return}
+        val scopes=listOf(Scope(OAuthCloud.GDRIVE_SCOPE))+if(write)listOf(Scope("https://www.googleapis.com/auth/drive.file"))else emptyList()
+        Identity.getAuthorizationClient(activity).authorize(GoogleRequest.builder().setRequestedScopes(scopes).build())
+            .addOnSuccessListener{r->if(r.hasResolution()){r.pendingIntent?.let{google.launch(IntentSenderRequest.Builder(it.intentSender).build())}}else acceptGoogle(r.accessToken,r.grantedScopes)}
+            .addOnFailureListener{writeAccount="";notice="Google sign-in unavailable. Register this app and SHA, or choose a Files folder."}
+    }
+    fun grant(s:CloudSlot){
+        if(s.kind=="Google Drive"){writeAccount=s.id;beginGoogle(true)}
+        else if(s.kind in setOf("Dropbox","Yandex Disk")){
+            writeAccount=s.id;run{
+                try{val id=withContext(Dispatchers.IO){val data=JSONObject(store.vault.get(s.id)?:error("Reconnect this account"))
+                    AuthState.jsonDeserialize(data.getString("auth")).lastAuthorizationResponse?.request?.clientId?:error("Reconnect this account")}
+                    oauth.launch(auth.getAuthorizationRequestIntent(OAuthCloud.request(s.kind,id,true)))
+                }catch(e:Exception){writeAccount="";throw e}
+            }
+        }else run{withContext(Dispatchers.IO){store.enableWrite(s)};notice="This source can now store your backups";show(s)}
     }
     var endpoint by rememberSaveable{mutableStateOf("")};var user by remember{mutableStateOf("")}
-    var password by remember{mutableStateOf("")};var region by rememberSaveable{mutableStateOf("auto")};var clientId by rememberSaveable{mutableStateOf("")}
+    var password by remember{mutableStateOf("")};var otp by remember{mutableStateOf("")};var region by rememberSaveable{mutableStateOf("auto")};var clientId by rememberSaveable{mutableStateOf("")}
     var forget by remember{mutableStateOf<CloudSlot?>(null)};var compact by remember{mutableStateOf<IndexedAudio?>(null)};var bitrate by rememberSaveable{mutableIntStateOf(128)}
     Column(Modifier.fillMaxSize().padding(horizontal=16.dp)){
         Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){TextButton(onClick={back()}){Text("Back")}; Text(section,style=MaterialTheme.typography.headlineSmall)}
@@ -84,6 +113,8 @@ fun SourcesScreen(onBack:()->Unit,onPlay:(List<Track>,Int)->Unit){
         if(busy){LinearProgressIndicator(Modifier.fillMaxWidth());TextButton(onClick={job?.cancel()}){Text("Cancel")}}
         if(section=="Telegram"){TelegramPanel(onPlay);return@Column}
         if(section=="Backups"){BackupPanel();return@Column}
+        if(section=="Source folders"){slots.find{it.id==slotId}?.let{FolderPanel(store,it){section="Account"}};return@Column}
+        if(section=="Remote backups"){slots.find{it.id==slotId}?.let{RemoteBackupPanel(store,it,{writeIntent=it})};if(writeIntent==null)return@Column}
         if(section=="Streaming and cache"){CachePanel();return@Column}
         LazyColumn(verticalArrangement=Arrangement.spacedBy(8.dp),contentPadding=PaddingValues(bottom=32.dp)){
             when(section){
@@ -97,7 +128,7 @@ fun SourcesScreen(onBack:()->Unit,onPlay:(List<Track>,Int)->Unit){
                 }
                 "Add a source"->{
                     itemsIndexed(listOf("Files","Google Drive","Dropbox","Yandex Disk","MEGA","Nextcloud","WebDAV","S3 / R2")){_,k->
-                        OutlinedButton(onClick={kind=k;name=k;endpoint="";user="";password="";clientId="";notice="";section="Connect"},modifier=Modifier.fillMaxWidth()){Text(k)}
+                        OutlinedButton(onClick={kind=k;name=k;writeAccount="";endpoint="";user="";password="";clientId="";notice="";section="Connect"},modifier=Modifier.fillMaxWidth()){Text(k)}
                     }
                 }
                 "Connect"->{
@@ -117,22 +148,25 @@ fun SourcesScreen(onBack:()->Unit,onPlay:(List<Track>,Int)->Unit){
                             item{Field("Public client ID",clientId){clientId=it}}
                             item{Button(onClick={try{oauth.launch(auth.getAuthorizationRequestIntent(OAuthCloud.request(kind,clientId)))}catch(_:Exception){notice="Check the public client ID and browser"}},enabled=clientId.isNotBlank()){Text("Authorize read access")}}
                         }
-                        if(kind=="Google Drive")item{Button(onClick={
-                            val activity=ctx.activity()
-                            if(activity==null)notice="Google authorization unavailable"
-                            else Identity.getAuthorizationClient(activity).authorize(GoogleRequest.builder().setRequestedScopes(listOf(Scope(OAuthCloud.GDRIVE_SCOPE))).build())
-                                .addOnSuccessListener{r->if(r.hasResolution()){r.pendingIntent?.let{google.launch(IntentSenderRequest.Builder(it.intentSender).build())}}else acceptGoogle(r.accessToken)}
-                                .addOnFailureListener{notice="Google sign-in unavailable. This build needs a registered Android OAuth client, or choose a Files folder."}
-                        }){Text("Sign in with Google")}}
-                        item{Text(if(kind=="Files")"Choose a folder to index its audio, including subfolders." else "Android Files can also use folders exposed by an installed provider. This is folder access, not direct account sign-in.")}
+                        if(kind=="Google Drive")item{Button(onClick={writeAccount="";beginGoogle(false)}){Text("Sign in with Google")}}
+                        item{Text(if(kind=="Files")"Choose a folder to index audio and subfolders. Android has no native iCloud Drive sign-in; use a locally exported folder or an installed document provider." else "Android Files can also use folders exposed by an installed provider. This is folder access, not direct account sign-in.")}
                         item{OutlinedButton(onClick={pick.launch(null)}){Text("Browse folders in Files")}}
-                        if(kind=="MEGA")item{Text("Direct MEGA SDK sign-in is not included in this Android build. Use a provider folder if offered.")}
+                        if(kind=="MEGA")item{
+                            if(!MegaCloud.available) Text("Direct MEGA SDK sign-in is not included in this Android build. Use a provider folder if offered.")
+                            else {
+                                Field("Email",user){user=it};Field("MEGA password",password,true){password=it};Field("Two-factor code (if enabled)",otp,true){otp=it}
+                                Button(onClick={run{val s=withContext(Dispatchers.IO){MegaCloud.login(store,user,password,otp,name)};password="";otp="";refresh();show(s)}}){Text("Connect MEGA")}
+                            }
+                        }
                     }
                 }
                 "Account"->{
                     val s=slots.firstOrNull{it.id==slotId}
                     if(s!=null){
-                        item{Text(s.name,style=MaterialTheme.typography.headlineMedium);Text(s.kind)}
+                        item{Text(s.name,style=MaterialTheme.typography.headlineMedium);Text(s.kind);store.problem(s).takeIf{it.isNotBlank()}?.let{Text(it,style=MaterialTheme.typography.bodySmall)}}
+                        item{Row{TextButton(onClick={section="Source folders"}){Text("Select folders")};TextButton(onClick={section="Remote backups"}){Text("Backup & sync")}}}
+                        item{var auto by remember(s.id){mutableStateOf(store.flag(s,"autoScan"))}
+                            Row(verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){Switch(auto,{auto=it;store.setFlag(s,"autoScan",it)});Text(" Scan automatically while active")}}
                         item{Row {Button(onClick={run{tracks=store.scan(s){n->scope.launch{notice="Scanning · $n tracks"}};notice="${tracks.size} tracks indexed"}},enabled=!busy){Text("Scan music")};TextButton(onClick={forget=s},enabled=!busy){Text("Disconnect")}}}
                         if(s.kind!="Files")item{
                             val cache=remember{CloudCache(ctx)};var only by remember(s.id){mutableStateOf(cache.onlyStream(s.id))}
@@ -151,14 +185,15 @@ fun SourcesScreen(onBack:()->Unit,onPlay:(List<Track>,Int)->Unit){
                                 }}){Text("Release")}
                             }
                             if(s.kind!="Files")TextButton(enabled=!busy,onClick={run{compact=withContext(Dispatchers.IO){store.byId(t.id)}}}){Text("Save compact copy")}
-                            Row{
-                            }}
+                            }
                         }}
                     }
                 }
             }
         }
     }
+    writeIntent?.let{s->AlertDialog(onDismissRequest={writeIntent=null},title={Text("Enable backup writes to ${s.name}?")},text={Text("Files are private only if this destination is private. This enables creating Spectrum archives, not deleting or editing your original music. Automatic backup and sync are separate switches.")},
+        confirmButton={TextButton(onClick={writeIntent=null;grant(s)}){Text("Allow backup writes")}},dismissButton={TextButton(onClick={writeIntent=null}){Text("Cancel")}})}
     compact?.let{a->AlertDialog(onDismissRequest={compact=null},title={Text("Compact offline audio")},text={Column{
         Text("The original stays on the server and is still used for gameplay. Only the player uses the separate AAC copy.")
         Text("AAC · "+bitrate+" kbps");Slider(value=bitrate.toFloat(),onValueChange={bitrate=((it/16).toInt()*16).coerceIn(64,320)},valueRange=64f..320f,steps=15)

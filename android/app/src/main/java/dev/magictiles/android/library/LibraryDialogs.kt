@@ -62,6 +62,9 @@ import dev.magictiles.android.model.Track
             var lyrics by remember(id){mutableStateOf("")};var loaded by remember(id){mutableStateOf(false)};var credit by remember(id){mutableStateOf("")}
             val ctx=LocalContext.current
             val editScope=rememberCoroutineScope()
+            var language by remember{mutableStateOf(java.util.Locale.getDefault().toLanguageTag())}
+            var languages by remember{mutableStateOf(false)}
+            var recognJob by remember{mutableStateOf<kotlinx.coroutines.Job?>(null)}
             var status by remember(id){mutableStateOf("")};var busy by remember(id){mutableStateOf(false)}
             fun lookup(action:suspend ()->Unit){editScope.launch {busy=true;status="";try{action()}catch(e:CancellationException){throw e}catch(e:Exception){status=e.localizedMessage.orEmpty()}finally{busy=false}}}
             val textPicker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->if(uri!=null)lookup{lyrics=MetadataLookup.importText(ctx,uri)}}
@@ -82,11 +85,26 @@ import dev.magictiles.android.model.Track
                     }}){Text(l("iTunes cover"))}
                         TextButton(enabled=!busy,onClick={lookup{lyrics=MetadataLookup.lyrics(title,artist,album,t.durationMs)}}){Text(l("LRCLIB lyrics"))} }
                     TextButton(onClick={textPicker.launch(arrayOf("text/*","application/octet-stream"))}){Text(l("Import text or LRC"))}
+                    if(android.os.Build.VERSION.SDK_INT>=34 && android.net.Uri.parse(t.uri).scheme=="file"){
+                        Text(l("On-device transcription uses a locally installed speech model. No audio is uploaded."),style=MaterialTheme.typography.bodySmall)
+                        Box{TextButton(onClick={languages=true}){Text(l("Recognition language")+": "+language)}
+                            DropdownMenu(languages,{languages=false}){(listOf(java.util.Locale.getDefault().toLanguageTag(),"en-US","ru-RU","es-ES","fr-FR","de-DE","ja-JP","ko-KR")).distinct().forEach{lang->
+                                DropdownMenuItem(text={Text(lang)},onClick={language=lang;languages=false})
+                            }}}
+                        if(recognJob?.isActive!=true)TextButton(enabled=!busy,onClick={
+                            recognJob=editScope.launch{busy=true;status="";try{
+                                val draft=LocalLyrics.draft(ctx,android.net.Uri.parse(t.uri),language,lyrics){n,total->status=l("Recognizing lyrics locally")+": $n/$total"}
+                                lyrics=draft;status=l("Review the draft before saving.")
+                            }catch(e:kotlinx.coroutines.TimeoutCancellationException){status=l("On-device recognition timed out.")}
+                            catch(e:CancellationException){throw e}catch(e:Exception){status=e.localizedMessage.orEmpty()}finally{busy=false;recognJob=null}}
+                        }){Text(l(if(lyrics.isBlank())"Recognize lyrics locally" else "Synchronize lyrics locally"))}
+                        else TextButton(onClick={recognJob?.cancel();status=""}){Text(l("Cancel"))}
+                    }
                     if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
                     if(status.isNotBlank())Text(status,color=MaterialTheme.colorScheme.error)
                     OutlinedTextField(lyrics,{lyrics=it},label={Text(l("Lyrics"))},minLines=3,enabled=loaded)
                 }
-            },confirmButton={TextButton(enabled=title.isNotBlank()&&loaded,onClick={run{store.edit(t.id,title,artist,album,genre,year.toIntOrNull()?:0,lyrics.takeIf{it.isNotBlank()})}}){Text(l("Save"))}},dismissButton={TextButton(onClick=close){Text(l("Cancel"))}})
+            },confirmButton={TextButton(enabled=title.isNotBlank()&&loaded&&!busy,onClick={run{store.edit(t.id,title,artist,album,genre,year.toIntOrNull()?:0,lyrics.takeIf{it.isNotBlank()})}}){Text(l("Save"))}},dismissButton={TextButton(onClick=close){Text(l("Cancel"))}})
         }
     }
 }

@@ -300,7 +300,7 @@ internal fun msLabel(ms:Long):String {
     val volume=tr("Volume")
     Row(Modifier.fillMaxWidth().padding(vertical=2.dp),horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.CenterVertically){
         Icon(Icons.Default.VolumeDown,null,tint=Soft,modifier=Modifier.size(18.dp))
-        Slider(c.volume,c::setVolume,modifier=Modifier.weight(1f).heightIn(min=42.dp).semantics{contentDescription=volume},
+        Slider(c.volume,c::adjustSystemVolume,modifier=Modifier.weight(1f).heightIn(min=42.dp).semantics{contentDescription=volume},
             colors=SliderDefaults.colors(thumbColor=White,activeTrackColor=Soft,inactiveTrackColor=White.copy(alpha=.2f)))
         Icon(Icons.Default.VolumeUp,null,tint=Soft,modifier=Modifier.size(18.dp))
     }

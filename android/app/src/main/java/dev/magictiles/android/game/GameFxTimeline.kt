@@ -9,7 +9,8 @@ import kotlin.random.Random
 internal class FxRms(sampleRate:Int) {
     private val window=max(1,(sampleRate*.05).roundToInt())
     private var power=0.0;private var count=0;private val levels=ArrayList<Float>()
-    fun sample(v:Float){if(v.isFinite())power+=v.toDouble()*v;count++;if(count==window)flush()}
+    fun sample(v:Float){addPower(v.toDouble()*v)}
+    fun addPower(v:Double){if(v.isFinite()&&v>0.0)power+=v;count++;if(count==window)flush()}
     private fun flush(){if(count>0){levels+=sqrt(power/count).toFloat();power=0.0;count=0}}
     fun finish():FloatArray{flush();return levels.toFloatArray()}
 }
@@ -82,7 +83,7 @@ internal class GameFxTimeline(events:List<Attack>,levels:FloatArray,bpm:Double?,
         private fun smooth5(x:Double):Double{val t=x.coerceIn(0.0,1.0);return t*t*t*(10+t*(-15+6*t))}
         fun distance(x:Int,y:Int)=(abs(x).toDouble().pow(1.25)+abs(y).toDouble().pow(1.25)).pow(.8)
         fun scale(p:Double,x:Int,y:Int,maxDist:Double):Float{
-            val d=distance(x,y)/max(1.0,maxDist);val delay=.465*d.pow(.88)+.015*(abs(x+y)%2)
+            val d=(distance(x,y)/max(1.0,maxDist)).coerceIn(0.0,1.0);val delay=.465*d.pow(.88)+.015*(abs(x+y)%2)
             val u=(p-delay)/.51;val over=1+.135*.39;val under=1-.11*.39
             return when{u<=0->0.0;u>=1->1.0;u<.612745->over*smooth5(u/.612745);u<.81->over+(under-over)*smooth5((u-.612745)/(.81-.612745));else->under+(1-under)*smooth5((u-.81)/.19)}.toFloat()
         }

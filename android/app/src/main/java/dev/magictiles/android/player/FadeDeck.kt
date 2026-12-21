@@ -54,7 +54,7 @@ internal class FadeDeck(
         val next=p.nextMediaItemIndex
         if(next !in 0 until p.mediaItemCount || next==p.currentMediaItemIndex)return null
         val to=p.getMediaItemAt(next)
-        return if(local(locator(from)) && local(locator(to)) && from.mediaId!=to.mediaId) from.mediaId to to.mediaId else null
+        return if(!from.mediaId.startsWith("wave-temp:") && !to.mediaId.startsWith("wave-temp:") && local(locator(from)) && local(locator(to)) && from.mediaId!=to.mediaId) from.mediaId to to.mediaId else null
     }
     private fun clear(){
         handler.removeCallbacks(update);job?.cancel();job=null
@@ -82,6 +82,8 @@ internal class FadeDeck(
         if(pos>=cue.endMs-30 && d.isPlaying){
             job=null;deck=null;plan=null;key=null;launchedAt=null
             d.volume=level
+            // Preserve a repeat change made by the system transport after this deck was primed.
+            d.repeatMode=p.repeatMode
             promote(d);handler.post(update);return
         }
         val gain=cue.gains(pos,launchedAt ?: cue.startMs);p.volume=level*gain.first;d.volume=level*gain.second

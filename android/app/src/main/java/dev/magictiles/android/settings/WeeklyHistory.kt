@@ -11,7 +11,7 @@ internal data class Slice(val sequence:Int,val kind:String,val stamp:Long,val lo
 internal data class Moment(val position:Long,val stamp:Long,val uptime:Long,val zone:ZoneId)
 
 /** Never counts seeks, stalls, pauses or background wall time as listening. */
-internal class ListenTimeline(val media:SongSnapshot, val started:Long, val session:String=UUID.randomUUID().toString()) {
+internal class ListenTimeline(var media:SongSnapshot, val started:Long, val session:String=UUID.randomUUID().toString()) {
     private var last:Moment?=null
     private var paused=false
     private var sequence=0

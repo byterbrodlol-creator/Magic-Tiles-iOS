@@ -192,7 +192,7 @@ class PlaybackController internal constructor(context:Context) {
         .putString("original",JSONArray(naturalOrder).toString()).apply()}
     fun setSleep(minutes:Int){sleepUntil=if(minutes==0)0 else System.currentTimeMillis()+minutes.coerceIn(1,60)*60_000L;app.visualPrefs().edit().putLong(SLEEP,sleepUntil).apply()}
     private fun readVolume()=audio.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat()/audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
-    fun setVolume(value:Float){val max=audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC);if(!audio.isVolumeFixed)runCatching{audio.setStreamVolume(AudioManager.STREAM_MUSIC,(value.coerceIn(0f,1f)*max+0.5f).toInt(),0)};volume=readVolume()}
+    fun adjustSystemVolume(value:Float){val max=audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC);if(!audio.isVolumeFixed)runCatching{audio.setStreamVolume(AudioManager.STREAM_MUSIC,(value.coerceIn(0f,1f)*max+0.5f).toInt(),0)};volume=readVolume()}
     fun clearError(){error=null}
     fun release(){disposed=true;pending.clear();handler.removeCallbacks(clock);player?.removeListener(listener);MediaController.releaseFuture(future);player=null}
 }

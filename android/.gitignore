@@ -9,3 +9,8 @@ captures/
 *.iml
 *.jks
 *.keystore
+
+.mega-sdk/
+.phonon-models/
+dist/
+__pycache__/

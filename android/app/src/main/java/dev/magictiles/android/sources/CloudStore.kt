@@ -13,6 +13,7 @@ import dev.magictiles.android.model.Track
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.flow.first
 import org.json.JSONObject
 import java.util.UUID
 
@@ -38,7 +39,7 @@ internal class CloudStore private constructor(private val ctx:Context):SQLiteOpe
         when(kind){
             "Files"->{val tree=Uri.parse(endpoint);require(tree.scheme=="content" && DocumentsContract.isTreeUri(tree)){"Select a folder"};res.takePersistableUriPermission(tree,Intent.FLAG_GRANT_READ_URI_PERMISSION)}
             "WebDAV","Nextcloud","S3 / R2"->{CloudTransport.endpoint(endpoint);require(secret!=null && secret.optString("user").isNotBlank() && secret.optString("password").isNotBlank()){"Enter both credentials"}}
-            "Dropbox","Yandex Disk","Google Drive"->require(secret!=null)
+            "Dropbox","Yandex Disk","Google Drive","MEGA"->require(secret!=null)
             else->error("Unsupported cloud service")
         }
         try {
@@ -50,9 +51,35 @@ internal class CloudStore private constructor(private val ctx:Context):SQLiteOpe
     fun forget(s:CloudSlot){
         writableDatabase.beginTransaction()
         try{writableDatabase.delete("audio","slot=?",arrayOf(s.id));writableDatabase.delete("slots","id=?",arrayOf(s.id));writableDatabase.setTransactionSuccessful()}finally{writableDatabase.endTransaction()}
+        if(s.kind=="MEGA")runCatching{MegaCloud.forget(this,s)}
         vault.remove(s.id)
-        if(s.kind=="Files"&&slots().none{it.kind=="Files"&&it.endpoint==s.endpoint}) runCatching{res.releasePersistableUriPermission(Uri.parse(s.endpoint),Intent.FLAG_GRANT_READ_URI_PERMISSION)}
+        if(s.kind=="Files"&&slots().none{it.kind=="Files"&&it.endpoint==s.endpoint}) {
+            val current=res.persistedUriPermissions.firstOrNull{it.uri==Uri.parse(s.endpoint)}
+            val flags=(if(current?.isReadPermission==true)Intent.FLAG_GRANT_READ_URI_PERMISSION else 0) or (if(current?.isWritePermission==true)Intent.FLAG_GRANT_WRITE_URI_PERMISSION else 0)
+            if(flags!=0)runCatching{res.releasePersistableUriPermission(Uri.parse(s.endpoint),flags)}
+        }
     }
+    private val prefs=ctx.getSharedPreferences("cloud-options",Context.MODE_PRIVATE)
+    fun roots(s:CloudSlot):Set<String> = prefs.getStringSet(s.id+".folders",emptySet()).orEmpty().toSet()
+    fun setRoots(s:CloudSlot,roots:Set<String>){require(roots.size<=128);prefs.edit().putStringSet(s.id+".folders",roots.toSet()).apply()}
+    fun flag(s:CloudSlot,key:String)=prefs.getBoolean(s.id+"."+key,false)
+    fun setFlag(s:CloudSlot,key:String,on:Boolean){prefs.edit().putBoolean(s.id+"."+key,on).apply()}
+    fun due(s:CloudSlot,key:String,interval:Long):Boolean=System.currentTimeMillis()-prefs.getLong(s.id+".last."+key,0)>interval
+    fun checked(s:CloudSlot,key:String){prefs.edit().putLong(s.id+".last."+key,System.currentTimeMillis()).apply()}
+    fun problem(s:CloudSlot):String=prefs.getString(s.id+".problem","").orEmpty()
+    fun setProblem(s:CloudSlot,error:String){prefs.edit().putString(s.id+".problem",error.take(250)).apply()}
+    fun root(s:CloudSlot):String=if(s.kind=="Files")DocumentsContract.getTreeDocumentId(Uri.parse(s.endpoint)) else CloudTransport(this,s).use{it.root()}
+    fun children(s:CloudSlot,key:String):List<CloudEntry> =if(s.kind=="Files")systemChildren(Uri.parse(s.endpoint),key) else CloudTransport(this,s).use{it.children(key)}
+    fun enableWrite(s:CloudSlot){
+        if(s.kind=="Files")res.takePersistableUriPermission(Uri.parse(s.endpoint),Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+        else if(s.kind in setOf("Google Drive","Dropbox","Yandex Disk")){
+            val data=JSONObject(vault.get(s.id)?:error("Reconnect this account"));require(data.optBoolean("write")){"Authorize backup write access for this account first"}
+        }
+        setFlag(s,"write",true)
+    }
+    fun disableWrite(s:CloudSlot){if(s.kind=="Files"&&slots().none{it.id!=s.id&&it.endpoint==s.endpoint&&it.kind=="Files"&&flag(it,"write")}){
+            runCatching{res.releasePersistableUriPermission(Uri.parse(s.endpoint),Intent.FLAG_GRANT_WRITE_URI_PERMISSION)}
+        };setFlag(s,"write",false);setFlag(s,"autoBackup",false);setFlag(s,"sync",false)}
     private fun toAudio(id:String,slot:String,locator:String,name:String,size:Long,rev:String):IndexedAudio{
         val uri=Uri.Builder().scheme("content").authority(ctx.packageName+".cloud").appendPath("track").appendPath(id).build().toString()
         return IndexedAudio(id,slot,CloudEntry(locator,name,size,false,rev),uri)
@@ -63,7 +90,7 @@ internal class CloudStore private constructor(private val ctx:Context):SQLiteOpe
         buildList {while(c.moveToNext()){val a=toAudio(c.getString(0),s.id,c.getString(1),c.getString(2),c.getLong(3),c.getString(4));add(asTrack(a,s))}}}
     private fun asTrack(a:IndexedAudio,s:CloudSlot)=Track(id=a.id,title=a.entry.name.substringBeforeLast('.'),artist="",album=s.name,
         uri=if(s.kind=="Files" && pinned(a)==null)a.entry.key else a.uri)
-    private fun systemChildren(tree:Uri,id:String):List<CloudEntry>{
+    internal fun systemChildren(tree:Uri,id:String):List<CloudEntry>{
         val uri=DocumentsContract.buildChildDocumentsUriUsingTree(tree,id)
         return res.query(uri,arrayOf(Doc.COLUMN_DOCUMENT_ID,Doc.COLUMN_DISPLAY_NAME,Doc.COLUMN_MIME_TYPE,Doc.COLUMN_SIZE,Doc.COLUMN_LAST_MODIFIED),null,null,null)?.use{c->
             buildList{while(c.moveToNext()){val key=c.getString(0)?:continue;val folder=c.getString(2)==Doc.MIME_TYPE_DIR
@@ -77,7 +104,7 @@ internal class CloudStore private constructor(private val ctx:Context):SQLiteOpe
         val tree=if(s.kind=="Files") Uri.parse(s.endpoint) else null
         val transport=if(tree==null) CloudTransport(this@CloudStore,s) else null
         val first=if(tree!=null)DocumentsContract.getTreeDocumentId(tree) else transport!!.root()
-        val queue=ArrayDeque<String>().apply{add(first)};val seen=HashSet<String>();val entries=ArrayList<CloudEntry>()
+        val queue=ArrayDeque<String>().apply{addAll(roots(s).ifEmpty{setOf(first)})};val seen=HashSet<String>();val entries=ArrayList<CloudEntry>()
         try{while(queue.isNotEmpty()){
             ensureActive();val key=queue.removeFirst();if(!seen.add(key))continue
             val list=if(tree!=null)systemChildren(tree,key) else transport!!.children(key)
@@ -91,7 +118,8 @@ internal class CloudStore private constructor(private val ctx:Context):SQLiteOpe
             entries.forEach{a->writableDatabase.insertWithOnConflict("audio",null,ContentValues().apply{put("id",stableId(s.id,a.key));put("slot",s.id);put("locator",a.key);put("name",a.name);put("size",a.size);put("revision",a.rev);put("scan",generation)},SQLiteDatabase.CONFLICT_REPLACE)}
             writableDatabase.delete("audio","slot=? AND scan<>?",arrayOf(s.id,generation));writableDatabase.setTransactionSuccessful()
         } finally {writableDatabase.endTransaction()}
-        val out=tracks(s);LibraryStore.get(ctx).upsert(out);LibraryStore.get(ctx).setOrigins(out.map{it.id},"Cloud");out
+        val lib=LibraryStore.get(ctx);val old=lib.observeTracks().first().associateBy{it.id}
+        val out=tracks(s).map{fresh->old[fresh.id]?.copy(uri=fresh.uri)?:fresh};lib.upsert(out);lib.setOrigins(out.map{it.id},"Cloud");out
     }}
     private fun pinPath(a:IndexedAudio):java.io.File {
         val key=UUID.nameUUIDFromBytes((a.id+"|"+a.entry.rev+"|"+a.entry.size).toByteArray(Charsets.UTF_8))

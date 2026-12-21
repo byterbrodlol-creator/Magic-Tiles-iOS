@@ -25,33 +25,43 @@ internal object PhononBridge {
     external fun predict(handle:Long,start:Long,onsets:FloatArray,frames:FloatArray)
     external fun discardPredictions(handle:Long)
     external fun finish(handle:Long):Double
+    external fun events(handle:Long):ByteArray
+    external fun chartWithEvents(events:ByteArray,difficulty:Int,speed:Double,seed:Long,durationUs:Long):LongArray
     external fun chart(handle:Long,difficulty:Int,speed:Double,seed:Long,durationUs:Long):LongArray
 }
 
-internal class PhononResult(val duration:Double,val bpm:Double?,val hybrid:Boolean,private val packed:List<LongArray>){
-    fun chart(d:Difficulty):List<Tile> {
-        val notes=packed[d.ordinal]
-        return List(notes.size/6){i->
-            val k=i*6;val bendCount=notes[k+4].toInt()
-            Tile(i,notes[k]/1e6,notes[k+2].toInt(),notes[k+1]/1e6,d.speed,
-                List(bendCount){b->(notes[k+5] ushr (8*b)).toByte().toDouble()},notes[k+3]!=0L)
+internal class PhononResult(val duration:Double,val bpm:Double?,val hybrid:Boolean,private val packed:List<LongArray>,
+    val eventData:ByteArray,val loudness:FloatArray,val neuralSeparation:Boolean=false) {
+    fun gameAnalysis():TrackAnalysis {
+        val b=ByteBuffer.wrap(eventData).order(ByteOrder.LITTLE_ENDIAN)
+        val attacks=ArrayList<Attack>()
+        for(i in 0 until eventData.size step 60){
+            val kind=b.getInt(i+32);if(kind !in 0..4)continue
+            val strength=b.getFloat(i+16).toDouble();val midi=b.getInt(i+36);val band=b.getInt(i+40)
+            attacks+=Attack(b.getLong(i)/1e6,strength,if(kind==2||band==0)strength else 0.0,if(band>=5)strength else 0.0,
+                if(b.getInt(i+56)>1)1.0 else 0.0,b.getLong(i+8)/1e6,if(midi>=0)440.0*2.0.pow((midi-69)/12.0) else 0.0,emptyList(),0.0)
         }
+        return TrackAnalysis(duration,attacks,bpm,loudness)
     }
-    fun write(out:DataOutputStream){out.writeInt(5);out.writeDouble(duration);out.writeDouble(bpm?:0.0);out.writeBoolean(hybrid)
-        for(p in packed){out.writeInt(p.size);for(v in p)out.writeLong(v)}}
+    fun chart(d:Difficulty):List<Tile> = unpackPhonon(d, packed[d.ordinal])
+    fun write(out:DataOutputStream){out.writeInt(6);out.writeDouble(duration);out.writeDouble(bpm?:0.0);out.writeBoolean(hybrid)
+        for(p in packed){out.writeInt(p.size);for(v in p)out.writeLong(v)}
+        out.writeInt(eventData.size);out.write(eventData);out.writeInt(loudness.size);for(v in loudness)out.writeFloat(v)}
     companion object{
         fun read(inside:DataInputStream):PhononResult {
-            require(inside.readInt()==5)
+            require(inside.readInt()==6)
             val d=inside.readDouble();val bpm=inside.readDouble();val hybrid=inside.readBoolean()
             require(d.isFinite()&&d>0&&d<=2700&&bpm.isFinite())
             val packed=List(4){val n=inside.readInt();require(n in 0..720000&&n%6==0)
                 LongArray(n){inside.readLong()}.also{v->for(i in v.indices step 6)require(v[i]>=0&&v[i+1]>=0&&v[i+2] in 0..3 && v[i+3] in 0..1&&v[i+4] in 0..8)}}
-            require(inside.read()==-1);return PhononResult(d,bpm.takeIf{it>0},hybrid,packed)
+            val ec=inside.readInt();require(ec in 0..27000000 && ec%60==0);val events=ByteArray(ec).also{inside.readFully(it)}
+            val lc=inside.readInt();require(lc in 0..55000);val levels=FloatArray(lc){inside.readFloat()};require(levels.all{it.isFinite()&&it>=0})
+            require(inside.read()==-1);return PhononResult(d,bpm.takeIf{it>0},hybrid,packed,events,levels)
         }
     }
 }
 
-private class BasicPitch(c:Context):AutoCloseable {
+internal class BasicPitch(c:Context):AutoCloseable {
     private val env=OrtEnvironment.getEnvironment()
     private val options=OrtSession.SessionOptions().apply{setIntraOpNumThreads(1);setInterOpNumThreads(1)}
     private val session=try { env.createSession(c.assets.open("phonon/nmp.onnx").use{it.readBytes()},options) } finally { options.close() }
@@ -81,11 +91,11 @@ private class BasicPitch(c:Context):AutoCloseable {
 }
 
 /** Streaming low-pass windowed-sinc resampler with bounded input and sub-sample phase. */
-private class MonoResampler(val rate:Int,private val output:(FloatArray,Int)->Unit) {
+internal class MonoResampler(val rate:Int,private val target:Int=22050,private val output:(FloatArray,Int)->Unit) {
     private val taps=24;private val half=taps/2;private var inCount=0L;private var outCount=0L
     private val samples=FloatArray(64);private val block=FloatArray(4096);private var at=0
     private val table=Array(256){phase->
-        val cutoff=min(1.0,22050.0/rate)*.96
+        val cutoff=min(1.0,target.toDouble()/rate)*.96
         val w=FloatArray(taps){j->val x=j-half+1-phase/256.0;val sinc=if(abs(x)<1e-8)cutoff else sin(PI*cutoff*x)/(PI*x)
             (sinc*(.5+.5*cos(PI*x/half))).toFloat()}
         val sum=w.sum();for(i in w.indices)w[i]/=sum;w
@@ -93,18 +103,18 @@ private class MonoResampler(val rate:Int,private val output:(FloatArray,Int)->Un
     val count get()=outCount
     private fun emit(sample:Float){block[at++]=sample;outCount++;if(at==block.size){output(block,at);at=0}}
     private fun emitDue(end:Boolean){
-        val maxOut=(inCount*22050L+rate/2)/rate
+        val maxOut=(inCount*target+rate/2)/rate
         while(outCount<maxOut){
-            val pos=outCount*rate;val first=pos/22050;val phase=((pos%22050)*256/22050).toInt()
+            val pos=outCount*rate;val first=pos/target;val phase=((pos%target)*256/target).toInt()
             if(!end && first+half>=inCount)break
             var y=0f
             for(j in 0 until taps){val k=first+j-half+1;if(k>=0 && k<inCount)y+=samples[(k%64).toInt()]*table[phase][j]}
             emit(y)
         }
     }
-    fun sample(v:Float){if(rate==22050){inCount++;emit(v);return}
+    fun sample(v:Float){if(rate==target){inCount++;emit(v);return}
         samples[(inCount%64).toInt()]=v;inCount++;emitDue(false)}
-    fun finish(){if(rate!=22050)emitDue(true);if(at>0){output(block,at);at=0}}
+    fun finish(){if(rate!=target)emitDue(true);if(at>0){output(block,at);at=0}}
 }
 internal object PhononEngine {
     private val lock=Mutex()
@@ -115,7 +125,7 @@ internal object PhononEngine {
             val p=DataInputStream(cache.openRead().buffered()).use(PhononResult::read);cache.baseFile.setLastModified(System.currentTimeMillis());progress(1f);return@withLock p
         }catch(_:IOException){}catch(_:IllegalArgumentException){}
         require(track.durationMs<=2700000L){"Phonon supports tracks up to 45 minutes"}
-        val coro=currentCoroutineContext()
+        val coro=currentCoroutineContext();val rms=FxRms(22050)
         val h=PhononBridge.create();check(h!=0L)
         val ex=MediaExtractor();var codec:MediaCodec?=null
         var model:BasicPitch?=null
@@ -129,7 +139,7 @@ internal object PhononEngine {
             decoder.configure(format,null,null,0);decoder.start()
             var rate=format.getInteger(MediaFormat.KEY_SAMPLE_RATE);var channels=format.getInteger(MediaFormat.KEY_CHANNEL_COUNT);var pcm=AudioFormat.ENCODING_PCM_16BIT
             fun resampler()=MonoResampler(rate){b,n->
-                coro.ensureActive();PhononBridge.push(h,b,n)
+                coro.ensureActive();PhononBridge.push(h,b,n);for(i in 0 until n)rms.sample(b[i])
                 try{model?.push(h,b,n)}catch(e:CancellationException){throw e}catch(_:Exception){model?.close();model=null;PhononBridge.discardPredictions(h)}
             }
             require(rate in 8000..384000);var res=resampler();var end=false;var drain=false;var stall=0;var bucket=-1
@@ -167,7 +177,7 @@ internal object PhononEngine {
             require(durationUs>0)
             val seed=track.id.take(16).toULongOrNull(16)?.toLong()?:0
             val all=Difficulty.entries.map{d->coro.ensureActive();progress(.91f+d.ordinal*.02f);PhononBridge.chart(h,d.ordinal,d.speed,seed,durationUs)}
-            val result=PhononResult(durationUs/1e6,bpm.takeIf{it>0},model!=null,all)
+            val result=PhononResult(durationUs/1e6,bpm.takeIf{it>0},model!=null,all,PhononBridge.events(h),rms.finish())
             if(cache!=null && result.hybrid){val out=cache.startWrite();try{val data=DataOutputStream(out.buffered());result.write(data);data.flush();cache.finishWrite(out)
                 var total=0L;dir.listFiles()?.sortedByDescending{it.lastModified()}?.forEachIndexed{i,f->total+=f.length();if(i>=96||total>96L*1024*1024)f.delete()}
             }catch(e:IOException){cache.failWrite(out)}}
@@ -179,7 +189,15 @@ internal object PhononEngine {
 @Composable internal fun PhononChoice(onChange:()->Unit={}) {
     val context=LocalContext.current;val prefs=remember{context.getSharedPreferences("interface",0)}
     var current by remember{mutableStateOf(prefs.getString("engine","Adaptive"))}
-    listOf("Adaptive","Phonon").forEach{item->
+    listOf("Adaptive","Phonon","Phonon 3").filter{it!="Phonon 3" || DemucsStems.available(context)}.forEach{item->
         FilterChip(current==item,{current=item;prefs.edit().putString("engine",item).apply();onChange()},label={Text(tr(item))})
     }
 }
+
+internal fun unpackPhonon(d:Difficulty, notes:LongArray):List<Tile> {
+        return List(notes.size/6){i->
+            val k=i*6;val bendCount=notes[k+4].toInt()
+            Tile(i,notes[k]/1e6,notes[k+2].toInt(),notes[k+1]/1e6,d.speed,
+                List(bendCount){b->(notes[k+5] ushr (8*b)).toByte().toDouble()},notes[k+3]!=0L)
+        }
+    }

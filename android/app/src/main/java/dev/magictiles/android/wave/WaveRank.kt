@@ -29,7 +29,7 @@ internal object WaveRank {
     fun validQuery(s:String):Boolean=s.isNotBlank()&&s.length<=160&&s.none{it.isISOControl()}&&
         !s.contains("://")&&!s.contains('@')&&!s.startsWith('/')&&s.any{it.isLetterOrDigit()}
     fun plan(candidates:List<WSong>,known:Set<String>,blocked:Set<String>,seen:List<Pair<String,Long>>,
-             feedback:List<Outcome>,libraryArtists:List<String>,mood:Mood,now:Long,activeArtist:String="",allowUnmeasured:Boolean=false):List<WSong>{
+             feedback:List<Outcome>,libraryArtists:List<String>,mood:Mood,now:Long,activeArtist:String="",allowUnmeasured:Boolean=false,acoustic:Map<String,Double> = emptyMap(),adjustments:Map<String,Double> = emptyMap()):List<WSong>{
         val no=known+blocked+seen.filter{now-it.second in 0 until 30*day}.map{it.first}
         val anchors=libraryArtists.take(128).map(::artist).filter(String::isNotBlank).distinct()
         val dedup=HashSet<String>();val ids=HashSet<String>();val src=HashSet<String>();val mb=HashSet<String>()
@@ -56,7 +56,8 @@ internal object WaveRank {
         }
         val scored=allowed.associateWith{s->val a=artist(s.artist);val i=anchors.indexOf(a);val pref=if(i<0) 0.0 else max(.35,1-.065*i)
             val longTerm=if(long.isEmpty()) .5+.3*pref else affinity(long,s)
-            .40*longTerm+.25*(.5+.12*pref)+.20*affinity(session,s)+.15*(if(anchors.isEmpty()).5 else if(i>=0).57 else .65)}
+            val meta=.5+.12*pref;val sound=acoustic[s.id]?.takeIf{it in 0.0..1.0}?.let{.75*it+.25*meta}?:meta
+            .40*longTerm+.25*sound+.20*affinity(session,s)+.15*(if(anchors.isEmpty()).5 else if(i>=0).57 else .65)+(adjustments[s.id]?:0.0).coerceIn(-.45,.32)}
         val out=mutableListOf<WSong>();val previous=mutableListOf(artist(activeArtist))
         val remaining=scored.keys.sortedWith(compareBy<WSong>{it.identity}.thenBy{it.id}).toMutableList()
         while(remaining.isNotEmpty()&&out.size<28){

@@ -5,6 +5,8 @@ import okhttp3.*
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.RequestBody.Companion.asRequestBody
+import kotlinx.coroutines.ensureActive
 import org.xmlpull.v1.XmlPullParser
 import org.json.JSONObject
 import org.json.JSONArray
@@ -31,8 +33,9 @@ internal class CloudTransport(private val store:CloudStore, private val slot:Clo
     }
     override fun close(){s3?.shutdown()}
     private val api get()=slot.kind in setOf("Dropbox","Yandex Disk","Google Drive")
-    fun root():String=when(slot.kind){"S3 / R2","Dropbox"->"";"Google Drive"->"root";"Yandex Disk"->"disk:/";else->endpoint.toString()}
+    fun root():String=when(slot.kind){"S3 / R2","Dropbox","MEGA"->"";"Google Drive"->"root";"Yandex Disk"->"disk:/";else->endpoint.toString()}
     fun children(folder:String):List<CloudEntry>{
+        if(slot.kind=="MEGA")return MegaCloud.folder(store,slot,folder,secret.getString("session"))
         if(api)return OAuthCloud.list(store,slot,folder)
         if(isS3){
             val result=ArrayList<CloudEntry>();var token:String?=null
@@ -53,8 +56,32 @@ internal class CloudTransport(private val store:CloudStore, private val slot:Clo
         return http.newCall(request).execute().use{r->require(r.code==207 || r.code==200){"Folder request failed (${r.code})"}
             val stream=r.body?.byteStream()?:error("Empty response");davRows(stream,endpoint,url)}
     }
+    suspend fun upload(file:java.io.File,name:String){
+        require(store.flag(slot,"write")&&name.matches(Regex("Spectrum[A-Za-z0-9._-]{1,160}\\.spectrum")))
+        if(api){OAuthCloud.upload(store,slot,file,name);return}
+        if(slot.kind=="MEGA"){MegaCloud.upload(store,slot,file,name,secret.getString("session"));return}
+        if(isS3){
+            val bucket=endpoint.pathSegments.first();val sdk=requireNotNull(s3)
+            if(file.length()<=16L*1024*1024){sdk.putObject(bucket,name,file);return}
+            val upload=sdk.initiateMultipartUpload(com.amazonaws.services.s3.model.InitiateMultipartUploadRequest(bucket,name)).uploadId
+            try{
+                var offset=0L;var index=1;val parts=ArrayList<com.amazonaws.services.s3.model.PartETag>()
+                val chunk=maxOf(8L shl 20,(file.length()/9000L)+1)
+                while(offset<file.length()){kotlinx.coroutines.currentCoroutineContext().ensureActive();val len=minOf(chunk,file.length()-offset)
+                    val req=com.amazonaws.services.s3.model.UploadPartRequest().withBucketName(bucket).withKey(name).withUploadId(upload).withPartNumber(index++).withFileOffset(offset).withFile(file).withPartSize(len)
+                    parts.add(sdk.uploadPart(req).partETag);offset+=len
+                }
+                sdk.completeMultipartUpload(com.amazonaws.services.s3.model.CompleteMultipartUploadRequest(bucket,name,upload,parts))
+            }catch(t:Throwable){runCatching{sdk.abortMultipartUpload(com.amazonaws.services.s3.model.AbortMultipartUploadRequest(bucket,name,upload))};throw t};return
+        }
+        val url=endpoint.newBuilder().addPathSegment(name).build()
+        val req=Request.Builder().url(url).header("Authorization",Credentials.basic(secret.getString("user"),secret.getString("password"),Charsets.UTF_8))
+            .header("If-None-Match","*").put(file.asRequestBody("application/octet-stream".toMediaType())).build()
+        http.newCall(req).execute().use{require(it.isSuccessful){"Backup upload failed (${it.code})"}}
+    }
     fun read(entry:CloudEntry,start:Long,length:Int):ByteArray{
         require(start>=0&&length in 1..(512*1024))
+        if(slot.kind=="MEGA")return MegaCloud.read(store,slot,entry,start,length,secret.getString("session"))
         if(api)return OAuthCloud.read(store,slot,entry,start,length)
         if(isS3){
             val req=GetObjectRequest(endpoint.pathSegments.first(),entry.key).withRange(start,start+length-1)

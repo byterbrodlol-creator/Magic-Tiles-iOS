@@ -34,10 +34,10 @@ internal object SpectrumBackup {
         val lib=LibraryStore.get(c);val all=lib.observeTracks().first();val fav=lib.observeFavorites().first()
         val playlist=lib.observePlaylists().first();val rows=JSONArray();val resources=JSONArray();val files=ArrayList<File>()
         val scoped=all.filter{hash.matches(it.id)}
-        val uuids=HashMap<String,String>();val added=lib.observeAdded().first()
+        val uuids=HashMap<String,String>();val prefs=c.getSharedPreferences("spectrum-ids",Context.MODE_PRIVATE);val ids=prefs.edit();val added=lib.observeAdded().first()
         val media=songs(c).canonicalFile
         for(t in scoped){
-            ensureActive();val u=uuid(t.id);uuids[t.id]=u
+            ensureActive();val u=prefs.getString("song/"+t.id,null)?:uuid(t.id);ids.putString("song/"+t.id,u);uuids[t.id]=u
             val audio=Uri.parse(t.uri).takeIf{it.scheme=="file"}?.path?.let{File(it).canonicalFile}?.takeIf{it.parentFile==media && it.isFile}
             val art=t.artworkUri?.let(Uri::parse)?.takeIf{it.scheme=="file"}?.path?.let{File(it).canonicalFile}?.takeIf{it.parentFile==media && it.isFile && it.length() in 1..maxImage}
             val name=u+"."+(audio?.extension?.lowercase()?.takeIf{it in audioExtensions}?:"m4a")
@@ -54,7 +54,7 @@ internal object SpectrumBackup {
             if(includeAudio&&audio!=null){require(audio.length() in 1..maxAudio);resources.put(JSONObject().put("track",u).put("kind","audio").put("size",audio.length()).put("hash",t.id));files.add(audio)}
         }
         val state=JSONObject().put("tracks",rows).put("playlists",JSONArray().apply{
-            for(p in playlist){put(JSONObject().put("id",uuid("list/"+(p.sourceKey?:p.id.toString()))).put("name",p.name).put("fingerprints",JSONArray(p.trackIds.filter{it in uuids})).apply{p.sourceKey?.let{put("telegramCollectionKey",it)}})}
+            for(p in playlist){val u=prefs.getString("list/"+p.id,null)?:uuid("list/"+(p.sourceKey?:p.id.toString()));ids.putString("list/"+p.id,u);put(JSONObject().put("id",u).put("name",p.name).put("fingerprints",JSONArray(p.trackIds.filter{it in uuids})).apply{p.sourceKey?.let{put("telegramCollectionKey",it)}})}
         })
         val header=JSONObject().put("version",2).put("created",now()).put("state",state).put("resources",resources).toString().toByteArray()
         val bytes=files.sumOf{it.length()}
@@ -62,7 +62,7 @@ internal object SpectrumBackup {
         DataOutputStream(target.outputStream().buffered()).use {out->
             out.write(magic);out.writeLong(header.size.toLong());out.write(MessageDigest.getInstance("SHA-256").digest(header));out.write(header)
             files.forEachIndexed{i,file->val r=resources.getJSONObject(i);file.inputStream().use{require(copy(it,r.getLong("size"),out)==r.getString("hash")){"A source file changed during backup"}}}
-        };scoped.size
+        };ids.apply();scoped.size
     }
     suspend fun save(c:Context,withAudio:Boolean,prefix:String="Manual"):File=withContext(Dispatchers.IO){
         val dir=File(c.noBackupFilesDir,"spectrum-versions").apply{mkdirs()}
@@ -105,13 +105,13 @@ internal object SpectrumBackup {
         }catch(e:Throwable){tmp.deleteRecursively();throw e}
     }
     /** Merge-only, preserves unrelated songs and lists. No paths or provider credentials from the archive are trusted. */
-    suspend fun restore(c:Context,input:InputStream,importAudio:Boolean=true):Int=withContext(Dispatchers.IO){
+    suspend fun restore(c:Context,input:InputStream,importAudio:Boolean=true,exact:Boolean=false):Int=withContext(Dispatchers.IO){
         val staged=stage(c,input)
         try{
             val lib=LibraryStore.get(c);val rows=staged.state.getJSONArray("tracks");val known=lib.observeFavorites().first().toMutableSet()
             for(i in 0 until rows.length()){
                 ensureActive();val t=rows.getJSONObject(i);if(!t.isNull("cloud"))continue
-                val id=UUID.fromString(t.getString("id")).toString();val fp=t.getString("fingerprint");val meta=t.optJSONObject("metadata");val file=staged.resources[id to "audio"]
+                val id=UUID.fromString(t.getString("id")).toString();val fp=t.getString("fingerprint");val meta=t.optJSONObject("metadata");c.getSharedPreferences("spectrum-ids",Context.MODE_PRIVATE).edit().putString("song/"+fp,id.uppercase()).apply();val file=staged.resources[id to "audio"]
                 val ext=t.getString("filename").substringAfterLast('.').lowercase().takeIf{it in audioExtensions}?:"m4a"
                 val existing=if(importAudio && file!=null)lib.importFile(Uri.fromFile(file),"$fp.$ext") else lib.findTrack(fp)
                 val title=t.optString("userTitle").ifBlank{meta?.optString("title").orEmpty().ifBlank{t.getString("title")}}
@@ -119,14 +119,16 @@ internal object SpectrumBackup {
                 val track=(existing?:Track(fp,title,artist,album,Uri.fromFile(File(songs(c),"$fp.$ext")).toString())).copy(title=title,artist=artist,album=album,durationMs=(t.getDouble("duration")*1000).toLong(),
                     genre=t.optString("androidGenre"),year=t.optInt("androidYear"))
                 lib.upsert(listOf(track));val lyrics=t.optString("downloadedTimedLyrics").ifBlank{t.optString("userLyrics").ifBlank{meta?.optString("lyrics").orEmpty().ifBlank{t.optString("downloadedPlainLyrics")}}}
-                if(lyrics.isNotBlank())lib.setLyrics(fp,lyrics)
-                if(t.optBoolean("favorite")&&known.add(fp))lib.toggleFavorite(fp)
+                if(lyrics.isNotBlank() || exact)lib.setLyrics(fp,lyrics.ifEmpty{null})
+                if(exact)lib.setFavorite(fp,t.optBoolean("favorite")) else if(t.optBoolean("favorite")&&known.add(fp))lib.toggleFavorite(fp)
                 (staged.resources[id to "custom"]?:staged.resources[id to "cover"])?.let{lib.setCover(fp,Uri.fromFile(it))}
             }
             val lists=staged.state.getJSONArray("playlists")
             for(i in 0 until lists.length()){val list=lists.getJSONObject(i);val names=list.getJSONArray("fingerprints");val source=list.optString("telegramCollectionKey")
                 .takeIf{it.startsWith("telegram:")||it.startsWith("spotify:")}?:("spectrum:"+list.getString("id"))
-                lib.upsertCollection(source,list.getString("name"),(0 until names.length()).map(names::getString))}
+                val saved=if(exact)lib.replaceCollection(source,list.getString("name"),(0 until names.length()).map(names::getString))
+                    else lib.upsertCollection(source,list.getString("name"),(0 until names.length()).map(names::getString))
+                c.getSharedPreferences("spectrum-ids",Context.MODE_PRIVATE).edit().putString("list/"+saved,list.getString("id").uppercase()).apply()}
             rows.length()
         }finally{staged.dir.deleteRecursively()}
     }

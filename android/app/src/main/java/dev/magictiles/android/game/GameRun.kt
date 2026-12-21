@@ -119,6 +119,7 @@ internal class GameRun(val tiles: List<Tile>, val duration:Double,private val ma
         val accuracy=if(h.note.bends.isEmpty()) 1.0 else h.tracked
         val bonus=(max(2,(h.note.hold*4).toInt())*min(fraction,held)*accuracy).toInt()
         if(min(held,accuracy)<.75) {
+            if(matchMode==MatchMode.ENSEMBLE){fail(h.note.id);return}
             if(judged.add(h.note.id)){score+=bonus;misses++;resetCombo();label("MISS")}
         } else award(h.note,h.rating,bonus)
     }

@@ -93,7 +93,7 @@ private fun networkPermits(c:Context):Boolean=runCatching{
         operation?.cancel();operation=null;saving?.cancel();saving=null;phase=""
         if(stop){
             if(player.track?.id?.startsWith("wave-temp:")==true)player.stop()
-            entries.clear();exposures.clear();shownId="";evidence.pause();notice=""
+            entries.clear();exposures.clear();engine.resetSession();shownId="";evidence.pause();notice=""
         }
     }
     DisposableEffect(owner.lifecycle){
@@ -216,6 +216,26 @@ private fun networkPermits(c:Context):Boolean=runCatching{
                     library.setOrigin(saved.id,"Telegram")
                     notice=t("Saved to library","Сохранено в библиотеку")
                 }catch(e:CancellationException){throw e}catch(e:Exception){notice=e.localizedMessage.orEmpty()}}}){Text(t("Save to library","В библиотеку"))}
+            }
+        }
+        if(display!=null){
+            var reasons by remember(display.song.id){mutableStateOf(false)}
+            TextButton(onClick={reasons=!reasons}){Text(t("Why this recording?","Почему этот трек?"))}
+            if(reasons){
+                val why=when(display.arm){
+                    Arm.Familiar->t("This artist is among your local listening seeds.","Этот исполнитель входит в твои музыкальные ориентиры.")
+                    Arm.Adjacent->t("The recording shares a genre with your local favorites.","Жанр совпадает с твоими предпочтениями.")
+                    Arm.Discovery->t("A new artist from the verified bot, outside your usual rotation.","Новый для тебя исполнитель из проверенного бота.")}
+                Text(why)
+                Row(Modifier.horizontalScroll(rememberScrollState())){
+                    listOf(Directive.Artist to t("More by this artist","Больше этого исполнителя"),Directive.Sound to t("More like this","Похожее звучание"),
+                        Directive.LessGenre to t("Less of this genre","Меньше этого жанра"),Directive.Later to t("Not now","Не сейчас"),Directive.Tired to t("Rest this artist","Пауза для артиста")).forEach{(kind,title)->
+                        TextButton(enabled=kind!=Directive.LessGenre||display.song.genre.isNotEmpty(),onClick={engine.directive(kind,display.song);reasons=false
+                            notice=t("Preference saved for upcoming searches.","Предпочтение учтено для следующего поиска.")
+                            if(kind==Directive.Later||kind==Directive.Tired){entries.remove(display);if(current!=null){if(entries.isEmpty())player.stop()else player.play(entries.map{it.track},0)}}
+                        }){Text(title)}
+                    }
+                }
             }
         }
         if(phase.isNotBlank()){

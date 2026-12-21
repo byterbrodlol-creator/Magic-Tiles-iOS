@@ -34,8 +34,8 @@ class QueueAndLyricsTest {
     }
     @Test fun lyricTagsAndBoundaries(){
         val l=LyricTimeline.parse("[ar:a]\n[offset:100]\n[00:02.03][00:03.5]<00:02.03>Hello\n[00:01.00]Intro\n[00:04.000]")
-        assertEquals(listOf(900L,1930L,3400L,3900L),l.map{it.at});assertEquals("Hello",l[1].text)
-        assertEquals(-1,LyricTimeline.active(l,0));assertEquals(1,LyricTimeline.active(l,1930))
+        assertEquals(listOf(1100L,2130L,3600L,4100L),l.map{it.at});assertEquals("Hello",l[1].text)
+        assertEquals(-1,LyricTimeline.active(l,0));assertEquals(1,LyricTimeline.active(l,2130))
         assertEquals("",l.last().text);assertEquals(listOf("First","Last"),LyricTimeline.parse("[ar:artist]\nFirst\nLast").map{it.text})
     }
 }

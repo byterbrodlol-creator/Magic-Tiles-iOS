@@ -22,6 +22,12 @@ import java.security.spec.ECGenParameterSpec
 import java.util.UUID
 import kotlin.math.*
 
+private fun JSONObject.stringField(k:String):String = get(k) as? String ?: error("Invalid text: $k")
+private fun JSONObject.numberField(k:String):Double = (get(k) as? Number)?.toDouble()?.takeIf{it.isFinite()} ?: error("Invalid number: $k")
+private fun JSONObject.intField(k:String):Int = numberField(k).let{n->require(n==n.toInt().toDouble()){"Invalid integer: $k"};n.toInt()}
+private fun JSONObject.boolField(k:String):Boolean = get(k) as? Boolean ?: error("Invalid flag: $k")
+private fun JSONArray.numberAt(i:Int):Double = (get(i) as? Number)?.toDouble()?.takeIf{it.isFinite()} ?: error("Invalid number")
+
 internal data class Tempo(val time:Double,val bpm:Double)
 internal data class StudioMap(val mode:Difficulty,val notes:List<Tile>,val tempo:List<Tempo> = emptyList(),
     val origin:String="manual",val edits:Int?=0,val imported:Boolean=false,val engine:String?=null,val edited:Boolean?=false) {
@@ -65,20 +71,25 @@ internal data class StudioMap(val mode:Difficulty,val notes:List<Tile>,val tempo
     }
     companion object {
         fun read(o:JSONObject,fp:String,duration:Double,fromFile:Boolean):StudioMap {
-            require(o.getInt("version")==1 && o.getString("fingerprint")==fp && abs(o.getDouble("duration")-duration)<.1){"Incompatible chart"}
-            val mode=Difficulty.entries.first{it.title==o.getString("mode")}
+            require(o.intField("version")==1 && o.stringField("fingerprint")==fp && abs(o.numberField("duration")-duration)<.1){"Incompatible chart"}
+            val mode=Difficulty.entries.first{it.title==o.stringField("mode")}
             val n=o.getJSONArray("notes");require(n.length()<=30000)
             val notes=(0 until n.length()).map{i->val item=n.getJSONObject(i)
+                item.intField("id");item.numberField("scrollSpeed");item.numberField("height")
+                val slide=item.intField("slide")
                 val b=item.getJSONArray("bends");require(b.length()<=64)
-                val offsets=(0 until b.length()).map{b.getDouble(it)}.ifEmpty{item.getInt("slide").takeIf{it!=0}?.let{listOf(0.0,it.toDouble())}.orEmpty()}
-                Tile(i,item.getDouble("time"),item.getInt("lane"),item.getDouble("hold"),mode.speed,offsets,item.getBoolean("chord"))
+                val offsets=(0 until b.length()).map{b.numberAt(it)}.ifEmpty{slide.takeIf{it!=0}?.let{listOf(0.0,it.toDouble())}.orEmpty()}
+                Tile(i,item.numberField("time"),item.intField("lane"),item.numberField("hold"),mode.speed,offsets,item.boolField("chord"))
             }
             val t=o.optJSONArray("tempo")?:JSONArray();require(t.length()<=2048)
-            val tempo=(0 until t.length()).map{val p=t.getJSONObject(it);Tempo(p.getDouble("time"),p.getDouble("bpm"))}
-            val p=o.optJSONObject("provenance");val origin=p?.getString("origin")?:"unknown"
-            val engine=p?.takeIf{!it.isNull("engine")}?.getString("engine")
-            val count=p?.takeIf{!it.isNull("editCount")}?.getInt("editCount")
-            val edited=p?.takeIf{!it.isNull("wasEdited")}?.getBoolean("wasEdited")
+            val tempo=(0 until t.length()).map{val p=t.getJSONObject(it);Tempo(p.numberField("time"),p.numberField("bpm"))}
+            if(!o.isNull("engine"))o.stringField("engine")
+            if(!o.isNull("provenance"))o.getJSONObject("provenance")
+            if(!o.isNull("tempo"))o.getJSONArray("tempo")
+            val p=o.optJSONObject("provenance");p?.boolField("imported");val origin=p?.stringField("origin")?:"unknown"
+            val engine=p?.takeIf{!it.isNull("engine")}?.stringField("engine")
+            val count=p?.takeIf{!it.isNull("editCount")}?.intField("editCount")
+            val edited=p?.takeIf{!it.isNull("wasEdited")}?.boolField("wasEdited")
             require(origin in setOf("generated","manual","unknown") && (engine==null || engine in setOf("Classic","Adaptive","Phonon")) &&
                 (count==null || count in 0..1000000001) && !(edited==false && (count?:0)>0)){"Invalid chart provenance"}
             return StudioMap(mode,notes,tempo,origin,count,fromFile || p?.optBoolean("imported")==true,engine,edited)
@@ -137,20 +148,24 @@ internal object VionDocuments {
             val verified=VionEnvelope.verify(file)
             RandomAccessFile(file,"r").use{r->
                 r.seek(12);val header=ByteArray(verified.manifestLength);r.readFully(header);depthGuard(header)
-                val m=JSONObject(header.toString(Charsets.UTF_8));val fp=m.getString("fingerprint");val dur=m.getDouble("duration")
-                val audioSize=m.getInt("audioBytes");val coverSize=m.getInt("coverBytes")
-                val ext=m.getString("audioExtension")
-                require(m.getInt("version")==verified.version && hash.matches(fp) && dur.isFinite() && dur>0 && dur<=86400 &&
+                val text=Charsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(header)).toString()
+                android.util.JsonReader(StringReader(text)).use{j->j.isLenient=false;j.beginObject()
+                    while(j.hasNext()){j.nextName();j.skipValue()};j.endObject();require(j.peek()==android.util.JsonToken.END_DOCUMENT)}
+                val m=JSONObject(text);if(!m.isNull("theme"))m.getJSONObject("theme");if(!m.isNull("lyricsEdited"))m.boolField("lyricsEdited")
+                val fp=m.stringField("fingerprint");val dur=m.numberField("duration")
+                val audioSize=m.intField("audioBytes");val coverSize=m.intField("coverBytes")
+                val ext=m.stringField("audioExtension")
+                require(m.intField("version")==verified.version && hash.matches(fp) && dur.isFinite() && dur>0 && dur<=86400 &&
                     audioSize in 1..VionEnvelope.MAX_AUDIO && coverSize in 0..VionEnvelope.MAX_COVER &&
                     verified.end==12L+header.size+audioSize+coverSize && ext.matches(Regex("[a-z0-9]{1,10}")))
-                require(m.getString("title").let{it.isNotBlank() && it.toByteArray().size<=1024} && m.getString("artist").toByteArray().size<=1024 &&
-                    m.getString("lyrics").toByteArray().size<=1000000)
-                if(!m.isNull("bpm"))require(m.getDouble("bpm")>0 && m.getDouble("bpm")<=1000)
+                require(m.stringField("title").let{it.isNotBlank() && it.toByteArray().size<=1024} && m.stringField("artist").toByteArray().size<=1024 &&
+                    m.stringField("lyrics").toByteArray().size<=1000000)
+                if(!m.isNull("bpm"))require(m.numberField("bpm")>0 && m.numberField("bpm")<=1000)
                 m.optJSONObject("theme")?.let{theme->
-                    UUID.fromString(theme.getString("id"));require(theme.getString("name").let{it.isNotBlank() && it.length<=60})
+                    UUID.fromString(theme.stringField("id"));require(theme.stringField("name").let{it.isNotBlank() && it.length<=60})
                     val colors=theme.getJSONArray("colors");require(colors.length()==13)
                     for(i in 0 until 13){val group=colors.getJSONArray(i);require(group.length() in (if(i<5)1..1 else if(i==7)2..5 else 2..4))
-                        for(j in 0 until group.length())require(group.getLong(j) in 0..0xffffffffL)}
+                        for(j in 0 until group.length()){val v=group.numberAt(j);require(v in 0.0..4294967295.0 && v==v.toLong().toDouble())}}
                 }
                 val all=m.getJSONArray("charts");require(all.length() in 1..4)
                 val maps=(0 until all.length()).map{StudioMap.read(all.getJSONObject(it),fp,dur,true).also{map->map.issue(dur)?.let{error(it)}}}

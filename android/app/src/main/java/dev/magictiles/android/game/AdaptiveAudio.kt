@@ -84,14 +84,15 @@ internal object AdaptiveAudio {
                                 }
                                 check(channels in 1..32)
                                 while(buf.remaining()>=channels*bytes) {
-                                    var value=0f
+                                    var value=0f;var power=0.0
                                     repeat(channels) {
-                                        value+=when(pcm){
+                                        val v=when(pcm){
                                             AudioFormat.ENCODING_PCM_FLOAT->buf.float
                                             AudioFormat.ENCODING_PCM_8BIT->((buf.get().toInt() and 255)-128)/128f
                                             else->buf.short/32768f
-                                        }
+                                        };value+=v;power+=v.toDouble()*v
                                     }
+                                    spectral.rms.addPower(power/channels)
                                     spectral.push(if(value.isFinite()) value/channels else 0f)
                                 }
                                 if(duration>0) {
@@ -138,7 +139,6 @@ internal object AdaptiveAudio {
             private set
         private var center=0L
         fun push(value:Float) {
-            rms.sample(value)
             ring[(samples%n).toInt()]=value
             samples++
             if(samples>=center+n/2) {frame();center+=hop}

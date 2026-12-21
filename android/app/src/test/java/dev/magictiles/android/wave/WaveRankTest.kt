@@ -52,4 +52,21 @@ class WaveRankTest {
         var counts=Counts();repeat(5000){counts=counts.observe(if(it%3==0)-5.0 else 3.0)}
         assertTrue(counts.yes+counts.no<=64);assertTrue(counts.yes>0&&counts.no>0)
     }
+    @Test fun acousticProbeMeasuresActualPcmAndNeverAssignsFeaturesToSilence(){
+        fun features(hz:Double):List<Double>?{
+            val p=WaveSpectrum(22050);val sample=FloatArray(WaveSpectrum.n){i->kotlin.math.sin(2*Math.PI*hz*i/22050).toFloat()}
+            repeat(8){p.add(sample)};return p.features()
+        }
+        val a=features(100.0)!!;val b=features(3000.0)!!
+        assertEquals(32,a.size);assertTrue(a[2]>.9);assertTrue(a[3]<b[3]);assertEquals(1.0,soundSimilarity(a,a)!!,.00001)
+        assertTrue(soundSimilarity(a,b)!!<.9);assertNull(features(0.0));assertNull(soundSimilarity(listOf(0.0),b))
+    }
+    @Test fun temporaryDirectivesDecayAndNeverBecomePermanentDislikes(){
+        val s=song("New").copy(genre="Jazz")
+        val key=WaveDirectives.keys(Directive.Tired,s).single()
+        assertTrue(WaveDirectives.adjustment(s,mapOf(key to now),emptySet(),emptyList(),now)<0)
+        assertEquals(0.0,WaveDirectives.adjustment(s,mapOf(key to now),emptySet(),emptyList(),now+8*WaveRank.day),.00001)
+        assertTrue(WaveDirectives.adjustment(s,emptyMap(),WaveDirectives.keys(Directive.Later,s),emptyList(),now)<0)
+        assertFalse(WaveDirectives.keys(Directive.Sound,s).contains("a:one"))
+    }
 }
