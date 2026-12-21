@@ -8,9 +8,20 @@ fi
 app="$1"; tests="$2"; inputs="$3"; out="$4"
 pkg=dev.magictiles.android
 finder="$pkg.test/androidx.test.runner.AndroidJUnitRunner"
-adb install -r "$app"
-adb install -r "$tests"
+if ! command -v adb >/dev/null && [[ -x "${ANDROID_HOME:-}/platform-tools/adb" ]]; then
+  export PATH="$ANDROID_HOME/platform-tools:$PATH"
+fi
+command -v adb >/dev/null
 adb shell 'test "$(getprop ro.kernel.qemu)" = 1 || test "$(getprop ro.boot.qemu)" = 1' || { echo 'Dedicated emulator required for fixture isolation' >&2; exit 2; }
+if adb shell pm path "$pkg" | grep -q '^package:'; then
+  echo 'Use a fresh emulator: existing app data is not overwritten.' >&2
+  exit 2
+fi
+adb shell cmd connectivity airplane-mode enable
+adb shell svc wifi disable
+adb shell svc data disable
+adb install "$app"
+adb install "$tests"
 adb shell "run-as $pkg mkdir -p files/NativeChartFixtures"
 for f in "$inputs"/inputs.json "$inputs"/*.wav "$inputs"/*.f32; do
   name="$(basename "$f")"
