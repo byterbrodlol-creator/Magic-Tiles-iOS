@@ -41,11 +41,11 @@ struct WeeklyVisualFixture: View {
         if mode == "settings" {
             let profile = AccountProfile(id: "weekly-fixture", username: "spectrum", nickname: profileName,
                                          avatar: "music.note", avatarJpeg: avatar, createdMs: 0, revision: 1)
-            GeometryReader { proxy in
+            GeometryReader { _ in
                 OfflinePlayerSettings(player: player, theme: .constant("Classic"), vinylStyle: .constant(true),
                                       vinylMotion: .constant(true), accent: theme.accent, sleepMinutes: 0,
                                       setSleep: { _ in }, close: {}, embedded: true,
-                                      weeklyProfile: profile, stageHeight: proxy.size.height)
+                                      weeklyProfile: profile)
             }
         } else if mode == "save-panel" {
             WeeklyStoryPreview(card: WeeklyStoryCard(week: model.week, index: 0), theme: theme,
@@ -69,7 +69,7 @@ struct WeeklyVisualFixture: View {
                     report(width, landscape)
                         .frame(width: width)
                         .overlay(alignment: .bottom) {
-                            WeeklyHandle(theme: theme, motion: false, pressed: false, raised: true)
+                            WeeklyHandle(theme: theme, progress: 1)
                         }
                     if mode == "picker" {
                         WeeklyPicker(model: model, theme: theme, close: {}).frame(width: width)
@@ -102,7 +102,8 @@ struct WeeklyVisualFixture: View {
 
     @MainActor private func capture() async throws {
         if scenario == "interaction" {
-            theme = .spectrum
+            theme = (MusicAppearance(rawValue: UserDefaults.standard.string(forKey: MusicAppearance.key) ?? "") ?? .spectrum).effective
+            avatar = WeeklyFixtureData.art(50)?.base64EncodedString()
             mode = "settings"
             return
         }

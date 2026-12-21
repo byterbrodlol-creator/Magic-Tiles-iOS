@@ -25,10 +25,17 @@ final class ApplePlayerUITests: XCTestCase {
         exercise("Apple Music Liquid Glass")
     }
 
-    @MainActor func testWeeklyHandleContinuity() {
+    @MainActor func testWeeklyHandleContinuity() { exerciseWeeklyHandle("Spectrum") }
+    @MainActor func testWeeklyClassicHandleContinuity() { exerciseWeeklyHandle("Apple Music Classic") }
+    @MainActor func testWeeklyLiquidHandleContinuity() throws {
+        if #unavailable(iOS 26) { throw XCTSkip("Liquid Glass requires iOS 26.") }
+        exerciseWeeklyHandle("Apple Music Liquid Glass")
+    }
+
+    @MainActor private func exerciseWeeklyHandle(_ appearance: String) {
         app.launchEnvironment["SPECTRUM_QA_CASE"] = "weekly"
         app.launchEnvironment["WEEKLY_DEVICE"] = "interaction"
-        app.launchArguments = ["-MT.offlinePlayer.appearance", "Spectrum",
+        app.launchArguments = ["-MT.offlinePlayer.appearance", appearance,
                                "-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         app.launch()
         defer { app.terminate() }
@@ -46,6 +53,7 @@ final class ApplePlayerUITests: XCTestCase {
         waitForHittable(close)
         XCTAssertGreaterThan(handle.frame.midY, origin)
         XCTAssertLessThanOrEqual(handle.frame.width, 149)
+        XCTAssertLessThanOrEqual(handle.frame.height, 49)
         XCTAssertFalse(close.frame.intersects(handle.frame))
         pull(-140)
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(
@@ -61,6 +69,29 @@ final class ApplePlayerUITests: XCTestCase {
         close.tap()
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(
             predicate: NSPredicate(format: "exists == false"), object: close)], timeout: 5), .completed)
+    }
+
+    @MainActor func testWeeklySettingsThemeLabelsKeepTheirPosition() {
+        app.launchEnvironment["SPECTRUM_QA_CASE"] = "settings"
+        app.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
+        app.launch()
+        defer { app.terminate() }
+
+        let choices = (0..<3).map { control("music.appearance.\($0)") }
+        waitForHittable(choices[0], timeout: 30)
+        let startingFrames = choices.map { $0.frame }
+        for choice in choices where choice.isEnabled {
+            waitForHittable(choice)
+            choice.tap()
+            let selected = XCTNSPredicateExpectation(predicate: NSPredicate(format: "selected == true"), object: choice)
+            XCTAssertEqual(XCTWaiter.wait(for: [selected], timeout: 5), .completed, app.debugDescription)
+            for (button, original) in zip(choices, startingFrames) {
+                XCTAssertEqual(button.frame.midX, original.midX, accuracy: 1)
+                XCTAssertEqual(button.frame.midY, original.midY, accuracy: 1)
+            }
+        }
+        // Do not leak the changed theme to other launch scenarios.
+        choices[0].tap()
     }
 
     @MainActor func testSpectrumShuffle() {

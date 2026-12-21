@@ -1,65 +1,61 @@
 import SwiftUI
 
+/// One silhouette and one progress value throughout the drag and spring.
 struct WeeklyHandle: View {
     let theme: WeeklyTheme
-    let motion: Bool
-    let pressed: Bool
-    let raised: Bool
-    @State private var hint = false
+    let progress: CGFloat
 
     var body: some View {
-        ZStack(alignment: .top) {
-            Group {
-                if raised { Capsule().fill(.white.opacity(0.91)).frame(width: theme.apple ? 96 : 74, height: 22).offset(y: 17) }
-                else {
-                    WeeklyTabShape(theme: theme)
-                        .fill(LinearGradient(colors: [.white, theme.glass ? Color(white: 0.94) : .white],
-                                             startPoint: .top, endPoint: .bottom))
-                        .frame(width: theme.apple ? 132 : 148, height: 45)
-                }
-            }
-            .scaleEffect(x: pressed ? 1.045 : 1, y: pressed ? 1.12 : hint ? 1.145 : 1, anchor: .top)
-            .shadow(color: .black.opacity(theme.glass || raised ? 0.22 : 0), radius: 8, y: 3)
+        let u = min(1, max(0, progress))
+        let t = u * u * (3 - 2 * u)
+        let openWidth: CGFloat = theme.apple ? 132 : 148
+        let closeWidth: CGFloat = theme.apple ? 96 : 74
+        let shade = Color(white: theme.glass ? 0.94 + 0.06 * Double(t) : 1)
+        return ZStack(alignment: .top) {
+            WeeklyTabShape(theme: theme, progress: t)
+                .fill(LinearGradient(colors: [.white, shade], startPoint: .top, endPoint: .bottom))
+                .frame(width: openWidth + (closeWidth - openWidth) * t, height: 45 - 23 * t)
+                .opacity(1 - 0.09 * Double(t))
+                .shadow(color: .black.opacity(theme.glass ? 0.22 : 0.22 * Double(t)), radius: 8, y: 3)
+                .offset(y: 17 * t)
             HStack(spacing: 7) {
                 Image(systemName: "waveform").font(.system(size: 14, weight: .semibold))
                 Text(L10n.text("Recap")).textCase(theme.apple ? nil : .uppercase)
                     .font(theme.apple ? .system(size: 14, weight: .bold) : .custom("AvenirNext-Heavy", fixedSize: 14))
                 Image(systemName: "chevron.down").font(.system(size: 10, weight: .bold))
-            }.offset(y: hint ? 12 : 7).opacity(raised ? 0 : 1)
-            Capsule().frame(width: pressed ? 46 : raised ? 33 : 35, height: 3)
-                .offset(y: raised ? 26 : pressed ? 34 : hint ? 37 : 32).opacity(0.65)
+            }.offset(y: 7 + 7 * t).opacity(Double(max(0, 1 - t / 0.62)))
+            Capsule().frame(width: 35 - 2 * t, height: 3)
+                .offset(y: 32 - 6 * t).opacity(0.65)
         }
-        .foregroundStyle(Color(white: 0.075)).frame(width: 148, height: 48, alignment: .top)
-        .contentShape(Rectangle())
-        .animation(motion ? .spring(response: 0.28, dampingFraction: 0.8) : nil, value: pressed)
-        .animation(motion ? .easeOut(duration: 0.18) : nil, value: raised)
-        .task(id: motion) {
-            guard motion else { hint = false; return }
-            try? await Task.sleep(nanoseconds: 450_000_000)
-            for _ in 0..<2 {
-                guard !Task.isCancelled, !pressed, !raised else { return }
-                withAnimation(.easeOut(duration: 0.285)) { hint = true }
-                try? await Task.sleep(nanoseconds: 285_000_000)
-                withAnimation(.easeInOut(duration: 0.31)) { hint = false }
-                try? await Task.sleep(nanoseconds: 855_000_000)
-            }
-        }
+        .foregroundStyle(Color(white: 0.075))
+        .frame(width: 148, height: 48, alignment: .top)
     }
 }
 
 private struct WeeklyTabShape: Shape {
     let theme: WeeklyTheme
-    func path(in r: CGRect) -> Path {
-        if theme.apple {
-            let radius: CGFloat = theme.glass ? 26 : 20
-            return Path(UIBezierPath(roundedRect: r, byRoundingCorners: [.bottomLeft, .bottomRight],
-                                     cornerRadii: CGSize(width: radius, height: radius)).cgPath)
-        }
+    let progress: CGFloat
+
+    func path(in rect: CGRect) -> Path {
+        let left = rect.minX, right = rect.maxX
+        let top = rect.minY, bottom = rect.maxY
+        let cap = rect.height / 2
+        let topRadius = cap * progress
+        let initialRadius: CGFloat = theme.apple ? (theme.glass ? 26 : 20) : 0
+        let bottomRadius = min(rect.height - topRadius, initialRadius * (1 - progress) + cap * progress)
+        let taper = theme.apple ? 0 : rect.width * 0.12 * (1 - progress)
         return Path { p in
-            p.move(to: .zero)
-            p.addLine(to: CGPoint(x: r.width, y: 0))
-            p.addLine(to: CGPoint(x: r.width * 0.88, y: r.height))
-            p.addLine(to: CGPoint(x: r.width * 0.12, y: r.height))
+            p.move(to: CGPoint(x: left + topRadius, y: top))
+            p.addLine(to: CGPoint(x: right - topRadius, y: top))
+            p.addQuadCurve(to: CGPoint(x: right, y: top + topRadius), control: CGPoint(x: right, y: top))
+            p.addLine(to: CGPoint(x: right - taper, y: bottom - bottomRadius))
+            p.addQuadCurve(to: CGPoint(x: right - taper - bottomRadius, y: bottom),
+                           control: CGPoint(x: right - taper, y: bottom))
+            p.addLine(to: CGPoint(x: left + taper + bottomRadius, y: bottom))
+            p.addQuadCurve(to: CGPoint(x: left + taper, y: bottom - bottomRadius),
+                           control: CGPoint(x: left + taper, y: bottom))
+            p.addLine(to: CGPoint(x: left, y: top + topRadius))
+            p.addQuadCurve(to: CGPoint(x: left + topRadius, y: top), control: CGPoint(x: left, y: top))
             p.closeSubpath()
         }
     }
@@ -68,18 +64,15 @@ private struct WeeklyTabShape: Shape {
 struct WeeklyBanner: View {
     let profile: AccountProfile?
     let theme: WeeklyTheme
-    let height: CGFloat
     let open: (CGRect) -> Void
     @Environment(\.accessibilityReduceMotion) private var reduced
+    @Environment(\.verticalSizeClass) private var vertical
     @AppStorage(WeeklyPreference.motion) private var animate = true
     @State private var origin: CGRect = .zero
     private var classic: Bool { theme == .classic }
-    private var bannerHeight: CGFloat {
-        if height < 510 { return 136 }
-        if height <= 700 { return 155 }
-        if classic { return 144 }
-        return theme.glass ? min(203, max(164, height * 0.22)) : min(205, max(168, height * 0.245))
-    }
+    // The host dock changes the available height when the skin changes.
+    // Key only off orientation, otherwise the picker below the banner jumps.
+    private var bannerHeight: CGFloat { vertical == .compact ? 136 : 168 }
 
     var body: some View {
         Button { open(origin) } label: {

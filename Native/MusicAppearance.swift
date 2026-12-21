@@ -54,13 +54,84 @@ struct MusicAppearanceChoices: View {
     @AppStorage(WeeklyPreference.motion) private var animate = true
     @Environment(\.accessibilityReduceMotion) private var reduced
     @Environment(\.verticalSizeClass) private var vertical
+
+    private let labels = ["Spectrum", "iOS 18", "iOS 26"]
+    private let options = MusicAppearance.allCases
+    private let rowHeight: CGFloat = 44
+    private var skin: MusicAppearance { choice.effective }
+    private var selected: Int { options.firstIndex(of: skin) ?? 0 }
+
     var body: some View {
-        let options = MusicAppearance.allCases
-        WeeklyPlotSegments(labels: ["Spectrum", "iOS 18", "iOS 26"],
-                           selection: options.firstIndex(of: choice.effective) ?? 0,
-                           theme: choice.effective, icons: false, landscape: vertical == .compact,
-                           motion: animate && !reduced, choosingTheme: true) { index in
-            if options[index].supported { choice = options[index] }
+        // Keep the labels outside the changing theme material and marker.
+        HStack(spacing: 0) {
+            ForEach(labels.indices, id: \.self) { i in
+                Button { select(i) } label: {
+                    Text(verbatim: labels[i])
+                        .font(.system(size: vertical == .compact ? 12 : 13, weight: .semibold))
+                        .tracking(-0.15)
+                        .lineLimit(1).minimumScaleFactor(0.7)
+                        .foregroundStyle(ink(i))
+                        .frame(maxWidth: .infinity)
+                        .frame(height: rowHeight)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(!options[i].supported)
+                .opacity(options[i].supported ? 1 : 0.5)
+                .accessibilityAddTraits(i == selected ? .isSelected : [])
+                .accessibilityIdentifier("music.appearance.\(i)")
+            }
+        }
+        .frame(height: rowHeight)
+        .background {
+            GeometryReader { geo in
+                let slot = geo.size.width / CGFloat(labels.count)
+                marker(slot)
+                    .frame(width: slot, height: rowHeight)
+                    .offset(x: CGFloat(selected) * slot)
+                    .animation(animate && !reduced ? .timingCurve(0.20, 0.82, 0.25, 1, duration: 0.31) : nil,
+                               value: selected)
+            }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        }
+        .padding(4)
+        .background {
+            Color.clear.weeklyMaterial(skin, radius: skin == .spectrum ? 0 : skin.glass ? 100 : 11,
+                                       fill: skin == .spectrum ? skin.panel : WeeklyPlot.color(0x242426))
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+        .weeklyPlotArrows { select(max(0, min(options.count - 1, selected + $0))) }
+    }
+
+    private func select(_ index: Int) {
+        let option = options[index]
+        guard option.supported, option != choice else { return }
+        choice = option
+    }
+
+    private func ink(_ index: Int) -> Color {
+        if skin != .spectrum { return index == selected ? .white : WeeklyPlot.color(0xeeeef0) }
+        return index == selected ? SpectrumStyle.ink(.white) : skin.muted
+    }
+
+    @ViewBuilder private func marker(_ slot: CGFloat) -> some View {
+        if skin == .spectrum {
+            let slant = 0.08 * slot / rowHeight
+            SpectrumSlant(left: selected == 0 ? 0 : slant,
+                          right: selected == labels.count - 1 ? 0 : slant)
+                .fill(.white)
+        } else if skin.glass {
+            Capsule()
+                .fill(LinearGradient(colors: [.white.opacity(0.27), .white.opacity(0.14)],
+                                     startPoint: .topLeading, endPoint: .bottomTrailing))
+                .overlay(Capsule().strokeBorder(.white.opacity(0.27), lineWidth: 0.7))
+                .shadow(color: .black.opacity(0.07), radius: 4, y: 3)
+        } else {
+            RoundedRectangle(cornerRadius: 9)
+                .fill(WeeklyPlot.color(0x56565b))
+                .shadow(color: .black.opacity(0.26), radius: 2.5, y: 1)
         }
     }
 }

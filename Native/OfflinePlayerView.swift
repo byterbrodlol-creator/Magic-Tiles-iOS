@@ -144,7 +144,7 @@ import AVFoundation
                     OfflinePlayerSettings(player: player, theme: $theme, vinylStyle: $vinylStyle, vinylMotion: $vinylMotion,
                         accent: accent, sleepMinutes: player.sleepMinutes, setSleep: player.setSleep, close: hideSettings,
                         embedded: embeddedTab != nil || skin.apple, dockInset: skin.apple ? chromeHeight : 0, openTelegram: { telegram = true }, openCloud: { cloudSettings = true },
-                        weeklyProfile: weeklyProfile, openWeeklyProfile: openWeeklyProfile, stageHeight: geo.size.height)
+                        weeklyProfile: weeklyProfile, openWeeklyProfile: openWeeklyProfile)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .allowsHitTesting(!appleExpanded && artistName == nil)
                         .accessibilityHidden(appleExpanded || artistName != nil)

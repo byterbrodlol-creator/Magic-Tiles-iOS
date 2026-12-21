@@ -145,7 +145,6 @@ struct OfflineArrowShape: Shape {
     var openCloud: () -> Void = {}
     var weeklyProfile: AccountProfile?
     var openWeeklyProfile: (CGRect) -> Void = { _ in }
-    var stageHeight: CGFloat = 780
     @AppStorage("MT.startupMode") private var startup = "game"
     @AppStorage("MT.volume") private var volume = 1.0
     @AppStorage("MT.vibration") private var vibration = 1.0
@@ -192,10 +191,11 @@ struct OfflineArrowShape: Shape {
                         }
                     }
                     Spacer(minLength: 0)
-                }.padding(.bottom, 8)
+                }.frame(minHeight: page == "root" ? 64 : nil, alignment: .bottomLeading)
+                    .padding(.bottom, 8)
                 Group {
                     if page == "root" {
-                        WeeklyBanner(profile: weeklyProfile, theme: skin, height: stageHeight, open: openWeeklyProfile)
+                        WeeklyBanner(profile: weeklyProfile, theme: skin, open: openWeeklyProfile)
                         Button { navigate("appearance") } label: {
                             HStack {
                                 Text(L10n.text("Appearance"))

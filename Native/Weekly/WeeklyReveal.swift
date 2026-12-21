@@ -12,17 +12,6 @@ struct WeeklyTravel: PreferenceKey {
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
 }
 
-private struct WeeklyProgress: EnvironmentKey {
-    static let defaultValue: CGFloat = 0
-}
-
-extension EnvironmentValues {
-    var weeklyProgress: CGFloat {
-        get { self[WeeklyProgress.self] }
-        set { self[WeeklyProgress.self] = newValue }
-    }
-}
-
 extension View {
     func weeklyBanner() -> some View {
         anchorPreference(key: WeeklyBounds.self, value: .bounds) { ["banner": $0] }
@@ -30,19 +19,11 @@ extension View {
     }
 
     func weeklyFace() -> some View {
-        modifier(WeeklyFaceAnchor())
+        anchorPreference(key: WeeklyBounds.self, value: .bounds) { ["face": $0] }
     }
 
     func weeklyReveal(profile: AccountProfile?, enabled: Bool = true) -> some View {
         modifier(WeeklyReveal(profile: profile, enabled: enabled))
-    }
-}
-
-private struct WeeklyFaceAnchor: ViewModifier {
-    @Environment(\.weeklyProgress) private var progress
-    func body(content: Content) -> some View {
-        content.opacity(progress > 0 ? 0 : 1)
-            .anchorPreference(key: WeeklyBounds.self, value: .bounds) { ["face": $0] }
     }
 }
 
@@ -58,8 +39,8 @@ private struct WeeklyFaceAnchor: ViewModifier {
     private var frequency: CGFloat = 0
     private var last: CFTimeInterval = 0
 
-    func gesture(span: CGFloat, theme: WeeklyTheme, motion: Bool, toggle: Bool) -> some Gesture {
-        DragGesture(minimumDistance: 0, coordinateSpace: .global)
+    func gesture(span: CGFloat, theme: WeeklyTheme, motion: Bool, minimumDistance: CGFloat = 0) -> some Gesture {
+        DragGesture(minimumDistance: minimumDistance, coordinateSpace: .global)
             .onChanged { [weak self] event in
                 guard let self else { return }
                 if !pressed {
@@ -76,9 +57,13 @@ private struct WeeklyFaceAnchor: ViewModifier {
                 let dy = event.translation.height
                 let speed = event.predictedEndTranslation.height - dy
                 var open = settled
-                if abs(dy) < 5 { if toggle { open.toggle() } }
-                else if settled { open = !(dy < -min(59, span * 0.19) || (dy < -12 && speed < -65) || value < 0.55) }
-                else { open = dy > min(60, span * 0.2) || (dy > 12 && speed > 65) || value > 0.53 }
+                if abs(dy) >= 5 {
+                    if settled {
+                        open = !(dy < -min(59, span * 0.19) || (dy < -12 && speed < -65) || value < 0.55)
+                    } else {
+                        open = dy > min(60, span * 0.2) || (dy > 12 && speed > 65) || value > 0.53
+                    }
+                }
                 settle(open, theme: theme, motion: motion)
             }
     }
@@ -139,7 +124,6 @@ private struct WeeklyReveal: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .environment(\.weeklyProgress, progress)
             .allowsHitTesting(progress == 0)
             .accessibilityHidden(progress > 0)
             .opacity(1 - min(1, Double(fade) * 1.45))
@@ -147,7 +131,7 @@ private struct WeeklyReveal: ViewModifier {
                 GeometryReader { geo in
                     if enabled, let anchor = bounds["banner"] {
                         let banner = geo[anchor]
-                        let face = bounds["face"].map { geo[$0] } ?? .zero
+                        let face = bounds["face"].map { geo[$0] }
                         overlay(geo.size, banner: banner, face: face)
                     }
                 }
@@ -170,7 +154,7 @@ private struct WeeklyReveal: ViewModifier {
             }
     }
 
-    private func overlay(_ size: CGSize, banner: CGRect, face: CGRect) -> some View {
+    private func overlay(_ size: CGSize, banner: CGRect, face: CGRect?) -> some View {
         let landscape = size.height <= 510 && size.width >= 540
         let width = min(size.width, landscape ? 900 : 510)
         let inset = (size.width - width) / 2
@@ -181,13 +165,18 @@ private struct WeeklyReveal: ViewModifier {
         let top = start + (64 - start) * fade
         let clip = max(0, min(size.height - 64, edge - top + 51 * pow(fade, 5)))
         let close = { settle(false) }
+        let headerFade = max(0, (fade - 0.65) / 0.35)
+        let handleVisible = progress > 0 || (banner.maxY >= 0 && banner.maxY <= size.height)
+        let avatarEnd = CGPoint(x: leading + 18, y: 32)
+        let avatarStart = face.map { CGPoint(x: $0.midX, y: $0.midY) } ?? avatarEnd
         return ZStack(alignment: .topLeading) {
             if progress > 0 {
                 theme.base.opacity(Double(fade)).ignoresSafeArea().allowsHitTesting(false)
                 if theme.glass {
                     WeeklyArt(id: model.week.track.dropFirst().first?.trackID ?? model.week.track.first?.trackID)
-                        .saturation(1.7).blur(radius: 56).opacity(0.37 * Double(fade))
+                        .saturation(1.7).blur(radius: 56).opacity(0.37)
                         .overlay(LinearGradient(colors: [.clear, .black.opacity(0.83)], startPoint: .top, endPoint: .bottom))
+                        .compositingGroup().opacity(Double(fade))
                         .ignoresSafeArea().allowsHitTesting(false)
                 }
                 WeeklyReport(model: model, theme: theme, name: profile?.nickname ?? L10n.text("Profile"),
@@ -208,34 +197,37 @@ private struct WeeklyReveal: ViewModifier {
                         // Keep the drag area separate from the trailing close button.
                         Color.clear.frame(width: max(0, width - theme.pad(width, landscape: landscape) - 48))
                             .contentShape(Rectangle())
-                            .gesture(pull.gesture(span: span, theme: theme, motion: motion, toggle: false))
+                            .gesture(pull.gesture(span: span, theme: theme, motion: motion))
                             .accessibilityHidden(true)
                     }
-                    .opacity(Double(max(0, (fade - 0.65) / 0.35))).offset(x: inset)
+                    .opacity(Double(headerFade)).offset(x: inset)
                     .allowsHitTesting((progress == 1 || pull.pressed) && !calendar)
                     .accessibilityHidden(progress < 1 || calendar)
                 avatar(36).overlay(Circle().stroke(.white, lineWidth: 1))
-                    .scaleEffect(1 + (max(36, face.width) / 36 - 1) * (1 - fade))
-                    .position(x: face.midX * (1 - fade) + (leading + 18) * fade,
-                              y: face.midY * (1 - fade) + 32 * fade)
-                    .opacity(face.isEmpty ? Double(fade) : 1).allowsHitTesting(false)
+                    .position(x: avatarStart.x + (avatarEnd.x - avatarStart.x) * fade,
+                              y: avatarStart.y + (avatarEnd.y - avatarStart.y) * fade)
+                    .opacity(Double(headerFade)).allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
-            // Applying a gesture after position() expands its accessibility
-            // frame to the full overlay. Move the bounded control as a unit.
-            WeeklyHandle(theme: theme, motion: motion, pressed: pull.pressed, raised: progress > 0.82)
-                .frame(width: 148, height: 48)
-                .contentShape(Rectangle())
-                .gesture(pull.gesture(span: span, theme: theme, motion: motion, toggle: true))
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(progress > 0.5 ? L10n.text("Close weekly recap") : L10n.text("Weekly recap"))
-                .accessibilityAddTraits(.isButton)
-                .accessibilityIdentifier("weekly.handle")
-                .accessibilityAction { model.refresh(); settle(progress < 0.5) }
-                .opacity((banner.maxY < 0 || banner.maxY > size.height) && progress == 0 ? 0 : 1)
-                .allowsHitTesting(!calendar)
-                .accessibilityHidden(calendar)
-                .offset(x: banner.midX * (1 - fade) + size.width * 0.5 * fade - 74, y: edge)
+            // Only the real 148 × 48 control owns drag and accessibility.
+            // A window-wide accessibility action can hide the header close target.
+            Button {
+                if progress == 0 { model.refresh() }
+                settle(progress < 0.5)
+            } label: {
+                WeeklyHandle(theme: theme, progress: progress)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .frame(width: 148, height: 48)
+            .highPriorityGesture(pull.gesture(span: span, theme: theme, motion: motion, minimumDistance: 5))
+            .accessibilityLabel(progress > 0.5 ? L10n.text("Close weekly recap") : L10n.text("Weekly recap"))
+            .accessibilityIdentifier("weekly.handle")
+            .accessibilityAction(.escape) { if progress > 0 { close() } }
+            .opacity(handleVisible ? 1 : 0)
+            .allowsHitTesting(handleVisible && !calendar)
+            .accessibilityHidden(!handleVisible || calendar)
+            .offset(x: banner.midX * (1 - fade) + size.width * 0.5 * fade - 74, y: edge)
             if calendar {
                 WeeklyPicker(model: model, theme: theme) {
                     withAnimation(motion ? SpectrumStyle.closeMotion : nil) { calendar = false }
@@ -244,7 +236,6 @@ private struct WeeklyReveal: ViewModifier {
             }
         }
         .frame(width: size.width, height: size.height, alignment: .topLeading)
-        .accessibilityAction(.escape) { if calendar { calendar = false } else { close() } }
     }
 }
 
@@ -268,6 +259,7 @@ struct WeeklyHeader: View {
                     .weeklyMaterial(theme, radius: theme.apple ? 22 : 0, fill: theme.panel, interactive: true)
             }.buttonStyle(.plain).accessibilityLabel(L10n.text("Close weekly recap"))
                 .accessibilityIdentifier("weekly.close")
+                .accessibilityAction(.escape) { close() }
                 .keyboardShortcut(.cancelAction)
         }.padding(.horizontal, theme.pad(width, landscape: landscape)).foregroundStyle(.white)
             .task {
