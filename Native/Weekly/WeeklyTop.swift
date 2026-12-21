@@ -13,8 +13,8 @@ struct WeeklyTop: View {
     @State var category: Int = 0
     @State var expanded: Bool = false
     @State var detailsID: String? = nil
-    @State private var sort = WeeklyRankSort.minutes
-    @State private var descending = true
+    @State var sort = WeeklyRankSort.minutes
+    @State var descending = true
     @State private var visible = false
 
     private var compact: Bool { width <= 370 }

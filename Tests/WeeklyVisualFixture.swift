@@ -4,6 +4,7 @@ import UIKit
 /// Simulator-only. Never linked into the IPA. Use the same frozen activity as
 /// the two latest weeks in the HTML, with locally drawn, non-personal artwork.
 struct WeeklyVisualFixture: View {
+    @StateObject private var player = OfflinePlayback()
     @StateObject private var model = WeeklyReportModel()
     @State private var theme: WeeklyTheme = .spectrum
     @State private var mode = ""
@@ -37,7 +38,16 @@ struct WeeklyVisualFixture: View {
     }
 
     @ViewBuilder private var screen: some View {
-        if mode.hasPrefix("story-"), let index = Int(mode.dropFirst(6)) {
+        if mode == "settings" {
+            let profile = AccountProfile(id: "weekly-fixture", username: "spectrum", nickname: profileName,
+                                         avatar: "music.note", avatarJpeg: avatar, createdMs: 0, revision: 1)
+            GeometryReader { proxy in
+                OfflinePlayerSettings(player: player, theme: .constant("Classic"), vinylStyle: .constant(true),
+                                      vinylMotion: .constant(true), accent: theme.accent, sleepMinutes: 0,
+                                      setSleep: { _ in }, close: {}, embedded: true,
+                                      weeklyProfile: profile, stageHeight: proxy.size.height)
+            }
+        } else if mode.hasPrefix("story-"), let index = Int(mode.dropFirst(6)) {
             WeeklyStories(week: model.week, previous: model.previous, theme: theme, name: profileName,
                           avatar: face(30), hours: false, compare: true, motion: false, initialScene: index)
         } else {
@@ -67,9 +77,9 @@ struct WeeklyVisualFixture: View {
     }
 
     private func report(_ width: CGFloat, _ landscape: Bool) -> some View {
-        let top = ["track", "artist", "album", "detail", "expanded"].contains(mode)
+        let top = ["track", "artist", "album", "detail", "expanded", "sort-plays", "sort-time-ascending"].contains(mode)
         let category = mode == "artist" ? 1 : mode == "album" ? 2 : 0
-        let section: String? = top ? "top" : mode == "heat" ? "heat" : nil
+        let section: String? = top ? "top" : (mode == "heat" || mode == "selected") ? "heat" : nil
         let chart = mode == "graph" ? 0 : mode == "table" ? 2 : 1
         return VStack(spacing: 0) {
             WeeklyHeader(theme: theme, width: width, landscape: landscape, close: {})
@@ -81,7 +91,9 @@ struct WeeklyVisualFixture: View {
             WeeklyReport(model: model, theme: theme, name: profileName, avatar: face(30), width: width,
                          landscape: landscape, motion: false, progress: 1, calendar: $calendar,
                          initialMode: chart, initialCategory: category, initialSection: section,
-                         expand: mode == "expanded", detail: mode == "detail" ? model.week.track.first?.id : nil)
+                         expand: mode == "expanded", detail: mode == "detail" ? model.week.track.first?.id : nil,
+                         initialSort: mode == "sort-plays" ? .plays : .minutes,
+                         descending: mode != "sort-time-ascending", initialCell: mode == "selected" ? 69 : nil)
         }
     }
 
@@ -94,7 +106,7 @@ struct WeeklyVisualFixture: View {
         let ready = documents.appendingPathComponent("weekly-ready")
         let exports = documents.appendingPathComponent("weekly-exports")
         try FileManager.default.createDirectory(at: exports, withIntermediateDirectories: true)
-        let allCases = ["ring", "graph", "table", "hours", "picker", "track", "artist", "album",
+        let allCases = ["settings", "compare-off", "selected-day", "sort-plays", "sort-time-ascending", "selected", "ring", "graph", "table", "hours", "picker", "track", "artist", "album",
                         "detail", "expanded", "heat", "story-0", "story-1", "story-2", "story-3", "story-4"]
         let modes = scenario == "iphone" ? allCases : ["ring", "table", "detail", "heat", "story-0", "story-4"]
         let themes: [(String, WeeklyTheme)] = [("spectrum", .spectrum), ("classic", .classic), ("liquid", .liquid)]
@@ -108,8 +120,11 @@ struct WeeklyVisualFixture: View {
                     try bytes.write(to: exports.appendingPathComponent("\(skin)-story-\(index).png"), options: .atomic)
                 }
             }
+            UserDefaults.standard.set(appearance.rawValue, forKey: MusicAppearance.key)
             theme = appearance
             for key in modes {
+                model.day = key == "selected-day" ? 1 : latest.best
+                UserDefaults.standard.set(key != "compare-off", forKey: WeeklyPreference.compare)
                 UserDefaults.standard.set(key == "hours", forKey: WeeklyPreference.hours)
                 mode = key
                 // Leave the screen in place until the host has taken its screenshot.

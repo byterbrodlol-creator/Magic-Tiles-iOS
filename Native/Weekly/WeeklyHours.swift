@@ -6,7 +6,7 @@ struct WeeklyHours: View {
     let motion: Bool
     let width: CGFloat
     let landscape: Bool
-    @State private var selected: Int?
+    @State var selected: Int? = nil
 
     private var small: Bool { width <= 365 }
     private var dayWidth: CGFloat { small ? 18 : 24 }

@@ -10,6 +10,7 @@ struct WeeklyTicket: View {
     let compare: Bool
     let motion: Bool
     let progress: CGFloat
+    let move: (Int) -> Void
     let watch: () -> Void
     @State private var front: UIImage?
     @State private var back: UIImage?
@@ -36,9 +37,16 @@ struct WeeklyTicket: View {
                 let t = animating ? max(0, context.date.timeIntervalSince(began)) : 1
                 let phase = 1 - pow(max(0, 1 - t / 0.63), 4)
                 let value = Double(from) + Double(target - from) * phase
-                let amount = progress < 1 && motion ? Double(week.total) * min(1, progress * 1.35) : value
+                let amount = progress < 1 && motion ? Double(week.total) * min(1, Double(progress) * 1.35) : value
                 main(minutes: Int(amount.rounded()), elapsed: t)
             }
+            .contentShape(Rectangle())
+            .simultaneousGesture(DragGesture(minimumDistance: 12).onEnded { value in
+                let travel = value.translation
+                if abs(travel.width) > 46, abs(travel.width) > 1.5 * abs(travel.height) {
+                    move(travel.width < 0 ? 1 : -1)
+                }
+            })
             split
             footer
         }
@@ -59,8 +67,10 @@ struct WeeklyTicket: View {
             target = total
         }
         .task(id: Array(week.track.prefix(2).map(\.trackID))) {
-            let first = await WeeklyArtwork.load(week.track.first?.trackID)
-            let second = await WeeklyArtwork.load(week.track.dropFirst().first?.trackID)
+            let top = week.track.first
+            let next = week.track.dropFirst().first { $0.album != top?.album || $0.sub != top?.sub }
+            let first = await WeeklyArtwork.load(top?.trackID)
+            let second = await WeeklyArtwork.load(next?.trackID ?? week.track.dropFirst().first?.trackID)
             if !Task.isCancelled { front = first; back = second }
         }
     }

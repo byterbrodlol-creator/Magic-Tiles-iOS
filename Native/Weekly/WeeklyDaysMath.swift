@@ -1,4 +1,5 @@
 import Foundation
+import CoreGraphics
 
 /// All chart positions use Monday first, including days with no sessions.
 struct WeeklyRingScale {

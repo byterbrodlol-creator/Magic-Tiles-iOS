@@ -82,6 +82,9 @@ struct WeeklyReport: View {
     var initialSection: String?
     var expand = false
     var detail: String?
+    var initialSort = WeeklyRankSort.minutes
+    var descending = true
+    var initialCell: Int?
     @AppStorage(WeeklyPreference.hours) private var hours = false
     @AppStorage(WeeklyPreference.compare) private var compare = true
     @State private var story = false
@@ -130,7 +133,7 @@ struct WeeklyReport: View {
         let body = VStack(spacing: 0) {
             WeeklyTicket(week: week, previous: model.previous, theme: theme, width: width,
                          landscape: landscape, hours: hours, compare: compare,
-                         motion: motion, progress: progress) {
+                         motion: motion, progress: progress, move: changeWeek) {
                 frozen = week
                 story = true
             }
@@ -138,7 +141,7 @@ struct WeeklyReport: View {
                        compare: compare, hours: hours, motion: motion, width: width,
                        landscape: landscape, mode: initialMode)
             if !landscape { top(proxy) }
-            WeeklyHours(week: week, theme: theme, motion: motion, width: width, landscape: landscape)
+            WeeklyHours(week: week, theme: theme, motion: motion, width: width, landscape: landscape, selected: initialCell)
                 .id("heat")
         }
         HStack(alignment: .top, spacing: 21) {
@@ -151,7 +154,8 @@ struct WeeklyReport: View {
     private func top(_ proxy: ScrollViewProxy) -> some View {
         WeeklyTop(week: week, previous: model.previous, theme: theme, compare: compare,
                   hours: hours, motion: motion, width: width, landscape: landscape,
-                  proxy: proxy, category: initialCategory, expanded: expand, detailsID: detail)
+                  proxy: proxy, category: initialCategory, expanded: expand, detailsID: detail,
+                  sort: initialSort, descending: descending)
             .id("top")
     }
 
@@ -173,10 +177,15 @@ struct WeeklyReport: View {
             .padding(.bottom, landscape ? 9 : theme.glass ? 14 : 12)
     }
 
+    private func changeWeek(_ n: Int) {
+        let target = WeeklyText.shift(week.start, n)
+        if target >= model.first && target <= model.current { model.refresh(select: target) }
+    }
+
     private func step(_ n: Int) -> some View {
         let target = WeeklyText.shift(week.start, n)
         let disabled = target < model.first || target > model.current
-        return Button { model.refresh(select: target) } label: {
+        return Button { changeWeek(n) } label: {
             Image(systemName: n < 0 ? "chevron.left" : "chevron.right")
                 .font(.system(size: 16, weight: .medium))
                 .foregroundStyle(theme == .classic ? theme.accent : theme.ink)
