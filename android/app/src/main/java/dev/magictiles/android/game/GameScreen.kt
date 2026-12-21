@@ -86,13 +86,14 @@ fun GameScreen(onMusic:()->Unit) {
     var showSongs by remember{mutableStateOf(false)}
     var showProgress by remember{mutableStateOf(false)}
     var showOptions by remember{mutableStateOf(false)}
+    var showTiming by remember{mutableStateOf(false)}
     var showMatch by remember{mutableStateOf(false)}
     var showVion by remember{mutableStateOf(false)}
     var status by remember{mutableStateOf<String?>(null)}
     var loading by remember{mutableStateOf<Track?>(null)}
     var progress by remember{mutableFloatStateOf(0f)}
     var job by remember{mutableStateOf<Job?>(null)}
-    var latency by remember{mutableFloatStateOf(prefs.getFloat("latency",0f))}
+    val latency=prefs.getFloat(RouteOffset.LEGACY,0f)
     var haptics by remember{mutableStateOf(prefs.getBoolean("haptics",true))}
     val oldStagePause=remember{prefs.getBoolean("stagePause",true)}
     var pauseBeforeCrowns by remember{mutableStateOf(prefs.getBoolean("pauseBeforeCrowns",oldStagePause))}
@@ -241,8 +242,7 @@ fun GameScreen(onMusic:()->Unit) {
     if(showOptions){
         AlertDialog(onDismissRequest={showOptions=false},title={Text("Game settings")},text={
             Column(Modifier.heightIn(max=450.dp).verticalScroll(rememberScrollState())){
-                Text("Latency correction: ${latency.roundToInt()} ms")
-                Slider(value=latency,onValueChange={latency=it},onValueChangeFinished={prefs.edit().putFloat("latency",latency).apply()},valueRange=-250f..350f)
+                TextButton(onClick={showOptions=false;showTiming=true}){Text(tr("Audio timing"))}
                 TextButton(onClick={showOptions=false;lookDialog=true}){Text("Game theme")}
                 Text("Chart engine")
                 Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
@@ -261,6 +261,7 @@ fun GameScreen(onMusic:()->Unit) {
             }
         },confirmButton={TextButton(onClick={showOptions=false}){Text("Done")}})
     }
+    if(showTiming)RouteTimingDialog{showTiming=false}
 }
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
@@ -293,12 +294,21 @@ internal fun PlayingGame(song:GameSelection,tiles:List<Tile>,difficulty:Difficul
         }
     }
     val feedback=LocalHapticFeedback.current
-    val media=remember(song){ExoPlayer.Builder(context).build().apply{
+    val actualOutput=remember(song){GameRouteMonitor()}
+    val routed by actualOutput.actual.collectAsState()
+    val timingPrefs=remember(context){GameAudioRoute.preferences(context)}
+    val audioManager=remember(context){context.getSystemService(android.content.Context.AUDIO_SERVICE) as android.media.AudioManager}
+    val media=remember(song){ExoPlayer.Builder(context,actualOutput.renderer(context)).build().apply{
         setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_GAME).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(),true)
         setHandleAudioBecomingNoisy(true)
         setMediaItem(MediaItem.fromUri(song.track.uri));prepare()
     }}
     var run by remember(song){mutableStateOf(GameRun(tiles,song.analysis.duration,match?.material?.offer?.mode))}
+    fun secondsFor(route:TimingRoute?)=GameAudioRoute.offset(timingPrefs,route,(latency*1000).toFloat())/1000.0
+    var roundLatency by remember(song){mutableDoubleStateOf(secondsFor(GameAudioRoute.expected(audioManager)))}
+    var previousOutput by remember(song){mutableStateOf<String?>(null)}
+    var audioPlaying by remember(song){mutableStateOf(false)}
+    var lastRouteCheck=remember(song){0.0}
     var tick by remember{mutableIntStateOf(0)}
     var mode by remember{mutableStateOf(if(match==null) "ready" else "playing")}
     var lastMatchState by remember{mutableStateOf("playing")}
@@ -349,9 +359,11 @@ internal fun PlayingGame(song:GameSelection,tiles:List<Tile>,difficulty:Difficul
     }
     fun begin(){
         if(match!=null || !isForeground())return
+        roundLatency=secondsFor(GameAudioRoute.expected(audioManager) ?: routed)
+        previousOutput=null
         attempt=GameAttempt(song.track.title,song.track.id,difficulty,song.engine,chartKey,song.custom!=null,accountClient.profile.value?.optString("id")?.takeIf{it.isNotBlank()})
         media.seekTo(0);media.setPlaybackSpeed(run.rate.toFloat())
-        solo.begin(host(),false);run.step(-SoloRoundTime.PREROLL_SECONDS*run.rate-latency*run.rate,0.0)
+        solo.begin(host(),false);run.step(-SoloRoundTime.PREROLL_SECONDS*run.rate-roundLatency*run.rate,0.0)
         mode="playing"
     }
     fun nextSoloLap(now:Double){
@@ -360,7 +372,7 @@ internal fun PlayingGame(song:GameSelection,tiles:List<Tile>,difficulty:Difficul
         media.pause();media.seekTo(0);media.setPlaybackSpeed(run.rate.toFloat())
         val showStage=stagePauses.before(run.lap)
         solo.begin(now,showStage);stageRemaining=solo.stageRemaining(now)
-        run.step(-SoloRoundTime.PREROLL_SECONDS*run.rate-latency*run.rate,0.0)
+        run.step(-SoloRoundTime.PREROLL_SECONDS*run.rate-roundLatency*run.rate,0.0)
     }
     fun pause(){
         if(match!=null || (mode!="playing" && mode!="ready"))return
@@ -385,7 +397,7 @@ internal fun PlayingGame(song:GameSelection,tiles:List<Tile>,difficulty:Difficul
         if(mode!="failed" || !isForeground())return
         val now=host()
         run.continueRun()
-        val play=solo.revive(now,run.clock+latency*run.rate,song.analysis.duration,run.rate)
+        val play=solo.revive(now,run.clock+roundLatency*run.rate,song.analysis.duration,run.rate)
         mode="playing"
         if(solo.phase==SoloPhase.REACHED_END)nextSoloLap(now)
         else if(play){clock.reset(media.currentPosition/1000.0,now);media.play()}
@@ -410,10 +422,22 @@ internal fun PlayingGame(song:GameSelection,tiles:List<Tile>,difficulty:Difficul
                 if(reason==Player.PLAYBACK_SUPPRESSION_REASON_TRANSIENT_AUDIO_FOCUS_LOSS)interruptRef()
             }
             override fun onPlaybackStateChanged(state:Int){if(state==Player.STATE_ENDED)advanceTail()}
-            override fun onIsPlayingChanged(isPlaying:Boolean){if(match==null && !isPlaying)solo.breakAudioInterval()}
+            override fun onIsPlayingChanged(isPlaying:Boolean){
+                audioPlaying=isPlaying
+                if(isPlaying)actualOutput.update() else if(match==null)solo.breakAudioInterval()
+            }
         }
         media.addListener(listener);lifecycle.addObserver(obs)
-        onDispose{lifecycle.removeObserver(obs);media.removeListener(listener);media.release()}
+        onDispose{lifecycle.removeObserver(obs);media.removeListener(listener);actualOutput.close();media.release()}
+    }
+    LaunchedEffect(routed?.fingerprint,mode,audioPlaying){
+        val output=routed ?: return@LaunchedEffect
+        val previous=previousOutput
+        if(previous==output.fingerprint || !media.isPlaying && previous==null)return@LaunchedEffect
+        if(match==null && previous!=null && mode=="playing")interruptRef()
+        // Online rounds keep the accepted correction once audio has started.
+        if(match==null || previous==null)roundLatency=secondsFor(output)
+        previousOutput=output.fingerprint
     }
     BackHandler {
         if(match==null && resumeRemaining>0.0){solo.cancelResume();resumeRemaining=0.0}
@@ -422,6 +446,9 @@ internal fun PlayingGame(song:GameSelection,tiles:List<Tile>,difficulty:Difficul
     LaunchedEffect(media) {
         while(true) withFrameNanos {
             val now=host()
+            if(media.isPlaying && actualOutput.actual.value==null && now-lastRouteCheck>.15){
+                lastRouteCheck=now;actualOutput.update()
+            }
             val dt=if(lastHost<=0) 0.0 else (now-lastHost).coerceIn(0.0,.10)
             lastHost=now
             if(match==null){
@@ -443,7 +470,7 @@ internal fun PlayingGame(song:GameSelection,tiles:List<Tile>,difficulty:Difficul
                 stageRemaining=solo.stageRemaining(now)
                 if(stageRemaining>0.0)return@withFrameNanos
                 val rate=run.rate
-                val correction=latency*rate
+                val correction=roundLatency*rate
                 val duration=song.analysis.duration
                 if(solo.phase==SoloPhase.PREROLL && solo.startAudio(now)){
                     // Solo always starts from the prepared beginning; never extrapolate from wall time.
@@ -499,7 +526,7 @@ internal fun PlayingGame(song:GameSelection,tiles:List<Tile>,difficulty:Difficul
             countdown=ceil(startAt-now-1.3).toInt().coerceIn(0,3)
             matchClock.advance(now,dt,inRealPlay=now>=startAt && !run.failed && tailAt==0.0,playingAudio=media.isPlaying && isForeground(),held=run.hasValidHold)
             val oldScore=run.score
-            run.step(t-latency*run.rate,dt)
+            run.step(t-roundLatency*run.rate,dt)
             if(haptic && run.score>oldScore) feedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
             if(now>=startAt){
                 if(run.failed&&lastMatchState=="playing") {

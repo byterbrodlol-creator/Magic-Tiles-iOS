@@ -61,6 +61,14 @@ Source-level expectations can be inspected with `parity_inventory.py --list`. De
 [Wave](../docs/Wave.md), [cloud](../docs/CloudMusic.md), [Vion](../docs/VION_STUDIO.md),
 [Phonon](../PhononCore/README.md), [multiplayer](../MultiplayerServer/README.md).
 
+### Physical playback and timing
+
+Use the [dedicated handset checklist](qa/PLAYBACK_PHYSICAL.md) with synthetic
+music and lyrics. Route-specific timing stores an offset only for an
+identifiable output; the legacy global offset remains for unidentified
+devices. Disconnect/stop during a tap-to-click trial invalidates its samples.
+The metronome and route detection are not verified by a JVM unit test.
+
 ### Wave-specific verification
 
 The public Wave screen uses the selected, verified Telegram music bot. Read-only history,
