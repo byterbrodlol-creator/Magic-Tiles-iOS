@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 import re
 import struct
+import shutil
 import subprocess
 import sys
 import time
@@ -27,7 +28,15 @@ class Phone:
     def __init__(self, serial: str, dest: Path):
         if not re.fullmatch(r"emulator-\d+", serial):
             raise ValueError("Set ANDROID_SERIAL to a disposable Android emulator")
-        self.base = ["adb", "-s", serial]
+        adb = shutil.which("adb")
+        if not adb:
+            sdk = os.environ.get("ANDROID_HOME") or os.environ.get("ANDROID_SDK_ROOT")
+            tool = Path(sdk, "platform-tools", "adb") if sdk else None
+            if tool is not None and tool.is_file() and os.access(tool, os.X_OK):
+                adb = str(tool)
+        if not adb:
+            raise RuntimeError("Android SDK platform-tools (adb) were not found.")
+        self.base = [adb, "-s", serial]
         self.dest = dest
         self.names: list[str] = []
         dest.mkdir(parents=True, exist_ok=True)
@@ -137,7 +146,7 @@ class Phone:
     def run(self, apk: Path):
         if self.shell("getprop", "ro.kernel.qemu") != "1" and self.shell("getprop", "ro.boot.qemu") != "1":
             raise ValueError("Not an emulator")
-        if self.shell("pm", "path", PKG):
+        if self.shell("pm", "path", PKG, check=False).startswith("package:"):
             raise ValueError("Use a fresh AVD: the test does not delete existing app data")
         for cmd in (("cmd", "connectivity", "airplane-mode", "enable"), ("svc", "wifi", "disable"),
                     ("svc", "data", "disable"), ("input", "keyevent", "KEYCODE_WAKEUP"),

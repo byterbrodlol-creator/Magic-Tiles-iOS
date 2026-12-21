@@ -217,7 +217,10 @@ internal fun OnlineMusicPanel(onPlay:(List<Track>,Int)->Unit) {
     }
 }
 @Composable private fun CatalogPoster(provider:PublicCatalog,url:HttpUrl?){
-    val bytes by produceState<ByteArray?>(null,provider,url){value=url?.let{CatalogMedia.poster(provider,it)}}
+    var bytes by remember(provider, url) { mutableStateOf<ByteArray?>(null) }
+    LaunchedEffect(provider, url) {
+        bytes = url?.let { CatalogMedia.poster(provider, it) }
+    }
     bytes?.let{AsyncImage(model=it,contentDescription=null,modifier=Modifier.size(42.dp).clip(RoundedCornerShape(8.dp)),contentScale=ContentScale.Crop)}
 }
 @OptIn(ExperimentalLayoutApi::class)

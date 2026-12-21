@@ -25,9 +25,8 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     sourceSets.getByName("main") {
-        java.srcDir(rootProject.file(".mega-sdk/java"))
-        jniLibs.srcDir(rootProject.file(".mega-sdk/jniLibs"))
-        assets.srcDir(rootProject.file(".mega-sdk/assets"))
+        // Do not ingest a staged MEGA SDK into an app build until native trust is reviewed.
+        // Old local .mega-sdk trees must not make account sign-in reachable.
         assets.srcDir(rootProject.file(".phonon-models/assets"))
     }
     kotlinOptions { jvmTarget = "17" }

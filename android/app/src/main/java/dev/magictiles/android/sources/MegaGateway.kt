@@ -13,17 +13,20 @@ internal interface MegaGateway {
     fun forget(id:String)
 }
 internal object MegaCloud {
-    private val gateway: MegaGateway? by lazy {
-        if(android.os.Build.VERSION.SDK_INT<28)null else runCatching{Class.forName("dev.magictiles.android.sources.OfficialMegaGateway").getDeclaredConstructor().newInstance() as MegaGateway}.getOrNull()
-    }
+    const val unavailableReason="Direct MEGA sign-in is disabled in this build. You can use a folder offered by Android Files."
+    // Intentionally not a Gradle property, environment flag or reflection-based discovery.
+    // The pinned upstream probe is for native interoperability research, not credentials.
+    private val gateway: MegaGateway? get()=null
     val available:Boolean get()=gateway!=null
-    private fun gateway()=gateway?:error("The official MEGA SDK is not included in this build")
+    fun requireAvailable(){check(available){unavailableReason}}
+    private fun gateway()=gateway?:error(unavailableReason)
     private fun cache(c:Context,id:String)=File(File(c.noBackupFilesDir,"cloud-mega"),id).apply{mkdirs()}
     fun login(store:CloudStore,email:String,password:String,otp:String,name:String):CloudSlot{
+        val approved=gateway() // Block before examining credentials or opening private storage.
         require(email.length in 3..320 && password.isNotBlank())
         val scratch=cache(store.appContext,"setup-"+java.util.UUID.randomUUID())
         return try{
-            val session=gateway().login(email.trim(),password,otp.trim(),scratch)
+            val session=approved.login(email.trim(),password,otp.trim(),scratch)
             require(session.isNotBlank());store.connect(name,"MEGA","",secret=JSONObject().put("session",session))
         }finally{scratch.deleteRecursively()}
     }

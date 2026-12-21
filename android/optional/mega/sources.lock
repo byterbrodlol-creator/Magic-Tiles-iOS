@@ -1,0 +1,4 @@
+# sha256|bytes|filename|official URL|official API asset fallback
+60d37c2e38a7907d16bfc20d978838c6a27391b2735ebc2d1fba1cf5d9a1b778|4424990|mega-sdk-1c13b13c.tar.gz|https://codeload.github.com/meganz/sdk/tar.gz/1c13b13cb90c77f61e38d228b73a4a6fa8df67ca|
+809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03|53337293|openssl-3.5.10.tar.gz|https://github.com/openssl/openssl/releases/download/openssl-3.5.10/openssl-3.5.10.tar.gz|https://api.github.com/repos/openssl/openssl/releases/assets/817771483
+879678355aba249bff88332d297dae28c606dbd435720faa52d166c2abf15ef4|4534211|curl-8.24.0.tar.gz|https://curl.se/download/curl-8.24.0.tar.gz|https://api.github.com/repos/curl/curl/releases/assets/854168707

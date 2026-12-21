@@ -39,7 +39,8 @@ internal class CloudStore private constructor(private val ctx:Context):SQLiteOpe
         when(kind){
             "Files"->{val tree=Uri.parse(endpoint);require(tree.scheme=="content" && DocumentsContract.isTreeUri(tree)){"Select a folder"};res.takePersistableUriPermission(tree,Intent.FLAG_GRANT_READ_URI_PERMISSION)}
             "WebDAV","Nextcloud","S3 / R2"->{CloudTransport.endpoint(endpoint);require(secret!=null && secret.optString("user").isNotBlank() && secret.optString("password").isNotBlank()){"Enter both credentials"}}
-            "Dropbox","Yandex Disk","Google Drive","MEGA"->require(secret!=null)
+            "MEGA"->{MegaCloud.requireAvailable();require(secret!=null)}
+            "Dropbox","Yandex Disk","Google Drive"->require(secret!=null)
             else->error("Unsupported cloud service")
         }
         try {
@@ -66,11 +67,13 @@ internal class CloudStore private constructor(private val ctx:Context):SQLiteOpe
     fun setFlag(s:CloudSlot,key:String,on:Boolean){prefs.edit().putBoolean(s.id+"."+key,on).apply()}
     fun due(s:CloudSlot,key:String,interval:Long):Boolean=System.currentTimeMillis()-prefs.getLong(s.id+".last."+key,0)>interval
     fun checked(s:CloudSlot,key:String){prefs.edit().putLong(s.id+".last."+key,System.currentTimeMillis()).apply()}
-    fun problem(s:CloudSlot):String=prefs.getString(s.id+".problem","").orEmpty()
+    fun problem(s:CloudSlot):String=if(s.kind=="MEGA"&&!MegaCloud.available)MegaCloud.unavailableReason
+        else prefs.getString(s.id+".problem","").orEmpty()
     fun setProblem(s:CloudSlot,error:String){prefs.edit().putString(s.id+".problem",error.take(250)).apply()}
     fun root(s:CloudSlot):String=if(s.kind=="Files")DocumentsContract.getTreeDocumentId(Uri.parse(s.endpoint)) else CloudTransport(this,s).use{it.root()}
     fun children(s:CloudSlot,key:String):List<CloudEntry> =if(s.kind=="Files")systemChildren(Uri.parse(s.endpoint),key) else CloudTransport(this,s).use{it.children(key)}
     fun enableWrite(s:CloudSlot){
+        if(s.kind=="MEGA")MegaCloud.requireAvailable()
         if(s.kind=="Files")res.takePersistableUriPermission(Uri.parse(s.endpoint),Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
         else if(s.kind in setOf("Google Drive","Dropbox","Yandex Disk")){
             val data=JSONObject(vault.get(s.id)?:error("Reconnect this account"));require(data.optBoolean("write")){"Authorize backup write access for this account first"}

@@ -21,6 +21,7 @@ import java.io.InputStream
 import java.util.concurrent.TimeUnit
 
 internal class CloudTransport(private val store:CloudStore, private val slot:CloudSlot):Closeable{
+    init { if(slot.kind=="MEGA") MegaCloud.requireAvailable() } // Before accessing a legacy credential.
     private val secret=JSONObject(store.vault.get(slot.id)?:error("Reconnect this account"))
     private val isS3=slot.kind=="S3 / R2"
     private val endpoint by lazy{endpoint(slot.endpoint)}

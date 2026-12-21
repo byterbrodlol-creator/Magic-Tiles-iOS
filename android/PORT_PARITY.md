@@ -85,3 +85,25 @@ The standard workflow APK does not contain the optional HTDemucs asset. The manu
 dispatched extended build verifies and bundles it, then applies the same runtime
 memory, ABI and storage checks. An unsupported-device or model-missing Android test
 skip is not a Phonon 3 pass. Standard tests still verify the Phonon 2 fallback.
+
+### Verification boundaries for the Android preview
+
+- The Android app's debug package and separate instrumentation package compile. The
+  extended package can bundle the pinned Phonon 3 model. Model presence, runtime memory
+  availability and real Android-device inference are three different checks.
+- Artist album import is a two-confirmation, exact-edition path (canonical preview,
+  then a request to the selected authorized Telegram bot). Native Audius and Internet
+  Archive transport checks stream/import rights independently. JioSaavn remains an
+  official-site handoff because the iOS metadata route is not a verified public native API.
+- An iOS archive and Android history/replica support overlapping portable data, not
+  platform authorizations. Account tokens, Apple-only iCloud storage, OS transport
+  artwork policy and protected catalog data cannot be silently copied between them.
+- Direct MEGA sign-in stays disabled in all packages pending a reviewed secure native
+  transport; user-selected Android Files folders remain an alternative. An ARM64 native
+  link or successful JNI verification does not establish credential safety. The recipe
+  only stages verified upstream source archives and never adds a legacy SDK to an APK.
+- The release checklist still requires real Android↔iPhone rooms, authorized provider
+  registrations/test identities, and visual/accessibility testing on devices. GitHub's
+  offline launcher/Android fixtures and the mixed WebRTC test are necessary but not a
+  substitute. Use synthetic media for public screenshots and never upload actual account,
+  library or listening-history data to the repository.
