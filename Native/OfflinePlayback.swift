@@ -92,6 +92,7 @@ final class OfflinePlaybackClock: ObservableObject {
 
     private func recordStart() {
         guard let song = track else { return }
+        if let cover = song.smartWaveCover { WeeklyArtwork.retain(cover, for: song.id) }
         let source: String
         if archiveRecording != nil { source = "archive" }
         else if cloud != nil { source = "cloud" }
@@ -516,7 +517,7 @@ final class OfflinePlaybackClock: ObservableObject {
                 if existing.metadata?.artwork == true { info.metadata.artwork = true }
             }
             guard let updated = game?.updateCloudSong(song,info:info) else { return }
-            listening.update(SpectrumMedia(updated, duration: duration))
+            listening.update(SpectrumMedia(updated, duration: duration > 0 ? duration : updated.duration))
             if let peaks = info.peaks { seekPeaks = peaks }
             let cover = SongLibrary.displayCoverURL(updated)
             loadAccent { ThemeStyle.coverPalette(cover).accent }
@@ -566,8 +567,9 @@ final class OfflinePlaybackClock: ObservableObject {
         item.metadata = TrackMetadata(title: recording.title, artist: recording.artist, album: recording.album)
         archiveSong = item
         archiveRecording = recording
-        loadAccent {
+        loadAccent { [id = item.id] in
             guard let data = await InternetArchiveTransfer.cover(recording.release), !Task.isCancelled else { return nil }
+            await MainActor.run { WeeklyArtwork.retain(data, for: id) }
             return ThemeStyle.coverPalette(data: data).accent
         }
         archivePlayback.open(source) { [weak self] event in

@@ -19,7 +19,7 @@ extension SpectrumMedia {
 
     func play(_ media: SpectrumMedia, source: String, position: @escaping () -> Double) {
         read = position
-        if let timeline, timeline.media.identity == media.identity {
+        if let timeline, timeline.media.matches(media) {
             self.timeline?.media = media
             if timeline.paused { submit(.resume) }
         } else {
@@ -36,7 +36,7 @@ extension SpectrumMedia {
     }
 
     func update(_ media: SpectrumMedia) {
-        if timeline?.media.identity == media.identity { timeline?.media = media }
+        if timeline?.media.matches(media) == true { timeline?.media = media }
     }
 
     func checkpoint() {

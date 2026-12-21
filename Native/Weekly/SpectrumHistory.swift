@@ -16,11 +16,27 @@ struct SpectrumMedia: Codable, Equatable, Sendable {
     var hasArtwork = false
 
     var identity: String { fingerprint.isEmpty ? trackID.uuidString : fingerprint }
+
+    // A cloud item initially has the provider's key. Once the file has been
+    // downloaded its fingerprint becomes the digest, but its UUID is stable.
+    func matches(_ other: SpectrumMedia) -> Bool {
+        trackID == other.trackID || identity == other.identity
+    }
 }
 
 enum SpectrumAction: String, Sendable {
     case start, listen, pause, resume, seek, next, previous, selection, natural, stop, failure, transition
-    var isSkip: Bool { self == .next || self == .previous || self == .selection }
+    case dislike, later, tired
+
+    // Retain the original transport event for old reports and persist a
+    // separate reason only when a Wave feedback control initiated the skip.
+    var transport: SpectrumAction {
+        switch self {
+        case .dislike: return .next
+        case .later, .tired: return .selection
+        default: return self
+        }
+    }
 }
 
 struct SpectrumEvent: Sendable {

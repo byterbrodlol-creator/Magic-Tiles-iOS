@@ -104,9 +104,38 @@ enum WeeklyArtwork {
         portraitURL(name).flatMap { CoverCache.shared.image($0) }
     }
 
+    private static let sleeves = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
+        .appendingPathComponent("WeeklySleeves", isDirectory: true)
+
+    // Wave previews and archive streams can disappear from the playback queue.
+    // Keep their downsampled artwork independently of the transport, never audio.
+    static func retain(_ url: URL?, for id: UUID) {
+        guard let url, url.isFileURL else { return }
+        cache(id) { try? Data(contentsOf: url, options: .mappedIfSafe) }
+    }
+    static func retain(_ data: Data?, for id: UUID) {
+        guard let data else { return }
+        cache(id) { data }
+    }
+    private static func cache(_ id: UUID, read: @escaping @Sendable () -> Data?) {
+        guard let sleeves else { return }
+        Task.detached(priority: .utility) {
+            let url = sleeves.appendingPathComponent(id.uuidString + ".jpg")
+            guard !FileManager.default.fileExists(atPath: url.path),
+                  let data = read(), let jpeg = CoverCache.jpeg(data) else { return }
+            do {
+                try FileManager.default.createDirectory(at: sleeves, withIntermediateDirectories: true)
+                try jpeg.write(to: url, options: .atomic)
+                CoverCache.shared.invalidate(url)
+            } catch { NSLog("Weekly artwork cache unavailable: %@", error.localizedDescription) }
+        }
+    }
+
     private static func urls(_ id: UUID?) -> [URL] {
         guard let folder, let id else { return [] }
-        return ["-custom.jpg", ".jpg"].map { folder.appendingPathComponent(id.uuidString + $0) }
+        var candidates = ["-custom.jpg", ".jpg"].map { folder.appendingPathComponent(id.uuidString + $0) }
+        if let sleeves { candidates.append(sleeves.appendingPathComponent(id.uuidString + ".jpg")) }
+        return candidates
     }
     static func image(_ id: UUID?) -> UIImage? {
         urls(id).lazy.compactMap { CoverCache.shared.cached($0) }.first

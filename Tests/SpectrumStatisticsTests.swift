@@ -131,7 +131,7 @@ struct SpectrumStatisticsTests {
         let migrated = SpectrumStatistics(location: oldURL)
         check(try await migrated.week(start: monday).count == 1, "v1 migration retained history")
         try await migrated.access { db in
-            check(try db.scalar("PRAGMA user_version") == "2", "migration committed")
+            check(try db.scalar("PRAGMA user_version") == String(SpectrumDB.version), "migration committed")
             do {
                 try db.transaction {
                     try db.execute("DELETE FROM events")
@@ -140,6 +140,59 @@ struct SpectrumStatisticsTests {
             } catch SpectrumHistoryError.invalidBackup {}
             check(try db.scalar("SELECT count(*) FROM events WHERE kind='next'") == "1", "rollback")
         }
+        try await checkPrecisionAndReasons(directory, start: start, monday: monday, utc: utc, song: song)
         print("Spectrum statistics: sessions, skips, dates, WAL, migrations, backup and rollback passed")
+    }
+
+    static func checkPrecisionAndReasons(_ directory: URL, start: Date, monday: Date, utc: TimeZone,
+                                         song: SpectrumMedia) async throws {
+        let store = SpectrumStatistics(location: directory.appendingPathComponent("short.sqlite"))
+        let resolved = SpectrumMedia(trackID: song.trackID, fingerprint: "cloud-digest", title: song.title,
+                                     artist: song.artist, album: song.album, duration: song.duration)
+        check(song.matches(resolved), "resolving the provider fingerprint preserves the current session")
+        let reasons: [SpectrumAction] = [.dislike, .later, .tired, .selection, .next, .previous, .natural]
+        for (day, reason) in reasons.enumerated() {
+            let date = start.addingTimeInterval(Double(day * 86400))
+            let seconds = day == 5 ? 29.0 : 25.0
+            var play = SpectrumTimeline(media: song, source: "wave", started: date)
+            var events = play.observe(.start, .init(position: 0, date: date, uptime: 0, zone: utc))
+            events += play.observe(reason, .init(position: seconds, date: date.addingTimeInterval(seconds),
+                                                uptime: seconds, zone: utc))
+            store.record(play, events: events)
+            store.record(play, events: events)
+        }
+        let week = try await store.week(start: monday)
+        check(week.total == 3 && week.best == 5, "round after summing 179 seconds across seven days")
+        check(week.peak == 10 && week.hot[10] == 3, "rank exact hour totals before rounding")
+        check(week.skips.first?.count == 6, "each feedback action produces exactly one skip")
+        let backup = try await store.exportBackup()
+        defer { try? FileManager.default.removeItem(at: backup.deletingLastPathComponent()) }
+        let target = SpectrumStatistics(location: directory.appendingPathComponent("short-copy.sqlite"))
+        try await target.importBackup(backup, replace: true)
+        try await target.importBackup(backup, replace: false)
+        try await target.access { db in
+            check(try db.scalar("SELECT group_concat(reason) FROM (SELECT reason FROM skip_reasons ORDER BY reason)")
+                  == "dislike,later,tired", "feedback reasons survive merge without duplicates")
+        }
+        let v2URL = directory.appendingPathComponent("version-two.sqlite")
+        do {
+            let v2 = try SpectrumDB(v2URL)
+            for sql in SpectrumDB.tables + SpectrumDB.indexes { try v2.execute(sql) }
+            try v2.execute("PRAGMA user_version=2")
+            var play = SpectrumTimeline(media: song, source: "cloud", started: start)
+            var events = play.observe(.start, .init(position: 0, date: start, uptime: 0, zone: utc))
+            events += play.observe(.next, .init(position: 45, date: start.addingTimeInterval(45), uptime: 45, zone: utc))
+            try v2.store(play, events)
+        }
+        try await target.access { db in
+            try db.restore(v2URL, replace: true)
+            check(try db.scalar("SELECT count(*) FROM skip_reasons") == "0", "replace clears old feedback")
+        }
+        check(try await target.week(start: monday).fastest == 45, "older snapshot remains importable")
+        let migrated = SpectrumStatistics(location: v2URL)
+        try await migrated.access { db in
+            check(try db.scalar("SELECT count(*) FROM skip_reasons") == "0", "v2 migration installed reason table")
+            check(try db.scalar("SELECT count(*) FROM events") == "3", "v2 migration retained events")
+        }
     }
 }

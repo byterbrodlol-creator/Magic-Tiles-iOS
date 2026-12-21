@@ -52,8 +52,10 @@ struct WeeklyHourGrid {
     }
 
     func rect(_ index: Int) -> CGRect {
-        CGRect(x: CGFloat(index % Self.hourCount) * pitch,
-               y: CGFloat(index / Self.hourCount) * pitch, width: side, height: side)
+        let column: Int = index % Self.hourCount
+        let row: Int = index / Self.hourCount
+        let origin = CGPoint(x: CGFloat(column) * pitch, y: CGFloat(row) * pitch)
+        return CGRect(origin: origin, size: CGSize(width: side, height: side))
     }
 
     func index(at point: CGPoint) -> Int {

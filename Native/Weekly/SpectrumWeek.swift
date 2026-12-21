@@ -38,10 +38,21 @@ struct SpectrumWeek: Sendable {
     var completion = 0.0
     var dayPlays = Array(repeating: 0, count: 7)
     var daySeconds = Array(repeating: 0.0, count: 7)
-    var total: Int { minutes.reduce(0, +) }
-    var hot: [Int] { (0..<24).map { h in grid.reduce(0) { $0 + $1[h] } } }
-    var peak: Int { let values = hot; return values.firstIndex(of: values.max() ?? 0) ?? 0 }
-    var best: Int { minutes.firstIndex(of: minutes.max() ?? 0) ?? 0 }
+    var hourSeconds: [Double] = []
+
+    // Preserve sub-minute listens across different days and hours. Round
+    // exactly once for each displayed figure, after finding the real peaks.
+    private var daily: [Double] {
+        daySeconds.contains(where: { $0 > 0 }) ? daySeconds : minutes.map { Double($0 * 60) }
+    }
+    private var hourly: [Double] {
+        if hourSeconds.count == 24 { return hourSeconds }
+        return (0..<24).map { h in grid.reduce(0.0) { $0 + Double($1[h]) * 60 } }
+    }
+    var total: Int { Int((daily.reduce(0, +) / 60).rounded()) }
+    var hot: [Int] { hourly.map { Int(($0 / 60).rounded()) } }
+    var peak: Int { let values = hourly; return values.firstIndex(of: values.max() ?? 0) ?? 0 }
+    var best: Int { let values = daily; return values.firstIndex(of: values.max() ?? 0) ?? 0 }
     var fastest: Double { skips.map(\.fastest).min() ?? 0 }
     var average: Double {
         let n = skips.reduce(0) { $0 + $1.count }
@@ -175,12 +186,13 @@ private struct SpectrumTotals {
             }
         }
         let days = cells.map { $0.reduce(0, +) }
+        let hours = (0..<24).map { h in cells.reduce(0.0) { $0 + $1[h] } }
         let skipRows = skips.values.sorted { $0.fastest == $1.fastest ? $0.id < $1.id : $0.fastest < $1.fastest }
         let completion = completions.values.reduce(0, +) / Double(max(1, completions.count))
         return SpectrumWeek(start: start, minutes: days.map { Int(($0 / 60).rounded()) },
                             grid: cells.map { row in row.map { Int(($0 / 60).rounded()) } },
                             count: completions.count, track: ranked(tracks), artist: ranked(artists),
                             album: ranked(albums), skips: skipRows, completion: completion,
-                            dayPlays: daily.map(\.count), daySeconds: days)
+                            dayPlays: daily.map(\.count), daySeconds: days, hourSeconds: hours)
     }
 }

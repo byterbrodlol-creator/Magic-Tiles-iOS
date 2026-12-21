@@ -100,7 +100,7 @@ final class SpectrumStatistics: @unchecked Sendable {
 }
 
 final class SpectrumDB {
-    static let version = 2
+    static let version = 3
     private let handle: OpaquePointer
     private static let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
 
@@ -207,6 +207,16 @@ final class SpectrumDB {
         """
     ]
     static let indexes = ["CREATE INDEX events_by_day ON events(day,hour)"]
+    // Version 3 keeps the event schema intact, including its validated set
+    // of transport actions. Most sessions never need a row in this table.
+    static let reasons = """
+        CREATE TABLE skip_reasons(
+          play INTEGER NOT NULL, seq INTEGER NOT NULL,
+          reason TEXT NOT NULL CHECK(reason IN ('dislike','later','tired')),
+          PRIMARY KEY(play,seq),
+          FOREIGN KEY(play,seq) REFERENCES events(play,seq) ON DELETE CASCADE
+        ) WITHOUT ROWID
+        """
 
     func migrate() throws {
         guard let value = try scalar("PRAGMA user_version"), let version = Int(value),
@@ -218,6 +228,7 @@ final class SpectrumDB {
         try transaction {
             if version == 0 { for sql in Self.tables { try execute(sql) } }
             if version < 2 { for sql in Self.indexes { try execute(sql) } }
+            if version < 3 { try execute(Self.reasons) }
             try execute("PRAGMA user_version=\(Self.version)")
         }
     }
@@ -242,10 +253,16 @@ final class SpectrumDB {
             try execute("""
                 INSERT INTO events VALUES((SELECT id FROM plays WHERE uuid=?),?,?,?,?,?,?,?,?,?,?,?)
                 \(Self.coalesce)
-                """, [.text(play.id.uuidString), .int(event.sequence), .text(event.kind.rawValue),
+                """, [.text(play.id.uuidString), .int(event.sequence), .text(event.kind.transport.rawValue),
                       .number(event.time.timeIntervalSince1970), .int(event.day), .int(event.hour),
                       .text(event.zone), .int(event.offset), .number(event.position),
                       .number(event.seconds), .number(event.heard), .number(event.percent)])
+            if event.kind != event.kind.transport {
+                try execute("""
+                    INSERT INTO skip_reasons VALUES((SELECT id FROM plays WHERE uuid=?),?,?)
+                    ON CONFLICT(play,seq) DO NOTHING
+                    """, [.text(play.id.uuidString), .int(event.sequence), .text(event.kind.rawValue)])
+            }
         }
     }
 
@@ -269,9 +286,17 @@ final class SpectrumDB {
         try execute("SELECT sql FROM incoming.sqlite_master WHERE sql IS NOT NULL") {
             schema.append(Self.text($0, 0))
         }
-        let expected = Self.tables + (version == 2 ? Self.indexes : [])
+        var expected = Self.tables
+        if version >= 2 { expected += Self.indexes }
+        if version >= 3 { expected.append(Self.reasons) }
         guard schema.sorted() == expected.sorted(), try scalar("PRAGMA incoming.integrity_check") == "ok",
               try scalar("PRAGMA incoming.foreign_key_check") == nil else { throw SpectrumHistoryError.invalidBackup }
+        if version >= 3 {
+            guard try scalar("""
+                SELECT 1 FROM incoming.skip_reasons r JOIN incoming.events e USING(play,seq)
+                WHERE e.kind <> CASE r.reason WHEN 'dislike' THEN 'next' ELSE 'selection' END LIMIT 1
+                """) == nil else { throw SpectrumHistoryError.invalidBackup }
+        }
         try execute("SELECT digest,payload FROM incoming.media") { row in
             let payload = Self.data(row, 1)
             guard SpectrumBackup.digest(payload) == Self.text(row, 0),
@@ -297,6 +322,15 @@ final class SpectrumDB {
                 JOIN main.plays p ON p.uuid=i.uuid WHERE 1
                 \(Self.coalesce)
                 """)
+            if version >= 3 {
+                try execute("""
+                    INSERT INTO main.skip_reasons
+                    SELECT p.id,r.seq,r.reason FROM incoming.skip_reasons r
+                    JOIN incoming.plays i ON i.id=r.play
+                    JOIN main.plays p ON p.uuid=i.uuid WHERE 1
+                    ON CONFLICT(play,seq) DO NOTHING
+                    """)
+            }
         }
     }
 }

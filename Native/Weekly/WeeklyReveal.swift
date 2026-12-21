@@ -168,7 +168,6 @@ private struct WeeklyReveal: ViewModifier {
             .onChange(of: enabled) { on in
                 if !on { calendar = false; pull.settle(false, theme: theme, motion: false) }
             }
-            .onDisappear { pull.settle(false, theme: theme, motion: false) }
     }
 
     private func overlay(_ size: CGSize, banner: CGRect, face: CGRect) -> some View {

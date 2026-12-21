@@ -230,7 +230,9 @@ struct WeeklyPicker: View {
                                 close()
                                 if model.week.start != date { model.refresh(select: date) }
                             } label: {
-                                WeeklyPickerRow(date: date, checked: date == model.week.start, theme: theme)
+                                WeeklyPickerRow(date: date, checked: date == model.week.start, theme: theme,
+                                                known: date == model.week.start ? model.week :
+                                                    date == model.previous.start ? model.previous : nil)
                             }.accessibilityAddTraits(date == model.week.start ? .isSelected : [])
                             Divider()
                         }
@@ -247,6 +249,7 @@ private struct WeeklyPickerRow: View {
     let date: Date
     let checked: Bool
     let theme: WeeklyTheme
+    let known: SpectrumWeek?
     @State private var artist = ""
     @State private var id: UUID?
     @State private var time = ""
@@ -262,7 +265,10 @@ private struct WeeklyPickerRow: View {
             if checked { Image(systemName: "checkmark").foregroundStyle(theme.accent) }
         }.frame(height: 68).contentShape(Rectangle())
         .task(id: date) {
-            if let value = try? await SpectrumStatistics.shared.week(start: date), !Task.isCancelled {
+            let summary: SpectrumWeek?
+            if let known { summary = known }
+            else { summary = try? await SpectrumStatistics.shared.week(start: date) }
+            if let value = summary, !Task.isCancelled {
                 time = WeeklyText.time(value.total)
                 artist = value.artist.first?.name ?? ""
                 id = value.track.first?.trackID

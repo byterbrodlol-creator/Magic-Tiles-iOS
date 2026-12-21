@@ -111,7 +111,7 @@ struct WeeklyTicket: View {
                 Text(previous.total == 0 && change > 0 ? "—" : (percent > 0 ? "+" : "") + "\(percent)%")
                     .fontWeight(.heavy)
             } else {
-                Text(WeeklyText.count(week.track.count) + " " + L10n.text("Weekly tracks").lowercased())
+                Text(L10n.count("%lld tracks", week.track.count))
             }
             Text(L10n.text("this week")).foregroundStyle(theme.apple ? Color.white.opacity(0.72) : color)
         }
