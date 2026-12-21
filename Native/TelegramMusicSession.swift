@@ -332,8 +332,10 @@ private enum TelegramCredentialStore {
                 // TDLib expected_size is only an estimate. Only its exact size
                 // can be the denominator of a Wave progress percentage.
                 waveFileUpdate?(received, TelegramMusicResults.int(file["size"]))
-            } else if expected > 0 {
-                downloadProgress = min(1, Double(received) / Double(expected))
+            } else if let previous = downloadProgress {
+                let next = TelegramCollectionRow.progress(received: received, expected: expected, previous: previous)
+                // Publish at most one update per visible percentage point.
+                if Int(next * 100) > Int(previous * 100) { downloadProgress = next }
             }
         default: break
         }

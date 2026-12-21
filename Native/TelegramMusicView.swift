@@ -31,7 +31,16 @@ import UIKit
     @AppStorage("telegram.music.archiveChats") private var archiveMusicChats = true
     @State private var sweep = 0
     @State private var query = ""
-    @State private var pendingCollection: TelegramCollectionOffer?
+    private struct CollectionRequest {
+        let offer: TelegramCollectionOffer
+        let action: PlayerArtistImports.CollectionAction
+        var choose: Bool {
+            if case .all = action { return false }
+            return true
+        }
+    }
+    @State private var pendingCollection: CollectionRequest?
+    @State private var markedTracks = Set<Int64>()
     @FocusState private var searchFocused: Bool
     @State private var selected: TelegramMusicTrack?
     @State private var playAfterImport = false
@@ -105,6 +114,8 @@ import UIKit
                 }.padding(embedded ? 0 : 16)
                     .frame(minHeight: embedded ? 0 : geo.size.height, alignment: .topLeading)
             }.scrollDismissesKeyboard(.interactively)
+                .safeAreaInset(edge: .bottom, spacing: 0) { collectionSelectionBar }
+                .onChange(of: imports.choosingTracks) { _ in markedTracks.removeAll() }
 #if SPECTRUM_VISUAL_CAPTURE
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { TelegramLayoutFixture.viewport = $0 }
                 .task {
@@ -116,9 +127,10 @@ import UIKit
                 .onChange(of: session.collectionSource) { source in
                     guard source != nil else { return }
                     searchFocused = false
-                    withAnimation(reduced ? nil : .easeInOut(duration: 0.22)) {
-                        reader.scrollTo("telegram-collection", anchor: .top)
-                    }
+                    // The keyboard and the previous search results are both
+                    // disappearing. Anchor to the permanent top of the page,
+                    // not the growing card underneath the search field.
+                    reader.scrollTo("telegram-search", anchor: .top)
                 }
                 .onChange(of: session.tracks.isEmpty) { empty in
                     guard !empty, session.collectionSource == nil else { return }
@@ -164,17 +176,19 @@ import UIKit
                     if embedded { showCatalog = true }
                 } else { showCatalog=false }
             }
-            .alert(L10n.text("Get all"), isPresented: Binding(
+            .alert(L10n.text(pendingCollection?.choose == true ? "Album choose tracks" : "Get all"), isPresented: Binding(
                 get: { pendingCollection != nil }, set: { if !$0 { pendingCollection = nil } }
-            ), presenting: pendingCollection) { offer in
+            ), presenting: pendingCollection) { request in
                 Button(L10n.text("Cancel"), role: .cancel) {}
                 Button(L10n.text("I have permission")) {
                     notice = nil
                     localError = nil
-                    imports.startCollection(offer, game: game, player: player)
+                    markedTracks.removeAll()
+                    imports.startCollection(request.offer, game: game, player: player, action: request.action)
                 }
-            } message: { offer in
-                Text(offer.card.title + "\n" + L10n.text("Save only audio you have permission to use."))
+            } message: { request in
+                let info = request.choose ? L10n.text("Album Telegram selection detail") + "\n" : ""
+                Text(request.offer.card.title + "\n" + info + L10n.text("Save only audio you have permission to use."))
             }
             .alert(L10n.text("Save Telegram audio"),isPresented:Binding(get:{selected != nil},set:{if !$0 {selected=nil}})) {
                 Button(L10n.text("Cancel"),role:.cancel) { selected=nil }
@@ -429,10 +443,22 @@ import UIKit
             && imports.collectionOwner == game.accountOwner
     }
 
+    @ViewBuilder private var collectionSelectionBar: some View {
+        if catalogOpen, collectionStarted, imports.choosingTracks, !imports.running,
+           let offer = session.collectionOffer, !imports.collectionRows.isEmpty {
+            AlbumSelectionBar(selection: $markedTracks,
+                available: imports.collectionRows.compactMap { $0.state == .saved ? nil : $0.messageID },
+                accent: tone) {
+                    imports.startCollection(offer, game: game, player: player, action: .download(markedTracks))
+                }
+        }
+    }
+
     private func collectionSleeve() -> AnyView? {
         // Keep the preview artwork stable while tracks and their covers arrive.
         // Transition to the final sleeve once, not once per imported track.
-        guard collectionStarted, !imports.running,
+        guard collectionStarted, !imports.running, !imports.choosingTracks,
+              session.collectionOffer?.card.kind != .album || session.collectionCover == nil,
               let list = game.playlists.first(where: { $0.id == imports.collectionListID }),
               !list.fingerprints.isEmpty else { return nil }
         return AnyView(PlaylistSleeve(list: list, tracks: list.memberTracks(in: game.library),
@@ -447,20 +473,32 @@ import UIKit
         }
         let started = collectionStarted
         return TelegramCollectionView(title: offer.card.title, subtitle: subtitle, kind: offer.card.kind,
-            count: offer.card.count, cover: session.collectionCover, sleeve: collectionSleeve(),
+            count: started ? imports.collectionTotal(offer.card.count) : offer.card.count,
+            cover: session.collectionCover, sleeve: collectionSleeve(),
             accent: tone, started: started, running: imports.running,
             rows: started ? imports.collectionDisplayRows : [], status: started ? imports.progressText : "",
-            onGetAll: { pendingCollection = offer },
-            retry: { index in imports.startCollection(offer, game: game, player: player, retry: true, index: index) },
+            onGetAll: { pendingCollection = .init(offer: offer, action: .all) },
+            retry: { index in imports.startCollection(offer, game: game, player: player, action: .retry(index)) },
             openLibrary: { if let id = imports.collectionListID { openCollection?(id) } },
-            cancel: { imports.cancel() })
+            cancel: { imports.cancel() },
+            selection: started && imports.choosingTracks ? $markedTracks : nil,
+            canChooseMore: started && imports.canChooseMore,
+            choose: {
+                if started && !imports.collectionRows.isEmpty {
+                    imports.startCollection(offer, game: game, player: player, action: .choose)
+                } else {
+                    pendingCollection = .init(offer: offer, action: .choose)
+                }
+            },
+            refresh: started && !imports.collectionRows.isEmpty && imports.collectionRows.count < offer.card.count
+                ? { pendingCollection = .init(offer: offer, action: .refresh) } : nil)
+            .id(session.artistSearchRevision)
             .disabled(!started && (session.busy || importing))
     }
 
     private var catalogue: some View {
         VStack(alignment: .leading, spacing: 12) {
-            searchField.disabled(imports.running)
-            Color.clear.frame(height: 1).id("telegram-collection").accessibilityHidden(true)
+            searchField.disabled(imports.running).id("telegram-search")
             if let offer = session.collectionOffer {
                 collectionCard(offer)
             } else {

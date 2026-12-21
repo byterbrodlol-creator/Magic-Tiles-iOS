@@ -52,7 +52,7 @@ def capture(device, role):
     error.unlink(missing_ok=True)
     env = dict(os.environ, SIMCTL_CHILD_SPECTRUM_QA_CASE="weekly", SIMCTL_CHILD_WEEKLY_DEVICE=role)
     print(sim("launch", "--terminate-running-process", device, bundle,
-              "-MT.interfaceLanguage", "ru", env=env), flush=True)
+              "-MT.interfaceLanguage", "ru", env=env, timeout=180), flush=True)
     seen = set()
     deadline = time.monotonic() + 180
     while True:
@@ -77,7 +77,7 @@ def capture(device, role):
         seen.add(token)
         ready.unlink()
         deadline = time.monotonic() + 120
-    assert len(seen) == (81 if role == "iphone" else 18), seen
+    assert len(seen) == (90 if role == "iphone" else 18), seen
     if role == "iphone":
         verify_exports(directory / "weekly-exports")
     print(f"Captured {len(seen)} native weekly screens on {role}", flush=True)

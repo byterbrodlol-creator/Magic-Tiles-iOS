@@ -258,7 +258,7 @@ private final class AccountRedirectGuard: NSObject, URLSessionTaskDelegate {
             await self.sync()
         }
     }
-    func saveProfile(username:String,nickname:String,avatar:String,photo:String?,revision:Int,appearance:ProfileAppearance){
+    func saveProfile(username:String,nickname:String,avatar:String,photo:String?,revision:Int,appearance:ProfileAppearance,cardEffect:ProfileCardEffect){
         operate {
             struct Result:Decodable {let profile:AccountProfile}
             let values:[String:AccountValue]=["username":.text(username),"nickname":.text(nickname),"avatar":.text(avatar),
@@ -268,6 +268,7 @@ private final class AccountRedirectGuard: NSObject, URLSessionTaskDelegate {
             do {
                 let r:Result=try await self.authenticated("profile",values)
                 guard current==self.epoch else{return}
+                UserDefaults.standard.set(cardEffect.rawValue, forKey: ProfileCardEffect.key(r.profile.id))
                 self.cache.profile=r.profile;self.save();self.notify();self.status="Profile saved."
             }catch let e as AccountFailure where e.status==409 {
                 await self.sync();throw e

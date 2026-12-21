@@ -392,6 +392,7 @@ struct ContentView: View {
             OfflinePlayerView(game: soloGame, close: { musicMode = false }, embeddedTab: $musicTab,
                 gameplayAudioActive: soloGame.playing || onlineGame.playing, reportAccent: { musicDockAccent = $0 },
                 weeklyProfile: accounts.profile, openWeeklyProfile: { showProfile(from: $0) })
+                .environment(\.weeklyProfilePalette, profilePalette)
         }
         .onPreferenceChange(AvatarAnchorKey.self){if !profileSheet && !$0.isEmpty && profileAnchor != $0{profileAnchor=$0}}
         .accessibilityHidden(profileSheet || (spectrumEnabled && navigation.statsTrack != nil))

@@ -10,6 +10,22 @@ struct PlaylistFolders: Codable {
     }
     var folders: [Folder] = []
     var locations: [UUID: UUID] = [:]
+    // Older per-account directories have no pins key.
+    private(set) var pins: [UUID]? = nil
+
+    static func storageKey(owner: String?) -> String {
+        "MT.playlistFolders." + (owner.map { "account." + $0 } ?? "local")
+    }
+
+    mutating func togglePin(_ id: UUID) {
+        if pins?.contains(id) == true { pins?.removeAll { $0 == id } }
+        else { pins = (pins ?? []) + [id] }
+    }
+
+    mutating func retainPlaylists(_ valid: Set<UUID>) {
+        locations = locations.filter { valid.contains($0.key) }
+        pins?.removeAll { !valid.contains($0) }
+    }
 
     func folder(_ id: UUID?) -> Folder? { folders.first { $0.id == id } }
     func ancestors(_ id: UUID?) -> [Folder] {

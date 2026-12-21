@@ -184,7 +184,8 @@ final class ModeHoldControl: UIControl {
     }
     private var origin: CGPoint?
     private var started: CFTimeInterval = 0
-    private var initial: CGFloat = 0
+    private static let feedbackDelay: CFTimeInterval = 0.30
+    private var pendingHold: Timer?
     private var full = false
     private var display: CADisplayLink?
     var glass = false { didSet { if oldValue != glass { setNeedsLayout() } } }
@@ -200,7 +201,7 @@ final class ModeHoldControl: UIControl {
     var reduced = false
     var canHold = true {
         didSet {
-            if !canHold && origin != nil && display != nil {
+            if oldValue && !canHold && origin != nil {
                 cancelPress()
             }
         }
@@ -256,16 +257,24 @@ final class ModeHoldControl: UIControl {
         guard origin == nil else { return false }
         origin = touch.location(in: nil)
         stateChanged(true)
+        reveal.removeAnimation(forKey: "retract")
         guard canHold else { return true }
         started = CACurrentMediaTime()
-        initial = reveal.presentation()?.bounds.width ?? reveal.bounds.width
-        reveal.removeAllAnimations()
-        width(initial)
-        full = false
+        // A regular tab tap should never start a fill or a retraction.
+        let timer = Timer(timeInterval: Self.feedbackDelay, target: self, selector: #selector(startHold(_:)),
+                          userInfo: nil, repeats: false)
+        pendingHold = timer
+        RunLoop.main.add(timer, forMode: .common)
+        return true
+    }
+
+    @objc private func startHold(_ timer: Timer) {
+        guard timer === pendingHold else { return }
+        pendingHold = nil
+        guard canHold, origin != nil else { cancelPress(); return }
         let tick = CADisplayLink(target: self, selector: #selector(updateHold))
         display = tick
         tick.add(to: .main, forMode: .common)
-        return true
     }
 
     override func continueTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {
@@ -278,22 +287,24 @@ final class ModeHoldControl: UIControl {
         return true
     }
 
+    // Measure both thresholds from touch-down, including on a busy run loop.
+    static func indicatorProgress(after elapsed: CFTimeInterval) -> CGFloat {
+        let duration: CFTimeInterval = 0.65
+        return CGFloat(min(1, max(0, (elapsed - feedbackDelay) / (duration - feedbackDelay))))
+    }
+
     @objc private func updateHold() {
         guard canHold, origin != nil else { cancelPress(); return }
         if full { finish(confirmed: true); return }
-        let fraction = min(1, CGFloat((CACurrentMediaTime() - started)/0.65))
-        width(initial + (indicatorFrame.width - initial) * fraction)
+        let fraction = Self.indicatorProgress(after: CACurrentMediaTime() - started)
+        width(indicatorFrame.width * fraction)
         full = fraction >= 1
     }
 
     private func finish(confirmed: Bool) {
         guard origin != nil else { return }
-        origin = nil
-        display?.invalidate()
-        display = nil
-        full = false
         let from = reveal.bounds.width
-        width(0)
+        stop()
         if !reduced && from > 0 {
             let retract = CABasicAnimation(keyPath: "bounds.size.width")
             retract.fromValue = from
@@ -316,6 +327,8 @@ final class ModeHoldControl: UIControl {
     @objc private func cancelPress() { finish(confirmed: false) }
     override func cancelTracking(with event: UIEvent?) { cancelPress() }
     func stop() {
+        pendingHold?.invalidate()
+        pendingHold = nil
         display?.invalidate()
         display = nil
         origin = nil

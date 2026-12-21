@@ -101,10 +101,13 @@ struct CloudLog: Codable, Identifiable {
         markMissing(account.id,folder:folder.id)
         save(copy,rescan:true)
     }
-    func hide(_ track: CloudTrack) {
-        if scanning.contains(track.account) { cancel(track.account) }
-        hidden.insert(CloudHash.hex(track.identity))
-        checkpoints[track.account] = nil
+    func hide(_ tracks: [CloudTrack]) {
+        guard !tracks.isEmpty else { return }
+        for account in Set(tracks.map(\.account)) {
+            if scanning.contains(account) { cancel(account) }
+            checkpoints[account] = nil
+        }
+        for track in tracks { hidden.insert(CloudHash.hex(track.identity)) }
         persist()
         recount()
     }
