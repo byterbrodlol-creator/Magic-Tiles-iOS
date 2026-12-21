@@ -46,7 +46,8 @@ cleanup(){
 
 (cd "$apk_dir" && sha256sum -c SHA256SUMS)
 adb start-server
-emulator -avd port-check -port 5554 -accel on -no-window -no-boot-anim -no-snapshot -no-audio -no-metrics -gpu swiftshader_indirect </dev/null >"$RUNNER_TEMP/emulator.log" 2>&1 &
+# Use the current software renderer and GLES for this GLES-only UI smoke.
+emulator -avd port-check -port 5554 -accel on -no-window -no-boot-anim -no-snapshot -no-audio -no-metrics -gpu swiftshader -feature -Vulkan </dev/null >"$RUNNER_TEMP/emulator.log" 2>&1 &
 emu=$!
 trap cleanup EXIT
 (
