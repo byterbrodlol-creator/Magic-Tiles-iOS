@@ -63,6 +63,28 @@ enum ProfileCardEffect: String, CaseIterable {
     }
 }
 
+/// The music and game cards follow the same preference, even if the
+/// user only changed the local effect and kept all public colors.
+struct ProfileCardBackdrop: View {
+    let profile: AccountProfile
+    let palette: ThemeStyle.Palette
+    let motionPaused: Bool
+    @AppStorage private var choice: ProfileCardEffect
+
+    init(profile: AccountProfile, palette: ThemeStyle.Palette, motionPaused: Bool) {
+        self.profile = profile
+        self.palette = palette
+        self.motionPaused = motionPaused
+        _choice = AppStorage(wrappedValue: .inherit, ProfileCardEffect.key(profile.id))
+    }
+
+    var body: some View {
+        ProfileBackdrop(palette: palette, appearance: choice.card(ProfileAppearance.decode(profile.appearance)),
+                        seed: BackdropVariation.seed(profile.id), motionPaused: motionPaused,
+                        compact: true, stars: choice.starsOnCard)
+    }
+}
+
 struct ProfileBackdrop:View {
     let palette:ThemeStyle.Palette
     let appearance:ProfileAppearance

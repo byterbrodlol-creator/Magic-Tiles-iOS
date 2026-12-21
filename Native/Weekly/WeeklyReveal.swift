@@ -47,8 +47,11 @@ struct WeeklyTravel: PreferenceKey {
 
 extension View {
     func weeklyBanner() -> some View {
-        anchorPreference(key: WeeklyBounds.self, value: .bounds) { ["banner": $0] }
-            .padding(.bottom, 44)
+        // Writing a new preference here would discard the nested avatar
+        // anchor and put the moving image at its destination on frame one.
+        transformAnchorPreference(key: WeeklyBounds.self, value: .bounds) { bounds, banner in
+            bounds["banner"] = banner
+        }.padding(.bottom, 44)
     }
 
     func weeklyFace(inBanner: Bool = false) -> some View {
@@ -219,11 +222,12 @@ private struct WeeklyReveal: ViewModifier {
         let avatarEnd = CGPoint(x: leading + 18, y: 32)
         let avatarStart = face.map { CGPoint(x: $0.midX, y: $0.midY) } ?? avatarEnd
         let travel = motion ? fade : (progress < 0.5 ? CGFloat.zero : 1)
-        let insetAtSource: CGFloat = inBanner ? 4 : 0
+        let profileRing = !inBanner && profile != nil && face != nil
+        let insetAtSource: CGFloat = inBanner ? 4 : (profileRing ? 5 : 0)
         let sourceDiameter = max(1, (face?.width ?? 36) - 2 * insetAtSource)
         let diameter = sourceDiameter + (36 - sourceDiameter) * travel
-        let sourceStroke: CGFloat = inBanner && theme != .classic ? 2 : 0
-        let border: Color = inBanner && profile != nil ? ProfileAppearance.decode(profile?.appearance).accent(palette) : .white
+        let sourceStroke: CGFloat = profileRing ? 1.5 : (inBanner && theme != .classic ? 2 : 0)
+        let border: Color = profile != nil ? ProfileAppearance.decode(profile?.appearance).accent(palette) : .white
         return ZStack(alignment: .topLeading) {
             if progress > 0 {
                 // Fade *over* the opaque settings/profile surface. Fading the

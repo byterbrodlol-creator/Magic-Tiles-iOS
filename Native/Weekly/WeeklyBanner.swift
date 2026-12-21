@@ -104,11 +104,8 @@ struct WeeklyBanner: View {
                 .frame(width: geo.size.width, height: geo.size.height)
                 .background {
                     if let profile {
-                        let choice = ProfileCardEffect.saved(profile.id)
-                        ProfileBackdrop(palette: palette, appearance: choice.card(appearance),
-                                        seed: BackdropVariation.seed(profile.id),
-                                        motionPaused: !animate || reduced || drag.fraction >= 0.75,
-                                        compact: true, stars: choice.starsOnCard)
+                        ProfileCardBackdrop(profile: profile, palette: palette,
+                                            motionPaused: !animate || reduced || drag.fraction >= 0.75)
                     } else if classic { Color(white: 0.085) }
                     else {
                         LinearGradient(colors: [Color(white: 0.235), Color(white: 0.10), Color(white: 0.017), Color(white: 0.035)],

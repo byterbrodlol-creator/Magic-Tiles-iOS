@@ -251,6 +251,7 @@ struct ProfileView: View {
         profileScroll
             .background{profileBackground}
             .weeklyReveal(profile: accounts.profile, enabled: !editing && (!publicPreview || privateControls))
+            .environment(\.weeklyProfilePalette, palette)
             .accessibilityHidden(viewingAvatar || securityPage)
             .allowsHitTesting(!viewingAvatar && !securityPage)
             .onPreferenceChange(AvatarPhotoSourceKey.self){if !viewingAvatar{avatarPhotoFrame=$0}}
@@ -443,10 +444,10 @@ struct ProfileView: View {
                 }.frame(maxWidth:.infinity,alignment:.leading).layoutPriority(1)
                 Button{showAvatar(true)}label:{
                     ProfileAvatar(symbol:activeAvatar,jpeg:activePhoto,size:112,nickname:p.nickname,accountID:p.id)
-                        .weeklyFace()
                         .avatarPhotoSource()
                         .background(GeometryReader{geo in Color.clear.preference(key:ProfileDestinationKey.self,value:geo.frame(in:.global))})
                         .padding(5).background{ProfileAvatarRing(accent:activeAppearance.accent(palette),progress:phase)}
+                        .weeklyFace()
                         .opacity(heroInFlight || viewingAvatar ? 0:1)
                 }.buttonStyle(RippleButtonStyle(radius:61,color:accent)).accessibilityLabel("View avatar")
             }
@@ -463,9 +464,9 @@ struct ProfileView: View {
         VStack(spacing:9){
             Button{showAvatar(true)}label:{
                 ProfileAvatar(symbol:activeAvatar,jpeg:activePhoto,size:112,nickname:p.nickname,accountID:p.id)
-                        .weeklyFace()
                     .background(GeometryReader{geo in Color.clear.preference(key:ProfileDestinationKey.self,value:geo.frame(in:.global))})
                     .padding(5).background{ProfileAvatarRing(accent:activeAppearance.accent(palette),progress:reduced ? 1:(entranceProgress ?? 1))}
+                    .weeklyFace()
                     .opacity(heroInFlight ? 0:1)
             }.buttonStyle(RippleButtonStyle(radius:61,color:accent)).accessibilityLabel("View avatar")
             ProfileGlyphReveal(value:p.nickname,font:.custom("AvenirNext-Heavy",size:32),ink:.white,lineHeight:42,
