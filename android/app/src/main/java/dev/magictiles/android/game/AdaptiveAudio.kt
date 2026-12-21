@@ -15,7 +15,15 @@ import kotlinx.coroutines.withContext
 
 internal data class TrackAnalysis(val duration:Double,val attacks:List<Attack>,val bpm:Double?,val loudness:FloatArray=FloatArray(0))
 internal object AdaptiveAudio {
-    suspend fun analyze(context:Context,uri:Uri,progress:(Float)->Unit):TrackAnalysis = withContext(Dispatchers.IO) {
+    suspend fun analyze(context:Context,uri:Uri,progress:(Float)->Unit):TrackAnalysis = decode(context,uri,progress,null,null)
+
+    /** Test probe of the same installed MediaCodec decoder and the exact samples seen by the analyzer. */
+    internal suspend fun traceIngressForParity(context:Context,uri:Uri,
+        onInput:(Int,Int,Float)->Unit,onAnalysis:(Double,Float)->Unit):TrackAnalysis =
+        decode(context,uri,{},onInput,onAnalysis)
+
+    private suspend fun decode(context:Context,uri:Uri,progress:(Float)->Unit,
+        onInput:((Int,Int,Float)->Unit)?,onAnalysis:((Double,Float)->Unit)?):TrackAnalysis = withContext(Dispatchers.IO) {
         val scope=currentCoroutineContext()
         val extractor=MediaExtractor()
         var decoder:MediaCodec?=null
@@ -34,7 +42,7 @@ internal object AdaptiveAudio {
             var rate=input.getInteger(MediaFormat.KEY_SAMPLE_RATE)
             var channels=input.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
             var pcm=AudioFormat.ENCODING_PCM_16BIT
-            var spectral=Spectral(rate)
+            var inputPipeline=AdaptiveDecode(rate,onAnalysis)
             var inputEnded=false
             var done=false
             var lastProgress=-1
@@ -65,8 +73,8 @@ internal object AdaptiveAudio {
                         channels=format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
                         if(format.containsKey(MediaFormat.KEY_PCM_ENCODING)) pcm=format.getInteger(MediaFormat.KEY_PCM_ENCODING)
                         if(newRate!=rate) {
-                            check(spectral.samples==0L){"Audio sample rate changes midstream"}
-                            rate=newRate;spectral=Spectral(rate)
+                            check(inputPipeline.frames==0L){"Audio sample rate changes midstream"}
+                            rate=newRate;inputPipeline=AdaptiveDecode(rate,onAnalysis)
                         }
                         stalls=0
                     }
@@ -92,11 +100,13 @@ internal object AdaptiveAudio {
                                             else->buf.short/32768f
                                         };value+=v;power+=v.toDouble()*v
                                     }
-                                    spectral.rms.addPower(power/channels)
-                                    spectral.push(if(value.isFinite()) value/channels else 0f)
+                                    inputPipeline.rms.addPower(power/channels)
+                                    val mono=if(value.isFinite()) value/channels else 0f
+                                    onInput?.invoke(rate,channels,mono)
+                                    inputPipeline.push(mono)
                                 }
                                 if(duration>0) {
-                                    val p=(spectral.samples/rate.toDouble()/duration*.82).coerceIn(0.0,.82)
+                                    val p=(inputPipeline.frames/rate.toDouble()/duration*.82).coerceIn(0.0,.82)
                                     if((p*100).toInt()>lastProgress) {lastProgress=(p*100).toInt();progress(p.toFloat())}
                                 }
                             }
@@ -106,10 +116,9 @@ internal object AdaptiveAudio {
                     else -> if(++stalls>1800) error("Audio decoder stalled")
                 }
             }
-            val decodedDuration=spectral.samples/rate.toDouble()
+            val decodedDuration=inputPipeline.frames/rate.toDouble()
             check(decodedDuration>0){"The audio track is empty"}
-            val (events,bpm)=spectral.finish(progress){scope.ensureActive()}
-            TrackAnalysis(if(duration>0) duration else decodedDuration,events,bpm,spectral.rms.finish())
+            inputPipeline.finish(if(duration>0)duration else decodedDuration,progress){scope.ensureActive()}
         } finally {
             runCatching{decoder?.release()}
             extractor.release()
@@ -119,14 +128,29 @@ internal object AdaptiveAudio {
     /** Raw fixture ingress into the same spectral analyzer used by MediaCodec, for parity diagnosis. */
     internal fun analyzePcmForParity(samples:FloatArray,rate:Int):TrackAnalysis {
         require(samples.isNotEmpty()&&rate in 8000..384000&&samples.all{it.isFinite()})
-        val spectral=Spectral(rate)
-        for(sample in samples){spectral.rms.sample(sample);spectral.push(sample)}
+        val rms=FxRms(rate);val spectral=Spectral(rate.toDouble())
+        for(sample in samples){rms.sample(sample);spectral.push(sample)}
         val (events,bpm)=spectral.finish({},{})
-        return TrackAnalysis(samples.size.toDouble()/rate,events,bpm,spectral.rms.finish())
+        return TrackAnalysis(samples.size.toDouble()/rate,events,bpm,rms.finish())
+    }
+    private class AdaptiveDecode(rate:Int,private val onAnalysis:((Double,Float)->Unit)?){
+        val rms=FxRms(rate)
+        private val spectral by lazy {Spectral(input.analysisRate)}
+        private val input:AdaptivePcmGroups=AdaptivePcmGroups(rate,::spectrumFrame)
+        private fun spectrumFrame(sample:Float){
+            spectral.push(sample)
+            onAnalysis?.invoke(input.analysisRate,sample)
+        }
+        val frames get()=input.sourceFrames
+        fun push(sample:Float)=input.push(sample)
+        fun finish(duration:Double,progress:(Float)->Unit,check:()->Unit):TrackAnalysis{
+            input.finish()
+            val (events,bpm)=spectral.finish(progress,check)
+            return TrackAnalysis(duration,events,bpm,rms.finish())
+        }
     }
     private data class Frame(val energy:Double,val low:Double,val mid:Double,val high:Double,val pitch:Double,val tonal:Double)
-    private class Spectral(private val rate:Int) {
-        val rms=FxRms(rate)
+    private class Spectral(private val rate:Double) {
         private val n=2048
         private val hop=max(1,(rate*.012).toInt())
         private val dt=hop.toDouble()/rate
