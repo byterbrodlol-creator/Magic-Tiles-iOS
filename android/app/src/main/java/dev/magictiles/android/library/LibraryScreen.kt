@@ -101,7 +101,10 @@ private val categories=listOf("Playlists" to Icons.AutoMirrored.Filled.QueueMusi
         }
     }
     val byId=remember(tracks){tracks.associateBy{it.id}}
-    val albums by produceState(emptyList<AlbumCard>(),tracks,lists,dates){value=withContext(Dispatchers.Default){groupedAlbums(tracks,lists,dates)}}
+    var albums by remember { mutableStateOf(emptyList<AlbumCard>()) }
+    LaunchedEffect(tracks,lists,dates) {
+        albums = withContext(Dispatchers.Default) { groupedAlbums(tracks,lists,dates) }
+    }
     val artistGroups=remember(tracks){tracks.groupBy{it.artist}}
     val title=when(section){"Home"->l("Music library");"List"->selectedList?.name?:l("Playlists");"Folder"->selectedFolder?.name?:l("Playlists");"Album"->albums.firstOrNull{it.key==arg(page)}?.title?:l("Albums");"Artist"->arg(page);else->l(section)}
     val trackPage=section in listOf("Songs","Search","Favorites","FLAC","Album","Artist","List") || spectrum&&section=="Home"&&filter!="Playlists"
@@ -116,7 +119,10 @@ private val categories=listOf("Playlists" to Icons.AutoMirrored.Filled.QueueMusi
             else -> "Local"
         })==source}
     }
-    val visible by produceState(emptyList<Track>(),base,query,sort,reverse,dates){value=withContext(Dispatchers.Default){projectTracks(base,query,sort,reverse,dates)}}
+    var visible by remember { mutableStateOf(emptyList<Track>()) }
+    LaunchedEffect(base,query,sort,reverse,dates) {
+        visible = withContext(Dispatchers.Default) { projectTracks(base,query,sort,reverse,dates) }
+    }
     val isDirectory=section=="Playlists" || section=="Folder" || spectrum&&section=="Home"&&filter=="Playlists"
     val parentId=if(section=="Folder")arg(page).toLongOrNull() else null
     Column(Modifier.fillMaxSize().padding(horizontal=16.dp)){

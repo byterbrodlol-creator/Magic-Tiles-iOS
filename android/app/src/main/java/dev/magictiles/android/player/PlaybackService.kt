@@ -8,6 +8,7 @@ import android.os.Handler
 import android.os.Bundle
 import android.content.SharedPreferences
 import androidx.media3.session.CommandButton
+import androidx.media3.session.SessionError
 import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionResult
 import dev.magictiles.android.library.LibraryStore
@@ -139,11 +140,11 @@ class PlaybackService : MediaSessionService() {
             override fun onCustomCommand(session:MediaSession,controller:MediaSession.ControllerInfo,customCommand:SessionCommand,args:Bundle):ListenableFuture<SessionResult>{
                 if(customCommand!=favCommand)return super.onCustomCommand(session,controller,customCommand,args)
                 val id=player.currentMediaItem?.mediaId
-                if(id==null || id.startsWith("wave-temp:") || !visualPrefs().getBoolean("lockFavorite",true))return Futures.immediateFuture(SessionResult(SessionResult.RESULT_ERROR_NOT_SUPPORTED))
+                if(id==null || id.startsWith("wave-temp:") || !visualPrefs().getBoolean("lockFavorite",true))return Futures.immediateFuture(SessionResult(SessionError.ERROR_NOT_SUPPORTED))
                 val result=SettableFuture.create<SessionResult>()
                 serviceScope.launch{
                     val changed=runCatching { LibraryStore.get(this@PlaybackService).toggleFavorite(id) }.isSuccess
-                    result.set(SessionResult(if(changed)SessionResult.RESULT_SUCCESS else SessionResult.RESULT_ERROR_UNKNOWN))
+                    result.set(SessionResult(if(changed)SessionResult.RESULT_SUCCESS else SessionError.ERROR_UNKNOWN))
                 };return result
             }
             override fun onAddMediaItems(session: MediaSession, controller:MediaSession.ControllerInfo, mediaItems: List<MediaItem>): ListenableFuture<List<MediaItem>> {

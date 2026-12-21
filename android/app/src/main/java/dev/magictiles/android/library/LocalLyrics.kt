@@ -54,7 +54,9 @@ internal object LyricDraft {
 internal object LocalLyrics {
     /** No microphone permission, no remote recognizer and no cloud or network media input. */
     suspend fun draft(ctx:Context,source:Uri,language:String,reference:String,progress:(Int,Int)->Unit):String {
-        require(Build.VERSION.SDK_INT>=34){"Word-timed local transcription requires Android 14 or newer"}
+        if(Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            error("Word-timed local transcription requires Android 14 or newer")
+        }
         require(source.scheme=="file"){"Download the track to this device first"}
         require(SpeechRecognizer.isOnDeviceRecognitionAvailable(ctx)){"On-device recognition is unavailable"}
         val dir=File(ctx.cacheDir,"asr-"+java.util.UUID.randomUUID()).apply{check(mkdirs())}

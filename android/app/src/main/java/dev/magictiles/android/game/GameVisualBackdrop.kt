@@ -97,10 +97,14 @@ private fun DrawScope.particles(preset:String,grains:Grain,score:GameFxTimeline,
     clock:()->Double,rate:()->Double,frame:()->Int,playing:Boolean,beatPulse:Boolean,modifier:Modifier=Modifier){
     val ctx=LocalContext.current.applicationContext;val options=remember{Preset(ctx.getSharedPreferences("rhythm-game",Context.MODE_PRIVATE))}
     val reduced=remember{Settings.Global.getFloat(ctx.contentResolver,Settings.Global.ANIMATOR_DURATION_SCALE,1f)<=0f}
-    val score by produceState<GameFxTimeline?>(null,analysis,options.sensitivity){value=withContext(Dispatchers.Default){GameFxTimeline(analysis.attacks,analysis.loudness,analysis.bpm,options.sensitivity)}}
+    var score by remember(analysis,options.sensitivity){mutableStateOf<GameFxTimeline?>(null)}
+    LaunchedEffect(analysis,options.sensitivity){
+        score=withContext(Dispatchers.Default){GameFxTimeline(analysis.attacks,analysis.loudness,analysis.bpm,options.sensitivity)}
+    }
     val grain=remember(score?.seed){Grain(score?.seed ?: 0)}
-    val lyricPainter by produceState<GameLyricPainter?>(null,lyrics,options.semantic,options.colorWords){
-        value=if(lyrics.isEmpty())null else withContext(Dispatchers.Default){GameLyricPainter(ctx,GameLyricScore(lyrics),options.semantic,options.colorWords)}
+    var lyricPainter by remember(lyrics,options.semantic,options.colorWords){mutableStateOf<GameLyricPainter?>(null)}
+    LaunchedEffect(ctx,lyrics,options.semantic,options.colorWords){
+        lyricPainter=if(lyrics.isEmpty())null else withContext(Dispatchers.Default){GameLyricPainter(ctx,GameLyricScore(lyrics),options.semantic,options.colorWords)}
     }
     Canvas(modifier){
         frame()

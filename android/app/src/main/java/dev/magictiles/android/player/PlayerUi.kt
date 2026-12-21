@@ -309,8 +309,9 @@ internal fun msLabel(ms:Long):String {
     var draft by remember(c.track?.id){mutableStateOf<Float?>(null)}
     var wave by rememberSaveable(canReveal){mutableStateOf(false)}
     val ctx=LocalContext.current.applicationContext;val uri=c.track?.uri
-    val peaks by produceState<FloatArray?>(null,uri,wave,canReveal){
-        value=null;if(uri!=null && canReveal && wave)value=LocalWaveform.load(ctx,uri)
+    var peaks by remember(uri,wave,canReveal){mutableStateOf<FloatArray?>(null)}
+    LaunchedEffect(ctx,uri,wave,canReveal){
+        if(uri!=null && canReveal && wave)peaks=LocalWaveform.load(ctx,uri)
     }
     val dur=c.durationMs
     val frac=draft ?: if(dur<=0)0f else (c.positionMs.toFloat()/dur).coerceIn(0f,1f)

@@ -170,7 +170,11 @@ private fun networkPermits(c:Context):Boolean=runCatching{
         if(active&&current!=null&&player.playing&&!player.buffering)evidence.sample(now/1000.0,SystemClock.elapsedRealtime()/1000.0)else evidence.pause()
     }
     val colors=when(display?.song?.mood?:selected){Mood.Joy->listOf(Color(0xff9e4f20),Color(0xff60284b));Mood.Sad->listOf(Color(0xff384b82),Color(0xff312344));Mood.Calm->listOf(Color(0xff2e6559),Color(0xff273b63));Mood.Energy->listOf(Color(0xff9e2c57),Color(0xff6a359b));else->listOf(Color(0xff533e83),Color(0xff286575))}
-    val waveform by produceState<FloatArray?>(null,wave,current?.track?.uri){value=if(wave&&current!=null)LocalWaveform.load(ctx,current.track.uri) else null}
+    val waveformUri = current?.track?.uri?.takeIf { wave }
+    var waveform by remember(waveformUri) { mutableStateOf<FloatArray?>(null) }
+    LaunchedEffect(ctx,waveformUri) {
+        waveform = waveformUri?.let { LocalWaveform.load(ctx,it) }
+    }
     var cursor by remember(current?.track?.id){mutableStateOf<Float?>(null)}
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom=24.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
         Column(Modifier.fillMaxWidth().background(Brush.linearGradient(if(dark)colors.map{it.copy(alpha=.35f)} else colors),RoundedCornerShape(18.dp)).padding(18.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
