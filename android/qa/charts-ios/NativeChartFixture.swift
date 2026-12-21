@@ -197,7 +197,7 @@ private enum ChartFixtureRecord {
         defer { try? FileManager.default.removeItem(at:dest) }
         let installed=try result.install(in:dest)
         let bytes=try Data(contentsOf:dest.appendingPathComponent(installed.filename))
-        try checked(digest(bytes)==result.manifest.fingerprint && installed.vionImported,"Installed VION bytes changed")
+        try checked(digest(bytes)==result.manifest.fingerprint && installed.vionImported == true,"Installed VION bytes changed")
         var store=CustomMapStore(maps:[:],write:{_ in})
         store.importCharts(result.manifest.charts,fingerprint:installed.fingerprint)
         let received=try result.manifest.charts.first.unwrap()

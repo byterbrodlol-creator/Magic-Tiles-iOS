@@ -60,6 +60,8 @@ xcrun simctl bootstatus "$udid" -b
   while IFS= read -r source; do
     [[ "$source" == "Native/MagicTiles.swift" ]] || sources+=("$source")
   done < Scripts/ios-swift-sources.txt
+  echo "Typecheck the isolated chart runner against the actual pinned Swift source"
+  xcrun --sdk iphonesimulator swiftc -swift-version 5 -parse-as-library -typecheck -whole-module-optimization -D PHONON_PREVIEW -module-name MagicTiles -target "$target" -sdk "$sdk" -I PhononCore/include "${sources[@]}" "$tool/NativeChartFixture.swift"
   xcrun --sdk iphonesimulator swiftc -swift-version 5 -parse-as-library -O -D PHONON_PREVIEW     -module-name MagicTiles -target "$target" -sdk "$sdk" -I PhononCore/include -Xlinker -lc++     "${sources[@]}" "$tool/NativeChartFixture.swift" "$work"/objects/*.o -o "$app/ChartParity"
   bash Scripts/cloud-assets.sh "$app" iphonesimulator
   cp -R Native/Localization/*.lproj "$app/"
