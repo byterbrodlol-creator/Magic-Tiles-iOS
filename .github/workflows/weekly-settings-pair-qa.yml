@@ -1,0 +1,129 @@
+name: Exact paired native Settings screenshots (offline QA)
+
+on:
+  push:
+    branches: ['android/weekly-pair-qa']
+    paths: ['android/qa/pixel/**', '.github/workflows/weekly-settings-pair-qa.yml']
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: android-closed-settings-pair-qa
+  cancel-in-progress: false
+
+jobs:
+  exact-settings-pair:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      PAIR_ANDROID_SHA: 'ae9650ded88c984a766393aab3713b802d31f1c5'
+      BUILD_APK_ID: '17491683333'
+      BUILD_APK_ZIP: '363a5082c5fd7a1053b9ed60ed2fc4c9f9fc81967e40cc4c21d765084bdb63f3'
+      BUILD_APK_SHA: '90faa387cddee0c7945554057f2f9b1f891b5d332c93f868c818d2d49da1f766'
+      BUILD_TEST_ID: '17491971200'
+      BUILD_TEST_ZIP: 'ce1ff1db765cfabaa17872fbdef754abede273a1dbb4fb5edb4a73746d87f637'
+      BUILD_TEST_SHA: '245a374db444257eb5038855fd49a5cc3ce51349bacf310e7344b1c3b2cc8ed1'
+      IOS_BASELINE: 'e07a2c285e634eeea2bf9cfe3c03776a412dbaa0'
+      IOS_REFERENCE_ID: '17433389236'
+      IOS_REFERENCE_ZIP: '348e81d4657a63cbe822e3e41c43ed646fa2f9d05c3c3c8e106c27231112e17c'
+      IOS_ART_ID: '17493970673'
+      IOS_ART_ZIP: '339be664e85ea2da179ea34368fdc7659c466c2b86a5cbde06e0e7026fb12e71'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Read exact offline Swift fixture data only
+        uses: actions/checkout@v4
+        with:
+          ref: e07a2c285e634eeea2bf9cfe3c03776a412dbaa0
+          path: swift-source
+          sparse-checkout: Tests/WeeklyFixture.txt
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Ensure system lossless color and image parser
+        shell: bash
+        run: |
+          if ! python3 -c 'from PIL import Image, ImageCms'; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends python3-pil
+          fi
+          python3 -B -m unittest discover -s android/qa/pixel -p test_pixel_gate.py -v
+      - name: Match immutable native art, iOS screenshots and signed Android apk pair
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          apk_dir="$RUNNER_TEMP/weekly-settings-apks"
+          mkdir -p "$apk_dir"
+          grab(){
+            local id="$1" digest="$2" name="$3"
+            [[ "$id" =~ ^[0-9]+$ && "$digest" =~ ^[0-9a-f]{64}$ ]]
+            gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$name"
+            printf '%s  %s\n' "$digest" "$name" | sha256sum -c
+          }
+          grab "$BUILD_APK_ID" "$BUILD_APK_ZIP" "$apk_dir/app.zip"
+          grab "$BUILD_TEST_ID" "$BUILD_TEST_ZIP" "$apk_dir/test.zip"
+          unzip -p "$apk_dir/app.zip" Magic-Tiles-Android-debug.apk > "$apk_dir/Magic-Tiles-Android-debug.apk"
+          unzip -p "$apk_dir/test.zip" app-debug-androidTest.apk > "$apk_dir/app-debug-androidTest.apk"
+          printf '%s  %s\n' "$BUILD_APK_SHA" "$apk_dir/Magic-Tiles-Android-debug.apk" | sha256sum -c
+          printf '%s  %s\n' "$BUILD_TEST_SHA" "$apk_dir/app-debug-androidTest.apk" | sha256sum -c
+          grab "$IOS_REFERENCE_ID" "$IOS_REFERENCE_ZIP" "$RUNNER_TEMP/ios-weekly-capture.zip"
+          grab "$IOS_ART_ID" "$IOS_ART_ZIP" "$RUNNER_TEMP/ios-weekly-jpeg.zip"
+          test "$(git -C swift-source rev-parse HEAD)" = "$IOS_BASELINE"
+          out="$RUNNER_TEMP/weekly-settings-pair"
+          python3 -B android/qa/pixel/stage_weekly_settings_pair.py \
+            "$RUNNER_TEMP/ios-weekly-capture.zip" "$RUNNER_TEMP/ios-weekly-jpeg.zip" \
+            swift-source/Tests/WeeklyFixture.txt "$out" --arts-sha256 "$IOS_ART_ZIP"
+          python3 - "$out/artifact-provenance.json" <<'PY'
+          import os, sys, json
+          from pathlib import Path
+          names=['PAIR_ANDROID_SHA','BUILD_APK_ID','BUILD_APK_ZIP','BUILD_APK_SHA','BUILD_TEST_ID','BUILD_TEST_ZIP','BUILD_TEST_SHA',
+                 'IOS_BASELINE','IOS_REFERENCE_ID','IOS_REFERENCE_ZIP','IOS_ART_ID','IOS_ART_ZIP']
+          record={k:os.environ[k] for k in names}
+          record['scope']='Closed production Settings endpoint only. Native archived star phase is not synchronized, all app-owned pixels still included. No tap gesture/motion, active player, SAF, or full application claim.'
+          Path(sys.argv[1]).write_text(json.dumps(record,indent=2)+'\n')
+          PY
+      - name: Provision clean Android 15 (exact capture viewport set on device)
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo chmod a+rw /dev/kvm
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+          export ANDROID_USER_HOME="$RUNNER_TEMP/android-user"
+          export ANDROID_EMULATOR_HOME="$ANDROID_USER_HOME"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          printf '%s\n' "ANDROID_USER_HOME=$ANDROID_USER_HOME" "ANDROID_EMULATOR_HOME=$ANDROID_EMULATOR_HOME" "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
+          sdkmanager --install 'emulator' 'platform-tools' 'system-images;android-35;google_apis;x86_64'
+          printf 'no\n' | avdmanager create avd --force --name weekly-pair \
+            --path "$ANDROID_AVD_HOME/weekly-pair.avd" --package 'system-images;android-35;google_apis;x86_64' --device pixel_6
+          if [[ ! -s "$ANDROID_AVD_HOME/weekly-pair.ini" && -s "$ANDROID_AVD_HOME/weekly-pair.avd/config.ini" ]]; then
+            printf 'avd.ini.encoding=UTF-8\npath=%s\ntarget=android-35\n' "$ANDROID_AVD_HOME/weekly-pair.avd" > "$ANDROID_AVD_HOME/weekly-pair.ini"
+          fi
+          test -s "$ANDROID_AVD_HOME/weekly-pair.avd/config.ini"
+          emulator -list-avds | grep -Fx weekly-pair
+      - name: Capture actual production Android settings and enforce strict pixel equality
+        shell: bash
+        run: bash android/qa/pixel/run_weekly_settings_ci.sh
+      - name: Publish real pair and measurement even when the gate fails
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: exact-native-closed-settings-pair
+          path: |
+            ${{ runner.temp }}/weekly-settings-pair/artifact-provenance.json
+            ${{ runner.temp }}/weekly-settings-pair/original-ios-layout-metrics.json
+            ${{ runner.temp }}/weekly-settings-pair/native/reference-inventory.json
+            ${{ runner.temp }}/weekly-settings-pair/pair/input/paired-spec.json
+            ${{ runner.temp }}/weekly-settings-pair/pair/ios/
+            ${{ runner.temp }}/weekly-settings-pair/pair/android/
+            ${{ runner.temp }}/weekly-settings-pair/pair/android-instrumentation.log
+            ${{ runner.temp }}/weekly-settings-pair/results/
+            ${{ runner.temp }}/weekly-settings-pair/emulator.log
+            ${{ runner.temp }}/weekly-settings-pair/device-crash.log
+            ${{ runner.temp }}/weekly-settings-pair/emulator-status.txt
+          if-no-files-found: warn
+          retention-days: 7

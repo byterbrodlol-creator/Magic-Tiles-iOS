@@ -33,7 +33,7 @@ fi
 for f in "$pair"/input/*.json "$pair"/input/weekly-native-art/*.jpg "$pair"/input/weekly-native-art/*.json; do
   rel=${f#"$pair/input/"}
   [[ $rel =~ ^[A-Za-z0-9_.\/-]+$ ]]
-  "${adb[@]}" exec-in "run-as $pkg sh -c 'cat > files/parity-weekly/input/$rel'" < "$f"
+  "${adb[@]}" shell -T "run-as $pkg sh -c 'cat > files/parity-weekly/input/$rel'" < "$f"
 done
 "${adb[@]}" shell am instrument -w -r -e pairedWeekly 1 -e pairAndroidCommit "$commit"   -e class dev.magictiles.android.settings.WeeklySettingsCapture   "$pkg.test/androidx.test.runner.AndroidJUnitRunner" | tee "$pair/android-instrumentation.log"
 grep -Eq '^OK \(1 test\)' "$pair/android-instrumentation.log"
