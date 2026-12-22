@@ -16,8 +16,10 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.unit.dp
@@ -38,6 +40,8 @@ import org.junit.runner.RunWith
 import java.io.File
 import java.security.MessageDigest
 import java.util.TimeZone
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /**
  * Opt-in actual Android compositor capture of the production SettingsContent.
@@ -110,6 +114,7 @@ class WeeklySettingsCapture {
         val destination=File(root,"android")
         assertTrue(destination.isDirectory||destination.mkdirs())
         val cases=JSONArray()
+        val hashes=mutableSetOf<String>()
         val rows=targets.getJSONArray("cases")
         for((slug,look) in editions) {
             val id="weekly-$slug-settings"
@@ -117,9 +122,39 @@ class WeeklySettingsCapture {
             assertEquals(look.label,spec.getString("theme"))
             compose.runOnIdle { appearance.value=look }
             compose.onNodeWithTag("weekly.reveal.handle").assertIsDisplayed()
+            compose.onNodeWithTag("music.appearance.${look.ordinal}").assertIsSelected()
             compose.waitForIdle()
             instrumentation.waitForIdleSync()
-            val photo=requireNotNull(instrumentation.uiAutomation.takeScreenshot())
+            // Compose idle is not a display-presentation barrier. Observe the actual
+            // unchanged app background just inside the approved owned canvas; never
+            // accept a prior-theme screen or paint a test-only marker into its pixels.
+            val rectangle=spec.getJSONArray("owned")
+            val x=rectangle.getInt(0)+4
+            val y=rectangle.getInt(1)+4
+            val expected=Skin(look).base.toArgb()
+            var latest:Bitmap?=null
+            var attempts=0
+            while(latest==null && attempts<6){
+                attempts++
+                val committed=CountDownLatch(1)
+                instrumentation.runOnMainSync {
+                    val decor=activity.window.decorView
+                    check(decor.isHardwareAccelerated) { "Expected the hardware-rendered app window" }
+                    decor.viewTreeObserver.registerFrameCommitCallback { committed.countDown() }
+                    decor.postInvalidateOnAnimation()
+                }
+                assertTrue("Actual window did not submit a frame for ${look.label}",committed.await(4,TimeUnit.SECONDS))
+                val candidate=requireNotNull(instrumentation.uiAutomation.takeScreenshot())
+                check(candidate.width==width && candidate.height==height)
+                val probe=if(candidate.config==Bitmap.Config.HARDWARE) {
+                    val readable=requireNotNull(candidate.copy(Bitmap.Config.ARGB_8888,false))
+                    try { readable.getPixel(x,y) } finally { readable.recycle() }
+                } else candidate.getPixel(x,y)
+                if(probe==expected)latest=candidate else candidate.recycle()
+            }
+            val photo=checkNotNull(latest) { "Current compositor did not present ${look.label}; refusing wrong-theme pixels" }
+            val witness=JSONObject().put("selected",look.ordinal).put("x",x).put("y",y)
+                .put("argb",Integer.toHexString(expected)).put("committed_attempts",attempts)
             val fname="$id.png"; val target=File(destination,fname)
             try{
                 assertEquals(width,photo.width);assertEquals(height,photo.height)
@@ -130,10 +165,11 @@ class WeeklySettingsCapture {
             } finally { photo.recycle() }
             val digest=MessageDigest.getInstance("SHA-256").digest(target.readBytes())
                 .joinToString(""){"%02x".format(it)}
+            check(hashes.add(digest)) { "Same frame cannot witness multiple different Settings themes" }
             val image=JSONObject().put("t_us",0).put("png",fname).put("sha256",digest)
             cases.put(JSONObject().put("id",id).put("theme",look.label)
                 .put("state_sha256",spec.getString("state_sha256")).put("reduced_motion",false)
-                .put("frames",JSONArray().put(image)))
+                .put("presentation_witness",witness).put("frames",JSONArray().put(image)))
         }
         val androidRevision=requireNotNull(InstrumentationRegistry.getArguments().getString("pairAndroidCommit"))
         require(Regex("[a-f0-9]{40}").matches(androidRevision))

@@ -18,13 +18,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
-      PAIR_ANDROID_SHA: 'ae9650ded88c984a766393aab3713b802d31f1c5'
-      BUILD_APK_ID: '17491683333'
-      BUILD_APK_ZIP: '363a5082c5fd7a1053b9ed60ed2fc4c9f9fc81967e40cc4c21d765084bdb63f3'
-      BUILD_APK_SHA: '90faa387cddee0c7945554057f2f9b1f891b5d332c93f868c818d2d49da1f766'
-      BUILD_TEST_ID: '17491971200'
-      BUILD_TEST_ZIP: 'ce1ff1db765cfabaa17872fbdef754abede273a1dbb4fb5edb4a73746d87f637'
-      BUILD_TEST_SHA: '245a374db444257eb5038855fd49a5cc3ce51349bacf310e7344b1c3b2cc8ed1'
+      PAIR_ANDROID_SHA: ${{ github.sha }}
+      ANDROID_PRODUCTION_BASELINE: 'ae9650ded88c984a766393aab3713b802d31f1c5'
+      ANDROID_PRODUCTION_TREE: 'a9ee0f4c031078be5b7d31ce718d6b7fbf1560e6'
+      PHONON_SOURCE_TREE: '3a3ab6ee556da1cf2f4478bb334da9b861872495'
       IOS_BASELINE: 'e07a2c285e634eeea2bf9cfe3c03776a412dbaa0'
       IOS_REFERENCE_ID: '17433389236'
       IOS_REFERENCE_ZIP: '348e81d4657a63cbe822e3e41c43ed646fa2f9d05c3c3c8e106c27231112e17c'
@@ -34,6 +31,39 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+          cache-read-only: true
+      - name: Rebuild only the QA instrumentation with an unchanged production app
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD:android/app/src/main)" = "$ANDROID_PRODUCTION_TREE"
+          test "$(git rev-parse HEAD:PhononCore)" = "$PHONON_SOURCE_TREE"
+          printf '%s  %s\n' e739d13b12b702aabcda85bd8be5588698a2c8ec7337d928e8fbac2a2ea743e1 android/app/build.gradle.kts \
+            2529889e8557a2a5acc78426e664620e0ce5ac0dce33bcbbf5c2f105905763eb android/settings.gradle.kts | sha256sum -c
+          test "$(git rev-parse HEAD)" = "$PAIR_ANDROID_SHA"
+          if ! command -v ffmpeg >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends ffmpeg
+          fi
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install 'platforms;android-35' 'build-tools;35.0.0' 'ndk;27.2.12479018' 'cmake;3.22.1'
+          (cd android && gradle --no-daemon --max-workers=2 -Pkotlin.compiler.execution.strategy=in-process :app:assembleDebug :app:assembleDebugAndroidTest)
+          apk="$RUNNER_TEMP/weekly-settings-apks"
+          mkdir -p "$apk"
+          cp android/app/build/outputs/apk/debug/app-debug.apk "$apk/Magic-Tiles-Android-debug.apk"
+          cp android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk "$apk/app-debug-androidTest.apk"
+          signed="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          "$signed" verify --print-certs "$apk/Magic-Tiles-Android-debug.apk" > "$apk/app-signing.txt"
+          "$signed" verify --print-certs "$apk/app-debug-androidTest.apk" > "$apk/test-signing.txt"
+          cmp "$apk/app-signing.txt" "$apk/test-signing.txt"
+          printf '%s\n' "BUILD_APK_SHA=$(sha256sum "$apk/Magic-Tiles-Android-debug.apk" | cut -d' ' -f1)" \
+            "BUILD_TEST_SHA=$(sha256sum "$apk/app-debug-androidTest.apk" | cut -d' ' -f1)" >> "$GITHUB_ENV"
       - name: Read exact offline Swift fixture data only
         uses: actions/checkout@v4
         with:
@@ -50,26 +80,18 @@ jobs:
             sudo apt-get install -y --no-install-recommends python3-pil
           fi
           python3 -B -m unittest discover -s android/qa/pixel -p test_pixel_gate.py -v
-      - name: Match immutable native art, iOS screenshots and signed Android apk pair
+      - name: Match immutable native art, iOS screenshots and paired fixture data
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
-          apk_dir="$RUNNER_TEMP/weekly-settings-apks"
-          mkdir -p "$apk_dir"
           grab(){
             local id="$1" digest="$2" name="$3"
             [[ "$id" =~ ^[0-9]+$ && "$digest" =~ ^[0-9a-f]{64}$ ]]
             gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$id/zip" > "$name"
             printf '%s  %s\n' "$digest" "$name" | sha256sum -c
           }
-          grab "$BUILD_APK_ID" "$BUILD_APK_ZIP" "$apk_dir/app.zip"
-          grab "$BUILD_TEST_ID" "$BUILD_TEST_ZIP" "$apk_dir/test.zip"
-          unzip -p "$apk_dir/app.zip" Magic-Tiles-Android-debug.apk > "$apk_dir/Magic-Tiles-Android-debug.apk"
-          unzip -p "$apk_dir/test.zip" app-debug-androidTest.apk > "$apk_dir/app-debug-androidTest.apk"
-          printf '%s  %s\n' "$BUILD_APK_SHA" "$apk_dir/Magic-Tiles-Android-debug.apk" | sha256sum -c
-          printf '%s  %s\n' "$BUILD_TEST_SHA" "$apk_dir/app-debug-androidTest.apk" | sha256sum -c
           grab "$IOS_REFERENCE_ID" "$IOS_REFERENCE_ZIP" "$RUNNER_TEMP/ios-weekly-capture.zip"
           grab "$IOS_ART_ID" "$IOS_ART_ZIP" "$RUNNER_TEMP/ios-weekly-jpeg.zip"
           test "$(git -C swift-source rev-parse HEAD)" = "$IOS_BASELINE"
@@ -80,10 +102,10 @@ jobs:
           python3 - "$out/artifact-provenance.json" <<'PY'
           import os, sys, json
           from pathlib import Path
-          names=['PAIR_ANDROID_SHA','BUILD_APK_ID','BUILD_APK_ZIP','BUILD_APK_SHA','BUILD_TEST_ID','BUILD_TEST_ZIP','BUILD_TEST_SHA',
+          names=['PAIR_ANDROID_SHA','ANDROID_PRODUCTION_BASELINE','ANDROID_PRODUCTION_TREE','PHONON_SOURCE_TREE','BUILD_APK_SHA','BUILD_TEST_SHA',
                  'IOS_BASELINE','IOS_REFERENCE_ID','IOS_REFERENCE_ZIP','IOS_ART_ID','IOS_ART_ZIP']
           record={k:os.environ[k] for k in names}
-          record['scope']='Closed production Settings endpoint only. Native archived star phase is not synchronized, all app-owned pixels still included. No tap gesture/motion, active player, SAF, or full application claim.'
+          record['scope']='QA debug APK built from production code held byte-for-byte; added presentation check in instrumentation only. Closed production Settings endpoint only. Native archived star phase is not synchronized, all app-owned pixels still included. No tap gesture/motion, active player, SAF, or full application claim.'
           Path(sys.argv[1]).write_text(json.dumps(record,indent=2)+'\n')
           PY
       - name: Provision clean Android 15 (exact capture viewport set on device)

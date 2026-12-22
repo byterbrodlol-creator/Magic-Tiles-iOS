@@ -35,4 +35,5 @@ for _ in {1..100}; do
 done
 [[ "$booted" == 1 ]]
 bash android/qa/pixel/run_android_weekly_pair.sh "$apk" "$testapk" "$root/pair" "$PAIR_ANDROID_SHA"
+python3 -B android/qa/pixel/check_settings_presentation.py "$root/pair/input/paired-spec.json" "$root/pair/android"
 python3 android/qa/pixel/pixel_gate.py "$root/pair/input/paired-spec.json" "$root/pair/ios" "$root/pair/android" "$root/results"
