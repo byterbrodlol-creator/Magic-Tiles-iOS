@@ -40,8 +40,10 @@ class NativeVionGameRouteTest {
     private val automation get()=instrumentation.uiAutomation
     private val fixture get()=File(context.filesDir,"vion-game-qa")
     private val history get()=GameProgress.get(context).history(null)
-    private fun setup() {
-        org.junit.Assume.assumeTrue(InstrumentationRegistry.getArguments().getString("vionGameRoute")=="1")
+    private fun setup(case:String?=null) {
+        val args=InstrumentationRegistry.getArguments()
+        org.junit.Assume.assumeTrue(if(case==null)args.getString("vionGameRoute")=="1"
+            else args.getString("vionRemainingCase")==case)
         assertNull("Only an offline guest fixture may run",AccountClient.get(context).profile.value)
         assertTrue(context.getSharedPreferences("interface",0).edit().putBoolean("intro.v1",true)
             .putString("language","en").putString("style","Legacy").putString("engine","Adaptive").commit())
@@ -141,7 +143,7 @@ class NativeVionGameRouteTest {
     }
     private fun attempts()=runBlocking { history.first() }
     private fun startAndMiss(track:Track,level:Difficulty,bank:String,revision:String,
-                             nativeNotes:JSONArray,custom:Boolean,role:String):JSONObject {
+                             nativeNotes:JSONArray,custom:Boolean,role:String,exitToMenu:Boolean=true):JSONObject {
         val known=attempts().map{it.id}.toSet()
         waitSong(track)
         assertFalse(snapshot().any{it.textIs("Phonon DSP analysis (neural model unavailable).",false)})
@@ -162,11 +164,153 @@ class NativeVionGameRouteTest {
         assertFalse(attempt.completed)
         val expected=ProgressRules.chartKey(notes(nativeNotes),level,bank,revision)
         assertEquals("all note fields/order/timing are compared by production score identity",expected,attempt.chartKey)
-        tap(requireText("Exit",enabled=true))
-        waitSong(track)
+        if(exitToMenu){
+            tap(requireText("Exit",enabled=true))
+            waitSong(track)
+        }
         return JSONObject().put("role",role).put("expectedNoteCount",nativeNotes.length())
             .put("expectedChartKey",expected).put("observed",attempt.serialized())
     }
+
+    private fun selection()=context.getSharedPreferences("rhythm-game",0).getString("difficulty",null)
+    private fun bankSetting()=context.getSharedPreferences("interface",0).getString("engine",null)
+
+    private fun physicalHard() {
+        assertEquals("NORMAL",selection())
+        tap(requireText("Hard",enabled=true))
+        // App-owned mode written by setDifficulty after the real tap. Android's passive text label
+        // does not inherit the select/check state of the enclosing Material FilterChip.
+        until("production Hard preference"){selection()=="HARD"}
+        observed("production selection HARD")
+    }
+
+    private fun physicalPhonon() {
+        assertEquals("Adaptive",bankSetting())
+        tap(requireDescription("Open game settings"))
+        tap(requireText("Phonon",enabled=true))
+        until("production Phonon preference"){bankSetting()=="Phonon"}
+        observed("production engine Phonon")
+        tap(requireDescription("Open play"))
+    }
+
+    private fun saveScopedReceipt(case:String,row:JSONObject) {
+        File(fixture,"remaining-$case.json").writeText(row.put("case",case).toString())
+    }
+
+    private fun verifyRemainingSignedRoute(case:String,level:Difficulty,bank:String,
+                                           revision:String,source:String,custom:Boolean) {
+        setup(case)
+        assertTrue("Use one fresh guest app for one remaining case",attempts().isEmpty())
+        val golden=JSONObject(File(fixture,"selection-goldens.json").readText())
+        val authored=golden.getJSONObject("authored")
+        val track=runBlocking{
+            val doc=VionDocuments.inspect(context,Uri.fromFile(File(fixture,"ios-export.vion")))
+            try{
+                assertEquals(authored.getString("author"),doc.signer)
+                assertEquals(listOf(Difficulty.NORMAL),doc.maps.map{it.mode})
+                VionDocuments.install(context,doc)
+            }finally{doc.clean()}
+        }
+        assertEquals(authored.getString("audioSha256"),track.id)
+        val authoredNotes=notes(authored.getJSONArray("notes"))
+        assertEquals(authoredNotes,VionDocuments.savedForGame(context,track,Difficulty.NORMAL,"Adaptive"))
+        assertEquals(authoredNotes,VionDocuments.savedForGame(context,track,Difficulty.NORMAL,"Phonon"))
+        val reference=golden.getJSONObject(source)
+        val nativeNotes=reference.getJSONArray("notes")
+        var dspControl:String?=null
+        if(case=="adaptive-hard"){
+            assertNull(VionDocuments.savedForGame(context,track,Difficulty.HARD,"Adaptive"))
+        }else if(case=="phonon-hybrid"){
+            // Ordinary bank removal, fixture-only. The other bank's signed map must remain intact.
+            VionDocuments.clear(context,track,Difficulty.NORMAL,false,"Phonon")
+            assertEquals(authoredNotes,VionDocuments.savedForGame(context,track,Difficulty.NORMAL,"Adaptive"))
+            assertNull(VionDocuments.savedForGame(context,track,Difficulty.NORMAL,"Phonon"))
+            assertEquals("Hybrid",reference.getString("actualBackend"))
+            val dsp=golden.getJSONObject("phononNormalDsp")
+            assertEquals("DSP fallback",dsp.getString("actualBackend"))
+            dspControl=ProgressRules.chartKey(notes(dsp.getJSONArray("notes")),level,bank,revision)
+            assertNotEquals("Even equal-length DSP notes must not masquerade as Hybrid",dspControl,
+                ProgressRules.chartKey(notes(nativeNotes),level,bank,revision))
+        }
+        ActivityScenario.launch(MainActivity::class.java).use {
+            choose(track)
+            if(level==Difficulty.HARD)physicalHard()
+            if(bank=="Phonon")physicalPhonon()
+            waitSong(track)
+            assertEquals(level.name,selection())
+            assertEquals(bank,bankSetting())
+            val row=startAndMiss(track,level,bank,revision,nativeNotes,custom,case,exitToMenu=false)
+            assertTrue(row.getJSONObject("observed").getDouble("wall")>0.0)
+            assertEquals(level.name,selection())
+            assertEquals(bank,bankSetting())
+            saveScopedReceipt(case,row
+                .put("referenceCommit",golden.getString("referenceCommit"))
+                .put("nativeVionSha256",authored.getString("artifactFileSha256"))
+                .put("nativeAuthor",authored.getString("author"))
+                .put("audioSha256",track.id)
+                .put("nativeBackend",if(custom)"Signed authored" else reference.getString("actualBackend"))
+                .put("excludedNativeDspKey",dspControl)
+                .put("observedDifficulty",selection()).put("observedEngine",bankSetting()))
+        }
+    }
+
+    @Test fun adaptiveHardGeneratedAfterPhysicalDifficultyChange() =
+        verifyRemainingSignedRoute("adaptive-hard",Difficulty.HARD,"Adaptive","2","adaptiveHard",false)
+
+    @Test fun phononNormalUsesSavedSignedChartAfterPhysicalEngineChange() =
+        verifyRemainingSignedRoute("phonon-saved",Difficulty.NORMAL,"Phonon","p1","authored",true)
+
+    @Test fun phononNormalUsesNativeHybridWithOnlyWrongBankSaved() =
+        verifyRemainingSignedRoute("phonon-hybrid",Difficulty.NORMAL,"Phonon","p2","phononNormal",false)
+
+    @Test fun silentHardClearsSelectionAndReturnsFromRealChooserWithoutScore() {
+        val case="silent-hard"
+        setup(case)
+        val track=silentFixture("Silent isolated fixture",8)
+        val before=attempts()
+        assertTrue("Use one fresh guest app for one remaining case",before.isEmpty())
+        assertNotNull(VionDocuments.savedForGame(context,track,Difficulty.NORMAL,"Adaptive"))
+        assertNull(VionDocuments.savedForGame(context,track,Difficulty.HARD,"Adaptive"))
+        ActivityScenario.launch(MainActivity::class.java).use {
+            choose(track)
+            tap(requireText("Play",enabled=true))
+            requireDescription("Start")
+            observed("Saved Silent Normal reached actual Ready")
+            // Separate independent receipt already covers physical on-screen Exit; no claim about it here.
+            val down=SystemClock.uptimeMillis()
+            for(action in listOf(KeyEvent.ACTION_DOWN,KeyEvent.ACTION_UP))
+                check(automation.injectInputEvent(KeyEvent(down,SystemClock.uptimeMillis(),action,KeyEvent.KEYCODE_BACK,0),true))
+            waitSong(track)
+            physicalHard()
+            requireText("No playable attacks were detected in this audio.")
+            fun emptyMenu():List<RouteBoardObserver.Node> =
+                until("Hard menu with no selected track or Start"){nodes->
+                    nodes.any{it.textIs("Choose your song",true)} &&
+                        nodes.any{it.textIs("Play",false)&&it.enabled} &&
+                        nodes.none{it.textIs(track.title,true)||it.description=="Start"||it.textIs("MISS",false)||
+                            it.textIs("Import audio",false)}
+                }
+            emptyMenu()
+            tap(requireText("Play",enabled=true))
+            requireText("Import audio",enabled=true)
+            requireText(track.title,merged=true,enabled=true)
+            val actual=snapshot()
+            assertFalse("Chooser must not open the Ready button",actual.any{it.description=="Start"})
+            assertFalse(actual.any{it.textIs("MISS",false)})
+            tap(requireText("Close",enabled=true))
+            emptyMenu()
+            val after=attempts()
+            assertEquals("No added or mutated score row",before,after)
+            assertEquals("HARD",selection())
+            saveScopedReceipt(case,JSONObject().put("audioSha256",track.id)
+                .put("observedDifficulty",selection()).put("observedEngine",bankSetting())
+                .put("normalReady",true).put("hardNoPlayableAttacks",true)
+                .put("chooserOpened",true).put("returnedToUnselectedMenu",true)
+                .put("noStart",true).put("guestScoreRowsBefore",before.size).put("guestScoreRowsAfter",after.size)
+                .put("guestScoresUnchanged",true))
+        }
+    }
+
     @Test fun realSoloRouteKeepsSignedVionPrecedenceAndScoreIdentityScoped() {
         setup()
         observed("begin route")

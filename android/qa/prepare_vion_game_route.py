@@ -59,9 +59,10 @@ def prepare(export_zip, chart_zip, output):
     (output / "ios-export.vion").write_bytes(vion)
     data = {"referenceCommit": IOS, "authored": authored,
             "adaptiveHard": selection("Adaptive", "Hard", "Adaptive native", "legacy-analysis2-rules-e07a2c2", 8),
-            "phononNormal": selection("Phonon 2", "Normal", "Hybrid", "phonon-abi2-analysis4-generator5-basic-pitch-fa5997af", 10)}
+            "phononNormal": selection("Phonon 2", "Normal", "Hybrid", "phonon-abi2-analysis4-generator5-basic-pitch-fa5997af", 10),
+            "phononNormalDsp": selection("Phonon DSP", "Normal", "DSP fallback", "phonon-abi2-analysis4-generator5-dsp", 10)}
     (output / "selection-goldens.json").write_text(json.dumps(data, ensure_ascii=False) + "\n", encoding="utf-8")
-    print("Validated immutable signed Normal, generated Adaptive Hard and generated Hybrid Normal native receipts.")
+    print("Validated immutable signed Normal, generated Adaptive Hard and distinct Hybrid and DSP Normal native receipts.")
 
 
 if __name__ == "__main__":

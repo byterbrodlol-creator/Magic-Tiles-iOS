@@ -1,14 +1,26 @@
 #!/usr/bin/env bash
 # Run only the signed VION game-route witness in a fresh offline Android 15 emulator.
 set -euo pipefail
+if [[ "$#" != 1 ]]; then
+  echo 'Select exactly one remaining VION case: adaptive-hard, phonon-saved, phonon-hybrid, silent-hard' >&2
+  exit 2
+fi
+scope="$1"
+method=$(python3 android/qa/check_vion_remaining_case.py "$scope" --method)
 export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
 export ANDROID_SERIAL=emulator-5554
-out="${RUNNER_TEMP:?}/vion-game-art"
+out="${RUNNER_TEMP:?}/vion-game-art-$scope"
 fixture="$RUNNER_TEMP/vion-game-input"
 apk=android/app/build/outputs/apk/debug/app-debug.apk
 tests=android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 pkg=dev.magictiles.android
 mkdir -p "$out"
+signer="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+"$signer" verify --verbose --print-certs "$apk" >"$out/app-signer.txt"
+"$signer" verify --verbose --print-certs "$tests" >"$out/test-signer.txt"
+app_cert=$(grep -F 'certificate SHA-256 digest:' "$out/app-signer.txt")
+test_cert=$(grep -F 'certificate SHA-256 digest:' "$out/test-signer.txt")
+[[ -n "$app_cert" && "$app_cert" == "$test_cert" ]]
 sha256sum "$apk" "$tests" >"$out/apks.sha256"
 git rev-parse HEAD HEAD:android/app/src/main >"$out/source.txt"
 emulator -version >"$out/emulator-version.txt" 2>&1
@@ -77,19 +89,23 @@ adb install "$apk"
 adb install "$tests"
 stage=fixture-staging
 adb shell "run-as $pkg mkdir -p files/vion-game-qa"
-for name in ios-export.vion selection-goldens.json; do
-  adb shell -T "run-as $pkg sh -c 'cat >files/vion-game-qa/$name'" <"$fixture/$name"
-  adb shell -T "run-as $pkg cat files/vion-game-qa/$name" | cmp "$fixture/$name"
-done
-cp "$fixture/selection-goldens.json" "$out/"
+if [[ "$scope" != silent-hard ]]; then
+  for name in ios-export.vion selection-goldens.json; do
+    adb shell -T "run-as $pkg sh -c 'cat >files/vion-game-qa/$name'" <"$fixture/$name"
+    adb shell -T "run-as $pkg cat files/vion-game-qa/$name" | cmp "$fixture/$name"
+  done
+  cp "$fixture/selection-goldens.json" "$out/"
+fi
 stage=art-route
 offline_status || { echo "Offline state was lost before ART" >&2; exit 1; }
+args=(-e vionRemainingCase "$scope" -e class "'$method'")
+files=("remaining-$scope.json" board-observer.log)
 set +e
-timeout 500 adb shell am instrument -w -r -e vionGameRoute 1 -e class \
-  "$pkg.game.NativeVionGameRouteTest" "$pkg.test/androidx.test.runner.AndroidJUnitRunner" | tee "$out/instrumentation.txt"
+timeout 500 adb shell am instrument -w -r "${args[@]}" \
+  "$pkg.test/androidx.test.runner.AndroidJUnitRunner" | tee "$out/instrumentation.txt"
 art_status=${PIPESTATUS[0]}
 set -e
-for name in game-selection.json no-stale-tiles.json ready-exit-probe.json board-observer.log; do
+for name in "${files[@]}"; do
   if adb shell "run-as $pkg test -f files/vion-game-qa/$name"; then
     adb shell -T "run-as $pkg cat files/vion-game-qa/$name" >"$out/$name"
   fi
@@ -97,28 +113,4 @@ done
 stage=receipt-validation
 offline_status || { echo "Offline state was lost during ART" >&2; exit 1; }
 [[ "$art_status" == 0 ]]
-tr -d '\r' <"$out/instrumentation.txt" | grep -Fx 'OK (3 tests)'
-python3 - "$out" <<'PY'
-import json
-from pathlib import Path
-import sys
-out = Path(sys.argv[1])
-raw = (out / "instrumentation.txt").read_text()
-assert raw.count("INSTRUMENTATION_STATUS_CODE: 0\n") == 3, "Expected three real passing ART cases"
-assert all(f"INSTRUMENTATION_STATUS_CODE: {n}\n" not in raw for n in (-1, -2, -3, -4)), "No fail/skip allowed"
-receipt = json.loads((out / "game-selection.json").read_text())
-assert [r["role"] for r in receipt["observedRoutes"]] == [
-    "adaptive-normal-authored", "adaptive-hard-generated-wrong-difficulty", "phonon-normal-authored",
-    "phonon-normal-generated-wrong-bank"]
-assert len({r["observed"]["chartKey"] for r in receipt["observedRoutes"]}) == 4
-empty = json.loads((out / "no-stale-tiles.json").read_text())
-assert empty["hardMissingRemainedInSongChooser"] and empty["noNewScoreRow"]
-observer=(out / "board-observer.log").read_text()
-assert observer.count("natural MISS ") == 4, "Expected four actual recorded finish transitions"
-assert "Ready on playable Silent Normal" in observer
-assert "Ready Exit physically returned to menu" in observer
-exit_probe=json.loads((out / "ready-exit-probe.json").read_text())
-assert exit_probe["physicallyReturnedToMenu"]
-assert {0, 1}.issubset({event["action"] for event in exit_probe["windowDeliveredEvents"]})
-assert "Blocked invalid Hard; showed chooser and unchanged guest rows" in observer
-PY
+python3 android/qa/check_vion_remaining_case.py "$scope" "$out"
