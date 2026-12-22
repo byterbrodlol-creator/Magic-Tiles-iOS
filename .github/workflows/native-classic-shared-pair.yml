@@ -1,0 +1,54 @@
+name: Native iOS exact Classic Library and loaded Player (offline QA)
+
+on:
+  push:
+    branches: ['android/classic-media-ios-qa']
+    paths: ['android/qa/classic-ios/**', '.github/workflows/native-classic-shared-pair.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-ios-classic-media-only-qa
+  cancel-in-progress: false
+
+jobs:
+  native-shared-classic-media:
+    runs-on: macos-26
+    timeout-minutes: 32
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+    steps:
+      - name: Check out the isolated visual and asset observation harness
+        uses: actions/checkout@v4
+        with:
+          path: qa
+          persist-credentials: false
+      - name: Check out immutable iOS 0.45.12 production and synthetic fixture source
+        uses: actions/checkout@v4
+        with:
+          path: baseline
+          ref: e07a2c285e634eeea2bf9cfe3c03776a412dbaa0
+          persist-credentials: false
+      - name: Build once, then capture actual native Classic Library and loaded Player
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash qa/android/qa/classic-ios/run_ios_classic_shared_pair.sh \
+            baseline "$RUNNER_TEMP/actual-native-classic-pair" \
+            2>&1 | tee "$RUNNER_TEMP/native-classic-pair.log"
+      - name: Preserve coordinated native endpoints and original same-build media
+        uses: actions/upload-artifact@v4
+        with:
+          name: exact-ios-classic-library-player-reference-04512
+          path: ${{ runner.temp }}/actual-native-classic-pair/
+          if-no-files-found: error
+          retention-days: 7
+      - name: Export diagnostic log on actual capture failure only
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-classic-library-player-diagnostic-only
+          path: ${{ runner.temp }}/native-classic-pair.log
+          if-no-files-found: warn
+          retention-days: 7
