@@ -1,0 +1,57 @@
+name: Native iOS exact Phonon DSP ingress receipts (QA only)
+
+on:
+  push:
+    branches: ['android/phonon-ingress-ios-qa']
+    paths: ['android/qa/charts-ios/ingress/**', '.github/workflows/phonon-ingress-ios-qa.yml']
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: native-ios-phonon-ingress-only-qa
+  cancel-in-progress: false
+
+jobs:
+  native-phonon-converter:
+    runs-on: macos-26
+    timeout-minutes: 25
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+    steps:
+      - name: Check out the isolated PCM observation harness
+        uses: actions/checkout@v4
+        with:
+          path: qa
+          persist-credentials: false
+      - name: Check out exact iOS 0.45.12 production DSP source
+        uses: actions/checkout@v4
+        with:
+          path: baseline
+          ref: e07a2c285e634eeea2bf9cfe3c03776a412dbaa0
+          persist-credentials: false
+      - name: Verify the exact offline synthetic corpus
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17433207338/zip" > "$RUNNER_TEMP/synthetic-offline-inputs.zip"
+          python3 qa/android/qa/charts-ios/ingress/prepare_chart_inputs.py "$RUNNER_TEMP/synthetic-offline-inputs.zip" "$RUNNER_TEMP/chart-inputs"
+      - name: Record actual native Swift decoder/AVAudioConverter and unchanged C++ DSP outputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/actual-ios-phonon-dsp-ingress"
+          bash qa/android/qa/charts-ios/ingress/run_ios_phonon_ingress.sh \
+            baseline "$RUNNER_TEMP/chart-inputs" "$RUNNER_TEMP/actual-ios-phonon-dsp-ingress" \
+            2>&1 | tee "$RUNNER_TEMP/actual-ios-phonon-dsp-ingress/run.log"
+      - name: Publish scoped native PCM and actual DSP chart receipts (no model)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: exact-ios-phonon-dsp-ingress-04512
+          path: ${{ runner.temp }}/actual-ios-phonon-dsp-ingress/
+          if-no-files-found: warn
+          retention-days: 7
