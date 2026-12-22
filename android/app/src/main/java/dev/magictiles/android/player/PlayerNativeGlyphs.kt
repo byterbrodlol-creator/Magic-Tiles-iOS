@@ -41,7 +41,7 @@ private val applePlayEase=CubicBezierEasing(.17f,.12f,.22f,1f)
 
 @Composable internal fun NativePlayButton(
     playing:Boolean,drawing:Int,modifier:Modifier,enabled:Boolean=true,apple:Boolean=true,
-    ink:Color=Color.White,scalePress:Boolean=true,onClick:()->Unit
+    ink:Color=Color.White,scalePress:Boolean=true,appleStageGlyph:Boolean=false,onClick:()->Unit
 ){
     val phase=animateFloatAsState(if(playing)1f else 0f,tween(if(apple)340 else 270,easing=if(apple)applePlayEase else playerEase),label="play replacement")
     PlayerTap(tr(if(playing)"Pause" else "Play"),modifier,enabled,scalePress=scalePress,click=onClick){
@@ -52,10 +52,18 @@ private val applePlayEase=CubicBezierEasing(.17f,.12f,.22f,1f)
             val pa=((p-.38f)/.24f).coerceIn(0f,1f)
             val op=.68f+.32f*strength
             scale(s,s){
-                val tone=if(apple).88f else 1f
-                scale(tone,tone){
-                    glyph(PlayerGlyph.Play,ink.copy(alpha=op*(1-pa)))
-                    glyph(PlayerGlyph.Pause,ink.copy(alpha=op*pa))
+                if(apple && appleStageGlyph){
+                    // Full-size Apple controls use the rounded filled silhouette. Mini and
+                    // Spectrum keep their existing scale and drawing; slot and action stay put.
+                    appleTransportWedge(center+Offset(size.width*.043f,0f),
+                        size.width*.68f,size.height*.765f,ink.copy(alpha=op*(1-pa)))
+                    scale(.88f,.88f){glyph(PlayerGlyph.Pause,ink.copy(alpha=op*pa))}
+                }else{
+                    val tone=if(apple).88f else 1f
+                    scale(tone,tone){
+                        glyph(PlayerGlyph.Play,ink.copy(alpha=op*(1-pa)))
+                        glyph(PlayerGlyph.Pause,ink.copy(alpha=op*pa))
+                    }
                 }
             }
         }
@@ -63,7 +71,8 @@ private val applePlayEase=CubicBezierEasing(.17f,.12f,.22f,1f)
 }
 
 @Composable internal fun NativeSkipButton(
-    forward:Boolean,drawing:Int,modifier:Modifier,apple:Boolean=true,scalePress:Boolean=true,click:()->Unit
+    forward:Boolean,drawing:Int,modifier:Modifier,apple:Boolean=true,scalePress:Boolean=true,
+    appleStageGlyph:Boolean=false,click:()->Unit
 ){
     var serial by remember{mutableIntStateOf(0)}
     val phase=animateFloatAsState(serial.toFloat(),tween(290,easing=LinearEasing),label="skip flight")
@@ -85,18 +94,11 @@ private val applePlayEase=CubicBezierEasing(.17f,.12f,.22f,1f)
                     fun ease(from:Float,to:Float):Float{val t=((p-from)/(to-from)).coerceIn(0f,1f);return t*t*(3-2*t)}
                     fun wedge(x:Float,amount:Float){
                         if(amount<=0)return
-                        val cx=center.x+x*w;val cy=center.y
-                        val hw=w*.52f*amount;val hh=size.height*.36f*amount
-                        val r=hh*.14f
-                        val path=Path().apply{
-                            moveTo(cx-hw,cy-hh+r)
-                            quadraticTo(cx-hw,cy-hh,cx-hw+r,cy-hh)
-                            lineTo(cx+hw-r,cy-r)
-                            quadraticTo(cx+hw,cy,cx+hw-r,cy+r)
-                            lineTo(cx-hw+r,cy+hh)
-                            quadraticTo(cx-hw,cy+hh,cx-hw,cy+hh-r)
-                            close()
-                        };drawPath(path,Color.White.copy(alpha=amount))
+                        val anchor=center+Offset(x*w,0f)
+                        val width=w*1.04f*amount;val height=size.height*.72f*amount
+                        val ink=Color.White.copy(alpha=amount)
+                        if(appleStageGlyph)appleTransportWedge(anchor,width,height,ink)
+                        else miniTransportWedge(anchor,width,height,ink)
                     }
                     val out=ease(0f,.65f);val inside=ease(.31f,1f)
                     wedge(.50f+.32f*out,1-out)
@@ -106,6 +108,37 @@ private val applePlayEase=CubicBezierEasing(.17f,.12f,.22f,1f)
             }
         }
     }
+}
+
+// Keep the mini's existing wedge; its measured Library parity belongs to the dock.
+private fun DrawScope.miniTransportWedge(anchor:Offset,width:Float,height:Float,ink:Color){
+    val l=anchor.x-width/2f;val r=anchor.x+width/2f
+    val y=anchor.y;val t=y-height/2f;val b=y+height/2f
+    val c=height*.07f
+    val p=Path().apply{
+        moveTo(l,t+c);quadraticTo(l,t,l+c,t);lineTo(r-c,y-c);quadraticTo(r,y,r-c,y+c)
+        lineTo(l+c,b);quadraticTo(l,b,l,b-c);close()
+    }
+    drawPath(p,ink)
+}
+
+// A rounded triangle, drawn as native vector geometry (no SF Symbol assets or font dependency).
+// The same section scales independently in each skip-flight wedge without shifting its anchor.
+private fun DrawScope.appleTransportWedge(anchor:Offset,width:Float,height:Float,ink:Color){
+    if(ink.alpha<=0f || width<=0f || height<=0f)return
+    val l=anchor.x-width/2f;val r=anchor.x+width/2f
+    val y=anchor.y;val t=y-height/2f;val b=y+height/2f
+    val c=min(width,height)*.102f
+    val p=Path().apply{
+        moveTo(l,t+c)
+        cubicTo(l,t+c*.18f,l+c*.66f,t-c*.28f,l+c*1.55f,t+c*.13f)
+        lineTo(r-c*.54f,y-c*.8f)
+        cubicTo(r+c*.18f,y-c*.38f,r+c*.18f,y+c*.38f,r-c*.54f,y+c*.8f)
+        lineTo(l+c*1.55f,b-c*.13f)
+        cubicTo(l+c*.66f,b+c*.28f,l,b-c*.18f,l,b-c)
+        close()
+    }
+    drawPath(p,ink)
 }
 
 @Composable internal fun PlayerVector(kind:PlayerGlyph,modifier:Modifier,tint:Color=Color.White,filled:Boolean=false){

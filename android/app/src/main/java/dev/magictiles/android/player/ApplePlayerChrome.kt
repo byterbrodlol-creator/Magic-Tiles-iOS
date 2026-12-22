@@ -162,9 +162,10 @@ internal fun spectrumPlayerAccent(color:Color):Color{
             Row(Modifier.fillMaxWidth().height(if(compact)64.dp else 90.dp),horizontalArrangement=Arrangement.spacedBy(
                 if(compact)22.dp else 34.dp,Alignment.CenterHorizontally),verticalAlignment=Alignment.CenterVertically){
                 val skip=if(compact)28 else 34;val play=if(compact)42 else 52
-                NativeSkipButton(false,skip,Modifier.size((skip+25).dp,(skip+16).dp),click=controller::previous)
-                NativePlayButton(controller.playing,play,Modifier.size((play+22).dp,(play+16).dp),onClick=controller::toggle)
-                NativeSkipButton(true,skip,Modifier.size((skip+25).dp,(skip+16).dp),click=controller::next)
+                NativeSkipButton(false,skip,Modifier.size((skip+25).dp,(skip+16).dp),appleStageGlyph=true,click=controller::previous)
+                NativePlayButton(controller.playing,play,Modifier.size((play+22).dp,(play+16).dp),
+                    appleStageGlyph=true,onClick=controller::toggle)
+                NativeSkipButton(true,skip,Modifier.size((skip+25).dp,(skip+16).dp),appleStageGlyph=true,click=controller::next)
             }
             Spacer(Modifier.height(2.dp))
             AppleVolume(controller,Modifier.fillMaxWidth().padding(horizontal=30.dp))
@@ -194,12 +195,12 @@ internal fun spectrumPlayerAccent(color:Color):Color{
     Row(modifier,verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
         Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(3.dp)){
             Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){
-                Text(track.title,color=Color.White,fontSize=titleSize.sp,lineHeight=(titleSize+3).sp,
+                Text(track.title,color=Color.White,fontSize=titleSize.sp,lineHeight=(titleSize+3).sp,letterSpacing=0.sp,
                     fontWeight=if(pane==PlayerPane.Cover)FontWeight.Bold else FontWeight.Medium,maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.weight(1f,false))
                 if(track.id in controller.picks)WavePickMark()
             }
             Text(track.artist,color=Color.White.copy(alpha=.72f),fontSize=artistSize.sp,lineHeight=(artistSize+2).sp,
-                maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.clickable(enabled=track.artist.isNotBlank(),onClick=artist))
+                letterSpacing=0.sp,maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.clickable(enabled=track.artist.isNotBlank(),onClick=artist))
         }
         if(favoriteAvailable)PlayerTap(tr("Favorites"),Modifier.size(44.dp).testTag("player-favorite"),
             enabled=favoriteEnabled,selected=favorite,click=like){

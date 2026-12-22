@@ -6,9 +6,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.VolumeDown
-import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -18,10 +15,12 @@ import androidx.compose.ui.geometry.*
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -92,7 +91,9 @@ import kotlin.math.*
     val current=if(draft==null)real else (p*duration).roundToLong().coerceIn(0,duration)
     val seek=tr("Offline seek")
     val positionLabel=applePlayerStamp(current)
-    Column(modifier.testTag("apple-player-timeline")){
+    // MusicTimeline's -5pt gap contributes to the measured stack, not only to caption paint.
+    // Keeping it in measurement also positions the weighted cover stage against the real viewport.
+    Column(modifier.testTag("apple-player-timeline"),verticalArrangement=Arrangement.spacedBy((-5).dp)){
         Box(Modifier.fillMaxWidth().height(44.dp).testTag("player-seek").semantics{
             contentDescription=seek
             stateDescription=positionLabel
@@ -102,10 +103,13 @@ import kotlin.math.*
             ApplePaintedRail(p,draft!=null,ctl.playing,Modifier.matchParentSize())
             RailInput(p,0f,duration>0,true,true,Modifier.matchParentSize(),{draft=it},{ctl.seek((it*duration).roundToLong())})
         }
-        Row(Modifier.fillMaxWidth().offset(y=(-5).dp),horizontalArrangement=Arrangement.SpaceBetween){
+        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
             val color=Color.White.copy(alpha=if(draft==null).62f else 1f)
-            Text(positionLabel,color=color,fontSize=12.sp,lineHeight=14.sp,fontWeight=FontWeight.SemiBold,fontFamily=FontFamily.Monospace)
-            Text("−"+applePlayerStamp(duration-current),color=color,fontSize=12.sp,lineHeight=14.sp,fontWeight=FontWeight.SemiBold,fontFamily=FontFamily.Monospace)
+            // Swift uses tabular *digits*; colon/minus retain the system typeface's own widths.
+            val time=TextStyle(fontSize=12.sp,lineHeight=14.sp,fontWeight=FontWeight.SemiBold,
+                letterSpacing=0.sp,fontFeatureSettings="tnum")
+            Text(positionLabel,color=color,style=time)
+            Text("−"+applePlayerStamp(duration-current),color=color,style=time)
         }
     }
 }
@@ -116,7 +120,7 @@ import kotlin.math.*
     val p=(draft ?: ctl.volume).coerceIn(0f,1f)
     val quiet=Color.White.copy(alpha=.72f)
     Row(modifier,verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
-        Icon(Icons.Default.VolumeDown,null,Modifier.size(13.dp),tint=quiet)
+        AppleSpeaker(quiet,loud=false)
         Box(Modifier.weight(1f).height(44.dp).testTag("apple-player-volume").semantics{
             contentDescription=volume
             progressBarRangeInfo=ProgressBarRangeInfo(p,0f..1f)
@@ -132,9 +136,34 @@ import kotlin.math.*
                 }
             },{value->before=null;ctl.adjustSystemVolume(value)})
         }
-        Icon(Icons.Default.VolumeUp,null,Modifier.size(15.dp),tint=quiet)
+        AppleSpeaker(quiet,loud=true)
     }
 }
+/** Apple caption-size speaker mounts. Keep the 44dp seek inputs independent from paint. */
+@Composable private fun AppleSpeaker(ink:Color,loud:Boolean){
+    Canvas(Modifier.size(if(loud)19.dp else 12.dp,12.dp)){
+        val u=size.height/12f
+        val x=(if(loud)1.9f else 1.7f)*u
+        val cone=Path().apply{
+            moveTo(x,4.2f*u);quadraticTo(x,3.8f*u,x+.65f*u,3.8f*u)
+            lineTo(x+2.9f*u,3.8f*u);lineTo(x+5.85f*u,1.05f*u)
+            quadraticTo(x+6.9f*u,.25f*u,x+6.9f*u,1.45f*u)
+            lineTo(x+6.9f*u,10.55f*u);quadraticTo(x+6.9f*u,11.75f*u,x+5.85f*u,10.95f*u)
+            lineTo(x+2.9f*u,8.2f*u);lineTo(x+.65f*u,8.2f*u)
+            quadraticTo(x,8.2f*u,x,7.8f*u);close()
+        }
+        drawPath(cone,ink)
+        if(loud)for(i in 0..2){
+            val d=i.toFloat(); val start=(10.5f+2.05f*d)*u; val h=(1.9f+1.55f*d)*u
+            val wave=Path().apply{
+                moveTo(start,center.y-h)
+                quadraticTo(start+(1.45f+1.05f*d)*u,center.y,start,center.y+h)
+            }
+            drawPath(wave,ink,style=Stroke(.9f*u,cap=StrokeCap.Round))
+        }
+    }
+}
+
 private fun applePlayerStamp(ms:Long):String {
     val seconds=ms.coerceAtLeast(0)/1000L
     return "${seconds/60}:${(seconds%60).toString().padStart(2,'0')}"
