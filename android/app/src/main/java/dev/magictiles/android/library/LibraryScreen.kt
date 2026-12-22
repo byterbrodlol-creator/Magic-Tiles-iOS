@@ -33,6 +33,7 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.platform.ViewConfiguration
 import androidx.compose.ui.semantics.heading
@@ -78,13 +79,15 @@ import kotlinx.coroutines.withContext
 }
 private fun pageKey(page:String)=page.substringBefore(':')
 private fun arg(page:String)=page.substringAfter(':',"")
-private val categories=listOf("Playlists" to Icons.AutoMirrored.Filled.QueueMusic,"Artists" to Icons.Filled.Mic,"Albums" to Icons.Filled.Album,"Songs" to Icons.Filled.MusicNote,
-    "Favorites" to Icons.Filled.Star,"FLAC" to Icons.Filled.GraphicEq,"Wave" to Icons.Filled.Waves,"Online" to Icons.Filled.Language)
+private val categories=listOf("Playlists" to AppleLibrarySymbol.Playlists,"Artists" to AppleLibrarySymbol.Artists,
+    "Albums" to AppleLibrarySymbol.Albums,"Songs" to AppleLibrarySymbol.Songs,"Favorites" to AppleLibrarySymbol.Favorites,
+    "FLAC" to AppleLibrarySymbol.Flac,"Wave" to AppleLibrarySymbol.Wave,"Online" to AppleLibrarySymbol.Online)
 @Composable fun LibraryScreen(
     onPlay:(List<Track>,Int)->Unit,
     onSources:()->Unit,
     onEnqueue:(Track,Boolean)->Unit,
-    currentTrackId:String?
+    currentTrackId:String?,
+    classicDockInset:Dp=0.dp
 ) {
     val context=LocalContext.current
     val store=remember(context){LibraryStore.get(context)}
@@ -171,7 +174,8 @@ private val categories=listOf("Playlists" to Icons.AutoMirrored.Filled.QueueMusi
     val grouped = (spectrum&&page=="Home"&&current=="Songs"&&query.isBlank()) ||
         (!spectrum&&section=="Songs"&&(sort==TrackSort.Added||recentScope))
     var projection by remember(page,current) { mutableStateOf(emptyList<Track>() to emptyList<LibrarySongItem>()) }
-    LaunchedEffect(base,query,sort,reverse,dates,grouped,lists) {
+    // A new destination owns a new projection even if its tracks compare equal to the old list.
+    LaunchedEffect(page,current,base,query,sort,reverse,dates,grouped,lists) {
         projection=withContext(Dispatchers.Default) {
             val ordered=projectTracks(base,query,sort,reverse,dates)
             ordered to groupedSongRows(ordered,if(grouped)lists else emptyList())
@@ -222,7 +226,10 @@ private val categories=listOf("Playlists" to Icons.AutoMirrored.Filled.QueueMusi
     val collectionPage=section=="Album"||section=="List"
     BoxWithConstraints(Modifier.fillMaxSize().background(paper)) {
     val libraryWidth=maxWidth
-    Column(Modifier.fillMaxSize()){
+    // Classic Home draws its natural scroll content underneath the sampled material.
+    // This is bottom scroll clearance, not a change to the window or click geometry.
+    val underlappingHome=page=="Home"&&!spectrum
+    Column(Modifier.fillMaxSize().padding(bottom=if(underlappingHome)0.dp else classicDockInset)){
         if(page=="Home"&&!spectrum) AppleLibraryHomeHeader(
             title,showImport=tracks.isEmpty(),search={open("Search")},importAudio={picker.launch(arrayOf("audio/*","application/ogg","audio/flac"))}
         ) else if(section!="Artist")Row(verticalAlignment=Alignment.CenterVertically,
@@ -302,7 +309,8 @@ private val categories=listOf("Playlists" to Icons.AutoMirrored.Filled.QueueMusi
                     val inset=if(spectrum)16.dp else 20.dp
                     val dragModifier=libraryOrderGesture(lazyState,reorderSet,drag,inset,trailing=!spectrum,onMove=::move)
                     LazyColumn(Modifier.fillMaxSize().then(dragModifier),state=lazyState,
-                        contentPadding=PaddingValues(start=inset,end=inset,top=if(spectrum&&page=="Home")18.dp else 0.dp,bottom=20.dp)){
+                        contentPadding=PaddingValues(start=inset,end=inset,top=if(spectrum&&page=="Home")18.dp else 0.dp,
+                            bottom=20.dp+(if(underlappingHome)classicDockInset else 0.dp))){
                     if(spectrum&&page=="Home"){
                         item("library-search"){
                             SpectrumSearch(query){query=it}
@@ -423,15 +431,16 @@ private fun LazyListScope.albumGrid(rows:List<AlbumCard>,width:Dp,look:Appearanc
         }
     }
 }
-@Composable private fun AppleLibraryCategory(label:String,icon:ImageVector,open:()->Unit){
+@Composable private fun AppleLibraryCategory(label:String,icon:AppleLibrarySymbol,open:()->Unit){
+    val pixel=with(LocalDensity.current){1f.toDp()}
     Box(Modifier.fillMaxWidth().heightIn(min=LibraryGeometry.appleCategory.dp).clickable(onClick=open)){
         Row(Modifier.fillMaxWidth().align(Alignment.Center),verticalAlignment=Alignment.CenterVertically,
             horizontalArrangement=Arrangement.spacedBy(14.dp)){
-            Box(Modifier.width(28.dp),contentAlignment=Alignment.Center){Icon(icon,null,Modifier.size(21.dp),tint=libraryAppleAccent)}
+            Box(Modifier.width(28.dp),contentAlignment=Alignment.Center){AppleLibraryMark(icon,libraryAppleAccent,Modifier.size(25.dp))}
             Text(label,Modifier.weight(1f),fontSize=20.sp,lineHeight=25.sp,letterSpacing=0.sp,color=Color.White,maxLines=1,overflow=TextOverflow.Ellipsis)
-            Icon(Icons.Filled.ChevronRight,null,Modifier.size(13.dp),tint=Color.White.copy(alpha=.32f))
+            AppleLibraryMark(AppleLibrarySymbol.Chevron,Color.White.copy(alpha=.26f),Modifier.size(13.dp))
         }
-        HorizontalDivider(Modifier.align(Alignment.BottomCenter).padding(start=42.dp),color=Color.White.copy(alpha=.16f))
+        HorizontalDivider(Modifier.align(Alignment.BottomCenter).padding(start=42.dp),thickness=pixel,color=Color.White.copy(alpha=.20f))
     }
 }
 @Composable private fun AppleLibraryArtist(name:String,track:Track?,open:()->Unit){

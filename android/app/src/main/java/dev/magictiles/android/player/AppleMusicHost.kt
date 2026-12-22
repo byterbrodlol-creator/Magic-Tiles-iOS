@@ -18,10 +18,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.*
 import androidx.compose.ui.geometry.*
 import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.boundsInRoot
@@ -31,6 +34,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.*
 import androidx.compose.ui.text.font.FontWeight
+import dev.magictiles.android.library.AppleLibraryMark
+import dev.magictiles.android.library.AppleLibrarySymbol
 import dev.magictiles.android.model.Appearance
 import dev.magictiles.android.settings.tr
 import kotlinx.coroutines.launch
@@ -39,6 +44,38 @@ import kotlin.math.*
 internal val LocalMusicAccent=staticCompositionLocalOf<Color?>{null}
 private data class GlassBackdrop(val layer:GraphicsLayer,val origin:Offset)
 private val LocalMusicGlass=staticCompositionLocalOf<GlassBackdrop?>{null}
+
+/** Keep Classic's material within the Library's app-owned drawing pass, not the system insets. */
+internal fun classicLibraryUnderlaps(appearance:Appearance,hasTrack:Boolean):Boolean =
+    appearance==Appearance.IOS18&&hasTrack&&Build.VERSION.SDK_INT>=31
+
+internal fun ContentDrawScope.recordClassicLibraryUnderlay(layer:GraphicsLayer,dimensions:IntSize){
+    // DrawScope's overload retargets this ContentDrawScope to the layer canvas.
+    // GraphicsLayer.record(density, direction, size) alone doesn't move drawContent().
+    layer.record(size=dimensions){this@recordClassicLibraryUnderlay.drawContent()}
+}
+
+@Composable internal fun Modifier.appleClassicLibraryMaterial():Modifier {
+    val backdrop=LocalMusicGlass.current
+    val neutral=MaterialTheme.colorScheme.surface
+    var topLeft by remember{mutableStateOf(Offset.Zero)}
+    return onGloballyPositioned{topLeft=it.positionInRoot()}.drawWithContent {
+        drawRect(neutral)
+        if(backdrop!=null)clipRect {
+            val offset=backdrop.origin-topLeft
+            translate(offset.x,offset.y){drawLayer(backdrop.layer)}
+            // Damp the actual scrolled album/list, never a global cover colour.
+            drawRect(neutral.copy(alpha=.78f))
+        }
+        drawContent()
+        drawRect(Color.White.copy(alpha=.14f),size=Size(size.width,1f))
+    }
+}
+
+/** A topmost hit target for bare dock areas; actual child controls still own every gesture. */
+internal fun Modifier.classicLibraryDockBarrier():Modifier=pointerInput(Unit){
+    awaitPointerEventScope { while(true)awaitPointerEvent(PointerEventPass.Final) }
+}
 
 /** Draw the actual library/settings pixels behind each capsule on Android 12+, never a black dock backing. */
 @Composable internal fun Modifier.appleGlass():Modifier{
@@ -99,13 +136,16 @@ private val LocalMusicGlass=staticCompositionLocalOf<GlassBackdrop?>{null}
     val foreground=rememberGraphicsLayer()
     val blur=rememberGraphicsLayer()
     val density=LocalDensity.current
-    val nativeBlur=liquid && Build.VERSION.SDK_INT>=31
-    SideEffect{
+    val classicMaterial=!liquid&&last==0&&playback.track!=null
+    val classicUnderlap=classicMaterial&&classicLibraryUnderlaps(appearance,true)
+    val nativeBlur=Build.VERSION.SDK_INT>=31&&(liquid||classicUnderlap)
+    val backdropEffect=remember(nativeBlur,density,liquid){
         if(nativeBlur){
-            val radius=with(density){12.dp.toPx()}
-            blur.renderEffect=BlurEffect(radius,radius,TileMode.Clamp)
-        }
+            val radius=with(density){(if(liquid)12 else 52).dp.toPx()}
+            BlurEffect(radius,radius,TileMode.Clamp)
+        }else null
     }
+    SideEffect{blur.renderEffect=backdropEffect}
     fun settle(){
         val at=interactive ?: return
         scope.launch {
@@ -125,28 +165,34 @@ private val LocalMusicGlass=staticCompositionLocalOf<GlassBackdrop?>{null}
         }
     }
     val dockHeight=(if(liquid)72 else 52).dp+(if(playback.track==null)0 else 64).dp
+    // Only shade the underlap plus a blur margin; don't run the broad Classic effect over the whole scene.
+    val backdropTop=if(classicUnderlap)(host.height-with(density){(dockHeight+156.dp).toPx()}).roundToInt().coerceAtLeast(0) else 0
     Box(Modifier.fillMaxSize().background(Color.Black).onGloballyPositioned{host=it.boundsInRoot()}){
         Box(Modifier.fillMaxSize().then(if(nativeBlur&&p<.26f)Modifier.drawWithContent {
             val underlay=this
             val dimensions=IntSize(size.width.roundToInt(),size.height.roundToInt())
-            foreground.record(this,layoutDirection,dimensions){underlay.drawContent()}
+            if(classicUnderlap)recordClassicLibraryUnderlay(foreground,dimensions)
+            else foreground.record(this,layoutDirection,dimensions){underlay.drawContent()}
             drawLayer(foreground)
-            blur.record(this,layoutDirection,dimensions){drawLayer(foreground)}
+            val band=IntSize(dimensions.width,(dimensions.height-backdropTop).coerceAtLeast(1))
+            blur.record(this,layoutDirection,band){translate(top=-backdropTop.toFloat()){drawLayer(foreground)}}
         }else Modifier)){
             content(last,dockHeight)
         }
         if(recap<.999f || busy) {
-            CompositionLocalProvider(LocalMusicGlass provides if(nativeBlur&&p<.26f)GlassBackdrop(blur,host.topLeft)else null){
+            CompositionLocalProvider(LocalMusicGlass provides if(nativeBlur&&p<.26f)
+                GlassBackdrop(blur,host.topLeft+Offset(0f,backdropTop.toFloat())) else null){
                 Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().graphicsLayer{
                     alpha=(1-p/.26f).coerceIn(0f,1f)*(1-recap)
                     translationY=66.dp.toPx()*recap
                 }.then(if(expanded||recap>.01f)Modifier.semantics{invisibleToUser()}else Modifier)
+                    .then(if(classicUnderlap&&dockActive)Modifier.classicLibraryDockBarrier() else Modifier)
                     .padding(bottom=if(liquid)6.dp else 0.dp),
                     verticalArrangement=Arrangement.spacedBy(if(liquid)8.dp else 0.dp)){
                     NativeMiniPlayer(playback,appearance,{if(dockActive)choose(1)},showArtwork=!flying,onArtworkFrame={miniArt=it},onCardFrame={mini=it},
                         onLift={if(dockActive)travel(it,false)},onMore={if(dockActive)playback.track?.let(menu::open)},
-                        contextMenu={menu.Anchor(playback,{choose(0)},{choose(2)})})
-                    AppleMusicDock(liquid,last,choose={if(dockActive)choose(it)},onGame={if(dockActive)onGame()})
+                        contextMenu={menu.Anchor(playback,{choose(0)},{choose(2)})},classicLibraryMaterial=classicMaterial)
+                    AppleMusicDock(liquid,last,choose={if(dockActive)choose(it)},onGame={if(dockActive)onGame()},classicLibraryMaterial=classicMaterial)
                 }
             }
         }
@@ -191,7 +237,7 @@ private val LocalMusicGlass=staticCompositionLocalOf<GlassBackdrop?>{null}
     }
 }
 
-@Composable private fun AppleMusicDock(liquid:Boolean,selected:Int,choose:(Int)->Unit,onGame:()->Unit){
+@Composable private fun AppleMusicDock(liquid:Boolean,selected:Int,choose:(Int)->Unit,onGame:()->Unit,classicLibraryMaterial:Boolean){
     val chooseRef by rememberUpdatedState(choose)
     val current by rememberUpdatedState(selected)
     val game by rememberUpdatedState(onGame)
@@ -200,9 +246,13 @@ private val LocalMusicGlass=staticCompositionLocalOf<GlassBackdrop?>{null}
     val fill=animateFloatAsState(if(hold)1f else 0f,tween(if(hold)650 else 180,easing=LinearEasing),label="mode hold")
     val selection=animateFloatAsState(finger ?: selected.toFloat(),if(finger==null)spring(.87f,390f)else snap(),label="dock lens")
     val scope=rememberCoroutineScope()
-    val rowMaterial=if(liquid)Modifier.padding(horizontal=14.dp).appleGlass() else Modifier.background(Color(0xff242424))
+    val rowMaterial=when {
+        liquid->Modifier.padding(horizontal=14.dp).appleGlass()
+        classicLibraryMaterial->Modifier.appleClassicLibraryMaterial()
+        else->Modifier.background(Color(0xff242424))
+    }
     Box(Modifier.fillMaxWidth().then(rowMaterial).testTag("apple-dock")){
-        if(!liquid)HorizontalDivider(Modifier.align(Alignment.TopCenter),thickness=.5.dp,color=Color.White.copy(alpha=.16f))
+        if(!liquid&&!classicLibraryMaterial)HorizontalDivider(Modifier.align(Alignment.TopCenter),thickness=.5.dp,color=Color.White.copy(alpha=.16f))
         BoxWithConstraints(Modifier.fillMaxWidth().padding(4.dp).height(if(liquid)50.dp else 44.dp).pointerInput(liquid){
             awaitEachGesture {
                 val point=awaitFirstDown(requireUnconsumed=false)
@@ -258,7 +308,10 @@ private val LocalMusicGlass=staticCompositionLocalOf<GlassBackdrop?>{null}
                         if(i==1)customActions=listOf(CustomAccessibilityAction(gameLabel){onGame();true})
                     },verticalArrangement=Arrangement.Center,horizontalAlignment=Alignment.CenterHorizontally){
                         when(i){
-                            0->PlayerVector(PlayerGlyph.Library,Modifier.size(23.dp),color,filled=true)
+                            0->if(liquid)PlayerVector(PlayerGlyph.Library,Modifier.size(23.dp),color,filled=true)
+                                else Box(Modifier.size(23.dp),contentAlignment=Alignment.Center){
+                                    AppleLibraryMark(AppleLibrarySymbol.DockLibrary,color,Modifier.requiredSize(26.dp))
+                                }
                             1->PlayerVector(PlayerGlyph.Play,Modifier.size(22.dp),color)
                             else->Icon(Icons.Default.Settings,null,Modifier.size(22.dp),tint=color)
                         }

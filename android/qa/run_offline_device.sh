@@ -66,6 +66,14 @@ done
 [[ "$booted" == 1 ]] || { tail -100 "$RUNNER_TEMP/emulator.log"; exit 1; }
 
 printf 'lane=%s\nsystem_image=%s\n' "$lane" "${ANDROID_TEST_IMAGE:?}" >&3
+if [[ "${CLASSIC_PRODUCT_CHECKS:-0}" == 1 ]]; then
+  {
+    printf 'lane=%s\nsystem_image=%s\n' "$lane" "$ANDROID_TEST_IMAGE"
+    for prop in ro.product.manufacturer ro.product.model ro.product.device ro.build.fingerprint ro.build.version.release ro.build.version.sdk ro.product.cpu.abi ro.kernel.qemu; do
+      printf '%s=' "$prop"; adb shell getprop "$prop"
+    done
+  } >"$capture/device-provenance.txt"
+fi
 case "$lane" in
   saf)
     # Full genuine Android document picker + production import/playback is still required.
@@ -120,6 +128,14 @@ case "$lane" in
           "$pkg.settings.ProfileAvatarDisplayDecoderTest#dimensionsEncodedBytesAndMalformedInputsFallBackSafely"
           "$pkg.settings.ProfileAvatarDisplayDecoderTest#untouchedPinnedNativeAvatarDecodesInsteadOfShowingInitials"
           "$pkg.game.AdaptiveStereoProductionTest#productionDecodedStereoMatchesEveryOriginalNativeNoteAtAllFourLevels"
+        )
+      fi
+      if [[ "${CLASSIC_PRODUCT_CHECKS:-0}" == 1 ]]; then
+        cases+=(
+          "$pkg.library.ClassicLibraryChromeTest#albumAndFavoritesAreOutlineButDockLibraryStackIsFilled"
+          "$pkg.library.ClassicLibraryChromeTest#classicDockBlocksCoveredAlbumWithoutCapturingMiniControl"
+          "$pkg.library.ClassicLibraryChromeTest#classicUnderlayRecordsChildPixelsRatherThanOnlyPaintingTheForeground"
+          "$pkg.library.LibraryAlbumNavigationTest#classicHomeAlbumBackRefreshesEqualAndDifferentMembership"
         )
       fi
       printf -v selection '%s,' "${cases[@]}"

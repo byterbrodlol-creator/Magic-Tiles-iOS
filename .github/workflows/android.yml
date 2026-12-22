@@ -65,6 +65,15 @@ jobs:
             sudo apt-get install -y --no-install-recommends ffmpeg
           fi
           ffmpeg -hide_banner -encoders 2>/dev/null | grep ' libmp3lame '
+      - name: Verify the exact already-tested Classic product source tree
+        if: github.ref_name == 'android/classic-verified-package'
+        run: |
+          set -euo pipefail
+          test "$(git cat-file -p HEAD | sed -n 's/^parent //p')" = 0f4ecc8d070a49628074c26cd6a1c195af730804
+          test "$(git rev-parse HEAD:android/app/src/main)" = e6fec124cd2cf9b3d5c3994c92f90fed1810df87
+          test "$(git rev-parse HEAD:android/app/build.gradle.kts)" = 21e8c25271291b309800f9ae6d9796503f5e647b
+          test "$(git rev-parse HEAD:PhononCore)" = 3a3ab6ee556da1cf2f4478bb334da9b861872495
+          test ! -e android/qa/classic-pair
       - name: Validate maintained iOS reference inventory
         run: |
           python3 android/qa/parity_inventory.py
@@ -88,6 +97,14 @@ jobs:
           cp "$apk" dist/Magic-Tiles-Android-debug.apk
           cd dist
           sha256sum Magic-Tiles-Android-debug.apk > SHA256SUMS
+          if [[ "$GITHUB_REF_NAME" == android/classic-verified-package ]]; then
+            # Public APK certificate and manifest only; Gradle's normal runner debug signing is untouched.
+            "${ANDROID_HOME}/build-tools/35.0.0/apksigner" verify --verbose --print-certs Magic-Tiles-Android-debug.apk > PUBLIC-SIGNING.txt
+            "${ANDROID_HOME}/build-tools/35.0.0/aapt" dump badging Magic-Tiles-Android-debug.apk > APK-BADGING.txt
+            printf '%s\n' "head=$GITHUB_SHA" "app_source_tree=e6fec124cd2cf9b3d5c3994c92f90fed1810df87" > SOURCE.txt
+            grep -Fx 'Verified using v2 scheme (APK Signature Scheme v2): true' PUBLIC-SIGNING.txt
+            grep -F "package: name='dev.magictiles.android' versionCode='1' versionName='0.45.12-android.1'" APK-BADGING.txt
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: Magic-Tiles-Android-debug
@@ -100,7 +117,7 @@ jobs:
           path: android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
           if-no-files-found: error
       - name: Stage immutable synthetic Android acceptance fixtures
-        if: github.ref_name == 'android/verified-adaptive-avatar'
+        if: contains(fromJSON('["android/verified-adaptive-avatar", "android/classic-verified-package"]'), github.ref_name)
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -111,7 +128,7 @@ jobs:
           python3 -B android/qa/stage_measured_product_fixtures.py "$RUNNER_TEMP/fixture-wav.zip" "$RUNNER_TEMP/fixture-art.zip" \
             "$RUNNER_TEMP/fixture-charts.zip" "$RUNNER_TEMP/measured-product-fixtures"
       - uses: actions/upload-artifact@v4
-        if: github.ref_name == 'android/verified-adaptive-avatar'
+        if: contains(fromJSON('["android/verified-adaptive-avatar", "android/classic-verified-package"]'), github.ref_name)
         with:
           name: measured-product-offline-test-fixtures
           path: ${{ runner.temp }}/measured-product-fixtures/
@@ -139,7 +156,7 @@ jobs:
       fail-fast: false
       matrix:
         # No repeated host-SAF emulation in either correction lane. Ordinary visuals stay independent.
-        lane: ${{ fromJSON(github.ref_name == 'android/verified-adaptive-avatar' && '["art-targeted", "art", "visuals"]' || github.ref_name == 'android/art-corrective-qa' && '["art-targeted", "art"]' || '["saf", "art", "visuals"]') }}
+        lane: ${{ fromJSON(contains(fromJSON('["android/verified-adaptive-avatar", "android/classic-verified-package"]'), github.ref_name) && '["art-targeted", "art", "visuals"]' || github.ref_name == 'android/art-corrective-qa' && '["art-targeted", "art"]' || '["saf", "art", "visuals"]') }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -154,7 +171,7 @@ jobs:
           name: android-instrumentation-fixture
           path: ${{ runner.temp }}/android-tests
       - uses: actions/download-artifact@v4
-        if: github.ref_name == 'android/verified-adaptive-avatar' && (matrix.lane == 'art' || matrix.lane == 'art-targeted')
+        if: contains(fromJSON('["android/verified-adaptive-avatar", "android/classic-verified-package"]'), github.ref_name) && (matrix.lane == 'art' || matrix.lane == 'art-targeted')
         with:
           name: measured-product-offline-test-fixtures
           path: ${{ runner.temp }}/measured-product-fixtures
@@ -193,7 +210,8 @@ jobs:
         shell: bash
         env:
           DEVICE_LANE: ${{ matrix.lane }}
-          MEASURED_PRODUCT_FIXTURES: ${{ github.ref_name == 'android/verified-adaptive-avatar' && '1' || '0' }}
+          MEASURED_PRODUCT_FIXTURES: ${{ contains(fromJSON('["android/verified-adaptive-avatar", "android/classic-verified-package"]'), github.ref_name) && '1' || '0' }}
+          CLASSIC_PRODUCT_CHECKS: ${{ github.ref_name == 'android/classic-verified-package' && '1' || '0' }}
         run: bash android/qa/run_offline_device.sh "$DEVICE_LANE"
       - name: Device evidence (not a full parity certificate)
         uses: actions/upload-artifact@v4
