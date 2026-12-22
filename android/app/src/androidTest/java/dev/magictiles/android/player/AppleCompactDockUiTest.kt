@@ -120,7 +120,7 @@ class AppleCompactDockUiTest {
             compose.onNodeWithTag("apple-player-open").performTouchInput{longClick(center)}
             compose.waitUntil(12_000){compose.onAllNodesWithTag("apple-action-edit").fetchSemanticsNodes().isNotEmpty()}
             // Android's menu root owns its ordinary Back action; use the actual key, not a bypass.
-            androidx.test.espresso.Espresso.pressBack()
+            instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
             compose.waitUntil(12_000){compose.onAllNodesWithTag("apple-action-edit").fetchSemanticsNodes().isEmpty()}
             compose.onNodeWithContentDescription("Play",substring=false).performTouchInput{click(center)}
             compose.waitUntil(12_000){ui{controller.isPlaying}}

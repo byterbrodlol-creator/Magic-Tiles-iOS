@@ -13,13 +13,13 @@ concurrency:
 
 jobs:
   compile:
-    if: ${{ github.event_name == 'push' && !github.event.created && !github.event.deleted && !github.event.forced && github.event.before == 'df2660958876894629598eab3ee04cdcddf1a7ff' && github.ref == 'refs/heads/codex/android-spectrum-compact-compile-qa' }}
+    if: ${{ github.event_name == 'push' && !github.event.created && !github.event.deleted && !github.event.forced && github.event.before == '0b7a97e269adefcf6c2fc8520396a58c0d999c50' && github.ref == 'refs/heads/codex/android-spectrum-compact-compile-qa' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 4
+          fetch-depth: 5
           persist-credentials: false
       - name: Validate exact approved app and test trees
         shell: bash
@@ -35,14 +35,17 @@ jobs:
           SHIPPING = "8df7b87d27a6c08bafccd643dfa80870755c69a3"
           APPROVED = "cb16db673966628cf568faa8caab9f9875142880"
           DIAGNOSTIC = "df2660958876894629598eab3ee04cdcddf1a7ff"
+          PREVIOUS = "0b7a97e269adefcf6c2fc8520396a58c0d999c50"
           BRANCH = "refs/heads/codex/android-spectrum-compact-compile-qa"
           WORKFLOW = ".github/workflows/android-spectrum-compact-compile-qa.yml"
+          BACK_TEST = "android/app/src/androidTest/java/dev/magictiles/android/player/AppleCompactDockUiTest.kt"
+          BACK_BLOB = "b2a2cbe55985912179a3407d5add91f5c32e7f2e"
           APP_SCOPE = "android/app/src/"
           TREES = {
-              "android": "0bce208f1eb2ca61517a24b7ca0af3fb3ce09424",
+              "android": "ebd882686a27acf3cbc68df001ddb235aee1c139",
               "android/app/src/main": "fde0e78c115c1d9cbd17999b52e5933843bb2ebd",
               "android/app/src/test": "444acc038fa972ba883926bc3bc9a4623f698ca5",
-              "android/app/src/androidTest": "9ae3040a0754812cdbb1e39e753f7de9e67f0c55",
+              "android/app/src/androidTest": "66bc0c1f54b6da000decbfdc35b0dc2f873eb648",
               "PhononCore": "3a3ab6ee556da1cf2f4478bb334da9b861872495",
           }
 
@@ -64,13 +67,16 @@ jobs:
               require(os.environ["GITHUB_EVENT_NAME"] == "push")
               require(os.environ["GITHUB_REF"] == BRANCH and event["ref"] == BRANCH)
               require(re.fullmatch(r"[a-f0-9]{40}", head) is not None)
-              require(os.environ["GITHUB_SHA"] == head and event["after"] == head and event["before"] == DIAGNOSTIC)
+              require(os.environ["GITHUB_SHA"] == head and event["after"] == head and event["before"] == PREVIOUS)
               require(event["created"] is False and event["deleted"] is False and event["forced"] is False)
-              require(git("show", "-s", "--format=%P", head) == DIAGNOSTIC)
+              require(git("show", "-s", "--format=%P", head) == PREVIOUS)
+              require(git("show", "-s", "--format=%P", PREVIOUS) == DIAGNOSTIC)
               require(git("show", "-s", "--format=%P", DIAGNOSTIC) == APPROVED)
               require(git("show", "-s", "--format=%P", APPROVED) == SHIPPING)
-              require(changed(DIAGNOSTIC, head) == (WORKFLOW,))
-              require(not changed(DIAGNOSTIC, head, APP_SCOPE))
+              require(changed(PREVIOUS, head) == (WORKFLOW, BACK_TEST))
+              require(changed(PREVIOUS, head, APP_SCOPE) == (BACK_TEST,))
+              require(changed(DIAGNOSTIC, PREVIOUS) == (WORKFLOW,))
+              require(git("rev-parse", f"{head}:{BACK_TEST}") == BACK_BLOB)
               require(changed(APPROVED, DIAGNOSTIC) == (WORKFLOW,))
               for path, digest in TREES.items():
                   require(git("rev-parse", f"{head}:{path}") == digest)
