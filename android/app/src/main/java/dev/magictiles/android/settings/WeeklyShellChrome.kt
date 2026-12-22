@@ -1,7 +1,5 @@
 package dev.magictiles.android.settings
 
-import android.graphics.BitmapFactory
-import android.util.Base64
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
@@ -258,14 +256,7 @@ private fun weeklyAvatarHue(value:String):Float {
     val jpeg=profile?.optString("avatarJpeg").orEmpty()
     val symbol=profile?.optString("avatar").orEmpty().ifBlank{"music.note"}
     val tint=remember(id,name,symbol){Color.hsv(weeklyAvatarHue(id.ifBlank{name.ifBlank{symbol}}),.62f,.82f)}
-    val picture=remember(jpeg){
-        if(jpeg.length !in 60..32768)null else runCatching{
-            val data=Base64.decode(jpeg,Base64.DEFAULT)
-            val bounds=BitmapFactory.Options().apply{inJustDecodeBounds=true}
-            BitmapFactory.decodeByteArray(data,0,data.size,bounds)
-            if(bounds.outWidth !in 1..256||bounds.outHeight !in 1..256)null else BitmapFactory.decodeByteArray(data,0,data.size)?.asImageBitmap()
-        }.getOrNull()
-    }
+    val picture=remember(jpeg){decodeProfileAvatarForDisplay(jpeg)?.asImageBitmap()}
     val inside=(size-pad*2).coerceAtLeast(1.dp)
     Box(modifier.size(size).then(if(border>0.dp)Modifier.border(border,white,CircleShape)else Modifier),contentAlignment=Alignment.Center){
         Box(Modifier.size(inside).clip(CircleShape).background(Brush.linearGradient(listOf(tint,tint.copy(alpha=.35f)))),contentAlignment=Alignment.Center){
