@@ -171,7 +171,8 @@ private val categories=listOf("Playlists" to Icons.AutoMirrored.Filled.QueueMusi
     val grouped = (spectrum&&page=="Home"&&current=="Songs"&&query.isBlank()) ||
         (!spectrum&&section=="Songs"&&(sort==TrackSort.Added||recentScope))
     var projection by remember(page,current) { mutableStateOf(emptyList<Track>() to emptyList<LibrarySongItem>()) }
-    LaunchedEffect(base,query,sort,reverse,dates,grouped,lists) {
+    // A new destination owns a new projection even if its tracks compare equal to the old list.
+    LaunchedEffect(page,current,base,query,sort,reverse,dates,grouped,lists) {
         projection=withContext(Dispatchers.Default) {
             val ordered=projectTracks(base,query,sort,reverse,dates)
             ordered to groupedSongRows(ordered,if(grouped)lists else emptyList())
