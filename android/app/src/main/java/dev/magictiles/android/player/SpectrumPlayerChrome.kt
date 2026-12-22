@@ -40,19 +40,22 @@ import kotlin.math.*
     track:Track,ctl:PlaybackController,pane:PlayerPane,vinyl:Boolean,visible:Boolean,tint:Color,favorite:Boolean,
     library:List<Track>,favorites:Set<String>,onPane:(PlayerPane)->Unit,
     onArtist:()->Unit,onFavorite:()->Unit,onMore:()->Unit,
-    favoriteAvailable:Boolean=!track.id.isEphemeralTrackId(),favoriteEnabled:Boolean=true,paneContent:@Composable BoxScope.()->Unit
+    favoriteAvailable:Boolean=!track.id.isEphemeralTrackId(),favoriteEnabled:Boolean=true,paneContent:@Composable BoxScope.(PlayerPane)->Unit
 ){
     val base=if(vinyl)vinylPlayerBase else spectrumPlayerBase
     val accent by animateColorAsState(tint,tween(500,easing=FastOutSlowInEasing),label="Spectrum artwork accent")
     val reduced=!playerMotionAllowed()
     BoxWithConstraints(Modifier.fillMaxSize().background(base),contentAlignment=Alignment.TopCenter){
         val width=minOf(maxWidth,540.dp)
-        Column(Modifier.width(width).fillMaxHeight().then(if(pane==PlayerPane.Cover)Modifier.verticalScroll(rememberScrollState())else Modifier)){
+        val showCover=pane!=PlayerPane.Lyrics
+        Column(Modifier.width(width).fillMaxHeight()
+            .then(if(pane==PlayerPane.Queue)Modifier.clearAndSetSemantics{} else Modifier)
+            .then(if(showCover)Modifier.verticalScroll(rememberScrollState())else Modifier)){
             Spacer(Modifier.height(12.dp))
-            if(pane==PlayerPane.Cover){
+            if(showCover){
                 SpectrumTrackStrip(ctl.index,ctl.queue.size,accent)
-                SpectrumSleeves(track,ctl,vinyl,accent,base,visible,reduced)
-                SpectrumCaption(track,ctl,accent,vinyl,favorite,reduced,visible,onArtist,onFavorite,onMore,favoriteAvailable,favoriteEnabled)
+                SpectrumSleeves(track,ctl,vinyl,accent,base,visible&&pane==PlayerPane.Cover,reduced)
+                SpectrumCaption(track,ctl,accent,vinyl,favorite,reduced,visible&&pane==PlayerPane.Cover,onArtist,onFavorite,onMore,favoriteAvailable,favoriteEnabled)
                 SpectrumTimeline(ctl,accent,vinyl,Modifier.fillMaxWidth().padding(horizontal=16.dp))
                 SpectrumControls(ctl,accent,vinyl,library,favorites)
                 SpectrumQueueLink(ctl){onPane(PlayerPane.Queue)}
@@ -70,10 +73,11 @@ import kotlin.math.*
                     }
                     PlayerTap(tr("More"),Modifier.size(44.dp),click=onMore){PlayerVector(PlayerGlyph.More,Modifier.size(20.dp))}
                 }
-                Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal=16.dp),content=paneContent)
+                Box(Modifier.weight(1f).fillMaxWidth().padding(horizontal=16.dp)){paneContent(PlayerPane.Lyrics)}
                 SpectrumControls(ctl,accent,vinyl,library,favorites)
             }
         }
+        SpectrumQueueOverlay(pane==PlayerPane.Queue,reduced,{onPane(PlayerPane.Cover)}){paneContent(PlayerPane.Queue)}
     }
 }
 
@@ -230,7 +234,7 @@ import kotlin.math.*
     val line=Color.White.copy(alpha=.13f)
     Column(Modifier.fillMaxWidth().padding(start=16.dp,end=16.dp,top=4.dp)){
         HorizontalDivider(thickness=1.dp,color=line)
-        Row(Modifier.fillMaxWidth().heightIn(min=52.dp).clickable(role=Role.Button,onClick=onOpen).padding(horizontal=2.dp),
+        Row(Modifier.fillMaxWidth().heightIn(min=54.dp).testTag("spectrum-queue-link").clickable(role=Role.Button,onClick=onOpen).padding(horizontal=2.dp),
             verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
             Cover(next,Modifier.size(35.dp))
             Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(2.dp)){
@@ -238,7 +242,7 @@ import kotlin.math.*
                 Text(tr("Next track"),color=spectrumPlayerMuted,fontSize=11.sp,lineHeight=13.sp)
             }
             Text((ctl.queue.size-ctl.index-1).coerceAtLeast(0).toString(),color=spectrumPlayerMuted,fontSize=12.sp,fontFamily=FontFamily.Monospace)
-            PlayerVector(PlayerGlyph.Chevron,Modifier.size(18.dp),Color.White)
+            PlayerVector(PlayerGlyph.Chevron,Modifier.size(18.dp).rotate(180f),Color.White)
         }
         HorizontalDivider(thickness=1.dp,color=line)
     }

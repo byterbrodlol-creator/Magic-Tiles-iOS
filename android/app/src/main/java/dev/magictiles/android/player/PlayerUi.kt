@@ -162,9 +162,9 @@ internal fun msLabel(ms:Long):String {
             val favorite=(tempFavorite?.savedId ?: track.id) in favs
             if(appearance==Appearance.Spectrum){
                 SpectrumPlayerChrome(track,controller,pane,vinyl,artworkVisible,accent,favorite,library,favs,
-                    changePane,{artist=track.artist},toggleFavorite,{menu=true},favoriteAvailable,favoriteEnabled){
-                    if(pane==PlayerPane.Lyrics)LyricsPane(track,controller)
-                    if(pane==PlayerPane.Queue)QueuePane(controller,library,favs)
+                    changePane,{artist=track.artist},toggleFavorite,{menu=true},favoriteAvailable,favoriteEnabled){ displayedPane ->
+                    if(displayedPane==PlayerPane.Lyrics)LyricsPane(track,controller)
+                    if(displayedPane==PlayerPane.Queue)QueuePane(controller,library,favs,accent=accent,vinyl=vinyl,onClose={pane=PlayerPane.Cover})
                 }
             }else{
                 val appleActions=remember{AppleTrackMenu()}
@@ -262,104 +262,21 @@ internal fun msLabel(ms:Long):String {
         }
     }
 }
-@Composable private fun QueuePane(ctl:PlaybackController,library:List<Track>,favorites:Set<String>,apple:Boolean=false){
-    var add by rememberSaveable{mutableStateOf(false)}
-    val tail=ctl.queue.drop((ctl.index+1).coerceAtLeast(0))
-    var editFade by remember{mutableStateOf<Track?>(null)}
-    Column{
-        Row(Modifier.fillMaxWidth().padding(top=8.dp),verticalAlignment=Alignment.CenterVertically){
-            Text(tr(if(apple)"Next" else "Offline queue"),Modifier.weight(1f),fontSize=if(apple)17.sp else 24.sp,
-                fontWeight=FontWeight.Bold,color=White)
-            if(!apple&&ctl.track!=null){
-                val current=ctl.track
-                val fade=rememberLocalAnalysisAvailable(current,true)
-                if(fade&&ctl.durationMs>=100)action(Icons.Default.Tune,tr("Smart Crossfade")){editFade=current}
-            }
-            if(apple){
-                action(if(ctl.shuffle==2)Icons.Default.AutoAwesome else Icons.Default.Shuffle,tr(if(ctl.shuffle==2)"Smart Shuffle" else "Offline shuffle"),ctl.shuffle!=0){ctl.cycleShuffle(library,favorites)}
-                action(if(ctl.repeatMode==androidx.media3.common.Player.REPEAT_MODE_ONE)Icons.Default.RepeatOne else Icons.Default.Repeat,tr("Offline repeat"),ctl.repeatMode!=androidx.media3.common.Player.REPEAT_MODE_OFF){ctl.cycleRepeat()}
-            }
-            action(Icons.Default.Add,tr("Offline add to queue")){add=true}
-        }
-        if(!apple)TextButton(onClick=ctl::randomizeUpcoming,enabled=tail.size>1){Text(tr("Offline shuffle queue"))}
-        if(tail.isEmpty())Text(tr(if(apple)"No results" else "Offline empty queue"),color=Soft,modifier=Modifier.padding(vertical=12.dp))
-        LazyColumn(Modifier.fillMaxSize()){
-            itemsIndexed(tail,key={i,t->t.id+":"+i}){index,t->
-                val at=ctl.index+1+index
-                QueueTrackRow(t,ctl,at,index,tail.size,apple){editFade=t}
-            }
-        }
-    }
-    editFade?.let{pick->FadeEditor(pick,if(ctl.track?.id==pick.id)ctl.durationMs else pick.durationMs){editFade=null}}
-    if(add){
+@Composable internal fun QueueAddDialog(ctl:PlaybackController,library:List<Track>,close:()->Unit){
         var query by rememberSaveable{mutableStateOf("")}
-        AlertDialog(onDismissRequest={add=false},title={Text(tr("Offline add to queue"))},text={Column{
+        AlertDialog(onDismissRequest={close()},title={Text(tr("Offline add to queue"))},text={Column{
             OutlinedTextField(query,{query=it},label={Text(tr("Search"))},singleLine=true)
             LazyColumn(Modifier.heightIn(max=340.dp)){
                 items(library.filter{(it.title+" "+it.artist).contains(query,true)},key={it.id}){t->
                     Row(Modifier.fillMaxWidth().padding(vertical=4.dp),verticalAlignment=Alignment.CenterVertically){
-                        Column(Modifier.weight(1f).clickable{ctl.enqueue(t);add=false}){Text(t.title,maxLines=1,overflow=TextOverflow.Ellipsis);Text(t.artist,fontSize=12.sp,maxLines=1,overflow=TextOverflow.Ellipsis)}
-                        IconButton(onClick={ctl.enqueue(t,true);add=false}){Icon(Icons.Default.PlaylistPlay,tr("Offline play next"))}
-                        IconButton(onClick={ctl.enqueue(t);add=false}){Icon(Icons.Default.PlaylistAdd,tr("Offline add to queue"))}
+                        Column(Modifier.weight(1f).clickable{ctl.enqueue(t);close()}){Text(t.title,maxLines=1,overflow=TextOverflow.Ellipsis);Text(t.artist,fontSize=12.sp,maxLines=1,overflow=TextOverflow.Ellipsis)}
+                        IconButton(onClick={ctl.enqueue(t,true);close()}){Icon(Icons.Default.PlaylistPlay,tr("Offline play next"))}
+                        IconButton(onClick={ctl.enqueue(t);close()}){Icon(Icons.Default.PlaylistAdd,tr("Offline add to queue"))}
                     }
                 }
             }
-        }},confirmButton={TextButton(onClick={add=false}){Text(tr("Done"))}})
-    }
-}
-@OptIn(ExperimentalFoundationApi::class,ExperimentalMaterial3Api::class)
-@Composable private fun QueueTrackRow(t:Track,ctl:PlaybackController,at:Int,index:Int,count:Int,apple:Boolean,onFade:()->Unit){
-    var edit by remember(t.id){mutableStateOf(false)}
-    val fade=rememberLocalAnalysisAvailable(t,edit)&&t.durationMs>=100
-    val temporary=t.id.isEphemeralTrackId()
-    val more=tr("More")
-    val select:()->Unit={val real=ctl.queue.indexOfFirst{it.id==t.id};if(real>ctl.index)ctl.select(real)}
-    val remove:()->Unit={val real=ctl.queue.indexOfFirst{it.id==t.id};if(real>ctl.index)ctl.remove(real)}
-    val content:@Composable ()->Unit={
-        Row(Modifier.fillMaxWidth().heightIn(min=56.dp),verticalAlignment=Alignment.CenterVertically){
-            Row(Modifier.weight(1f).fillMaxHeight().combinedClickable(role=Role.Button,onClick=select,
-                onLongClick={edit=true},onLongClickLabel=more).heightIn(min=56.dp),verticalAlignment=Alignment.CenterVertically){
-                Cover(t,Modifier.size(if(apple)42.dp else 37.dp).clip(if(apple)RoundedCornerShape(7.dp)else RectangleShape))
-                Column(Modifier.weight(1f).padding(horizontal=8.dp)){
-                    Text(t.title,color=White,fontSize=if(apple)16.sp else 14.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
-                    Text(t.artist,color=Soft,fontSize=12.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
-                }
-                if(t.id in ctl.picks)WavePickMark()
-            }
-            Box{
-                IconButton(onClick={edit=true},modifier=Modifier.testTag("queue-row-actions-${t.id}").pointerInput(t.id,at,count) {
-                    var dy=0f
-                    detectVerticalDragGestures(onDragStart={dy=0f},onDragEnd={
-                        val step=(dy/56.dp.toPx()).roundToInt()
-                        if(step!=0&&ctl.queue.getOrNull(at)?.id==t.id&&at>ctl.index)
-                            ctl.move(at,(at+step).coerceIn(ctl.index+1,ctl.queue.lastIndex))
-                    }){change,delta->dy+=delta;change.consume()}
-                }){Icon(if(apple)Icons.Default.MoreHoriz else Icons.Default.DragHandle,more,tint=Soft)}
-                DropdownMenu(expanded=edit,onDismissRequest={edit=false}){
-                    if(fade)DropdownMenuItem(text={Text(tr("Smart Crossfade"))},onClick={edit=false;onFade()})
-                    if(!temporary)DropdownMenuItem(text={Text(tr("Offline play next"))},modifier=Modifier.testTag("queue-play-next"),onClick={edit=false;ctl.enqueue(t,true)})
-                    if(!apple){
-                        DropdownMenuItem(text={Text("↑")},onClick={if(ctl.queue.getOrNull(at)?.id==t.id)ctl.move(at,at-1);edit=false},enabled=index>0)
-                        DropdownMenuItem(text={Text("↓")},onClick={if(ctl.queue.getOrNull(at)?.id==t.id)ctl.move(at,at+1);edit=false},enabled=index<count-1)
-                    }
-                    DropdownMenuItem(text={Text(tr("Remove"),color=MaterialTheme.colorScheme.error)},onClick={edit=false;remove()})
-                }
-            }
-        }
-    }
-    if(apple){
-        val currentRemove by rememberUpdatedState(remove)
-        val swipe=rememberSwipeToDismissBoxState(confirmValueChange={value->
-            if(value==SwipeToDismissBoxValue.EndToStart)currentRemove()
-            // Queue identity drives removal; never keep a recycled row dismissed.
-            false
-        })
-        SwipeToDismissBox(state=swipe,enableDismissFromStartToEnd=false,backgroundContent={
-            if(swipe.targetValue==SwipeToDismissBoxValue.EndToStart)Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.error),
-                contentAlignment=Alignment.CenterEnd){Text(tr("Remove"),Modifier.padding(end=16.dp),color=MaterialTheme.colorScheme.onError)}
-        }){content()}
-    }else content()
-}
+        }},confirmButton={TextButton(onClick={close()}){Text(tr("Done"))}})
+ }
 
 @Composable private fun PlaylistDialog(trackId:String,store:LibraryStore,onClose:()->Unit){
     val lists by remember(store){store.observePlaylists()}.collectAsState(initial=emptyList())

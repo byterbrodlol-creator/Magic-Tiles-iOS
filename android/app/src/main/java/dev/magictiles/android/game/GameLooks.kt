@@ -83,7 +83,7 @@ internal object GameLooks {
     fun save(context:Context,looks:List<SavedGameLook>) {
         context.getSharedPreferences("interface",0).edit().putString(customKey,encoded(looks).toString()).apply()
     }
-    fun resolve(name:String,custom:List<SavedGameLook>,adaptive:Color?=null):GamePalette {
+    fun resolve(name:String,custom:List<SavedGameLook>,adaptive:GamePalette?=null):GamePalette {
         custom.firstOrNull{"Custom:${it.id}".equals(name,true)}?.let{return it.palette}
         return when(name) {
             "Glass"->palette(0xFFBABAFF,0xFF7830F5,0xFF1B1F29,0xFF212436,0xFF121424,
@@ -101,14 +101,8 @@ internal object GameLooks {
                 colors(0xFF999999,0xFFFFFFFF,0xFFBFBFBF,0xFF999999),colors(0xFFD4D9E3,0xFFD4D9E3,0xFF7A7A7A),
                 colors(0xFF575757,0xFF2B2B2B),colors(0xFFD4D9E3,0xFF7A7A7A),colors(0xFF383838,0xFF212121),
                 colors(0xFF383838,0xFF212121))
-            "Adaptive","Profile Adaptive"->{
-                val a=adaptive?:Color(0xFFA8B5D9)
-                fun dark(x:Float)=lerp(a,Color.Black,x)
-                GamePalette(listOf(listOf(a),listOf(dark(.35f)),listOf(dark(.78f)),listOf(dark(.70f)),listOf(dark(.9f)),
-                    listOf(a,dark(.35f),dark(.15f)),listOf(dark(.70f),dark(.91f)),listOf(a,Color.White,dark(.35f),a),
-                    listOf(a,dark(.35f)),listOf(a,dark(.55f)),listOf(a,dark(.35f)),listOf(dark(.86f),Color.Black),
-                    listOf(dark(.64f),Color.Black)))
-            }
+            "Adaptive"->adaptive ?: fallbackAdaptive
+            "Profile Adaptive"->fallbackAdaptive // Never treat arbitrary album art as the account's profile.
             else->palette(0xFF00FFFF,0xFF126BFA,0xFF171B21,0xFF1D212E,0xFF0E0F17,
                 colors(0xFF916EBA,0xFF9966CC),colors(0xFF1C1245,0xFF000000),
                 colors(0xFF00FFFF,0xFF126BFA,0xFFFFFFFF,0xFF00FFFF),colors(0xFF1AF5FF,0xFF17BFFF,0xFF126BFA),
@@ -116,20 +110,18 @@ internal object GameLooks {
                 colors(0xFF055CA8,0xFF031F38,0xFF000000))
         }
     }
-    fun artwork(bitmap:Bitmap):Color {
-        val sampled=Bitmap.createScaledBitmap(bitmap,20,20,true)
-        val counts=IntArray(27);val sums=Array(27){IntArray(3)}
-        for(x in 0 until 20)for(y in 0 until 20){
-            val color=sampled.getPixel(x,y)
-            if(color ushr 24<160)continue
-            val r=color shr 16 and 255;val g=color shr 8 and 255;val b=color and 255
-            if(maxOf(r,g,b)<35)continue
-            val k=(r/86)*9+(g/86)*3+b/86
-            counts[k]++;sums[k][0]+=r;sums[k][1]+=g;sums[k][2]+=b
-        }
-        if(sampled!==bitmap)sampled.recycle()
-        val i=counts.indices.maxBy{counts[it]}
-        return if(counts[i]==0) Color(0xFFA8B5D9) else Color(sums[i][0]/counts[i],sums[i][1]/counts[i],sums[i][2]/counts[i])
+    private fun swatches(v:GameAdaptiveSwatches.Hue)=GamePalette(GameAdaptiveSwatches.roles(v).map { stops->
+        stops.map{Color(it.r.toFloat(),it.g.toFloat(),it.b.toFloat())}
+    })
+    private val fallbackAdaptive by lazy { swatches(GameAdaptiveSwatches.fallback) }
+    fun artwork(bitmap:Bitmap):GamePalette {
+        val w=bitmap.width;val h=bitmap.height
+        if(w<=0 || h<=0)return fallbackAdaptive
+        val ratio=min(1.0,64.0/max(w,h))
+        val thumb=if(ratio==1.0)bitmap else Bitmap.createScaledBitmap(bitmap,max(1,(w*ratio).roundToInt()),max(1,(h*ratio).roundToInt()),true)
+        val px=IntArray(thumb.width*thumb.height)
+        try { thumb.getPixels(px,0,thumb.width,0,0,thumb.width,thumb.height) } finally { if(thumb!==bitmap)thumb.recycle() }
+        return swatches(GameAdaptiveSwatches.hue(px))
     }
 }
 @Composable

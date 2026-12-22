@@ -28,7 +28,9 @@ import androidx.lifecycle.repeatOnLifecycle
 import dev.magictiles.android.game.SocialRoomEntry
 import dev.magictiles.android.game.MatchScreen
 import dev.magictiles.android.game.GameProgress
-import dev.magictiles.android.game.LocalGameSummary
+import dev.magictiles.android.game.GameLooks
+import dev.magictiles.android.sources.SourceSurface
+import dev.magictiles.android.sources.SourceBase
 import dev.magictiles.android.game.Difficulty
 import dev.magictiles.android.library.LibraryStore
 import java.io.ByteArrayOutputStream
@@ -79,47 +81,60 @@ private fun safePhoto(ctx:Context,uri:Uri):String {
         return
     }
     if(codes.isNotEmpty()){RecoveryPage(codes,profile?.optString("username").orEmpty()){codes=emptyList()};return}
+    val gamePreferences=remember(ctx){ctx.getSharedPreferences("interface",Context.MODE_PRIVATE)}
+    val editorial=portal?.editorial ?: (gamePreferences.getString("style","Spectrum")!="Legacy")
+    val gameTheme=gamePreferences.getString("theme","Classic")?:"Classic"
+    val gamePalette=remember(ctx,gameTheme){GameLooks.resolve(gameTheme,GameLooks.all(ctx))}
+    val guest=profile==null && selectedUser==null && sub=="Profile"
     val title=if(selectedUser!=null)"Player profile"
-        else if(portal?.editorial==true&&profile==null&&sub=="Profile")"ACCOUNT" else sub
-    val base=if(portal?.editorial==true)Color(0xff111310)else k.base
+        else if(editorial&&guest)"ACCOUNT" else sub
+    val base=if(guest&&editorial)SourceBase else if(portal?.editorial==true)Color(0xff111310)else k.base
     // Apple's own signed-in/guest overview has a local recap. A visitor, editing
     // form, or account submenu must never expose the device's report.
     val privateOverview=sub=="Profile"&&selectedUser==null
     key(profile?.optString("id")){
       WeeklyRecapSurface(profile,prefs,reduced,privateOverview,weeklyReader,handleTag="profile.weekly.handle",
           launchAvatarInset=0.dp,launchAvatarRing=if(portal==null&&profile!=null)1.dp else 0.dp){weekly->
-       Column(Modifier.fillMaxSize().background(base)){
-        if(portal!=null)EmbeddedProfileToolbar(title,portal.editorial,portal.entrance,::back)
+       Column(Modifier.fillMaxSize().then(if(guest&&!editorial)Modifier.background(androidx.compose.ui.graphics.Brush.linearGradient(gamePalette.menu)) else Modifier.background(base))){
+        if(guest&&editorial)EmbeddedProfileToolbar(title,editorial,portal?.entrance?:1f,guest=true,close=::back)
+        else if(!guest&&portal!=null)EmbeddedProfileToolbar(title,editorial,portal.entrance,close=::back)
         Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState(),enabled=!weekly.front).imePadding(),
           horizontalAlignment=Alignment.CenterHorizontally){
-       Column(Modifier.widthIn(max=if(portal!=null)580.dp else Dp.Infinity).fillMaxWidth()
-           .padding(if(portal!=null)20.dp else 16.dp),verticalArrangement=Arrangement.spacedBy(if(portal!=null)16.dp else 10.dp)){
-        if(portal==null){
+       Column(Modifier.widthIn(max=if(guest||portal!=null)580.dp else Dp.Infinity).fillMaxWidth()
+           .padding(if(guest||portal!=null)20.dp else 16.dp),verticalArrangement=Arrangement.spacedBy(if(guest||portal!=null)16.dp else 10.dp)){
+        if(guest&&!editorial)EmbeddedProfileToolbar(title,false,portal?.entrance?:1f,guest=true,close=::back)
+        if(portal==null&&!guest){
             TextButtonCompat("‹  "+tr("Back"),::back)
             Title(title,29)
         }
-        if(busy)LinearProgressIndicator(Modifier.fillMaxWidth())
-        if(message.isNotEmpty())Hint(message)
+        if(busy&&!guest)LinearProgressIndicator(Modifier.fillMaxWidth())
+        if(!guest&&message.isNotEmpty())Hint(message)
         val me=profile
         if(me==null){
-            var flow by rememberSaveable{mutableIntStateOf(0)};var user by remember{mutableStateOf("")};var pass by remember{mutableStateOf("")};var nick by remember{mutableStateOf("")};var recovery by remember{mutableStateOf("")};var importGuest by remember{mutableStateOf(false)}
             if(privateOverview)Column {
                 Row(Modifier.then(weekly.bannerBounds).fillMaxWidth()
-                    .background(if(portal?.editorial==true)Color(0xff262924)else k.panel).padding(16.dp),
+                    .background(SourceSurface).padding(16.dp),
                     horizontalArrangement=Arrangement.spacedBy(12.dp),verticalAlignment=Alignment.CenterVertically){
-                    Text(tr("Weekly music statistics"),Modifier.weight(1f),color=k.ink,fontSize=17.sp,
+                    Text(tr("Weekly music statistics"),Modifier.weight(1f),color=Color.White,fontSize=17.sp,
                         fontWeight=androidx.compose.ui.text.font.FontWeight.SemiBold)
                     WeeklyProfileAvatar(null,52.dp,0.dp,modifier=weekly.avatarBounds.alpha(if(weekly.hideLaunchedAvatar)0f else 1f))
                 }
                 Spacer(Modifier.height(44.dp))
             }
-            LocalGameSummary();WeeklyPersonal(weeklyReader)
-            Segments(listOf("Sign in","Register","Recover"),flow,{flow=it;pass="";recovery=""})
-            Field("Username",user){user=it};if(flow==1){Field("Nickname",nick){nick=it};Sw("Import local progress",importGuest){importGuest=it}}
-            if(flow==2)Field("Recovery code",recovery,true){recovery=it}
-            Field(if(flow==2)"New password"else "Password",pass,true){pass=it}
-            Button(enabled=!busy&&user.isNotBlank()&&pass.isNotEmpty(),onClick={run{
-                val result=client.signIn(listOf("login","register","recover")[flow],user,pass,nick,recovery);pass="";recovery="";codes=result;client.profile.value?.optString("id")?.let{owner->if(flow==1&&importGuest)GameProgress.get(ctx).transferGuest(owner)else GameProgress.get(ctx).drainClaims(owner)};client.sync()}}){Text(tr(listOf("Sign in","Create account","Recover account")[flow]))}
+            GuestProfileEntry(editorial,gamePalette.accent,gamePalette.panel,busy,reduced,portal?.entrance){flow,user,pass,nick,recovery,importGuest->
+                run{
+                    val result=client.signIn(flow.operation,user,pass,nick,recovery)
+                    codes=result
+                    client.profile.value?.optString("id")?.let{owner->
+                        if(flow==GuestFlow.Register&&importGuest)GameProgress.get(ctx).transferGuest(owner) else GameProgress.get(ctx).drainClaims(owner)
+                    }
+                    client.sync()
+                }
+            }
+            if(message.isNotEmpty())Hint(message)
+            Box(Modifier.fillMaxWidth().height(20.dp),contentAlignment=Alignment.Center){
+                if(busy)GuestProfileProgress(gamePalette.accent,reduced)
+            }
         }else if(selectedUser!=null){
             val obj=selectedUser!!;val who=obj.optJSONObject("profile")?:JSONObject()
             ProfileIdentity(who);ProfileStats(obj.optJSONObject("stats"))
@@ -132,7 +147,7 @@ private fun safePhoto(ctx:Context,uri:Uri):String {
                     }
                     Spacer(Modifier.height(44.dp))
                 }
-                ProfileStats(sync?.optJSONObject("stats"));LocalGameSummary();WeeklyPersonal(weeklyReader)
+                ProfileStats(sync?.optJSONObject("stats"));WeeklyPersonal(weeklyReader)
                 val controls=if(portal?.editorial==true)listOf("Friends","Notifications","Security")
                     else listOf("Edit profile","Friends","Notifications","Security")
                 for(s in controls)Choice(s){sub=s}

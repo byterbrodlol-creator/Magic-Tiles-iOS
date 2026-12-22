@@ -156,12 +156,12 @@ fun GameScreen(
         }
     }
     val song=selected
-    var artTone by remember{mutableStateOf<Color?>(null)}
+    var artTone by remember(song?.track?.artworkUri,look){mutableStateOf<GamePalette?>(null)}
     LaunchedEffect(song?.track?.artworkUri,look){
         artTone=null
         val cover=song?.track?.artworkUri ?: return@LaunchedEffect
-        if(look !in listOf("Adaptive","Profile Adaptive"))return@LaunchedEffect
-        val image=coil.request.ImageRequest.Builder(context).data(cover).size(28).allowHardware(false).build()
+        if(look!="Adaptive")return@LaunchedEffect
+        val image=coil.request.ImageRequest.Builder(context).data(cover).size(64).allowHardware(false).build()
         val result=coil.Coil.imageLoader(context).execute(image)
         val bitmap=(result.drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap
         artTone=bitmap?.let(GameLooks::artwork)
@@ -208,16 +208,18 @@ fun GameScreen(
                 Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
                     PhononChoice { selected?.let { choose(it.track) } }
                 }
-                ListItem(headlineContent={Text("Beat pulse")},trailingContent={Switch(beatPulse,{beatPulse=it;prefs.edit().putBoolean("beatPulse",it).apply()})})
-                ListItem(headlineContent={Text("Background lyrics")},trailingContent={Switch(lyricsWave,{lyricsWave=it;prefs.edit().putBoolean("lyricsWave",it).apply()})})
-                ListItem(headlineContent={Text("Vibration")},trailingContent={Switch(haptics,{haptics=it;prefs.edit().putBoolean("haptics",it).apply()})})
-                GameFxSettings()
-                ListItem(headlineContent={Text(tr("Pause before Crown Mode"))},trailingContent={Switch(pauseBeforeCrowns,{
+                val controlAccent=RhythmSpectrum.accent(palette.accent)
+                GameSettingToggle("Beat pulse",beatPulse,spectrumMenu,controlAccent){beatPulse=it;prefs.edit().putBoolean("beatPulse",it).apply()}
+                GameSettingToggle("Background lyrics",lyricsWave,spectrumMenu,controlAccent){lyricsWave=it;prefs.edit().putBoolean("lyricsWave",it).apply()}
+                GameSettingToggle("Vibration",haptics,spectrumMenu,controlAccent){haptics=it;prefs.edit().putBoolean("haptics",it).apply()}
+                GameImpactOptions(palette.accent,spectrumMenu)
+                GameFxSettings(controlAccent,spectrumMenu)
+                GameSettingToggle("Pause before Crown Mode",pauseBeforeCrowns,spectrumMenu,controlAccent){
                     pauseBeforeCrowns=it;prefs.edit().putBoolean("pauseBeforeCrowns",it).apply()
-                })})
-                ListItem(headlineContent={Text(tr("Pause before Endless Mode"))},trailingContent={Switch(pauseBeforeEndless,{
+                }
+                GameSettingToggle("Pause before Endless Mode",pauseBeforeEndless,spectrumMenu,controlAccent){
                     pauseBeforeEndless=it;prefs.edit().putBoolean("pauseBeforeEndless",it).apply()
-                })})
+                }
             }
     }
     if(externalDock && dockTab==0){
@@ -323,14 +325,20 @@ internal fun PlayingGame(song:GameSelection,tiles:List<Tile>,difficulty:Difficul
     val look=remember{style.getString("theme","Classic")?:"Classic"}
     val spectrum=remember{style.getString("style","Spectrum")!="Legacy"}
     val beatPulse=remember{localOptions.getBoolean("beatPulse",true)}
-    var gameTone by remember{mutableStateOf<Color?>(null)}
+    val particleDensity = remember(localOptions){localOptions.getFloat("particleDensity",1f).coerceIn(0f,1f)}
+    val impactStyle = remember(localOptions) { BoardImpactStyle(
+        localOptions.getBoolean("impactFlashes",true), particleDensity>0f,
+        localOptions.getString("hitColor","White") ?: "White"
+    ) }
+    val reduceImpacts = rhythmReduced()
+    var gameTone by remember(song.track.artworkUri,look){mutableStateOf<GamePalette?>(null)}
     val palette=remember(look,gameTone){GameLooks.resolve(look,GameLooks.all(context),gameTone)}
     var lyrics by remember{mutableStateOf<List<dev.magictiles.android.player.LyricLine>>(emptyList())}
-    LaunchedEffect(song){
-        if(look in listOf("Adaptive","Profile Adaptive")){
+    LaunchedEffect(song,look){
+        if(look=="Adaptive"){
             val cover=song.track.artworkUri
             if(cover!=null) {
-                val request=coil.request.ImageRequest.Builder(context).data(cover).size(28).allowHardware(false).build()
+                val request=coil.request.ImageRequest.Builder(context).data(cover).size(64).allowHardware(false).build()
                 gameTone=(coil.Coil.imageLoader(context).execute(request).drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap?.let(GameLooks::artwork)
             }
         }
@@ -588,7 +596,8 @@ internal fun PlayingGame(song:GameSelection,tiles:List<Tile>,difficulty:Difficul
     BoxWithConstraints(Modifier.fillMaxSize().background(Ink)) {
         val fieldWidth=maxWidth;val fieldHeight=maxHeight
         Box(Modifier.fillMaxSize().then(if(mode=="paused"||mode=="failed")Modifier.blur(9.dp,edgeTreatment=BlurredEdgeTreatment.Rectangle) else Modifier)){
-        GameVisualBackdrop(song.analysis,palette,look,lyrics,{run.clock},{run.rate},{tick},mode=="playing",beatPulse,Modifier.fillMaxSize())
+        GameVisualBackdrop(match?.material?.offer?.parts?.get(2)?.sha ?: song.track.id,song.analysis,palette,look,lyrics,{run.clock},{run.rate},{tick},mode=="playing",beatPulse,Modifier.fillMaxSize(),
+            impact={run.boardImpacts.latest()},impactStyle=impactStyle)
         Canvas(Modifier.fillMaxSize().pointerInput(run){
             awaitPointerEventScope {
                 while(true) {
@@ -613,16 +622,24 @@ internal fun PlayingGame(song:GameSelection,tiles:List<Tile>,difficulty:Difficul
             }
         }) {
             @Suppress("UNUSED_VARIABLE") val frame=tick
-            drawRhythmBoard(run,palette,look,mode!="ready"&&countdown==0&&stageRemaining<=0)
+            drawRhythmBoard(run,palette,look,mode!="ready"&&countdown==0&&stageRemaining<=0,impactStyle,reduceImpacts)
         }
         }
         val refresh=tick
         val top=WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
         val controlsY=fieldHeight*.025f+9.dp-22.dp
+        val hudTop=maxOf(fieldHeight*.055f+6.dp,top+4.dp)
+        if(mode!="failed" && particleDensity>0f && !reduceImpacts){
+            Canvas(Modifier.align(Alignment.TopCenter).padding(horizontal=15.dp)
+                .offset(y=hudTop+(if(spectrum)29.dp else 7.dp)).fillMaxWidth().height(150.dp)){
+                @Suppress("UNUSED_VARIABLE") val frame=tick
+                drawScoreHudFx(run.boardImpacts.latest(),run.clock,run.rate,particleDensity,palette.accent,reduceImpacts)
+            }
+        }
         if(match==null&&(mode=="playing"||mode=="ready"))RhythmBoardControl(true,spectrum,Modifier.offset(x=8.dp,y=controlsY)){pause()}
         RhythmBoardControl(false,spectrum,Modifier.offset(x=fieldWidth-52.dp,y=controlsY)){leave()}
         if(refresh>=0&&mode!="failed") Column(Modifier.align(Alignment.TopCenter).padding(horizontal=15.dp)
-            .padding(top=maxOf(fieldHeight*.055f+6.dp,top+4.dp)),horizontalAlignment=Alignment.CenterHorizontally){
+            .padding(top=hudTop),horizontalAlignment=Alignment.CenterHorizontally){
             if(spectrum) RhythmGoldenRail(run.progress)
             else LinearProgressIndicator(progress={run.progress.toFloat()},color=palette.accent,modifier=Modifier.fillMaxWidth(.65f))
             Text(run.score.toString(),fontSize=54.sp,fontWeight=FontWeight.Black,color=Color.White)

@@ -1,0 +1,326 @@
+name: Exact Android UI overhaul compile QA
+
+on:
+  push:
+    branches: ['codex/android-native-ui-overhaul-compile-qa']
+    paths: ['.github/workflows/android-native-ui-overhaul-compile-qa.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-native-ui-overhaul-compile-qa
+  cancel-in-progress: false
+
+jobs:
+  compile-package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps:
+      - name: Checkout only the squashed source and public parent
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Reject any push outside the exact publication scope
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PYTHON'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          import re
+          import subprocess
+
+          BASE = "acdcc3e81269d5765ef5fda7bcd8725900b77dfc"
+          BASE_TREE = "acbe726dedbe2dbcdc08fc52bc8bc763c2f71850"
+          PATH_COUNT = 69
+          PATH_DIGEST = "fa42bb345e9923e03abbd9777e9833b15110a8a7614e5122e51347264168b652"
+          BRANCH = "refs/heads/codex/android-native-ui-overhaul-compile-qa"
+          WORKFLOW = b".github/workflows/android-native-ui-overhaul-compile-qa.yml"
+          TREES = {
+              "android": "8eeee30eae3d13c709ecf7f196e0b1eca66ca95a",
+              "android/app/src/main": "40221f00b155d0fe403274deb13c68f03c5662cd",
+              "android/app/src/test": "b0ef36820d657b07f120d1a6169dbe5fe386a9c1",
+              "android/app/src/androidTest": "c8f6150e82f06a0003a37b76bdf66b8ab028ce2c",
+              "android/app/build.gradle.kts": "21e8c25271291b309800f9ae6d9796503f5e647b",
+              "Native": "12076518c5292d0088ca27ce25c2aaf4ceda12bb",
+              "PhononCore": "3a3ab6ee556da1cf2f4478bb334da9b861872495",
+          }
+
+          def git(*args):
+              return subprocess.check_output(["git", *args], stderr=subprocess.DEVNULL)
+
+          def require(condition):
+              if not condition:
+                  raise ValueError()
+
+          def verify():
+              require(os.environ["GITHUB_REPOSITORY"] == "byterbrodlol-creator/Magic-Tiles-iOS")
+              require(os.environ["GITHUB_EVENT_NAME"] == "push" and os.environ["GITHUB_REF"] == BRANCH)
+              event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
+              head = git("rev-parse", "HEAD").decode("ascii").strip()
+              require(re.fullmatch(r"[a-f0-9]{40}", head) is not None)
+              require(event["ref"] == BRANCH and event["after"] == head == os.environ["GITHUB_SHA"])
+              require(event["created"] is True and event["deleted"] is False and event["forced"] is False)
+              require(event["before"] == "0" * 40)
+              parents = [line for line in git("cat-file", "-p", head).split(b"\n\n", 1)[0].splitlines() if line.startswith(b"parent ")]
+              require(parents == [b"parent " + BASE.encode("ascii")])
+              require(git("rev-parse", f"{BASE}^{{tree}}").strip() == BASE_TREE.encode("ascii"))
+
+              changed = git("diff", "--name-only", "--no-renames", "-z", BASE, head, "--").rstrip(b"\0").split(b"\0")
+              require(len(changed) == len(set(changed)) == PATH_COUNT + 1 and WORKFLOW in changed)
+              approved = [path for path in changed if path != WORKFLOW]
+              require(all(path.startswith(b"android/app/src/") for path in approved))
+              require(hashlib.sha256(b"\0".join(approved) + b"\0").hexdigest() == PATH_DIGEST)
+              require(not git("ls-tree", BASE, "--", WORKFLOW.decode("ascii")).strip())
+              require(git("ls-tree", head, "--", WORKFLOW.decode("ascii")).startswith(b"100644 blob "))
+              for path, digest in TREES.items():
+                  require(git("rev-parse", f"{head}:{path}").strip() == digest.encode("ascii"))
+
+          try:
+              verify()
+          except (Exception, KeyboardInterrupt):
+              print("source_scope=failed")
+              raise SystemExit(1)
+          print("source_scope=passed android_paths=69 workflow_paths=1 public_parents=1")
+          PYTHON
+
+      - name: Use JDK 17 for the repository's checksum-pinned Gradle wrapper
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Provision standard Android build components only
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          if ! "${ANDROID_HOME:?}/cmdline-tools/latest/bin/sdkmanager" --install               'platforms;android-35' 'build-tools;35.0.0' 'ndk;27.2.12479018' 'cmake;3.22.1'               </dev/null >"$RUNNER_TEMP/compile-sdk.log" 2>&1; then
+            printf '%s\n' 'compile_sdk=failed'
+            exit 1
+          fi
+          printf '%s\n' 'compile_sdk=passed'
+          encoder="$RUNNER_TEMP/compile-encoder.log"
+          if ! command -v ffmpeg >/dev/null; then
+            if ! { sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends ffmpeg; } >"$encoder" 2>&1; then
+              printf '%s\n' 'fixture_encoder=failed'
+              exit 1
+            fi
+          fi
+          if ! { ffmpeg -hide_banner -encoders >"$encoder" 2>&1 && grep -q ' libmp3lame ' "$encoder"; }; then
+            printf '%s\n' 'fixture_encoder=failed'
+            exit 1
+          fi
+          printf '%s\n' 'fixture_encoder=passed'
+
+      - name: Prepare allowlisted diagnostics without exposing compiler output
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          cat > "$RUNNER_TEMP/approved_gradle_diagnostic.py" <<'PYTHON'
+          import os
+          import re
+          import subprocess
+          import sys
+          import tempfile
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+
+          REQUESTS = {
+              ":app:assembleDebug": (2, Path("app/build/outputs/apk/debug/app-debug.apk")),
+              ":app:assembleDebugAndroidTest": (2, Path("app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk")),
+              ":app:testDebugUnitTest": (2, None),
+              ":app:lintDebug": (1, Path("app/build/reports/lint-results-debug.xml")),
+          }
+          # These are task identifiers, not diagnostic message snippets. Nothing else
+          # (including unknown task names or native ABI/path suffixes) can be emitted.
+          PHASES = {
+              ":app:compileDebugKotlin": "kotlin_compile",
+              ":app:compileDebugAndroidTestKotlin": "kotlin_compile",
+              ":app:compileDebugUnitTestKotlin": "kotlin_compile",
+              ":app:compileDebugJavaWithJavac": "java_compile",
+              ":app:compileDebugAndroidTestJavaWithJavac": "java_compile",
+              ":app:compileDebugUnitTestJavaWithJavac": "java_compile",
+              ":app:checkDebugAarMetadata": "dependency_metadata",
+              ":app:checkDebugAndroidTestAarMetadata": "dependency_metadata",
+              ":app:checkDebugDuplicateClasses": "duplicate_classes",
+              ":app:checkDebugAndroidTestDuplicateClasses": "duplicate_classes",
+              ":app:configureCMakeDebug": "native_configure",
+              ":app:buildCMakeDebug": "native_compile",
+              ":app:externalNativeBuildDebug": "native_compile",
+              ":app:mergeDebugNativeLibs": "native_merge",
+              ":app:mergeDebugAndroidTestNativeLibs": "native_merge",
+              ":app:mergeDebugResources": "android_resources",
+              ":app:processDebugResources": "android_resources",
+              ":app:processDebugAndroidTestResources": "android_resources",
+              ":app:processDebugMainManifest": "android_manifest",
+              ":app:processDebugAndroidTestManifest": "android_manifest",
+              ":app:mergeExtDexDebug": "dex",
+              ":app:mergeExtDexDebugAndroidTest": "dex",
+              ":app:mergeProjectDexDebug": "dex",
+              ":app:mergeProjectDexDebugAndroidTest": "dex",
+              ":app:packageDebug": "package",
+              ":app:packageDebugAndroidTest": "package",
+              ":app:generateLibraryFixture": "synthetic_fixture",
+              ":app:testDebugUnitTest": "jvm_test",
+              ":app:lintAnalyzeDebug": "lint",
+              ":app:lintReportDebug": "lint",
+              ":app:lintDebug": "lint",
+          }
+          ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
+          TASK_LINE = re.compile(r"^> Task (:[a-zA-Z0-9_:]+)(?:\[[a-zA-Z0-9_.-]+\])? FAILED\s*$")
+          TASK_CAUSE = re.compile(r"^Execution failed for task '(:[a-zA-Z0-9_:]+)(?:\[[a-zA-Z0-9_.-]+\])?'\.$")
+          # Fixed full prefixes from Gradle/JVM, never a remote URL, diagnostic tail,
+          # environment value, raw exception, task name, path, or source line.
+          REASONS = (
+              (re.compile(r"(?:Gradle build daemon disappeared unexpectedly|java\.lang\.OutOfMemoryError)"), "daemon_or_memory"),
+              (re.compile(r"(?:javax\.net\.ssl\.SSLHandshakeException|PKIX path building failed|Read timed out|Connect timed out)"), "dependency_connection"),
+              (re.compile(r"(?:Could not resolve all (?:files|dependencies) for configuration|Could not (?:resolve|find) [a-zA-Z0-9_.-]+:[a-zA-Z0-9_.-]+:)"), "dependency_resolution"),
+              (re.compile(r"^Plugin \[id: .+\] was not found", re.M), "plugin_resolution"),
+              (re.compile(r"(?:SDK location not found|Failed to find (?:Build Tools|target with hash string)|Failed to install the following Android SDK packages|licenses? (?:have |has )?not been accepted)"), "sdk_configuration"),
+              (re.compile(r"(?:No space left on device|Disk quota exceeded)"), "disk_capacity"),
+              (re.compile(r"(?:Permission denied|AccessDeniedException)"), "permission_denied"),
+          )
+
+          def phase_and_reason(log, code):
+              failed = []
+              unrecognized = False
+              for line in ANSI.sub("", log).splitlines():
+                  candidate = TASK_LINE.fullmatch(line) or TASK_CAUSE.fullmatch(line)
+                  if candidate:
+                      key = candidate[1]
+                      if key in PHASES and key not in failed:
+                          failed.append(key)
+                      elif key not in PHASES:
+                          unrecognized = True
+              # Prefer a structured infrastructure hint over a generic failed-task
+              # category. An unknown task is never copied into the receipt.
+              reason = next((name for pattern, name in REASONS if pattern.search(log)), None)
+              if reason is None:
+                  reason = PHASES[failed[0]] if failed else (
+                      "unknown_task_failure" if unrecognized else
+                      "gradle_process_signal" if code < 0 else "unclassified_gradle_failure"
+                  )
+              return (failed[0] if failed else "not_observed"), reason
+
+          def report(task, status, phase, reason):
+              assert task in REQUESTS
+              assert phase in PHASES or phase == "not_observed"
+              allowed = set(PHASES.values()) | {name for _, name in REASONS} | {
+                  "none", "gradle_process_signal", "unclassified_gradle_failure",
+                  "unknown_task_failure", "output_receipt_missing", "jvm_receipt_missing_or_failed",
+                  "runner_invocation_error",
+              }
+              assert status in {"passed", "failed"} and reason in allowed
+              print(f"gradle_task={task} status={status} failed_phase={phase} reason_class={reason}")
+
+          def main(task):
+              if task not in REQUESTS:
+                  return 2
+              workers, expected = REQUESTS[task]
+              try:
+                  # Unnamed temporary file: compiler stdout/stderr is never printed,
+                  # uploaded or added to the workspace. Bound receipt parsing to 12 MiB.
+                  with tempfile.TemporaryFile() as raw:
+                      rc = subprocess.run(
+                          ["./gradlew", "--no-daemon", "--no-build-cache", "--console=plain",
+                           f"--max-workers={workers}", "-Pkotlin.compiler.execution.strategy=in-process", task],
+                          stdin=subprocess.DEVNULL, stdout=raw, stderr=subprocess.STDOUT, check=False,
+                           env=dict(os.environ, GRADLE_USER_HOME=str(Path(os.environ["RUNNER_TEMP"]) / "overhaul-gradle")),
+                      ).returncode
+                      if rc:
+                          end = raw.seek(0, 2)
+                          raw.seek(max(0, end - 12 * 1024 * 1024))
+                          phase, why = phase_and_reason(raw.read().decode("utf-8", "replace"), rc)
+                          report(task, "failed", phase, why)
+                          return 1
+                  if expected is not None and not (expected.is_file() and expected.stat().st_size > 0):
+                      report(task, "failed", "not_observed", "output_receipt_missing")
+                      return 1
+                  if task == ":app:testDebugUnitTest":
+                      paths = sorted(Path("app/build/test-results/testDebugUnitTest").glob("TEST-*.xml"))
+                      valid = []
+                      for path in paths:
+                          if path.stat().st_size > 12 * 1024 * 1024:
+                              raise ValueError()
+                          valid.extend(ET.parse(path).findall("./testcase"))
+                      if not any(case.find("skipped") is None for case in valid) or any(
+                          case.find("failure") is not None or case.find("error") is not None for case in valid
+                      ):
+                          report(task, "failed", "not_observed", "jvm_receipt_missing_or_failed")
+                          return 1
+                      passed = sum(case.find("skipped") is None for case in valid)
+                      print(f"jvm_tests_passed={passed} jvm_tests_skipped={len(valid)-passed}")
+                  if task == ":app:lintDebug":
+                      if expected.stat().st_size > 12 * 1024 * 1024:
+                          raise ValueError()
+                      lint = ET.parse(expected).getroot()
+                      if lint.tag != "issues" or any(issue.get("severity") in {"Fatal", "Error"} for issue in lint.iter("issue")):
+                          report(task, "failed", "not_observed", "output_receipt_missing")
+                          return 1
+              except (OSError, ET.ParseError, ValueError):
+                  report(task, "failed", "not_observed", "runner_invocation_error")
+                  return 1
+              report(task, "passed", "not_observed", "none")
+              return 0
+
+          if __name__ == "__main__":
+              if len(sys.argv) != 2:
+                  raise SystemExit(2)
+              raise SystemExit(main(sys.argv[1]))
+          PYTHON
+      - name: Assemble actual app without running it
+        working-directory: android
+        shell: bash
+        run: python3 "$RUNNER_TEMP/approved_gradle_diagnostic.py" :app:assembleDebug
+      - name: Assemble Android instrumentation without running it
+        working-directory: android
+        shell: bash
+        run: python3 "$RUNNER_TEMP/approved_gradle_diagnostic.py" :app:assembleDebugAndroidTest
+      - name: Run all debug JVM tests
+        working-directory: android
+        shell: bash
+        run: python3 "$RUNNER_TEMP/approved_gradle_diagnostic.py" :app:testDebugUnitTest
+      - name: Run Android lint
+        working-directory: android
+        shell: bash
+        run: python3 "$RUNNER_TEMP/approved_gradle_diagnostic.py" :app:lintDebug
+
+      - name: Verify the generated debug APK without publishing it
+        working-directory: android
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PYTHON'
+          import hashlib
+          import os
+          from pathlib import Path
+          import re
+          import subprocess
+
+          APK = Path("app/build/outputs/apk/debug/app-debug.apk")
+          TOOLS = Path(os.environ["ANDROID_HOME"]) / "build-tools" / "35.0.0"
+          try:
+              verify = subprocess.check_output([TOOLS / "apksigner", "verify", "--verbose", "--print-certs", APK], stderr=subprocess.DEVNULL, text=True)
+              badging = subprocess.check_output([TOOLS / "aapt", "dump", "badging", APK], stderr=subprocess.DEVNULL, text=True)
+              signer = re.findall(r"^Signer #[0-9]+ certificate SHA-256 digest: ([0-9A-Fa-f]{64})$", verify, re.M)
+              if len(signer) != 1 or "Verified using v2 scheme (APK Signature Scheme v2): true" not in verify.splitlines():
+                  raise ValueError()
+              if not re.search(r"^package: name='dev\.magictiles\.android' versionCode='1' versionName='0\.45\.12-android\.1'(?:\s|$)", badging, re.M):
+                  raise ValueError()
+              if "application-debuggable" not in badging.splitlines():
+                  raise ValueError()
+              with APK.open("rb") as built:
+                  digest = hashlib.file_digest(built, "sha256").hexdigest()
+          except (Exception, KeyboardInterrupt):
+              print("apk_verification=failed")
+              raise SystemExit(1)
+          print("apk_verification=passed package=dev.magictiles.android build=debug upload=disabled")
+          print(f"apk_sha256={digest} signer_certificate_sha256={signer[0].lower()}")
+          PYTHON

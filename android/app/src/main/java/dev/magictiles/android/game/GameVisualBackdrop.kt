@@ -26,7 +26,7 @@ private val classic=listOf(
     listOf(Color(.32f,.38f,.85f),Color(.63f,.62f,1f),Color(.36f,.27f,.70f)))
 private val types=listOf("Classic","Mixed","Sparkles","Dust","Confetti","Orbits")
 private class Preset(p:android.content.SharedPreferences){
-    val particles=p.getString("particlesKind","Auto") ?: "Auto"
+    val particles=NativeMotionScore.canonicalPreset(p.getString("particlesKind","Auto") ?: "Auto")
     val density=p.getFloat("particleDensity",1f).coerceIn(0f,1f)
     val color=p.getBoolean("reactiveColor",false);val sensitivity=p.getFloat("colorSensitivity",.3f).toDouble()
     val lyricStyle=p.getString("lyricStyle","Wave") ?: "Wave";val opacity=p.getFloat("lyricOpacity",.12f).coerceIn(.05f,.22f)
@@ -40,68 +40,24 @@ private fun gradient(look:String,pal:GamePalette,i:Int):List<Color> = if(look=="
         val k=if(look=="Neon"){if(i%3==1).72f else .48f}else .70f
         pal.board.map{lerp(it,accent,k)}}
 }
-private fun DrawScope.polygon(center:Offset,r:Float,sides:Int,angle:Double,ink:Color,star:Boolean=false){
-    val path=Path()
-    for(i in 0 until sides){val a=angle+i*PI*2/sides;val v=if(star&&i%2==1)r*.19f else r;val x=center.x+v*cos(a).toFloat();val y=center.y+v*sin(a).toFloat()
-        if(i==0)path.moveTo(x,y)else path.lineTo(x,y)}
-    path.close();drawPath(path,ink)
-}
-private class Grain(seed:Int){
-    val data=Array(64){i->DoubleArray(10){j->val x=sin((i*137+(70+j)*271+19+seed)*12.9898)*43758.5453;x-floor(x)}}
-}
-private fun DrawScope.particles(preset:String,grains:Grain,score:GameFxTimeline,theme:String,palette:GamePalette,density:Float,t:Double,pulse:Double){
-    if(density<=0f||preset=="Off")return
-    val w=size.width;val h=size.height
-    val ink=if(theme=="Minimal")Color.Black else Color.White
-    val scale=density*(if(preset=="Dust")52 else if(preset=="Confetti")25 else if(preset=="Classic")44 else 38)
-    if(preset=="Motion Mix"){
-        val ci=score.motion(t);val cue=score.composition.getOrNull(ci) ?: return
-        val j=score.attacks.binarySearchBy(t){it.time}.let{if(it<0)-it-2 else it}
-        val latest=score.attacks.getOrNull(j) ?: return;val quiet=t-latest.time
-        if(quiet>=3.2)return
-        val visibility=(1-GameFxTimeline.smooth((quiet-2.95)/.25)).toFloat()
-        val p=GameFxTimeline.smooth((t-cue.t)/cue.duration);val prev=score.composition.getOrNull(ci-1)?.style ?: cue.style
-        val n=(8+14*density).roundToInt();val cx=w*.5f;val cy=h*.46f
-        fun layout(style:Int,i:Int):Offset{
-            val f=i.toDouble()/n;val swing=t*.65;val a=f*2*PI+swing
-            val v=when(style){
-                0->(cos(a)*(.12+.26*f)) to (sin(a)*.15)
-                1->((if(i%2==0)-1 else 1)*(.08+.27*f)) to ((f-.5)*.44)
-                2->(cos(a)*(.24+.08*sin(3*a))) to (sin(a)*(.15+.04*cos(3*a)))
-                3->(((i%5)-2)*.12) to ((i/5-(n/5)*.5)*.07)
-                4->((f-.5)*.73) to (sin(f*PI*2+swing)*.10+(f-.5)*.2)
-                5->((i%3-1)*.21+sin(f*8+swing)*.035) to ((f-.5)*.5)
-                else->(cos(a)*.34) to (sin(a)*.065+sin(a*2)*.033)
-            };return Offset(cx+(v.first*w).toFloat(),cy+(v.second*h).toFloat())
-        }
-        for(i in 0 until n){val a=layout(prev,i);val b=layout(cue.style,i);val c=a+(b-a)*p.toFloat()
-            val depth=if(cue.style==6)(.55+.45*(1+sin(i.toDouble()/n*PI*2+t*.65))*.5).toFloat() else 1f
-            val col=if(theme=="Classic"||theme=="Minimal")Color(0xff362b4c) else if(i%3==0)palette.accent else ink
-            polygon(c,w*(.014f+.012f*(i%3))*depth*(1+pulse*.16).toFloat(),if(cue.style==3||cue.style==1)4 else if(cue.style==4)3 else 6,t*.32+i,col.copy(alpha=(.13f+.1f*depth)*visibility))
-        };return
-    }
-    for(i in 0 until scale.toInt().coerceAtMost(64)){
-        val v=grains.data[i];val speed=.018+v[0]*.055;val age=v[1]+t*speed;val life=age-floor(age)
-        val x=(w*v[3]+sin(t*(.15+v[2]*.45)+i*1.6)*w*.035).toFloat();val margin=w*.06f
-        val y=if(i%3==0)-margin+(h+2*margin)*life.toFloat() else h+margin-(h+2*margin)*life.toFloat()
-        val kind=when(preset){"Dust"->0;"Sparkles"->if(i%3==0)1 else 0;"Confetti"->2+i%3;"Orbits"->if(i%3==0)0 else 5;"Classic"->if(i<18)2+i%2 else 1;else->abs((score.seed%97+i*17)%6)}
-        val radius=((1+v[4]*(if(kind==0)2.4 else 5.2))*(1+pulse*.10)).toFloat()*this.density
-        val alpha=((.12+v[6]*.25)*minOf(1.0,life*8,(1-life)*8)*(.68+.32*sin(t*(.9+v[5]*2)+i*1.8))).toFloat()
-        val col=(if(theme=="Minimal"||i%4!=0)ink else palette.accent).copy(alpha=alpha)
-        val c=Offset(x,y);val spin=v[7]*2*PI+t*(.18+v[8]*.7)*(if(i%2==0)1 else -1)
-        when(kind){0->drawCircle(col,radius,c);1->polygon(c,radius*1.65f,8,spin,col,true);5->drawCircle(col,radius,c,style=Stroke(1.dp.toPx()));else->polygon(c,radius,if(kind==2)3 else if(kind==3)4 else 6,spin,col)}
-    }
-}
-
-@Composable internal fun GameVisualBackdrop(analysis:TrackAnalysis,palette:GamePalette,look:String,lyrics:List<LyricLine>,
-    clock:()->Double,rate:()->Double,frame:()->Int,playing:Boolean,beatPulse:Boolean,modifier:Modifier=Modifier){
+@Composable internal fun GameVisualBackdrop(fingerprint:String,analysis:TrackAnalysis,palette:GamePalette,look:String,lyrics:List<LyricLine>,
+    clock:()->Double,rate:()->Double,frame:()->Int,playing:Boolean,beatPulse:Boolean,modifier:Modifier=Modifier,
+    impact:()->BoardImpact?={null},impactStyle:BoardImpactStyle=BoardImpactStyle()){
     val ctx=LocalContext.current.applicationContext;val options=remember{Preset(ctx.getSharedPreferences("rhythm-game",Context.MODE_PRIVATE))}
     val reduced=remember{Settings.Global.getFloat(ctx.contentResolver,Settings.Global.ANIMATOR_DURATION_SCALE,1f)<=0f}
     var score by remember(analysis,options.sensitivity){mutableStateOf<GameFxTimeline?>(null)}
     LaunchedEffect(analysis,options.sensitivity){
-        score=withContext(Dispatchers.Default){GameFxTimeline(analysis.attacks,analysis.loudness,analysis.bpm,options.sensitivity)}
+        score=withContext(Dispatchers.Default){
+            GameFxTimeline(analysis.attacks,analysis.loudness,analysis.bpm,options.sensitivity).also{
+                if(options.particles=="Motion Mix" && !reduced)it.motionScore // Warm only requested cues off the UI/render thread.
+            }
+        }
     }
-    val grain=remember(score?.seed){Grain(score?.seed ?: 0)}
+    val grain=remember(fingerprint){AmbientSeed(AmbientSeed.fromFingerprint(fingerprint))}
+    val glyph=remember{android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply{
+        color=android.graphics.Color.WHITE;alpha=22;textAlign=android.graphics.Paint.Align.CENTER
+        typeface=android.graphics.Typeface.create("sans-serif-light",android.graphics.Typeface.NORMAL)
+    }}
     var lyricPainter by remember(lyrics,options.semantic,options.colorWords){mutableStateOf<GameLyricPainter?>(null)}
     LaunchedEffect(ctx,lyrics,options.semantic,options.colorWords){
         lyricPainter=if(lyrics.isEmpty())null else withContext(Dispatchers.Default){GameLyricPainter(ctx,GameLyricScore(lyrics),options.semantic,options.colorWords)}
@@ -135,17 +91,24 @@ private fun DrawScope.particles(preset:String,grains:Grain,score:GameFxTimeline,
             val colors=if(phase==1f)to else if(phase==0f)from else from.zip(to){a,b->lerp(a,b,phase)}
             drawRect(Brush.linearGradient(colors,Offset.Zero,diagonal))
         }
-        val glow=(if(look=="Minimal").06f else .25f)+(pulse*.08).toFloat()
-        drawRect(Brush.radialGradient(listOf(Color.White.copy(alpha=glow),Color.White.copy(alpha=glow*.19f),Color.Transparent),Offset(w*.52f,h*.43f),h*.54f))
-        val preset=if(options.particles=="Auto")types[Math.floorMod(timeline?.seed ?: 0,types.size)]else options.particles
-        if(preset!="Motion Mix" && preset!="Off" && look!="Minimal"){
-            for(i in 0..4){
-                val x=(i*w*.54-w*1.1+sin((if(reduced)0.0 else t)*.085)*w*.15).toFloat()
-                val facet=Path().apply{moveTo(x,0f);lineTo(x+w*.28f,0f);lineTo(x+w*1.48f,h);lineTo(x+w*1.20f,h);close()}
-                drawPath(facet,if(i%2==0)Color.White.copy(alpha=.085f) else Color.Black.copy(alpha=.06f))
+        val glow=if(look=="Minimal").06f else .32f;val mid=if(look=="Minimal").02f else .06f
+        drawRect(Brush.radialGradient(listOf(Color.White.copy(alpha=glow),Color.White.copy(alpha=mid),Color.Transparent),Offset(w*.52f,h*.43f),h*.54f))
+        val preset=grain.preset(options.particles)
+        if(preset=="Motion Mix"){
+            if(!reduced && timeline!=null){
+                // Native uses the same Classic cycle or beat frame; contrast follows resting palette.
+                val mix=if(c!=null)NativeMotionScore.ease(c.fraction).toFloat() else phase
+                val displayed=from.zip(to){a,b->Color(a.red+(b.red-a.red)*mix,a.green+(b.green-a.green)*mix,a.blue+(b.blue-a.blue)*mix)}
+                drawNativeMotion(timeline.motionScore.frame(t),options.density.toDouble(),
+                    motionMixInk(look,palette,gradient(look,palette,0),displayed,c!=null),reduced)
             }
+        }else{
+            val motionTime=if(reduced)0.0 else t
+            ambientSilhouettes(grain,look,pulse,motionTime,options.density,glyph)
+            drawAmbientParticles(grain,preset,look,palette.accent,options.density,motionTime,pulse)
         }
-        if(timeline!=null && (!reduced || preset!="Motion Mix"))particles(preset,grain,timeline,look,palette,options.density,if(reduced)0.0 else t,pulse)
+        // The native legacy Minimal branch returns before the local hit bloom.
+        if(look!="Minimal"||preset=="Motion Mix")drawBoardBackdropBloom(impact(),clock(),palette.accent,impactStyle,reduced)
         if(playing && clock()>=0 && lyricPainter!=null){
             val dark=look=="Classic" || look=="Minimal" || from.first().luminance()>.47f
             lyricPainter?.draw(drawContext.canvas.nativeCanvas,w,h,density,t,speed,options.lyricStyle,options.opacity,options.wordAnimation,
@@ -154,23 +117,29 @@ private fun DrawScope.particles(preset:String,grains:Grain,score:GameFxTimeline,
     }
 }
 
-@Composable internal fun GameFxSettings(){
+@Composable internal fun GameFxSettings(accent:Color,spectrum:Boolean){
     val p=LocalContext.current.getSharedPreferences("rhythm-game",0)
     var show by remember{mutableStateOf(false)}
-    TextButton(onClick={show=!show}){Text(tr("Visual effects")+"  "+if(show)"▴" else "▾")}
+    GameFxDisclosure(tr("Visual effects"),"",show,accent,spectrum){show=!show}
     if(!show)return
     @Composable fun choose(label:String,key:String,values:List<String>,default:String){
-        var sel by remember(key){mutableStateOf(p.getString(key,default) ?: default)};var up by remember{mutableStateOf(false)}
-        Box{TextButton(onClick={up=true}){Text(tr(label)+": "+tr(sel))}
-            DropdownMenu(expanded=up,onDismissRequest={up=false}){values.forEach{v->DropdownMenuItem(text={Text(tr(v))},onClick={sel=v;p.edit().putString(key,v).apply();up=false})}}}
+        var sel by remember(key){
+            val stored=p.getString(key,default) ?: default
+            mutableStateOf(if(key=="particlesKind")NativeMotionScore.canonicalPreset(stored) else stored)
+        }
+        GameFxChoice(tr(label),tr(sel),values.map{tr(it)},values.indexOf(sel),accent,spectrum){i->
+            sel=values[i];p.edit().putString(key,sel).apply()
+        }
     }
     @Composable fun toggle(label:String,key:String,default:Boolean){
         var value by remember(key){mutableStateOf(p.getBoolean(key,default))}
-        ListItem(headlineContent={Text(tr(label))},trailingContent={Switch(value,{value=it;p.edit().putBoolean(key,it).apply()})})
+        GameSettingToggle(label,value,spectrum,accent){value=it;p.edit().putBoolean(key,it).apply()}
     }
     @Composable fun range(label:String,key:String,default:Float,range:ClosedFloatingPointRange<Float>){
         var value by remember(key){mutableFloatStateOf(p.getFloat(key,default))}
-        Text(tr(label)+": "+(value*100).roundToInt()+"%");Slider(value,{value=it},onValueChangeFinished={p.edit().putFloat(key,value).apply()},valueRange=range)
+        val title=tr(label)
+        Text(title+": "+(value*100).roundToInt()+"%",color=Color.White)
+        GameFxSlider(title,value,range,accent,spectrum,{value=it},{p.edit().putFloat(key,value).apply()})
     }
     choose("Particle preset","particlesKind",listOf("Auto")+types+listOf("Motion Mix","Off"),"Auto")
     range("Particles","particleDensity",1f,0f..1f);toggle("Beat-reactive color","reactiveColor",false)

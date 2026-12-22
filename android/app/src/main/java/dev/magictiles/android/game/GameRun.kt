@@ -3,6 +3,8 @@ package dev.magictiles.android.game
 import kotlin.math.*
 
 internal class GameRun(val tiles: List<Tile>, val duration:Double,private val matchMode:MatchMode?=null) {
+    // Output-only UI events: never consulted by chart selection, timing or judgment.
+    val boardImpacts = BoardImpactLog()
     var clock = -1.3
         private set
     var score = 0
@@ -71,7 +73,7 @@ internal class GameRun(val tiles: List<Tile>, val duration:Double,private val ma
         if(matchMode!=null){id?.let(judged::add);holds.values.forEach{judged.add(it.note.id)}}
         holds.clear();suspended.clear();label("MISS")
     }
-    private fun award(tile:Tile,rating:Int,timingMs:Double,bonus:Int=0) {
+    private fun award(tile:Tile,rating:Int,timingMs:Double,x:Double,y:Double,bonus:Int=0) {
         if(!judged.add(tile.id)) return
         suspended.remove(tile.id)
         score+=rating+bonus;combo++;maxCombo=max(maxCombo,combo)
@@ -79,6 +81,7 @@ internal class GameRun(val tiles: List<Tile>, val duration:Double,private val ma
         when(rating){3->perfect++;2->great++;else->cool++}
         chain=if(rating==3) chain+1 else 0
         label(when(rating){3->"PERFECT";2->"GREAT";else->"COOL"})
+        boardImpacts.record(tile.lane, x, y, clock, rate, feedback)
     }
     fun step(t:Double,elapsed:Double) {
         if(failed&&matchMode==null) return
@@ -121,10 +124,11 @@ internal class GameRun(val tiles: List<Tile>, val duration:Double,private val ma
         }
         val timingMs=(eventClock-tile.time)/rate.coerceAtLeast(.01)*1000
         val points=if(offset<.11) 3 else if(offset<.26) 2 else 1
-        if(tile.hold<=0) award(tile,points,timingMs) else {
+        if(tile.hold<=0) award(tile,points,timingMs,x,y) else {
             val tail=clock+max(.10,(y-tile.top(clock))/tile.speed)
             holds[finger]=Contact(tile,clock,min(duration,tail),points,timingMs,x,y,tile.fraction(clock,y))
             label(if(tile.bends.isEmpty()) "HOLD" else "SLIDE")
+            boardImpacts.record(tile.lane, x, y, clock, rate, feedback)
         }
     }
     fun move(finger:Long,x:Double,y:Double) {
@@ -164,7 +168,7 @@ internal class GameRun(val tiles: List<Tile>, val duration:Double,private val ma
         if(min(held,accuracy)<.75) {
             if(matchMode==MatchMode.ENSEMBLE){fail(h.note.id);return}
             if(judged.add(h.note.id)){score+=bonus;misses++;resetCombo();label("MISS")}
-        } else award(h.note,h.rating,h.timingMs,bonus)
+        } else award(h.note,h.rating,h.timingMs,h.x,h.y,bonus)
     }
     fun continueRun() {
         if(!failed) return
@@ -176,9 +180,11 @@ internal class GameRun(val tiles: List<Tile>, val duration:Double,private val ma
             if(judged.add(tiles[next].id)) misses++
             next++
         }
+        boardImpacts.clear()
         failed=false;failedNote=null;shield=2.0;label("SHIELD")
     }
     fun nextLap() {
+        boardImpacts.clear()
         lap++;clock=-1.3*rate;next=0;holds.clear();suspended.clear();judged.clear();missedAtAudioEnd=false;failed=false;failedNote=null;label(stage)
     }
 }

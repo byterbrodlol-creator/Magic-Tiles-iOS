@@ -111,6 +111,29 @@ class ProfileWeeklyDoorwayUiTest {
     }
     @After fun deleteFixture(){compose.activity.deleteSharedPreferences(prefName)}
 
+    /** The actual Settings -> Profile route, not a component preview; no real person/login/session. */
+    @Test fun guestPortalShowsTheFormBeforeStatsAndReturnsToSettings(){
+        mount(signed=false)
+        labelled("My profile").performClick()
+        labelled("ACCOUNT").assertIsDisplayed()
+        // The Settings masthead remains mounted underneath the portal by design.
+        val inPortal=hasAnyAncestor(hasTestTag("settings.profile.portal"))
+        compose.onNode(hasText("MAGIC TILES / SPECTRUM") and inPortal).assertDoesNotExist()
+        compose.onNode(hasText(label("On this device")) and inPortal).assertDoesNotExist()
+        profileHandle().assertIsDisplayed()
+        compose.onNodeWithTag("profile.guest.tab.login").assertIsSelected()
+        compose.onNodeWithTag("profile.guest.username").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("profile.guest.tab.register").performScrollTo().performClick()
+        compose.onNodeWithTag("profile.guest.optIn").performScrollTo().assertIsOff()
+        compose.onNodeWithTag("profile.guest.submit").assertIsNotEnabled()
+        compose.onNodeWithTag("profile.guest.tab.recover").performScrollTo().performClick()
+        compose.onNodeWithTag("profile.guest.recovery").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("profile.guest.nickname").assertDoesNotExist()
+        back()
+        overlay().assertDoesNotExist()
+        settingsHandle().assertIsDisplayed()
+    }
+
     @Test fun guestAndSettingsUseOneProductionReportButKeepIndependentSelectedWeeks(){
         mount(signed=false)
         settingsHandle().performClick()
@@ -161,10 +184,10 @@ class ProfileWeeklyDoorwayUiTest {
         profileHandle().performTouchInput{swipe(center,center+Offset(0f,120.dp.toPx()),durationMillis=400)}
         dateIs(monday)
         compose.onNodeWithContentDescription(label("Choose week")).performClick()
-        labelled("Choose week").assertIsDisplayed()
+        compose.onNodeWithTag("weekly.picker.title").assertIsDisplayed()
         // Press inside the real Dialog window so the Android dialog handles hardware Back.
         InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
-        labelled("Choose week").assertDoesNotExist()
+        compose.onNodeWithTag("weekly.picker.title").assertDoesNotExist()
         compose.onNodeWithContentDescription("Close recap").assertIsDisplayed()
         compose.mainClock.autoAdvance=false
         back()

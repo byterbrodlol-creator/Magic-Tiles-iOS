@@ -1,5 +1,6 @@
 package dev.magictiles.android.settings
 
+import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -16,8 +17,10 @@ import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
@@ -27,22 +30,42 @@ import kotlin.math.*
     var style by rememberSaveable{mutableIntStateOf(1)}
     var day by rememberSaveable(w.first.toEpochDay()){mutableIntStateOf(-1)}
     val d=if(day<0)w.peakDay else day
-    val k=skin()
-    Column(verticalArrangement=Arrangement.spacedBy(9.dp)) {
-        Title("Weekly by day")
-        Segments(listOf("Weekly graph","Weekly ring","Weekly table"),style,{style=it},motion)
+    val k=skin();val accent=weeklyAccent(k)
+    val viewport=LocalConfiguration.current
+    val landscape=viewport.screenHeightDp<=510 && viewport.screenWidthDp>=540
+    val small=viewport.screenWidthDp<=365 || landscape && viewport.screenWidthDp<=706
+    val edge=if(!k.apple)0.dp else if(k.glass)16.dp else 15.dp
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(k.radius))
+        .background(if(k.apple)k.panel else Color.Transparent).padding(start=edge,end=edge,bottom=edge,top=if(!k.apple)0.dp else if(k.glass)11.dp else 10.dp)) {
+        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.CenterVertically){
+            val title=tr("Weekly by day")
+            val titleSize=if(viewport.screenWidthDp<=370)19 else 22
+            Text(if(k.apple)title else title.uppercase(viewport.locales[0]),Modifier.weight(1f).semantics{heading()},
+                color=k.ink,fontSize=titleSize.sp,lineHeight=(titleSize*1.05f).sp,
+                fontStyle=if(k.apple)FontStyle.Normal else FontStyle.Italic,
+                fontWeight=if(k.apple)FontWeight.Bold else FontWeight.Black,
+                letterSpacing=(-titleSize*(if(k.apple).034f else .036f)).sp,maxLines=2)
+            WeeklyChartSwitch(style,small,motion){style=it}
+        }
+        Spacer(Modifier.height(10.dp))
         if(style!=2) {
-            Row(Modifier.fillMaxWidth().testTag("weekly.day.selected").semantics(mergeDescendants=true){},verticalAlignment=Alignment.CenterVertically){
-                Text(weeklyDay(d,true),Modifier.weight(1f),fontWeight=FontWeight.Bold,color=k.ink,maxLines=1)
-                Text(displayTime(w.days[d],hours),fontWeight=FontWeight.Bold,color=k.accent,fontSize=13.sp)
-                if(compare)Text("  ("+weeklyDelta(dayMinutes(w,d)-dayMinutes(p,d))+")",color=k.muted,fontSize=12.sp,modifier=Modifier.testTag("weekly.day.delta"))
+            Row(Modifier.fillMaxWidth().heightIn(min=23.dp).testTag("weekly.day.selected").semantics(mergeDescendants=true){},verticalAlignment=Alignment.CenterVertically){
+                Text(weeklyDay(d,true),Modifier.weight(1f),fontSize=if(viewport.screenWidthDp<=370)13.sp else 15.sp,fontWeight=FontWeight.Bold,color=k.ink,maxLines=1)
+                Text(displayTime(w.days[d],hours),fontWeight=FontWeight.Bold,color=accent,fontSize=13.sp)
+                if(compare){
+                    val diff=dayMinutes(w,d)-dayMinutes(p,d)
+                    Text("  ("+(if(diff>0)"+" else "")+displayMinutes(diff,false)+")",color=k.muted,fontSize=11.sp,modifier=Modifier.testTag("weekly.day.delta"))
+                }
             }
             val leader=w.dayLeader(d)
-            Hint(leader?.let{(if(d==w.peakDay)tr("Weekly day peak")+" · " else "")+it.title+(if(it.subtitle.isNotBlank())" — "+it.subtitle else "")}?: "—")
+            Spacer(Modifier.height(3.dp))
+            Text(leader?.let{(if(d==w.peakDay)tr("Weekly day peak")+" · " else "")+it.title+(if(it.subtitle.isNotBlank())" — "+it.subtitle else "")}?: "—",
+                Modifier.heightIn(min=20.dp),fontSize=12.sp,lineHeight=15.sp,color=k.muted,maxLines=2,overflow=TextOverflow.Ellipsis)
+            Spacer(Modifier.height(if(style==1)9.dp else 12.dp))
         }
         when(style) {
             0 -> DayGraph(w,p,compare,d,hours){day=it}
-            1 -> DayRing(w,d,hours){day=it}
+            1 -> DayRing(w,d,hours,small,motion){day=it}
             else -> DayTable(w,p,d,compare,hours){day=it}
         }
     }
@@ -58,7 +81,7 @@ private fun Modifier.scrub(token:Any,drag:Boolean=true,onPosition:(Offset,IntSiz
         })
 
 @Composable private fun DayGraph(w:WeekReport,p:WeekReport,compare:Boolean,day:Int,hours:Boolean,select:(Int)->Unit) {
-    val k=skin()
+    val k=skin();val accent=weeklyAccent(k)
     val scale=max(w.days.maxOrNull()?:0.0,if(compare)p.days.maxOrNull()?:0.0 else 0.0).coerceAtLeast(1.0)
     val choose by rememberUpdatedState(select)
     val weekLabel=tr("Weekly graph")
@@ -81,13 +104,13 @@ private fun Modifier.scrub(token:Any,drag:Boolean=true,onPosition:(Offset,IntSiz
                     pts.zipWithNext().forEach{(a,b)->val x=(a.x+b.x)/2;cubicTo(x,a.y,x,b.y,b.x,b.y)}
                 }
                 val fill=Path().apply{ addPath(line);lineTo(pts.last().x,zero);lineTo(pts.first().x,zero);close() }
-                drawPath(fill,Brush.verticalGradient(listOf(k.accent.copy(alpha=.44f),Color.Transparent)))
-                drawPath(line,k.accent,style=Stroke(2.dp.toPx()))
-                pts.forEachIndexed{i,pt->drawCircle(if(i==day)k.ink else k.accent,(if(i==day)5.dp else 2.5.dp).toPx(),pt)}
+                drawPath(fill,Brush.verticalGradient(listOf(accent.copy(alpha=.44f),Color.Transparent)))
+                drawPath(line,accent,style=Stroke(2.dp.toPx()))
+                pts.forEachIndexed{i,pt->drawCircle(if(i==day)k.ink else accent,(if(i==day)5.dp else 2.5.dp).toPx(),pt)}
             } else w.days.forEachIndexed{i,value->
                 val point=point(i,value);val width=pitch*(if(k.apple).48f else .62f)
                 val rect=Offset(point.x-width/2,point.y);val side=Size(width,max(1.dp.toPx(),zero-point.y))
-                val color=if(i==day)k.ink else k.accent.copy(alpha=.73f)
+                val color=if(i==day)k.ink else accent.copy(alpha=.73f)
                 if(k.apple)drawRoundRect(color,rect,side,CornerRadius(5.dp.toPx()))
                 else {
                     drawRect(color.copy(alpha=.32f),rect,side)
@@ -99,22 +122,32 @@ private fun Modifier.scrub(token:Any,drag:Boolean=true,onPosition:(Offset,IntSiz
         Row{ repeat(7){i->
             val desc=weeklyDay(i,true)+", "+displayTime(w.days[i],hours)
             Box(Modifier.weight(1f).heightIn(min=36.dp).selectable(i==day){select(i)}.semantics{contentDescription=desc},contentAlignment=Alignment.Center){
-                Text(weeklyDay(i),fontSize=11.sp,color=if(i==day)k.accent else k.muted,maxLines=1)
+                Text(weeklyDay(i),fontSize=11.sp,color=if(i==day)accent else k.muted,maxLines=1)
             }
         }}
         if(compare)Text(tr("Weekly this week")+"  ·  "+tr("Weekly last week"),color=k.muted,fontSize=11.sp,modifier=Modifier.testTag("weekly.graph.legend"))
     }
 }
 
-@Composable private fun DayRing(w:WeekReport,day:Int,hours:Boolean,select:(Int)->Unit) {
-    val k=skin()
+@Composable private fun DayRing(w:WeekReport,day:Int,hours:Boolean,small:Boolean,motion:Boolean,select:(Int)->Unit) {
+    val k=skin();val accent=weeklyAccent(k)
     val colors=(if(k.apple)listOf(0xffffa076,0xfff5ce78,0xff63d9bd,0xff65baff,0xffa39bff,0xffff5377,0xfffb93ca)
-        else listOf(0xfff3cc8f,0xfff493a9,0xffccabfb,0xff9ab8ff,0xff76d5dc,0xffdcf8a5,0xff86d9a5)).map(::Color)
+        else listOf(0xfff3cc8f,0xfff493a9,0xffccabfb,0xff9ab8ff,0xff76d5dc,0xffdcf8a5,0xff86d9a5)).mapIndexed{ i,n->if(!k.apple && i==5)accent else Color(n)}
     val sectors=w.days.map{(w.share(it)*360).toFloat()}
     val chooser by rememberUpdatedState(select)
-    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(12.dp),verticalAlignment=Alignment.CenterVertically) {
-        Box(Modifier.weight(1.1f),contentAlignment=Alignment.Center){
-            Canvas(Modifier.aspectRatio(1f).scrub(w){pt,size->
+    var entered by remember(w.first){mutableStateOf(false)}
+    LaunchedEffect(w.first){entered=true}
+    val enter=CubicBezierEasing(.18f,.86f,.26f,1f)
+    val revealed by animateFloatAsState(if(entered||!motion)1f else 0f,if(motion)tween(410,easing=enter)else snap(),label="Weekly ring entry")
+    val gap=if(small)7.dp else 12.dp
+    BoxWithConstraints(Modifier.fillMaxWidth()){
+        val available=(maxWidth-gap).coerceAtLeast(0.dp)
+        val keyWidth=(available/2.38f).coerceAtLeast(if(small)100.dp else 114.dp).coerceAtMost(available)
+        val side=(available-keyWidth).coerceAtMost(214.dp)
+        val ringHeight=side.coerceAtLeast(if(small)182.dp else 203.dp)
+        Row(Modifier.fillMaxWidth().heightIn(min=ringHeight),horizontalArrangement=Arrangement.spacedBy(gap),verticalAlignment=Alignment.CenterVertically) {
+        Box(Modifier.width(available-keyWidth),contentAlignment=Alignment.Center){
+            Canvas(Modifier.size(side).scrub(w){pt,size->
                 val side=min(size.width,size.height)
                 val x=(pt.x-size.width/2f)/side;val y=(pt.y-size.height/2f)/side
                 if(hypot(x,y) in 0.215f..0.56f) {
@@ -125,33 +158,34 @@ private fun Modifier.scrub(token:Any,drag:Boolean=true,onPosition:(Offset,IntSiz
                 }
             }) {
                 val r=size.minDimension
-                val inx=r*.12f
+                val inx=r*.105f
                 val ring=Size(r-2*inx,r-2*inx)
-                if(w.totalSeconds==0.0)drawArc(k.panel,0f,360f,false,Offset(inx,inx),ring,style=Stroke(r*.105f))
+                if(w.totalSeconds==0.0)drawArc(k.ink.copy(alpha=if(k.apple).16f else .22f),0f,360f,false,Offset(inx,inx),ring,style=Stroke(r*.115f))
                 var angle=-90f
                 sectors.forEachIndexed{i,sweep->
                     if(sweep>0) {
-                        val shift=if(i==day)r*.017f else 0f
+                        val shift=if(i==day)r*.02f else 0f
                         val direction=(angle+sweep/2)*PI/180
                         val offset=Offset(inx+shift*cos(direction).toFloat(),inx+shift*sin(direction).toFloat())
                         val gap=min(2.7f,sweep/4)
-                        drawArc(colors[i].copy(alpha=if(i==day)1f else .82f),angle+gap/2,sweep-gap,false,offset,ring,style=Stroke(r*(if(i==day).14f else .105f)))
+                        drawArc(colors[i].copy(alpha=if(i==day)1f else .82f),angle+gap/2,(sweep-gap)*revealed,false,offset,ring,style=Stroke(r*(if(i==day).15f else .115f)))
                     }
                     angle+=sweep
                 }
             }
             Column(horizontalAlignment=Alignment.CenterHorizontally){
                 val share=weeklyFormat("%.1f",w.share(w.days[day])*100).removeSuffix(".0").removeSuffix(",0")+"%"
-                Text(share,color=k.ink,fontSize=24.sp,fontWeight=FontWeight.Black)
-                Text(tr("Weekly share caption"),color=k.muted,fontSize=10.sp)
+                Text(share,color=k.ink,fontSize=if(small)21.sp else (LocalConfiguration.current.screenWidthDp*.07f).coerceIn(23f,31f).sp,fontWeight=if(k.apple)FontWeight.Bold else FontWeight.Black,fontStyle=if(k.apple)FontStyle.Normal else FontStyle.Italic)
+                Text(tr("Weekly share caption"),color=k.muted,fontSize=if(small)10.5.sp else 12.sp)
             }
         }
-        Column(Modifier.weight(1f)){
+        Column(Modifier.width(keyWidth)){
             repeat(7){i->
                 val active=i==day
+                val keyAlpha by animateFloatAsState(if(entered||!motion)1f else 0f,if(motion)tween(410,delayMillis=i*32,easing=enter)else snap(),label="Weekday legend")
                 val duration=displayTime(w.days[i],hours)
-                Row(Modifier.clip(RoundedCornerShape(if(k.apple)6.dp else 0.dp)).background(if(active)k.ink.copy(alpha=.08f) else Color.Transparent)
-                    .fillMaxWidth().heightIn(min=31.dp).selectable(active){select(i)}.testTag("weekly.day.ring.$i").padding(horizontal=6.dp),
+                Row(Modifier.graphicsLayer{alpha=keyAlpha;translationY=(1f-keyAlpha)*5.dp.toPx()}.clip(RoundedCornerShape(if(k.apple)6.dp else 0.dp)).background(if(active)k.ink.copy(alpha=.08f) else Color.Transparent)
+                    .fillMaxWidth().heightIn(min=if(small)26.dp else 29.dp).selectable(active){select(i)}.testTag("weekly.day.ring.$i").padding(horizontal=6.dp),
                     horizontalArrangement=Arrangement.spacedBy(5.dp),verticalAlignment=Alignment.CenterVertically){
                     Box(Modifier.size(8.dp).background(colors[i],RoundedCornerShape(if(k.apple)3.dp else 0.dp)))
                     Text(weeklyDay(i),Modifier.weight(1f),color=k.ink,fontSize=12.sp,maxLines=1)
@@ -160,11 +194,12 @@ private fun Modifier.scrub(token:Any,drag:Boolean=true,onPosition:(Offset,IntSiz
             }
         }
     }
+    }
 }
 @Composable private fun DayTable(w:WeekReport,p:WeekReport,day:Int,compare:Boolean,hours:Boolean,select:(Int)->Unit) {
-    val k=skin()
+    val k=skin();val accent=weeklyAccent(k)
     @Composable fun line(title:String,time:String,plays:String,delta:String?,i:Int) {
-        val active=i==day;val main=when{active->k.accent;i==-1->k.muted;else->k.ink}
+        val active=i==day;val main=when{active->accent;i==-1->k.muted;else->k.ink}
         val m=if(i in 0..6)Modifier.selectable(active){select(i)} else Modifier
         Row(Modifier.fillMaxWidth().then(m).heightIn(min=44.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(4.dp)){
             Text(title,Modifier.weight(.85f),color=main,fontSize=12.sp,fontWeight=if(i<0)FontWeight.Bold else FontWeight.Medium,maxLines=1)
@@ -186,7 +221,7 @@ private fun Modifier.scrub(token:Any,drag:Boolean=true,onPosition:(Offset,IntSiz
 private fun hourRange(hour:Int):String="%02d:00–%02d:00".format(LocaleRoot,hour,(hour+1)%24)
 private val LocaleRoot=java.util.Locale.ROOT
 @Composable internal fun HourlyPanel(w:WeekReport) {
-    val k=skin()
+    val k=skin();val accent=weeklyAccent(k)
     var selected by rememberSaveable(w.first.toEpochDay()){mutableIntStateOf(-1)}
     val cell=if(selected<0)w.peakCell else selected
     val peak=w.grid.maxOf{it.maxOrNull()?:0.0}.coerceAtLeast(.001)
@@ -218,7 +253,7 @@ private val LocaleRoot=java.util.Locale.ROOT
                 for(d in 0..6)for(hr in 0..23){
                     val v=w.grid[d][hr]/peak
                     val xy=Offset(wd*hr+1,ht*d+1);val wh=Size(max(1f,wd-2),max(1f,ht-2))
-                    drawRoundRect(if(v>0)k.accent.copy(alpha=(.14+.86*v).toFloat())else k.panel,xy,wh,r)
+                    drawRoundRect(if(v>0)accent.copy(alpha=(.14+.86*v).toFloat())else k.panel,xy,wh,r)
                     if(d*24+hr==cell)drawRoundRect(k.ink,xy,wh,r,style=Stroke(1.6.dp.toPx()))
                 }
             }

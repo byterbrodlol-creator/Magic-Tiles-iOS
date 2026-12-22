@@ -134,21 +134,24 @@ private val profileCloseEasing=CubicBezierEasing(.16f,.76f,.25f,1f)
     }
 }
 
-@Composable internal fun EmbeddedProfileToolbar(label:String,editorial:Boolean,initialProgress:Float,close:()->Unit) {
-    val k=skin()
-    Box(Modifier.fillMaxWidth().background(if(editorial)Color(0xff111310) else k.base),contentAlignment=Alignment.Center){
-        Row(Modifier.widthIn(max=580.dp).fillMaxWidth().height(60.dp).padding(horizontal=20.dp),
+@Composable internal fun EmbeddedProfileToolbar(label:String,editorial:Boolean,initialProgress:Float,close:()->Unit) =
+    EmbeddedProfileToolbar(label,editorial,initialProgress,false,close)
+
+@Composable internal fun EmbeddedProfileToolbar(label:String,editorial:Boolean,initialProgress:Float,guest:Boolean,close:()->Unit) {
+    val k=skin();val masthead=editorial&&!guest
+    Box(Modifier.fillMaxWidth().background(if(editorial)Color(0xff111310) else if(guest)Color.Transparent else k.base),contentAlignment=Alignment.Center){
+        Row(Modifier.widthIn(max=580.dp).fillMaxWidth().height(if(guest&&!editorial)44.dp else 60.dp).padding(horizontal=if(guest&&!editorial)0.dp else 20.dp),
             horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.CenterVertically){
             val closeLabel=tr("Close profile")
             Box(Modifier.size(44.dp).clickable(onClick=close).semantics{contentDescription=closeLabel},contentAlignment=Alignment.Center){
                 WeeklyMark(WeeklyGlyph.Left,k.ink,Modifier.size(17.dp))
             }
             Column(Modifier.weight(1f).alpha(profileEase((initialProgress/.45f).coerceIn(0f,1f))),
-                horizontalAlignment=if(editorial)Alignment.Start else Alignment.CenterHorizontally){
-                if(editorial)Text("MAGIC TILES / SPECTRUM",color=k.muted,fontSize=11.sp,letterSpacing=1.sp,fontWeight=FontWeight.Bold,maxLines=1)
-                Text(tr(label).let{if(editorial)it.uppercase()else it},Modifier.semantics{heading()},color=k.ink,
-                    fontSize=(if(editorial)25 else 22).sp,fontWeight=FontWeight.Black,
-                    fontStyle=if(editorial)FontStyle.Italic else FontStyle.Normal,maxLines=1)
+                horizontalAlignment=if(masthead)Alignment.Start else Alignment.CenterHorizontally){
+                if(masthead)Text("MAGIC TILES / SPECTRUM",color=k.muted,fontSize=11.sp,letterSpacing=1.sp,fontWeight=FontWeight.Bold,maxLines=1)
+                Text(tr(label).let{if(masthead)it.uppercase()else it},Modifier.semantics{heading()},color=k.ink,
+                    fontSize=(if(masthead)25 else 22).sp,fontWeight=if(masthead)FontWeight.Black else FontWeight.Bold,
+                    fontStyle=if(masthead)FontStyle.Italic else FontStyle.Normal,maxLines=1)
             }
             Spacer(Modifier.width(44.dp))
         }

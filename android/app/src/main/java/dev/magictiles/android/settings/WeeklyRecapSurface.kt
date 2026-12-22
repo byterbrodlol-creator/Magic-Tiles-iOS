@@ -122,8 +122,10 @@ internal data class WeeklyDoorway(
                     clipPath(mask){this@drawWithContent.drawContent()}
                 }.then(if(!reportReady)Modifier.clearAndSetSemantics{}else Modifier)){
                 reportState.SaveableStateProvider("weekly.report") {
-                    WeeklyPanel(p,systemMotionAllowed=!reduced,reader=reader,padding=metrics.padding.dp,
-                        landscape=metrics.landscape,onBackdrop={albumBackdrop=it})
+                    CompositionLocalProvider(LocalWeeklyRevealProgress provides u){
+                        WeeklyPanel(p,systemMotionAllowed=!reduced,reader=reader,padding=metrics.padding.dp,
+                            landscape=metrics.landscape,onBackdrop={albumBackdrop=it})
+                    }
                 }
             }
             Box(Modifier.offset(x=metrics.inset.dp).width(metrics.width.dp)){

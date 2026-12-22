@@ -7,6 +7,10 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.*
@@ -129,7 +133,7 @@ private class StoredWeeklyReportReader(private val store:HistoryStore):WeeklyRep
         page?.let { value ->
             val shift=remember{Animatable(0f)}
             LaunchedEffect(selected,motion) {
-                if(motion && direction!=0){shift.snapTo(direction*32f);shift.animateTo(0f,tween(340,easing=FastOutSlowInEasing))}
+                if(motion && direction!=0){shift.snapTo(direction*32f);shift.animateTo(0f,tween(340,easing=CubicBezierEasing(.22f,.85f,.23f,1f)))}
                 else shift.snapTo(0f)
             }
             Column(Modifier.graphicsLayer{translationX=shift.value.dp.toPx();alpha=1f-abs(shift.value)/80f}) {
@@ -144,7 +148,9 @@ private class StoredWeeklyReportReader(private val store:HistoryStore):WeeklyRep
       Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(46.dp)
           .background(Brush.verticalGradient(listOf(Color.Transparent,k.base.copy(alpha=if(k.glass).84f else 1f)))))
     }
-    if(picker)WeeklyPicker(store,first,now,selected,art,{picker=false},{select(it);picker=false})
+    if(picker)CompositionLocalProvider(LocalWeeklyAccent provides page?.week?.let(::weeklyTone)){
+        WeeklyPicker(store,first,now,selected,art,{picker=false},{select(it);picker=false})
+    }
     story?.let{WeeklyStories(it,art,motion){story=null}}
 }
 
@@ -183,8 +189,11 @@ private class StoredWeeklyReportReader(private val store:HistoryStore):WeeklyRep
     week:WeekReport,previous:WeekReport,compare:Boolean,hours:Boolean,motion:Boolean,
     art:Map<String,String>,onWeek:(Int)->Unit,onStory:()->Unit,
 ) {
+    val tone=remember(week.artists.firstOrNull()?.title){weeklyTone(week)}
+    CompositionLocalProvider(LocalWeeklyAccent provides tone){
     BoxWithConstraints(Modifier.fillMaxWidth()){
-        val landscape=maxWidth>=600.dp
+        val view=LocalConfiguration.current
+        val landscape=view.screenHeightDp<=510 && view.screenWidthDp>=540
         Column(verticalArrangement=Arrangement.spacedBy(16.dp)) {
             if(landscape) Row(horizontalArrangement=Arrangement.spacedBy(20.dp)){
                 Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(16.dp)){
@@ -199,43 +208,75 @@ private class StoredWeeklyReportReader(private val store:HistoryStore):WeeklyRep
                 RankingPanel(week,previous,compare,hours,motion,art)
                 HourlyPanel(week)
             }
-            if(week.plays==0)Hint("No listening time this week")
+            if(week.tracks.isEmpty())Hint("No listening time this week")
             SkipPanel(week,art,motion)
         }
+    }
     }
 }
 
 @Composable private fun WeeklyPicker(store:WeeklyReportReader,first:LocalDate,now:LocalDate,selected:LocalDate,art:Map<String,String>,close:()->Unit,select:(LocalDate)->Unit){
-    val k=skin()
-    AlertDialog(
-        onDismissRequest=close,title={Text(tr("Choose week"))},text={
-            val count=((now.toEpochDay()-first.toEpochDay()).coerceAtLeast(0)/7+1).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
-            LazyColumn(Modifier.heightIn(max=405.dp)){
-                items(count){i->
-                    val date=now.minusWeeks(i.toLong())
-                    var report by remember(date, store) { mutableStateOf<WeekReport?>(null) }
-                    LaunchedEffect(date, store) {
-                        report = try {
-                            store.report(date)
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (_: Exception) {
-                            null
+    val k=skin();val accent=weeklyAccent(k)
+    val count=((now.toEpochDay()-first.toEpochDay()).coerceAtLeast(0)/7+1).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+    val title=tr("Choose week");val closeLabel=tr("Close")
+    val locale=LocalConfiguration.current.locales[0]
+    Dialog(onDismissRequest=close,properties=DialogProperties(usePlatformDefaultWidth=false)){
+        // The Dialog window already has a native scrim. Clear it to draw the exact backdrop once.
+        val view=androidx.compose.ui.platform.LocalView.current
+        DisposableEffect(view){
+            val window=(view.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window
+            val previous=window?.attributes?.dimAmount
+            window?.setDimAmount(0f)
+            onDispose { if(previous!=null)window.setDimAmount(previous) }
+        }
+        BoxWithConstraints(Modifier.fillMaxSize(),contentAlignment=Alignment.BottomCenter){
+            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha=.58f)).clickable(
+                interactionSource=remember { MutableInteractionSource() },indication=null,onClick=close).clearAndSetSemantics{})
+            val listHeight=minOf(475.dp,63.dp*count.coerceAtMost(8),(maxHeight-110.dp).coerceAtLeast(0.dp))
+            Box(Modifier.fillMaxWidth().weeklyShellSurface(k,if(k.apple)26.dp else 0.dp,if(k.apple)k.panel else Color(0xff1b1e19)).semantics{paneTitle=title}){
+                if(!k.apple)Spacer(Modifier.align(Alignment.TopCenter).fillMaxWidth().height(2.dp).background(accent))
+                Column(Modifier.fillMaxWidth().padding(horizontal=if(k.apple)18.dp else 16.dp).padding(top=16.dp,bottom=22.dp),
+                    verticalArrangement=Arrangement.spacedBy(12.dp)){
+                    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                        Text(if(k.apple)title else title.uppercase(locale),Modifier.weight(1f).semantics{heading()}.testTag("weekly.picker.title"),
+                            fontSize=22.sp,fontWeight=FontWeight.ExtraBold,color=k.ink,fontStyle=if(k.apple)FontStyle.Normal else FontStyle.Italic)
+                        Box(Modifier.size(44.dp).clip(RoundedCornerShape(22.dp)).clickable(role=Role.Button,onClick=close)
+                            .semantics{contentDescription=closeLabel},contentAlignment=Alignment.Center){
+                            WeeklyMark(WeeklyGlyph.Close,k.ink,Modifier.size(16.dp))
                         }
                     }
-                    val chosen=date==selected
-                    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).clickable{select(date)}.semantics{this.selected=chosen}.padding(vertical=7.dp),horizontalArrangement=Arrangement.spacedBy(9.dp),verticalAlignment=Alignment.CenterVertically){
-                        WeeklyArt(report?.tracks?.firstOrNull()?.let{art[coverKey(it.artworkId)]},42.dp)
-                        Column(Modifier.weight(1f)){
-                            Text(weekLabel(date),fontWeight=FontWeight.Bold,maxLines=1,overflow=TextOverflow.Ellipsis)
-                            Text(report?.let{r->displayTime(r.totalSeconds,true)+(r.artists.firstOrNull()?.title?.takeIf{it.isNotBlank()}?.let{" · "+it}?:"")}?: " ",color=k.muted,fontSize=12.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
+                    LazyColumn(Modifier.fillMaxWidth().heightIn(max=listHeight)){
+                        items(count,key={it}){i->
+                            val date=now.minusWeeks(i.toLong())
+                            var report by remember(date,store){mutableStateOf<WeekReport?>(null)}
+                            LaunchedEffect(date,store) {
+                                report=try{store.report(date)}catch(e:CancellationException){throw e}catch(_:Exception){null}
+                            }
+                            val chosen=date==selected
+                            Row(Modifier.fillMaxWidth().height(62.dp).clickable(role=Role.Button){select(date)}.semantics{this.selected=chosen},
+                                horizontalArrangement=Arrangement.spacedBy(12.dp),verticalAlignment=Alignment.CenterVertically){
+                                WeeklyArt(report?.tracks?.firstOrNull()?.let{art[coverKey(it.artworkId)]},42.dp)
+                                Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)){
+                                    Text(weekLabel(date)+(if(date.year==now.year)"" else " · "+date.year),fontSize=15.sp,color=if(chosen)accent else k.ink,
+                                        fontWeight=FontWeight.Bold,maxLines=1,overflow=TextOverflow.Ellipsis)
+                                    Text(report?.let{r->displayTime(r.totalSeconds,true)+(r.artists.firstOrNull()?.title?.takeIf{it.isNotBlank()}?.let{" · "+it}?:"")}?: " ",
+                                        color=k.muted,fontSize=12.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
+                                }
+                                if(chosen)Canvas(Modifier.size(16.dp)){
+                                    val a=androidx.compose.ui.geometry.Offset(size.width*.12f,size.height*.52f)
+                                    val b=androidx.compose.ui.geometry.Offset(size.width*.40f,size.height*.78f)
+                                    val c=androidx.compose.ui.geometry.Offset(size.width*.9f,size.height*.18f)
+                                    drawLine(accent,a,b,2.dp.toPx(),StrokeCap.Round);drawLine(accent,b,c,2.dp.toPx(),StrokeCap.Round)
+                                }
+                            }
+                            Spacer(Modifier.fillMaxWidth().height(1.dp).background(k.muted.copy(alpha=.2f)))
                         }
-                        if(chosen)Text("✓",color=k.accent)
                     }
                 }
             }
-        },confirmButton={TextButton(onClick=close){Text(tr("Close"))}},
-    )
+        }
+    }
+
 }
 
 @Composable internal fun StatRow(label:String,value:String,tag:String?=null) {

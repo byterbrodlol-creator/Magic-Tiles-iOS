@@ -8,9 +8,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
-import androidx.compose.foundation.gestures.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.*
 import androidx.compose.material3.*
@@ -22,13 +20,13 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.layout.*
 import androidx.compose.ui.platform.*
-import androidx.compose.ui.semantics.*
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.*
 import androidx.compose.ui.unit.*
 import dev.magictiles.android.model.*
 import kotlinx.coroutines.*
 import org.json.JSONObject
-import kotlin.math.*
 
 internal class Skin(a:Appearance){
     val apple=a!=Appearance.Spectrum; val glass=a==Appearance.IOS26
@@ -47,8 +45,6 @@ internal class Skin(a:Appearance){
     return v
 }
 @Composable internal fun Sw(title:String,value:Boolean,change:(Boolean)->Unit){val k=skin();Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(k.radius)).background(k.panel).clickable{change(!value)}.heightIn(min=54.dp).padding(horizontal=14.dp),verticalAlignment=Alignment.CenterVertically){Text(tr(title),color=k.ink,modifier=Modifier.weight(1f));Switch(value,onCheckedChange=change,colors=SwitchDefaults.colors(checkedTrackColor=if(k.apple) Color(0xff32c759) else k.accent,checkedThumbColor=if(k.apple)Color.White else Color.Black))}}
-@Composable private fun Toggle(p:SharedPreferences,key:String,title:String,default:Boolean){val v by prefBool(p,key,default);Sw(title,v){p.edit().putBoolean(key,it).apply()}}
-@Composable private fun Level(p:SharedPreferences,key:String,title:String,default:Float,range:ClosedFloatingPointRange<Float> =0f..1f){var n by remember(key){mutableFloatStateOf(p.getFloat(key,default).coerceIn(range))};Column{Title(title,15);Text(if(range.endInclusive==1f)"${(n*100).roundToInt()}%" else "%.1f".format(n),color=skin().muted);Slider(n,onValueChange={n=it;p.edit().putFloat(key,it).apply()},valueRange=range)}}
 @Composable internal fun Segments(labels:List<String>,selected:Int,change:(Int)->Unit,animate:Boolean=true){
     val k=skin()
     BoxWithConstraints(Modifier.fillMaxWidth().clip(RoundedCornerShape(if(k.glass)28.dp else if(k.apple)12.dp else 0.dp)).background(k.panel).padding(3.dp)){
@@ -76,6 +72,7 @@ internal class Skin(a:Appearance){
     profileEditorial:Boolean=true,profileFixture:(@Composable (ProfilePortalBinding,()->Unit)->Unit)?=null,
     profileAccount:AccountClient?=null){
     val k=skin();val ap=LocalAppearance.current
+    val menuAccent=settingsHomeAccent(p,k.apple)
     var page by rememberSaveable{mutableStateOf("Settings")}
     var profileRequested by rememberSaveable{mutableStateOf(false)}
     var profileMounted by remember{mutableStateOf(profileRequested)}
@@ -92,7 +89,7 @@ internal class Skin(a:Appearance){
     val compare by prefBool(p,"weeklyCompare",true)
     val hours by prefBool(p,"weeklyHours",false)
     val rootScroll=rememberScrollState()
-    Box(Modifier.fillMaxSize().background(k.base).onGloballyPositioned{rootOffset=it.positionInRoot()}){
+    Box(Modifier.fillMaxSize().background(if(page!="Settings"&&k.apple)Color.Black else k.base).onGloballyPositioned{rootOffset=it.positionInRoot()}){
       WeeklyRecapSurface(profile,p,reduced,page=="Settings"&&!profileMounted,weeklyReader,onTravel={active,u->visibility(profileMounted||active);travel(u)}){doorway->
         key(page){
             val sc=if(page=="Settings")rootScroll else rememberScrollState()
@@ -121,10 +118,10 @@ internal class Skin(a:Appearance){
                         WeeklyPreferenceGroup(compare,hours,anim,reduced,doorway.compact,k){key,v->p.edit().putBoolean(key,v).apply()}
                         BackupActions(k,doorway.compact)
                     }
-                    for((group,options) in listOf("Personalize" to listOf("Lyrics"),"Playback" to listOf("Smart Crossfade","Offline sleep timer","Audio & haptics"),"System" to (listOf("Startup","Lock Screen")+(if(!k.apple)listOf("Performance")else emptyList())+listOf("CLOUD","Telegram","Language","Help")))){
-                        Title(group,17);options.forEach{s->Choice(s){if(s=="CLOUD"||s=="Telegram")onSources()else page=s}}
+                    SettingsHomeMenu(p,k.apple,menuAccent,reduced){menu->
+                        if(menu.opensSources)onSources() else page=menu.title
                     }
-                } else SettingsDetail(page,p,k,onGuide,onLanguage)
+                } else SettingsDestinationBody(reduced){SettingsDetail(page,p,k,menuAccent,reduced,onGuide,onLanguage)}
                 Spacer(Modifier.height(28.dp))
             }
         }
@@ -141,21 +138,18 @@ internal class Skin(a:Appearance){
 }
 
 @Composable internal fun TextButtonCompat(text:String,onClick:()->Unit){TextButton(onClick=onClick){Text(text,color=skin().accent)}}
-@Composable private fun SettingsDetail(s:String,p:SharedPreferences,k:Skin,onGuide:()->Unit,onLanguage:(String)->Unit){
+@Composable private fun SettingsDetail(s:String,p:SharedPreferences,k:Skin,accent:Color,reduced:Boolean,onGuide:()->Unit,onLanguage:(String)->Unit){
     when(s){
-        "Appearance"->{if(k.apple)Toggle(p,"miniProgress","Show progress in mini player",false)else{Toggle(p,"vinylStyle","Offline vinyl style",true);Toggle(p,"vinylMotion","Offline vinyl animations",true)}
-            Level(p,"waveDarkness","Wave darkness",0f);if(!k.apple)StringChoices(p,"spectrumTheme","Theme",listOf("Classic","Neon","Glass","Minimal","Adaptive","Profile Adaptive"),"Classic")}
-        "Startup"->Toggle(p,"startupMusic","Open music player at launch",false)
-        "Lock Screen"->{Toggle(p,"lockFavorite","Favorite button",true);Hint(if(androidx.compose.ui.platform.LocalConfiguration.current.locales[0].language=="ru")"Оформление медиакарточки и размер обложки на экране блокировки выбирает Android." else "Android controls the lock-screen media card and artwork size.")}
-        "Audio & haptics"->{Level(p,"volume","Volume",1f);Level(p,"vibration","Vibration",1f)}
-        "Lyrics"->Toggle(p,"wordMode","Sync to word timestamps",false)
-        "Performance"->Toggle(p,"vinylMotion","Offline vinyl animations",true)
-        "Offline sleep timer"->{var millis by remember{mutableLongStateOf(p.getLong("sleepUntil",0))}
-            listOf(0,5,15,30,60).forEach{n->val current=if(millis<=System.currentTimeMillis())0 else ceil((millis-System.currentTimeMillis())/60000.0).toInt()
-                Choice(if(n==0)tr("Off")else "$n "+tr("min"),if(n==current)"✓"else ""){millis=if(n==0)0 else System.currentTimeMillis()+n*60000L;p.edit().putLong("sleepUntil",millis).apply()}}}
-        "Smart Crossfade"->{Toggle(p,"crossfade","Smart Crossfade",false);Level(p,"crossfadeSeconds","Duration",5f,.1f..12f);StringChoices(p,"crossfadeCurve","Curve",listOf("linear","equalPower","sCurve"),"equalPower");StringChoices(p,"crossfadePoint","Fade point",listOf("start","middle","end","beats"),"end");Toggle(p,"beatSync","Beat sync",false);Level(p,"silenceDB","Silence threshold",-55f,-80f..0f)}
+        "Appearance"->MusicSettingsAppearance(p,k.apple,accent,reduced)
+        "Startup"->SettingsDetailToggle(p,k.apple,accent,reduced,"startupMusic","Open music player at launch",false)
+        "Lock Screen"->{SettingsDetailToggle(p,k.apple,accent,reduced,"lockFavorite","Favorite button",true);Hint(if(androidx.compose.ui.platform.LocalConfiguration.current.locales[0].language=="ru")"Оформление медиакарточки и размер обложки на экране блокировки выбирает Android." else "Android controls the lock-screen media card and artwork size.")}
+        "Audio & haptics"->{SettingsDetailLevel(p,k.apple,accent,reduced,"volume","Volume",1f);SettingsDetailLevel(p,k.apple,accent,reduced,"vibration","Vibration",1f)}
+        "Lyrics"->SettingsDetailToggle(p,k.apple,accent,reduced,"wordMode","Sync to word timestamps",false)
+        "Performance"->SettingsDetailToggle(p,k.apple,accent,reduced,"vinylMotion","Offline vinyl animations",true)
+        "Offline sleep timer"->{val (minutes,set)=rememberSettingsTimer(p);SettingsTimerOptions(minutes,k.apple,accent,set)}
+        "Smart Crossfade"->{SettingsDetailToggle(p,k.apple,accent,reduced,"crossfade","Smart Crossfade",false);SettingsDetailLevel(p,k.apple,accent,reduced,"crossfadeSeconds","Duration",5f,.1f..12f);StringChoices(p,"crossfadeCurve","Curve",listOf("linear","equalPower","sCurve"),"equalPower");StringChoices(p,"crossfadePoint","Fade point",listOf("start","middle","end","beats"),"end");SettingsDetailToggle(p,k.apple,accent,reduced,"beatSync","Beat sync",false);SettingsDetailLevel(p,k.apple,accent,reduced,"silenceDB","Silence threshold",-55f,-80f..0f)}
         "Language"->{listOf("" to "System", "en" to "English", "ru" to "Русский").forEach{(tag,title)->Choice(title){onLanguage(tag)}}}
-        else->{Choice("Getting started",onClick=onGuide);Hint("Hold Play to switch modes");Hint("Swipe up or down on the timeline to change its style")}
+        else->{Choice("Getting started",onClick=onGuide);Hint("Hold Play to switch modes");if(!k.apple)Hint("Swipe up or down on the timeline to change its style")}
     }
 }
 @Composable private fun StringChoices(p:SharedPreferences,key:String,title:String,opts:List<String>,default:String){var current by remember(key){mutableStateOf(p.getString(key,default)?:default)};Title(title,16);opts.forEach{n->Choice(n,if(n==current)"✓"else ""){current=n;p.edit().putString(key,n).apply()}}}

@@ -32,7 +32,8 @@ internal object RhythmBoardVisual {
     fun holdRing(bottom:Float,height:Float,dp:Float)=bottom-min(22*dp,height*.14f)
     fun checkpoint(index:Int)=index/5.0
 }
-internal fun DrawScope.drawRhythmBoard(run:GameRun,palette:GamePalette,style:String,showNotes:Boolean){
+internal fun DrawScope.drawRhythmBoard(run:GameRun,palette:GamePalette,style:String,showNotes:Boolean,
+                                     impactStyle:BoardImpactStyle,reduceImpacts:Boolean){
     val width=size.width;val height=size.height;val unit=1.dp.toPx()
     val bandY=height*RhythmBoardVisual.bandCenter-32.dp.toPx()
     val bandH=RhythmBoardVisual.bandHeight.dp.toPx()
@@ -97,6 +98,8 @@ internal fun DrawScope.drawRhythmBoard(run:GameRun,palette:GamePalette,style:Str
             }
         }
     }
+    // Native/TileBoard.swift: impacts overlay notes; one-physical-pixel lane dividers go last.
+    if(showNotes) drawBoardImpacts(run.boardImpacts,run.clock,palette.accent,impactStyle,reduceImpacts)
     for(i in 1..3) drawRect(Color.White.copy(alpha=.55f),Offset(RhythmBoardVisual.edge(width,i)-.5f,0f),Size(1f,height))
 }
 @Composable internal fun RhythmReadyTile(title:String,enabled:Boolean,onBegin:()->Unit){

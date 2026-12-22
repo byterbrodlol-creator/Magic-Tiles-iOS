@@ -63,7 +63,7 @@ class WeeklyReportUiTest {
         fixture(Appearance.Spectrum,compare)
         tag("weekly.ticket.delta").assertTextContains("+100%",substring=true)
         merged("weekly.day.selected").assertTextContains("Wednesday")
-        compose.onNodeWithText("Daily table").performScrollTo().performClick()
+        compose.onNodeWithContentDescription("Daily table").performScrollTo().performClick()
         tag("weekly.table.delta.2").assertTextContains("+1 min")
         tag("weekly.rank.movement.0").performScrollTo().assertTextContains("↑1")
         compose.runOnIdle{compare.value=false}
@@ -91,7 +91,7 @@ class WeeklyReportUiTest {
         fixture(Appearance.IOS26,mutableStateOf(false))
         tag("weekly.day.ring.0").performScrollTo().performClick()
         merged("weekly.day.selected").assertTextContains("Monday")
-        compose.onNodeWithText("Chart").performScrollTo().performClick()
+        compose.onNodeWithContentDescription("Chart").performScrollTo().performClick()
         merged("weekly.day.selected").assertTextContains("Monday")
         tag("weekly.graph.legend").assertDoesNotExist()
         val heat=tag("weekly.heatmap").performScrollTo()
