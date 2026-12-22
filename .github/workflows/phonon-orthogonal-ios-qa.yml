@@ -51,10 +51,18 @@ jobs:
             baseline "$RUNNER_TEMP/orthogonal-inputs" "$RUNNER_TEMP/actual-ios-orthogonal-ingress" \
             2>&1 | tee "$RUNNER_TEMP/actual-ios-orthogonal-ingress/run.log"
       - name: Publish ingress-only native trace (no model, chart parity, or release)
-        if: always()
+        if: success()
         uses: actions/upload-artifact@v4
         with:
           name: exact-ios-phonon-orthogonal-ingress-04512
+          path: ${{ runner.temp }}/actual-ios-orthogonal-ingress/
+          if-no-files-found: error
+          retention-days: 7
+      - name: Publish a diagnostic-only bundle when the native trace fails
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-phonon-orthogonal-diagnostic-only
           path: ${{ runner.temp }}/actual-ios-orthogonal-ingress/
           if-no-files-found: warn
           retention-days: 7

@@ -62,11 +62,27 @@ container="$(xcrun simctl get_app_container "$device" "$id" data)"
 mkdir -p "$container/Documents/inputs"
 cp "$inputs"/{inputs.json,stereo_44100_train.wav,stereo_44100_holdout.wav,stereo_22050_channels.wav} "$container/Documents/inputs/"
 xcrun simctl launch "$device" "$id" 2>&1 | tee "$result/launch.log"
+save_progress() {
+  local checkpoint="$container/Documents/ingress-progress"
+  if [[ -s "$checkpoint" ]]; then
+    cp "$checkpoint" "$result/"
+    cat "$result/ingress-progress" >&2
+  fi
+}
 for i in {1..120}; do
-  if [[ -s "$container/Documents/ingress-error" ]]; then cp "$container/Documents/ingress-error" "$result/"; cat "$result/ingress-error" >&2; exit 1; fi
+  if [[ -s "$container/Documents/ingress-error" ]]; then
+    save_progress
+    cp "$container/Documents/ingress-error" "$result/"
+    cat "$result/ingress-error" >&2
+    exit 1
+  fi
   if [[ -s "$container/Documents/ingress-ready" ]]; then break; fi
   sleep 1
 done
-test -s "$container/Documents/ingress-ready"
+if [[ ! -s "$container/Documents/ingress-ready" ]]; then
+  save_progress
+  echo "Timed out waiting for final native ingress receipt" >&2
+  exit 1
+fi
 cp "$container/Documents/output/"{ios-orthogonal-ingress.json,*.f32le} "$result/"
 (cd "$result" && shasum -a 256 ios-orthogonal-source-receipt.json ios-orthogonal-ingress.json inputs.json *.f32le > SHA256SUMS)
