@@ -11,7 +11,7 @@ import java.util.List;
 public final class ObserverProof {
     static final String APP="dev.magictiles.android";
     static RouteBoardObserver.Node node(String pkg, boolean visible, String text, String description, boolean enabled, int right) {
-        return RouteBoardObserver.node(APP,pkg,visible,text,description,enabled,false,10,20,right,100);
+        return RouteBoardObserver.node(APP,pkg,visible,text,description,enabled,false,false,10,20,right,100);
     }
     static void confirm(boolean ok, String caseName) {
         if(!ok) throw new AssertionError(caseName);
@@ -35,7 +35,12 @@ public final class ObserverProof {
         confirm(RouteBoardObserver.target(List.of(boardExit, modalExit),"Exit",false,false,true)==modalExit,"finish uses score-overlay action only");
         confirm(RouteBoardObserver.target(List.of(boardExit, modalExit),"Exit",true,false,true)==boardExit,"exit Ready uses board action only");
         confirm(RouteBoardObserver.target(List.of(modalExit),"MISS",false,false,false)==null,"do not infer MISS from exit");
-        System.out.println("VION board observer: 13 expected real-label, stage-separation and negative-control cases passed.");
+        final var checkedChip=RouteBoardObserver.node(APP,APP,true,"Hard","",true,false,true,10,20,60,90);
+        final var selectedTab=RouteBoardObserver.node(APP,APP,true,"Play","",true,true,false,10,20,60,90);
+        confirm(checkedChip.activeChoice(),"Compose checked FilterChip is an actual selected choice");
+        confirm(selectedTab.activeChoice(),"native selected tab remains an actual selected choice");
+        confirm(!ready.activeChoice(),"an enabled action is not automatically selected");
+        System.out.println("VION board observer: 16 expected real-label, stage-separation and negative-control cases passed.");
     }
 }
 JAVA

@@ -89,7 +89,7 @@ timeout 500 adb shell am instrument -w -r -e vionGameRoute 1 -e class \
   "$pkg.game.NativeVionGameRouteTest" "$pkg.test/androidx.test.runner.AndroidJUnitRunner" | tee "$out/instrumentation.txt"
 art_status=${PIPESTATUS[0]}
 set -e
-for name in game-selection.json no-stale-tiles.json board-observer.log; do
+for name in game-selection.json no-stale-tiles.json ready-exit-probe.json board-observer.log; do
   if adb shell "run-as $pkg test -f files/vion-game-qa/$name"; then
     adb shell -T "run-as $pkg cat files/vion-game-qa/$name" >"$out/$name"
   fi
@@ -97,14 +97,14 @@ done
 stage=receipt-validation
 offline_status || { echo "Offline state was lost during ART" >&2; exit 1; }
 [[ "$art_status" == 0 ]]
-tr -d '\r' <"$out/instrumentation.txt" | grep -Fx 'OK (2 tests)'
+tr -d '\r' <"$out/instrumentation.txt" | grep -Fx 'OK (3 tests)'
 python3 - "$out" <<'PY'
 import json
 from pathlib import Path
 import sys
 out = Path(sys.argv[1])
 raw = (out / "instrumentation.txt").read_text()
-assert raw.count("INSTRUMENTATION_STATUS_CODE: 0\n") == 2, "Expected two real passing ART cases"
+assert raw.count("INSTRUMENTATION_STATUS_CODE: 0\n") == 3, "Expected three real passing ART cases"
 assert all(f"INSTRUMENTATION_STATUS_CODE: {n}\n" not in raw for n in (-1, -2, -3, -4)), "No fail/skip allowed"
 receipt = json.loads((out / "game-selection.json").read_text())
 assert [r["role"] for r in receipt["observedRoutes"]] == [
@@ -116,5 +116,9 @@ assert empty["hardMissingRemainedInSongChooser"] and empty["noNewScoreRow"]
 observer=(out / "board-observer.log").read_text()
 assert observer.count("natural MISS ") == 4, "Expected four actual recorded finish transitions"
 assert "Ready on playable Silent Normal" in observer
+assert "Ready Exit physically returned to menu" in observer
+exit_probe=json.loads((out / "ready-exit-probe.json").read_text())
+assert exit_probe["physicallyReturnedToMenu"]
+assert {0, 1}.issubset({event["action"] for event in exit_probe["windowDeliveredEvents"]})
 assert "Blocked invalid Hard; showed chooser and unchanged guest rows" in observer
 PY

@@ -2,9 +2,13 @@ package dev.magictiles.android.game
 
 import android.graphics.Rect
 import android.net.Uri
+import android.os.Build
 import android.os.SystemClock
 import android.view.InputDevice
+import android.view.KeyEvent
 import android.view.MotionEvent
+import android.view.Window
+import android.view.WindowInsets
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -16,6 +20,7 @@ import dev.magictiles.android.settings.AccountClient
 import java.io.File
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.concurrent.ConcurrentLinkedQueue
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -64,7 +69,7 @@ class NativeVionGameRouteTest {
                 check(++count<=2048){"Unexpectedly large accessibility tree"}
                 val bounds=Rect().also(node::getBoundsInScreen)
                 RouteBoardObserver.node(context.packageName,node.packageName?.toString().orEmpty(),node.isVisibleToUser,
-                    node.text?.toString().orEmpty(),node.contentDescription?.toString().orEmpty(),node.isEnabled,node.isSelected,
+                    node.text?.toString().orEmpty(),node.contentDescription?.toString().orEmpty(),node.isEnabled,node.isSelected,node.isChecked,
                     bounds.left,bounds.top,bounds.right,bounds.bottom)?.let(nodes::add)
                 for(i in 0 until node.childCount)node.getChild(i)?.let(::visit)
             }finally{node.recycle()}
@@ -82,7 +87,7 @@ class NativeVionGameRouteTest {
             SystemClock.sleep(40)
         }while(SystemClock.uptimeMillis()<deadline)
         val current=nodes.filter{it.text.isNotEmpty()||it.description.isNotEmpty()}
-            .joinToString(limit=48){ "${it.text}/${it.description}(enabled=${it.enabled},selected=${it.selected})" }
+            .joinToString(limit=48){ "${it.text}/${it.description}(enabled=${it.enabled},selected=${it.selected},checked=${it.checked})" }
         observed("missing $label current=$current")
         error("Timed out waiting for $label. Actual visible app labels: $current")
     }
@@ -107,7 +112,7 @@ class NativeVionGameRouteTest {
                 check(automation.injectInputEvent(event,true)){"Actual touch failed for ${node.text}/${node.description}"}
             }finally{event.recycle()}
         }
-        observed("touch ${node.text}/${node.description} x=${node.x} y=${node.y}")
+        observed("touch ${node.text}/${node.description} bounds=[${node.left},${node.top},${node.right},${node.bottom}] center=[${node.x},${node.y}]")
     }
 
     private fun choose(track:Track) {
@@ -125,14 +130,14 @@ class NativeVionGameRouteTest {
     private fun engine(track:Track,label:String) {
         tap(requireDescription("Open game settings"))
         tap(requireText(label,enabled=true))
-        until("selected $label engine"){nodes->nodes.any{it.textIs(label,false)&&it.selected}}
+        until("selected $label engine"){nodes->nodes.any{it.textIs(label,false)&&it.activeChoice()}}
         tap(requireDescription("Open play"))
         waitSong(track)
     }
     private fun difficulty(track:Track,label:String) {
         tap(requireText(label,enabled=true))
         waitSong(track)
-        until("selected $label difficulty"){nodes->nodes.any{it.textIs(label,false)&&it.selected}}
+        until("selected $label difficulty"){nodes->nodes.any{it.textIs(label,false)&&it.activeChoice()}}
     }
     private fun attempts()=runBlocking { history.first() }
     private fun startAndMiss(track:Track,level:Difficulty,bank:String,revision:String,
@@ -214,34 +219,105 @@ class NativeVionGameRouteTest {
         assertEquals(4,out.length())
         assertEquals(4,(0 until out.length()).map{out.getJSONObject(it).getString("expectedChartKey")}.distinct().size)
     }
-    @Test fun missingChartAndUnplayableFallbackCannotStartOldNormalTiles() {
-        setup()
-        observed("begin no-stale fixture")
-        val silence=File(fixture,"silent-test.wav")
+    private fun silentFixture(title:String,seconds:Int):Track {
+        val silence=File(fixture,"silent-test-$seconds.wav")
         val rate=22050
-        val frames=8*rate
+        val frames=seconds*rate
         val bytes=ByteBuffer.allocate(44+2*frames).order(ByteOrder.LITTLE_ENDIAN)
         bytes.put("RIFF".toByteArray()).putInt(36+2*frames).put("WAVEfmt ".toByteArray())
             .putInt(16).putShort(1).putShort(1).putInt(rate).putInt(2*rate).putShort(2).putShort(16)
             .put("data".toByteArray()).putInt(2*frames)
         silence.writeBytes(bytes.array())
         val track=runBlocking{ LibraryStore.get(context).importVerifiedFile(Uri.fromFile(silence),
-            silence.name,"Silent scoped fixture","QA",8000L) }
+            silence.name,title,"QA",1000L*seconds) }
         val n=Difficulty.NORMAL
         VionDocuments.save(context,track,StudioMap(n,listOf(Tile(0,.60,0,0.0,n.speed))),"",false,"Adaptive")
+        return track
+    }
+
+    @Test fun physicalReadyExitLeavesTheRunningBoard() {
+        setup()
+        observed("begin independent Ready Exit hit probe")
+        val track=silentFixture("Silent hit-target fixture",9)
+        ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            choose(track)
+            tap(requireText("Play",enabled=true))
+            requireDescription("Start")
+            val exit=requireDescription("Exit")
+            val dispatched=ConcurrentLinkedQueue<JSONObject>()
+            val proof=JSONObject().put("targetBounds",JSONArray(listOf(exit.left,exit.top,exit.right,exit.bottom)))
+                .put("tapCenter",JSONArray(listOf(exit.x.toDouble(),exit.y.toDouble())))
+            lateinit var original:Window.Callback
+            lateinit var probe:Window.Callback
+            scenario.onActivity{activity->
+                val decor=activity.window.decorView
+                val p=IntArray(2).also(decor::getLocationOnScreen)
+                val insets=decor.rootWindowInsets
+                val geometry=JSONArray(listOf(p[0],p[1],decor.width,decor.height))
+                proof.put("decorXYWidthHeight",geometry).put("densityDpi",decor.resources.displayMetrics.densityDpi)
+                if(Build.VERSION.SDK_INT>=30 && insets!=null) {
+                    fun pack(type:Int):JSONArray=insets.getInsets(type).run{JSONArray(listOf(left,top,right,bottom))}
+                    proof.put("statusBars",pack(WindowInsets.Type.statusBars()))
+                        .put("tappableElement",pack(WindowInsets.Type.tappableElement()))
+                        .put("mandatorySystemGestures",pack(WindowInsets.Type.mandatorySystemGestures()))
+                        .put("displayCutout",pack(WindowInsets.Type.displayCutout()))
+                }
+                original=checkNotNull(activity.window.callback)
+                probe=object:Window.Callback by original {
+                    override fun dispatchTouchEvent(event:MotionEvent):Boolean {
+                        // Do not transform, duplicate, reroute, or consume; preserve the app's return.
+                        val action=event.actionMasked
+                        val x=event.rawX.toDouble()
+                        val y=event.rawY.toDouble()
+                        val handled=original.dispatchTouchEvent(event)
+                        if(action==MotionEvent.ACTION_DOWN||action==MotionEvent.ACTION_UP||action==MotionEvent.ACTION_CANCEL)
+                            dispatched.add(JSONObject().put("action",action).put("rawX",x).put("rawY",y).put("appHandled",handled))
+                        return handled
+                    }
+                }
+                activity.window.callback=probe
+            }
+            var returned=false
+            try {
+                tap(exit)
+                // No key/back fallbacks: this separate test must exercise the actual painted Exit target.
+                waitSong(track)
+                returned=true
+            }finally{
+                scenario.onActivity{if(it.window.callback===probe)it.window.callback=original}
+                proof.put("physicallyReturnedToMenu",returned)
+                    .put("windowDeliveredEvents",JSONArray(dispatched.toList()))
+                File(fixture,"ready-exit-probe.json").writeText(proof.toString())
+                observed("Ready Exit window delivery="+proof.getJSONArray("windowDeliveredEvents"))
+            }
+            check(dispatched.any{it.getInt("action")==MotionEvent.ACTION_DOWN}&&
+                dispatched.any{it.getInt("action")==MotionEvent.ACTION_UP}){"Activity must receive physical DOWN and UP"}
+            observed("Ready Exit physically returned to menu")
+        }
+    }
+
+    @Test fun missingChartAndUnplayableFallbackCannotStartOldNormalTiles() {
+        setup()
+        observed("begin no-stale fixture")
+        val track=silentFixture("Silent scoped fixture",8)
         val ids=attempts().map{it.id}.toSet()
         ActivityScenario.launch(MainActivity::class.java).use {
             choose(track)
             tap(requireText("Play",enabled=true))
             requireDescription("Start")
             observed("Ready on playable Silent Normal")
-            tap(requireDescription("Exit"))
+            // Dedicated physicalReadyExitLeavesTheRunningBoard covers the actual on-screen button.
+            // Here real Android Back independently brings us back to test chart scope.
+            val down=SystemClock.uptimeMillis()
+            for(action in listOf(KeyEvent.ACTION_DOWN,KeyEvent.ACTION_UP))
+                check(automation.injectInputEvent(KeyEvent(down,SystemClock.uptimeMillis(),action,KeyEvent.KEYCODE_BACK,0),true))
+            observed("Android Back from Ready in no-stale chart test")
             waitSong(track)
 
             tap(requireText("Hard",enabled=true))
             requireText("No playable attacks were detected in this audio.")
             requireText("Choose your song",merged=true)
-            until("selected Hard difficulty"){nodes->nodes.any{it.textIs("Hard",false)&&it.selected}}
+            until("selected Hard difficulty"){nodes->nodes.any{it.textIs("Hard",false)&&it.activeChoice()}}
             tap(requireText("Play",enabled=true))
             requireText("Import audio",enabled=true)
             val actual=snapshot()
