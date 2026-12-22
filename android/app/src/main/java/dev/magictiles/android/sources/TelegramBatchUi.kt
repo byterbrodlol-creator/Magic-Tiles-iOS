@@ -4,6 +4,12 @@ import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedCard
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -22,6 +28,42 @@ import androidx.compose.ui.unit.dp
 import dev.magictiles.android.settings.tr
 import dev.magictiles.android.model.Appearance
 import dev.magictiles.android.model.LocalAppearance
+
+/** Shared production catalog items. The fixture supplies data above the worker's transport boundary. */
+internal fun LazyListScope.telegramCatalogNotice(notice:String){
+    if(notice.isNotBlank())item{
+        Text(notice,style=MaterialTheme.typography.bodySmall,modifier=Modifier.testTag("telegram.catalog.notice"))
+    }
+}
+
+internal fun LazyListScope.telegramTransferRows(
+    s:TgState,batch:TelegramBatchSnapshot?,runner:TelegramBatch?,transferFraction:Float?,accent:Color,
+    requestImport:(List<TgAudio>,Boolean)->Unit,
+){
+    val inTransfer=batch?.running==true
+    if(s.audios.size>1&&batch==null)item{
+        TelegramSourceAction(tr("Get all"),enabled=!s.busy,collection=true){requestImport(s.audios,false)}
+    }
+    if(batch!=null)item{
+        TelegramBatchControls(batch,transferFraction,accent,canRetry=!s.busy,
+            onCancel={runner?.cancel()},onRetry={runner?.start()})
+    }
+    val transferRows=batch?.rows.orEmpty().associateBy{it.audio.message}
+    itemsIndexed(s.audios,key={_,a->a.message}){_,a->
+        val entered=transferRows[a.message]
+        if(entered!=null)TelegramBatchStatusRow(entered,accent,transferFraction,duringBatch=inTransfer,canRetry=!s.busy,
+            onRetry={runner?.start(a.message)})
+        else OutlinedCard(Modifier.fillMaxWidth()){
+            Column(Modifier.padding(12.dp)){
+                Text(a.title);Text(a.artist,style=MaterialTheme.typography.bodySmall)
+                Row{
+                    TextButton(onClick={requestImport(listOf(a),true)},enabled=!s.busy&&!inTransfer){Text("Download & play")}
+                    TextButton(onClick={requestImport(listOf(a),false)},enabled=!s.busy&&!inTransfer){Text("Import")}
+                }
+            }
+        }
+    }
+}
 
 /** The screen already receives this source's fraction. Only retain it for the visible owned attempt. */
 @Composable internal fun telegramFileProgress(runner:TelegramBatch?,batch:TelegramBatchSnapshot?,source:TgState,

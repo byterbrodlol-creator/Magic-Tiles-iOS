@@ -1,0 +1,81 @@
+name: Telegram album static compile QA
+on:
+  push:
+    branches: ['codex/telegram-compile-only-qa']
+    paths: ['.github/workflows/telegram-offline-compile-qa.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: telegram-album-static-compile-qa
+  cancel-in-progress: false
+
+jobs:
+  verify-new-pair:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Pin the approved source and test-only scope
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^)" = 9aefae6d3540f93ace0446d4217b4c858d12f73d
+          test "$(git rev-parse HEAD^:)" = d1c5b4e58d3eb3a451daaee682489614baff7f5a
+          test "$(git rev-parse HEAD:android/app)" = b86ffe037eadccff6fc4ba9c9604c0e33b928ffe
+          test "$(git rev-parse HEAD:android/app/src/main)" = 3814c8f97a2e2087c5a1c67a2d633c237e428dfa
+          test "$(git rev-parse HEAD:android/app/build.gradle.kts)" = 21e8c25271291b309800f9ae6d9796503f5e647b
+          test "$(git rev-parse HEAD:android/app/src/main/AndroidManifest.xml)" = 097021e8ef39a0817614b0be08423c0e662361a9
+          test "$(git rev-parse HEAD:android/app/src/main/java/dev/magictiles/android/sources/TelegramBatch.kt)" = 8fd893ca86bb118ddd841b5ebe1061cc1158995b
+          test "$(git rev-parse HEAD:android/app/src/main/java/dev/magictiles/android/sources/TelegramSource.kt)" = 7e62939e6cb492f34da047452fff0fa294b7f8be
+          test "$(git rev-parse HEAD:android/app/src/main/java/dev/magictiles/android/sources/SourcesScreen.kt)" = 5a63ccf98e0230059847c5278280f780dea10524
+          test "$(git rev-parse HEAD:android/app/src/main/java/dev/magictiles/android/sources/TelegramBatchUi.kt)" = fe9101eace9afb5ef05feb1b0748c17f4b410dbc
+          test "$(git rev-parse HEAD:android/app/src/androidTest/java/dev/magictiles/android/sources/TelegramAlbumVisualAcceptanceTest.kt)" = 0b433b4dc85eab942fcf4c555f49040ea506f011
+          test "$(git rev-parse HEAD:android/TELEGRAM_COMPOSE_ACCEPTANCE.md)" = dba3a7589ffe7e5b1d1d90bd6cf2b5c91e3889e6
+          diff -u <(cat <<'PATHS'
+          .github/workflows/telegram-offline-compile-qa.yml
+          android/TELEGRAM_COMPOSE_ACCEPTANCE.md
+          android/app/src/androidTest/java/dev/magictiles/android/sources/TelegramAlbumVisualAcceptanceTest.kt
+          android/app/src/main/java/dev/magictiles/android/sources/SourcesScreen.kt
+          android/app/src/main/java/dev/magictiles/android/sources/TelegramBatchUi.kt
+          android/qa/telegram-static-audit/audit_actual_apks.sh
+          android/qa/telegram-static-audit/verify_startup.py
+          PATHS
+          ) <(git diff --name-only HEAD^ HEAD)
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+          cache-disabled: true
+      - name: Install pinned Android build tools and fixture encoder
+        run: |
+          set -euo pipefail
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
+            'platforms;android-35' 'build-tools;35.0.0' 'ndk;27.2.12479018' 'cmake;3.22.1'
+          if ! command -v ffmpeg >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends ffmpeg
+          fi
+          ffmpeg -hide_banner -encoders 2>/dev/null | grep ' libmp3lame '
+      - name: Compile signed debug pair and run focused host worker tests
+        working-directory: android
+        run: |
+          gradle --stacktrace --console=plain --max-workers=2 -Pkotlin.compiler.execution.strategy=in-process \
+            :app:assembleDebug :app:assembleDebugAndroidTest :app:testDebugUnitTest \
+            --tests 'dev.magictiles.android.sources.TelegramBatchTest'
+      - name: Independently verify the newly signed pair and exact startup DEX
+        run: bash android/qa/telegram-static-audit/audit_actual_apks.sh "$RUNNER_TEMP/telegram-static-receipts"
+      - name: Keep sanitized static receipts only
+        uses: actions/upload-artifact@v4
+        with:
+          name: telegram-compile-only-static-proof
+          path: ${{ runner.temp }}/telegram-static-receipts/telegram-compile-only-static-proof.json
+          if-no-files-found: error
+          retention-days: 7

@@ -390,7 +390,7 @@ fun SourcesScreen(onBack:()->Unit,onPlay:(List<Track>,Int)->Unit,
             }}
         }
         if(notice.isNotBlank())item{Text(notice,style=MaterialTheme.typography.bodySmall)}
-        if(s.notice.isNotBlank())item{Text(s.notice,style=MaterialTheme.typography.bodySmall)}
+        telegramCatalogNotice(s.notice)
         if(s.phase=="Setup"){
             item{SourceLabel(tr("Telegram local session"),12,color=SourceOfflineMuted,modifier=Modifier.padding(bottom=8.dp))}
             item{TelegramSourceField("API ID",apiId,KeyboardType.Number){apiId=it.filter(Char::isDigit).take(9)}}
@@ -411,28 +411,7 @@ fun SourcesScreen(onBack:()->Unit,onPlay:(List<Track>,Int)->Unit,
             itemsIndexed(s.inline){_,a->OutlinedCard(onClick={clearTransfer();tg.select(a)},enabled=!inTransfer&&!s.busy,
                 modifier=Modifier.fillMaxWidth()){Column(Modifier.padding(12.dp)){Text(a.label);Text(a.subtitle,style=MaterialTheme.typography.bodySmall)}}}
             itemsIndexed(s.choices){_,c->OutlinedButton(onClick={clearTransfer();tg.choose(c)},enabled=!s.busy&&!inTransfer){Text(c.label)}}
-            if(s.audios.size>1&&batch==null)item{
-                TelegramSourceAction(tr("Get all"),enabled=!s.busy,collection=true){requestImport(s.audios,false)}
-            }
-            if(batch!=null)item{
-                TelegramBatchControls(batch,transferFraction,accent,canRetry=!s.busy,
-                    onCancel={runner?.cancel()},onRetry={runner?.start()})
-            }
-            val transferRows=batch?.rows.orEmpty().associateBy{it.audio.message}
-            itemsIndexed(s.audios,key={_,a->a.message}){_,a->
-                val entered=transferRows[a.message]
-                if(entered!=null)TelegramBatchStatusRow(entered,accent,transferFraction,duringBatch=inTransfer,canRetry=!s.busy,
-                    onRetry={runner?.start(a.message)})
-                else OutlinedCard(Modifier.fillMaxWidth()){
-                    Column(Modifier.padding(12.dp)){
-                        Text(a.title);Text(a.artist,style=MaterialTheme.typography.bodySmall)
-                        Row{
-                            TextButton(onClick={requestImport(listOf(a),true)},enabled=!s.busy&&!inTransfer){Text("Download & play")}
-                            TextButton(onClick={requestImport(listOf(a),false)},enabled=!s.busy&&!inTransfer){Text("Import")}
-                        }
-                    }
-                }
-            }
+            telegramTransferRows(s,batch,runner,transferFraction,accent,::requestImport)
         }else {
             if(s.phase in listOf("Phone","Code","Email","Email code","Password")){
                 val prompt=when(s.phase){"Phone"->"Phone number";"Code"->"Telegram login code";"Password"->"Telegram two-step password";else->s.phase}
