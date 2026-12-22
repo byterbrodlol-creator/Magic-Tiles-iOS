@@ -1,8 +1,8 @@
-name: Measured loaded Classic Library underlay on Android 15 (QA only)
+name: Loaded Classic Library album navigation and retained tint (Android QA only)
 
 on:
   push:
-    branches: ['codex/android-classic-underlay-qa']
+    branches: ['codex/android-classic-album-final-qa']
     paths: ['android/qa/classic-pair/**', '.github/workflows/classic-player-android-qa.yml', 'android/app/src/androidTest/**']
 
 permissions:
@@ -10,7 +10,7 @@ permissions:
   actions: read
 
 concurrency:
-  group: native-classic-android-actual-underlay-only
+  group: native-classic-android-album-final-only
   cancel-in-progress: false
 
 jobs:
@@ -28,18 +28,18 @@ jobs:
         with:
           fetch-depth: 3
           persist-credentials: false
-      - name: Require the successful joint Classic replay plus just the isolated underlay fix
+      - name: Require the verified underlay and isolated album-projection lifetime change
         run: |
           set -euo pipefail
-          prior=f34ba86e7c04e114aaae5b217750dda818b4af9a
+          prior=5578f9cab6d83ea980a02b6e2441a27579714773
           test "$(git rev-parse HEAD^)" = "$prior"
-          test "$(git rev-parse HEAD:android/app/src/main)" = 26887dd21595e627c4f8198784a345a39a6942be
+          test "$(git rev-parse HEAD:android/app/src/main)" = e6fec124cd2cf9b3d5c3994c92f90fed1810df87
           test "$(git rev-parse HEAD:android/app/build.gradle.kts)" = 21e8c25271291b309800f9ae6d9796503f5e647b
           test "$(git rev-parse HEAD:PhononCore)" = 3a3ab6ee556da1cf2f4478bb334da9b861872495
           git diff --name-only "$prior" HEAD | while IFS= read -r path; do
             case "$path" in
               .github/workflows/classic-player-android-qa.yml|android/qa/classic-pair/run_on_clean_android.sh|android/qa/classic-pair/replay_classic_library_end.py) ;;
-              android/app/src/androidTest/java/dev/magictiles/android/library/ClassicLibraryChromeTest.kt|android/app/src/main/java/dev/magictiles/android/player/AppleMusicHost.kt) ;;
+              android/app/src/androidTest/java/dev/magictiles/android/library/LibraryAlbumNavigationTest.kt|android/app/src/main/java/dev/magictiles/android/library/LibraryScreen.kt) ;;
               *) echo "Unexpected source/build change: $path"; exit 1 ;;
             esac
           done
@@ -98,13 +98,13 @@ jobs:
           fi
           test -s "$ANDROID_AVD_HOME/classic-paired.avd/config.ini"
           emulator -list-avds | grep -Fx classic-paired
-      - name: Capture actual loaded Library, opening last collection and executing Chrome paint-copy regressions
+      - name: Capture actual Library; verify last album, Back, restored playback and both ART suites
         run: 'PATH=/usr/bin:$PATH bash android/qa/classic-pair/run_on_clean_android.sh'
       - name: Preserve scoped evidence even if the replay rejects a state
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: android-classic-library-underlay-qa-evidence
+          name: android-classic-library-album-final-qa-evidence
           path: ${{ runner.temp }}/classic-android-evidence/
           if-no-files-found: warn
           retention-days: 7

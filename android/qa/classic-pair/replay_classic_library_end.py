@@ -78,19 +78,57 @@ def main():
     save("last-row-accessible.xml",t)
     x,y=(card[0]+card[2])//2,(card[1]+card[3])//2
     phone.shell("input","tap",str(x),str(y))
-    # Same fixture's two later titles were not in home. Both must be visible from opening the actual album.
-    phone.element(TITLES[1],timeout=13)
-    phone.element(TITLES[2],timeout=13)
-    t=phone.tree()
-    require(bool(find_label(t,ALBUM)) and state()==(2,0) and mini_band(t,TITLES[0],"Play") is not None,
-            "The clicked user action did not open the correct original collection while preserving the Mini")
+    # Confirm actual Album body rows above the Mini; an accessibility copy of
+    # the first title inside the Mini by itself cannot satisfy this witness.
+    phone.element(TITLES[1],timeout=13)  # Wait for the real Album data, not a fixed visual delay.
+    title_bounds={}
+    for index,title in enumerate(TITLES):
+        for i in range(3):
+            t=phone.tree()
+            mini=mini_band(t,TITLES[0],"Play")
+            parent=ancestors(t)
+            require(mini is not None,"Paused Mini disappeared while opening the original album")
+            n=[node for node in find_label(t,"Next") if node_bounds(node)==mini[2]]
+            require(len(n)==1 and n[0] in parent,"No actual Mini geometry while verifying rows")
+            mini_bar=node_bounds(parent[n[0]])
+            require(mini_bar is not None,"No Mini panel bounding rectangle")
+            candidates=[rect for node in find_label(t,title) if (rect:=node_bounds(node)) and rect[3]<=mini_bar[1]]
+            if len(set(candidates))==1:
+                title_bounds[title]=candidates[0]
+                save(f"last-row-album-track-{index}.xml",t)
+                break
+            if len(candidates)>1:
+                save("last-row-unmet-album.xml",t)
+                raise ValueError(f"Duplicated actual Album track geometry: {title}")
+            if find_label(t,"No results"):
+                save("last-row-unmet-album.xml",t)
+                raise ValueError(f"Actual album unexpectedly empty after the last card tap: {title}")
+            if i<2:
+                phone.shell("input","swipe","500",str(mini_bar[1]-130),"500",str(max(420,mini_bar[1]-820)),"480")
+                time.sleep(.65)
+        else:
+            save("last-row-unmet-album.xml",t)
+            raise ValueError(f"Expected actual app-owned row outside Mini: {title}")
+    require(bool(find_label(t,ALBUM)) and state()==(2,0), "Actual opened album lost the original paused Mini position")
     save("last-row-opened-album.xml",t)
+    before_back=state()
+    phone.tap("Back")
+    phone.element("Recently Added",timeout=13)
+    t=phone.tree()
+    require(bool(find_label(t,"Recently Added")) and not find_label(t,"Filter by source") and not find_label(t,"No results"),
+            "Back did not restore actual Library Home")
+    home_restore=state()
+    require(home_restore==(2,0) and mini_band(t,TITLES[0],"Play") is not None,
+            "Back did not restore the genuine paused original recording and position")
+    save("last-row-returned-home.xml",t)
     require(source_sha==sha(original.read_bytes()), "The fixed-state screenshot was unexpectedly overwritten")
     result={"actualAndroidFinalCollectionOpened":True,"label":ALBUM,"retainedPausedMiniTrack":TITLES[0],
-            "retainedPositionMs":0,"albumActualTrackLabels":TITLES[1:],"miniBand":band,"albumLabelBounds":text,
+            "actualBackRestoredHome":True,"pausedZeroBeforeBack":before_back==(2,0),"pausedZeroAfterBack":home_restore==(2,0),
+            "retainedPositionMs":0,"albumActualTrackLabels":TITLES,"albumActualTrackBounds":title_bounds,
+            "miniBand":band,"albumLabelBounds":text,
             "albumClickBounds":card,"distanceAboveMiniPx":band[1]-card[3],"actualTouch":[x,y],
             "settledLibraryPngSha256":source_sha,"sourceEvents":events,
-            "scope":"Actual Library scrolling and open/paused Mini state, not Apple pixel/motion parity."}
+            "scope":"Actual Library scrolling, all three original Album rows, Back and paused Mini restored; no visual/motion parity."}
     (a.library/"last-row-observed.json").write_text(json.dumps(result,indent=2,ensure_ascii=False)+"\n")
     print(json.dumps(result,ensure_ascii=False))
 

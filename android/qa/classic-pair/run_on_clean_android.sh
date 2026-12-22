@@ -37,7 +37,9 @@ Path(target).write_text(json.dumps({
     "scope":"ephemeral QA-only app+test APKs; not the released user debug binary; not an update",
     "greenProductionReference":"0f4ecc8d070a49628074c26cd6a1c195af730804",
     "greenAppSourceTree":"305e9da116ab89735fc5298755c21d624fbdc63b",
-    "jointAppSourceTree":"26887dd21595e627c4f8198784a345a39a6942be",
+    "jointAppSourceTree":"e6fec124cd2cf9b3d5c3994c92f90fed1810df87",
+    "albumProjectionCandidate":"e553dbc55919aa20380705e2a75050ac9ae89ac4",
+    "priorLibraryTintQaHead":"5578f9cab6d83ea980a02b6e2441a27579714773",
     "classicUnderlayCandidate":"cd9285772b3dc4aa6919a58f0fbd49b9f8ece79e",
     "successfulCombinedClassicQaHead":"f34ba86e7c04e114aaae5b217750dda818b4af9a",
     "playerStatus":"verified separately by 50953335714; not replayed in this Library-only QA workflow",
@@ -94,36 +96,67 @@ done
 printf '%s\n' 'real-library-loaded-and-mini-transport' >>"$progress"
 python3 -B "$tools/run_library_pair.py" library-classic "$stage/same-build-library-classic-assets.zip" "$IOS_CLASSIC_INNER_SHA"   --repo "$repo" --android-commit "$head" --apk "$app" --apk-sha256 "$apk_sha" --test-apk "$tests" --test-apk-sha256 "$tests_sha"   --out "$site/library"
 timeout 12 adb shell dumpsys window displays >"$site/library/android-window-insets.txt"
-printf '%s\n' 'actual-last-library-collection-open-with-paused-mini' >>"$progress"
-python3 -B "$tools/replay_classic_library_end.py" "$repo" "$site/library"
+printf '%s\n' 'actual-last-library-collection-rows-back-and-paused-mini' >>"$progress"
+end_rc=0
+python3 -B "$tools/replay_classic_library_end.py" "$repo" "$site/library" || end_rc=$?
+printf '%s\n' "$end_rc" >"$site/library/last-row-exit-code.txt"
+
+# The settled screenshot precedes the scroll. The two ART suites run even if a
+# separate end-to-end assertion fails, but the workflow never declares a partial pass.
 printf '%s\n' 'measure-unresized-settled-library-anchors' >>"$progress"
-python3 -B "$tools/measure_classic_library.py" "$archive" "$IOS_CLASSIC_OUTER_SHA" --player-tools "$tools/replay_classic_player.py"   --android-evidence "$site/library" >"$site/library-anchor-deltas.json"
+measure_rc=0
+python3 -B "$tools/measure_classic_library.py" "$archive" "$IOS_CLASSIC_OUTER_SHA" \
+  --player-tools "$tools/replay_classic_player.py" --android-evidence "$site/library" >"$site/library-anchor-deltas.json" || measure_rc=$?
 printf '%s\n' 'actual-settled-library-endpoint-captured-no-motion-claim' >>"$progress"
 
+chrome_rc=0
 printf '%s\n' 'real-classic-library-chrome-art-three-cases' >>"$progress"
 timeout 140 adb shell am instrument -w -r -e class \
   dev.magictiles.android.library.ClassicLibraryChromeTest \
-  dev.magictiles.android.test/androidx.test.runner.AndroidJUnitRunner >"$site/library/classic-chrome-art.txt"
+  dev.magictiles.android.test/androidx.test.runner.AndroidJUnitRunner >"$site/library/classic-chrome-art.txt" || chrome_rc=$?
 cat "$site/library/classic-chrome-art.txt"
-python3 - "$site/library/classic-chrome-art.txt" "$site/library/classic-chrome-art-summary.json" <<'PYART'
+
+nav_rc=0
+printf '%s\n' 'real-classic-library-album-navigation-art-one-case' >>"$progress"
+timeout 140 adb shell am instrument -w -r -e class \
+  dev.magictiles.android.library.LibraryAlbumNavigationTest \
+  dev.magictiles.android.test/androidx.test.runner.AndroidJUnitRunner >"$site/library/album-navigation-art.txt" || nav_rc=$?
+cat "$site/library/album-navigation-art.txt"
+
+python3 - "$site/library" "$chrome_rc" "$nav_rc" <<'PYART'
 import json,re,sys
 from pathlib import Path
-raw=Path(sys.argv[1]).read_text()
-expected={"classicDockBlocksCoveredAlbumWithoutCapturingMiniControl","albumAndFavoritesAreOutlineButDockLibraryStackIsFilled","classicUnderlayRecordsChildPixelsRatherThanOnlyPaintingTheForeground"}
-current=None
-started,finished={},{}
-for line in raw.splitlines():
-    if line.startswith("INSTRUMENTATION_STATUS: test="):
-        current=line.split("=",1)[1]
-    m=re.fullmatch(r"INSTRUMENTATION_STATUS_CODE: (-?\d+)",line)
-    if m and current in expected:
-        code=int(m[1])
-        dst=started if code==1 else finished
-        assert current not in dst,(current,code)
-        dst[current]=code
-assert started=={name:1 for name in expected},started
-assert finished=={name:0 for name in expected},finished
-assert "OK (3 tests)" in raw and not re.search(r"FAILURES!!!|INSTRUMENTATION_FAILED|Process crashed|AssumptionViolatedException",raw)
-Path(sys.argv[2]).write_text(json.dumps({"completedOnActualDevice":True,"passed":sorted(expected),"skipped":0,"failed":0},indent=2)+"\n")
+dir=Path(sys.argv[1])
+suites={
+    "classic-chrome":("ClassicLibraryChromeTest",{"classicDockBlocksCoveredAlbumWithoutCapturingMiniControl",
+        "albumAndFavoritesAreOutlineButDockLibraryStackIsFilled","classicUnderlayRecordsChildPixelsRatherThanOnlyPaintingTheForeground"},int(sys.argv[2])),
+    "album-navigation":("LibraryAlbumNavigationTest",{"classicHomeAlbumBackRefreshesEqualAndDifferentMembership"},int(sys.argv[3])),
+}
+combined={}
+for key,(test_class,expected,rc) in suites.items():
+    raw=(dir/(key+"-art.txt")).read_text()
+    current=None
+    current_class=None
+    started,finished={},{}
+    for line in raw.splitlines():
+        if line.startswith("INSTRUMENTATION_STATUS: test="):
+            current=line.split("=",1)[1]
+        if line.startswith("INSTRUMENTATION_STATUS: class="):
+            current_class=line.split("=",1)[1]
+        m=re.fullmatch(r"INSTRUMENTATION_STATUS_CODE: (-?\d+)",line)
+        if m and current in expected:
+            assert current_class=="dev.magictiles.android.library."+test_class,(current_class,current)
+            code=int(m[1])
+            dst=started if code==1 else finished
+            assert current not in dst,(current,code)
+            dst[current]=code
+    ok=(rc==0 and started=={name:1 for name in expected} and finished=={name:0 for name in expected}
+        and re.search(r"^OK \("+str(len(expected))+r" tests?\)$",raw,re.M) is not None
+        and not re.search(r"FAILURES!!!|INSTRUMENTATION_FAILED|Process crashed|AssumptionViolatedException",raw))
+    combined[key]={"class":test_class,"exitCode":rc,"started":started,"terminal":finished,"truePass":ok}
+    (dir/(key+"-art-summary.json")).write_text(json.dumps(combined[key],indent=2)+"\n")
+(dir/"combined-art-summary.json").write_text(json.dumps(combined,indent=2)+"\n")
+assert all(v["truePass"] for v in combined.values()),combined
 PYART
-printf '%s\n' 'art-and-authentic-loaded-library-endpoint-complete' >>"$progress"
+[[ "$end_rc" == 0 && "$measure_rc" == 0 ]]
+printf '%s\n' 'all-library-art-and-authentic-loaded-album-back-complete' >>"$progress"
