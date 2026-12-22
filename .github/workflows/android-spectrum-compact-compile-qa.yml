@@ -13,19 +13,21 @@ concurrency:
 
 jobs:
   compile:
-    if: github.event.created && github.ref == 'refs/heads/codex/android-spectrum-compact-compile-qa'
+    if: ${{ !github.event.created && !github.event.deleted && github.event.before == 'cb16db673966628cf568faa8caab9f9875142880' && github.ref == 'refs/heads/codex/android-spectrum-compact-compile-qa' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 2
+          fetch-depth: 3
           persist-credentials: false
       - name: Validate exact approved app and test trees
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = 8df7b87d27a6c08bafccd643dfa80870755c69a3
+          test "$(git rev-parse HEAD^)" = cb16db673966628cf568faa8caab9f9875142880
+          test "$(git rev-parse HEAD^^)" = 8df7b87d27a6c08bafccd643dfa80870755c69a3
+          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/android-spectrum-compact-compile-qa.yml
           test "$(git rev-parse HEAD:android)" = 0bce208f1eb2ca61517a24b7ca0af3fb3ce09424
           test "$(git rev-parse HEAD:android/app/src/main)" = fde0e78c115c1d9cbd17999b52e5933843bb2ebd
           test "$(git rev-parse HEAD:android/app/src/test)" = 444acc038fa972ba883926bc3bc9a4623f698ca5
@@ -66,42 +68,163 @@ jobs:
           ffmpeg -hide_banner -encoders > "$RUNNER_TEMP/compile-encoders.txt" 2>&1
           grep -q ' libmp3lame ' "$RUNNER_TEMP/compile-encoders.txt"
           printf '%s\n' 'fixture_encoder=passed'
-      - name: Assemble actual app and Android instrumentation without running either
-        working-directory: android
+      - name: Prepare allowlisted diagnostics without exposing compiler output
         shell: bash
         run: |
-          gradle --no-daemon --no-build-cache --console=plain --max-workers=2 -Pkotlin.compiler.execution.strategy=in-process :app:assembleDebug :app:assembleDebugAndroidTest > "$RUNNER_TEMP/compile-assemble.log" 2>&1 || {
-            printf '%s\n' 'assemble_debug_and_android_test=failed'
-            exit 1
+          set -euo pipefail
+          umask 077
+          cat > "$RUNNER_TEMP/approved_gradle_diagnostic.py" <<'PYTHON'
+          import re
+          import subprocess
+          import sys
+          import tempfile
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+
+          REQUESTS = {
+              ":app:assembleDebug": (2, Path("app/build/outputs/apk/debug/app-debug.apk")),
+              ":app:assembleDebugAndroidTest": (2, Path("app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk")),
+              ":app:testDebugUnitTest": (2, None),
+              ":app:lintDebug": (1, None),
           }
-          test -s app/build/outputs/apk/debug/app-debug.apk
-          test -s app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
-          printf '%s\n' 'assemble_debug_and_android_test=passed'
+          # These are task identifiers, not diagnostic message snippets. Nothing else
+          # (including unknown task names or native ABI/path suffixes) can be emitted.
+          PHASES = {
+              ":app:compileDebugKotlin": "kotlin_compile",
+              ":app:compileDebugAndroidTestKotlin": "kotlin_compile",
+              ":app:compileDebugUnitTestKotlin": "kotlin_compile",
+              ":app:compileDebugJavaWithJavac": "java_compile",
+              ":app:compileDebugAndroidTestJavaWithJavac": "java_compile",
+              ":app:compileDebugUnitTestJavaWithJavac": "java_compile",
+              ":app:checkDebugAarMetadata": "dependency_metadata",
+              ":app:checkDebugAndroidTestAarMetadata": "dependency_metadata",
+              ":app:checkDebugDuplicateClasses": "duplicate_classes",
+              ":app:checkDebugAndroidTestDuplicateClasses": "duplicate_classes",
+              ":app:configureCMakeDebug": "native_configure",
+              ":app:buildCMakeDebug": "native_compile",
+              ":app:externalNativeBuildDebug": "native_compile",
+              ":app:mergeDebugNativeLibs": "native_merge",
+              ":app:mergeDebugAndroidTestNativeLibs": "native_merge",
+              ":app:mergeDebugResources": "android_resources",
+              ":app:processDebugResources": "android_resources",
+              ":app:processDebugAndroidTestResources": "android_resources",
+              ":app:processDebugMainManifest": "android_manifest",
+              ":app:processDebugAndroidTestManifest": "android_manifest",
+              ":app:mergeExtDexDebug": "dex",
+              ":app:mergeExtDexDebugAndroidTest": "dex",
+              ":app:mergeProjectDexDebug": "dex",
+              ":app:mergeProjectDexDebugAndroidTest": "dex",
+              ":app:packageDebug": "package",
+              ":app:packageDebugAndroidTest": "package",
+              ":app:generateLibraryFixture": "synthetic_fixture",
+              ":app:testDebugUnitTest": "jvm_test",
+              ":app:lintAnalyzeDebug": "lint",
+              ":app:lintReportDebug": "lint",
+              ":app:lintDebug": "lint",
+          }
+          ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
+          TASK_LINE = re.compile(r"^> Task (:[a-zA-Z0-9_:]+)(?:\[[a-zA-Z0-9_.-]+\])? FAILED\s*$")
+          TASK_CAUSE = re.compile(r"^Execution failed for task '(:[a-zA-Z0-9_:]+)(?:\[[a-zA-Z0-9_.-]+\])?'\.$")
+          # Fixed full prefixes from Gradle/JVM, never a remote URL, diagnostic tail,
+          # environment value, raw exception, task name, path, or source line.
+          REASONS = (
+              (re.compile(r"(?:Gradle build daemon disappeared unexpectedly|java\.lang\.OutOfMemoryError)"), "daemon_or_memory"),
+              (re.compile(r"(?:javax\.net\.ssl\.SSLHandshakeException|PKIX path building failed|Read timed out|Connect timed out)"), "dependency_connection"),
+              (re.compile(r"(?:Could not resolve all (?:files|dependencies) for configuration|Could not (?:resolve|find) [a-zA-Z0-9_.-]+:[a-zA-Z0-9_.-]+:)"), "dependency_resolution"),
+              (re.compile(r"^Plugin \[id: .+\] was not found", re.M), "plugin_resolution"),
+              (re.compile(r"(?:SDK location not found|Failed to find (?:Build Tools|target with hash string)|Failed to install the following Android SDK packages|licenses? (?:have |has )?not been accepted)"), "sdk_configuration"),
+              (re.compile(r"(?:No space left on device|Disk quota exceeded)"), "disk_capacity"),
+              (re.compile(r"(?:Permission denied|AccessDeniedException)"), "permission_denied"),
+          )
+
+          def phase_and_reason(log, code):
+              failed = []
+              unrecognized = False
+              for line in ANSI.sub("", log).splitlines():
+                  candidate = TASK_LINE.fullmatch(line) or TASK_CAUSE.fullmatch(line)
+                  if candidate:
+                      key = candidate[1]
+                      if key in PHASES and key not in failed:
+                          failed.append(key)
+                      elif key not in PHASES:
+                          unrecognized = True
+              # Prefer a structured infrastructure hint over a generic failed-task
+              # category. An unknown task is never copied into the receipt.
+              reason = next((name for pattern, name in REASONS if pattern.search(log)), None)
+              if reason is None:
+                  reason = PHASES[failed[0]] if failed else (
+                      "unknown_task_failure" if unrecognized else
+                      "gradle_process_signal" if code < 0 else "unclassified_gradle_failure"
+                  )
+              return (failed[0] if failed else "not_observed"), reason
+
+          def report(task, status, phase, reason):
+              assert task in REQUESTS
+              assert phase in PHASES or phase == "not_observed"
+              allowed = set(PHASES.values()) | {name for _, name in REASONS} | {
+                  "none", "gradle_process_signal", "unclassified_gradle_failure",
+                  "unknown_task_failure", "output_receipt_missing", "jvm_receipt_missing_or_failed",
+                  "runner_invocation_error",
+              }
+              assert status in {"passed", "failed"} and reason in allowed
+              print(f"gradle_task={task} status={status} failed_phase={phase} reason_class={reason}")
+
+          def main(task):
+              if task not in REQUESTS:
+                  return 2
+              workers, expected = REQUESTS[task]
+              try:
+                  # Unnamed temporary file: compiler stdout/stderr is never printed,
+                  # uploaded or added to the workspace. Bound receipt parsing to 12 MiB.
+                  with tempfile.TemporaryFile() as raw:
+                      rc = subprocess.run(
+                          ["gradle", "--no-daemon", "--no-build-cache", "--console=plain",
+                           f"--max-workers={workers}", "-Pkotlin.compiler.execution.strategy=in-process", task],
+                          stdout=raw, stderr=subprocess.STDOUT, check=False,
+                      ).returncode
+                      if rc:
+                          end = raw.seek(0, 2)
+                          raw.seek(max(0, end - 12 * 1024 * 1024))
+                          phase, why = phase_and_reason(raw.read().decode("utf-8", "replace"), rc)
+                          report(task, "failed", phase, why)
+                          return 1
+                  if expected is not None and not (expected.is_file() and expected.stat().st_size > 0):
+                      report(task, "failed", "not_observed", "output_receipt_missing")
+                      return 1
+                  if task == ":app:testDebugUnitTest":
+                      paths = sorted(Path("app/build/test-results/testDebugUnitTest").glob("TEST-*.xml"))
+                      valid = []
+                      for path in paths:
+                          valid.extend(ET.parse(path).findall("./testcase"))
+                      if not any(case.find("skipped") is None for case in valid) or any(
+                          case.find("failure") is not None or case.find("error") is not None for case in valid
+                      ):
+                          report(task, "failed", "not_observed", "jvm_receipt_missing_or_failed")
+                          return 1
+              except (OSError, ET.ParseError, ValueError):
+                  report(task, "failed", "not_observed", "runner_invocation_error")
+                  return 1
+              report(task, "passed", "not_observed", "none")
+              return 0
+
+          if __name__ == "__main__":
+              if len(sys.argv) != 2:
+                  raise SystemExit(2)
+              raise SystemExit(main(sys.argv[1]))
+          PYTHON
+      - name: Assemble actual app without running it
+        working-directory: android
+        shell: bash
+        run: python3 "$RUNNER_TEMP/approved_gradle_diagnostic.py" :app:assembleDebug
+      - name: Assemble Android instrumentation without running it
+        working-directory: android
+        shell: bash
+        run: python3 "$RUNNER_TEMP/approved_gradle_diagnostic.py" :app:assembleDebugAndroidTest
       - name: Run all debug JVM tests
         working-directory: android
         shell: bash
-        run: |
-          status=0
-          gradle --no-daemon --no-build-cache --console=plain --max-workers=2 -Pkotlin.compiler.execution.strategy=in-process :app:testDebugUnitTest > "$RUNNER_TEMP/compile-jvm.log" 2>&1 || status=$?
-          python3 - "$status" <<'PY'
-          import sys
-          import xml.etree.ElementTree as ET
-          from pathlib import Path
-          paths = sorted(Path("app/build/test-results/testDebugUnitTest").glob("TEST-*.xml"))
-          cases = [case for path in paths for case in ET.parse(path).findall("./testcase")]
-          failures = sum(case.find("failure") is not None or case.find("error") is not None for case in cases)
-          skips = sum(case.find("skipped") is not None for case in cases)
-          passed = len(cases) - failures - skips
-          print(f"jvm_executed={len(cases)} jvm_passed={passed} jvm_failed={failures} jvm_skipped={skips}")
-          if int(sys.argv[1]) or failures or not passed:
-              raise SystemExit(1)
-          PY
+        run: python3 "$RUNNER_TEMP/approved_gradle_diagnostic.py" :app:testDebugUnitTest
       - name: Run Android lint
         working-directory: android
         shell: bash
-        run: |
-          gradle --no-daemon --no-build-cache --console=plain --max-workers=1 -Pkotlin.compiler.execution.strategy=in-process :app:lintDebug > "$RUNNER_TEMP/compile-lint.log" 2>&1 || {
-            printf '%s\n' 'lint_debug=failed'
-            exit 1
-          }
-          printf '%s\n' 'lint_debug=passed'
+        run: python3 "$RUNNER_TEMP/approved_gradle_diagnostic.py" :app:lintDebug
