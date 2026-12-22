@@ -89,7 +89,7 @@ timeout 500 adb shell am instrument -w -r -e vionGameRoute 1 -e class \
   "$pkg.game.NativeVionGameRouteTest" "$pkg.test/androidx.test.runner.AndroidJUnitRunner" | tee "$out/instrumentation.txt"
 art_status=${PIPESTATUS[0]}
 set -e
-for name in game-selection.json no-stale-tiles.json; do
+for name in game-selection.json no-stale-tiles.json board-observer.log; do
   if adb shell "run-as $pkg test -f files/vion-game-qa/$name"; then
     adb shell -T "run-as $pkg cat files/vion-game-qa/$name" >"$out/$name"
   fi
@@ -113,4 +113,8 @@ assert [r["role"] for r in receipt["observedRoutes"]] == [
 assert len({r["observed"]["chartKey"] for r in receipt["observedRoutes"]}) == 4
 empty = json.loads((out / "no-stale-tiles.json").read_text())
 assert empty["hardMissingRemainedInSongChooser"] and empty["noNewScoreRow"]
+observer=(out / "board-observer.log").read_text()
+assert observer.count("natural MISS ") == 4, "Expected four actual recorded finish transitions"
+assert "Ready on playable Silent Normal" in observer
+assert "Blocked invalid Hard; showed chooser and unchanged guest rows" in observer
 PY

@@ -1,16 +1,11 @@
 package dev.magictiles.android.game
 
+import android.graphics.Rect
 import android.net.Uri
-import androidx.compose.ui.test.assertCountEquals
-import androidx.compose.ui.test.assertIsEnabled
-import androidx.compose.ui.test.assertIsSelected
-import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.isEnabled
-import androidx.compose.ui.test.junit4.createEmptyComposeRule
-import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.onNodeWithContentDescription
-import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performClick
+import android.os.SystemClock
+import android.view.InputDevice
+import android.view.MotionEvent
+import android.view.accessibility.AccessibilityNodeInfo
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -27,15 +22,17 @@ import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
-import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 
 /** Fresh offline emulator only; exercises real menu, drill-down, note playback and guest score store. */
 @RunWith(AndroidJUnit4::class)
 class NativeVionGameRouteTest {
-    @get:Rule val ui=createEmptyComposeRule()
-    private val context get()=InstrumentationRegistry.getInstrumentation().targetContext
+    // The production board continuously owns the Android frame clock. Avoid Espresso/Compose idle
+    // synchronization here, including when a rendered Ready tile is waiting for its first touch.
+    private val instrumentation get()=InstrumentationRegistry.getInstrumentation()
+    private val context get()=instrumentation.targetContext
+    private val automation get()=instrumentation.uiAutomation
     private val fixture get()=File(context.filesDir,"vion-game-qa")
     private val history get()=GameProgress.get(context).history(null)
     private fun setup() {
@@ -53,55 +50,105 @@ class NativeVionGameRouteTest {
         Tile(n.getInt("id"),n.getDouble("time"),n.getInt("lane"),n.getDouble("hold"),n.getDouble("scrollSpeed"),
             List(bends.length()){bends.getDouble(it)},n.getBoolean("chord"))
     }
-    private fun waitText(text:String, count:Int=1) {
-        ui.waitUntil(45_000){ui.onAllNodesWithText(text).fetchSemanticsNodes().size==count}
+    private fun observed(line:String) {
+        File(fixture,"board-observer.log").appendText("${SystemClock.uptimeMillis()} $line\n")
     }
+
+    @Suppress("DEPRECATION")
+    private fun snapshot():List<RouteBoardObserver.Node> {
+        val root=automation.rootInActiveWindow ?: return emptyList()
+        val nodes=mutableListOf<RouteBoardObserver.Node>()
+        var count=0
+        fun visit(node:AccessibilityNodeInfo) {
+            try {
+                check(++count<=2048){"Unexpectedly large accessibility tree"}
+                val bounds=Rect().also(node::getBoundsInScreen)
+                RouteBoardObserver.node(context.packageName,node.packageName?.toString().orEmpty(),node.isVisibleToUser,
+                    node.text?.toString().orEmpty(),node.contentDescription?.toString().orEmpty(),node.isEnabled,node.isSelected,
+                    bounds.left,bounds.top,bounds.right,bounds.bottom)?.let(nodes::add)
+                for(i in 0 until node.childCount)node.getChild(i)?.let(::visit)
+            }finally{node.recycle()}
+        }
+        visit(root)
+        return nodes
+    }
+
+    private fun until(label:String,timeoutMs:Long=45_000,condition:(List<RouteBoardObserver.Node>)->Boolean):List<RouteBoardObserver.Node> {
+        val deadline=SystemClock.uptimeMillis()+timeoutMs
+        var nodes:List<RouteBoardObserver.Node>
+        do {
+            nodes=snapshot()
+            if(condition(nodes))return nodes
+            SystemClock.sleep(40)
+        }while(SystemClock.uptimeMillis()<deadline)
+        val current=nodes.filter{it.text.isNotEmpty()||it.description.isNotEmpty()}
+            .joinToString(limit=48){ "${it.text}/${it.description}(enabled=${it.enabled},selected=${it.selected})" }
+        observed("missing $label current=$current")
+        error("Timed out waiting for $label. Actual visible app labels: $current")
+    }
+
+    private fun requireText(label:String,merged:Boolean=false,enabled:Boolean=false):RouteBoardObserver.Node {
+        val nodes=until("text $label"){RouteBoardObserver.target(it,label,false,merged,enabled)!=null}
+        return checkNotNull(RouteBoardObserver.target(nodes,label,false,merged,enabled))
+    }
+
+    private fun requireDescription(label:String,timeoutMs:Long=20_000):RouteBoardObserver.Node {
+        val nodes=until("enabled control $label",timeoutMs){RouteBoardObserver.target(it,label,true,false,true)!=null}
+        return checkNotNull(RouteBoardObserver.target(nodes,label,true,false,true))
+    }
+
+    private fun tap(node:RouteBoardObserver.Node) {
+        check(node.enabled)
+        val now=SystemClock.uptimeMillis()
+        for(action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+            val event=MotionEvent.obtain(now,SystemClock.uptimeMillis(),action,node.x,node.y,0)
+            try {
+                event.source=InputDevice.SOURCE_TOUCHSCREEN
+                check(automation.injectInputEvent(event,true)){"Actual touch failed for ${node.text}/${node.description}"}
+            }finally{event.recycle()}
+        }
+        observed("touch ${node.text}/${node.description} x=${node.x} y=${node.y}")
+    }
+
     private fun choose(track:Track) {
-        waitText("Choose your song")
-        ui.onNodeWithText("Choose your song").performClick()
-        waitText(track.title)
-        ui.onNodeWithText(track.title).performClick()
+        tap(requireText("Choose your song",merged=true,enabled=true))
+        tap(requireText(track.title,merged=true,enabled=true))
         waitSong(track)
     }
     private fun waitSong(track:Track) {
-        ui.waitUntil(45_000){
-            ui.onAllNodesWithText(track.title).fetchSemanticsNodes().size==1 &&
-                ui.onAllNodes(hasText("Play") and isEnabled()).fetchSemanticsNodes().size==1 &&
-                ui.onAllNodesWithText("Analyzing ${track.title}").fetchSemanticsNodes().isEmpty()
+        until("playable ${track.title}"){nodes->
+            nodes.count{it.textIs(track.title,true)}==1 &&
+                nodes.count{it.textIs("Play",false)&&it.enabled}==1 &&
+                nodes.none{it.textIs("Analyzing ${track.title}",true)}
         }
     }
     private fun engine(track:Track,label:String) {
-        ui.onNodeWithContentDescription("Open game settings").performClick()
-        waitText(label)
-        ui.onNodeWithText(label).performClick().assertIsSelected()
-        ui.onNodeWithContentDescription("Open play").performClick()
+        tap(requireDescription("Open game settings"))
+        tap(requireText(label,enabled=true))
+        until("selected $label engine"){nodes->nodes.any{it.textIs(label,false)&&it.selected}}
+        tap(requireDescription("Open play"))
         waitSong(track)
     }
     private fun difficulty(track:Track,label:String) {
-        waitText(label)
-        ui.onNodeWithText(label).performClick()
+        tap(requireText(label,enabled=true))
         waitSong(track)
-        ui.onNodeWithText(label).assertIsSelected()
+        until("selected $label difficulty"){nodes->nodes.any{it.textIs(label,false)&&it.selected}}
     }
     private fun attempts()=runBlocking { history.first() }
     private fun startAndMiss(track:Track,level:Difficulty,bank:String,revision:String,
                              nativeNotes:JSONArray,custom:Boolean,role:String):JSONObject {
         val known=attempts().map{it.id}.toSet()
         waitSong(track)
-        assertEquals(0,ui.onAllNodesWithText("Phonon DSP analysis (neural model unavailable).")
-            .fetchSemanticsNodes().size)
-        ui.onNodeWithText("Play").performClick()
-        ui.waitUntil(20_000) {
-            ui.onAllNodes(androidx.compose.ui.test.hasContentDescription("Start") and isEnabled())
-                .fetchSemanticsNodes().size==1
-        }
+        assertFalse(snapshot().any{it.textIs("Phonon DSP analysis (neural model unavailable).",false)})
+        tap(requireText("Play",enabled=true))
         // Real UI start; no fake clock/score or track URI. No touches until first natural miss.
-        ui.onNodeWithContentDescription("Start").assertIsEnabled().performClick()
+        tap(requireDescription("Start"))
         val attempt=runBlocking { withTimeout(30_000) {
             history.first{rows->rows.any{it.id !in known && it.fingerprint==track.id}}
                 .first{it.id !in known && it.fingerprint==track.id}
         }}
-        waitText("MISS")
+        requireText("MISS")
+        observed("natural MISS $role")
         assertEquals("selected bank",bank,attempt.engine)
         assertEquals("selected level",level.title,attempt.difficulty)
         assertEquals("custom score category",custom,attempt.custom)
@@ -110,13 +157,14 @@ class NativeVionGameRouteTest {
         assertFalse(attempt.completed)
         val expected=ProgressRules.chartKey(notes(nativeNotes),level,bank,revision)
         assertEquals("all note fields/order/timing are compared by production score identity",expected,attempt.chartKey)
-        ui.onNodeWithText("Exit").performClick()
+        tap(requireText("Exit",enabled=true))
         waitSong(track)
         return JSONObject().put("role",role).put("expectedNoteCount",nativeNotes.length())
             .put("expectedChartKey",expected).put("observed",attempt.serialized())
     }
     @Test fun realSoloRouteKeepsSignedVionPrecedenceAndScoreIdentityScoped() {
         setup()
+        observed("begin route")
         val golden=JSONObject(File(fixture,"selection-goldens.json").readText())
         val authored=golden.getJSONObject("authored")
         val track=runBlocking{
@@ -168,6 +216,7 @@ class NativeVionGameRouteTest {
     }
     @Test fun missingChartAndUnplayableFallbackCannotStartOldNormalTiles() {
         setup()
+        observed("begin no-stale fixture")
         val silence=File(fixture,"silent-test.wav")
         val rate=22050
         val frames=8*rate
@@ -183,21 +232,23 @@ class NativeVionGameRouteTest {
         val ids=attempts().map{it.id}.toSet()
         ActivityScenario.launch(MainActivity::class.java).use {
             choose(track)
-            ui.onNodeWithText("Play").performClick()
-            ui.waitUntil(15_000){ui.onAllNodes(androidx.compose.ui.test.hasContentDescription("Start") and isEnabled())
-                .fetchSemanticsNodes().size==1}
-            ui.onNodeWithContentDescription("Exit").performClick()
+            tap(requireText("Play",enabled=true))
+            requireDescription("Start")
+            observed("Ready on playable Silent Normal")
+            tap(requireDescription("Exit"))
             waitSong(track)
 
-            ui.onNodeWithText("Hard").performClick()
-            waitText("No playable attacks were detected in this audio.")
-            waitText("Choose your song")
-            ui.onNodeWithText("Hard").assertIsSelected()
-            ui.onNodeWithText("Play").performClick()
-            ui.onNodeWithText("Import audio").assertIsEnabled()
-            ui.onNodeWithContentDescription("Start").assertDoesNotExist()
-            ui.onAllNodesWithText("MISS").assertCountEquals(0)
+            tap(requireText("Hard",enabled=true))
+            requireText("No playable attacks were detected in this audio.")
+            requireText("Choose your song",merged=true)
+            until("selected Hard difficulty"){nodes->nodes.any{it.textIs("Hard",false)&&it.selected}}
+            tap(requireText("Play",enabled=true))
+            requireText("Import audio",enabled=true)
+            val actual=snapshot()
+            assertFalse("Chooser must not open the Ready button",actual.any{it.description=="Start"})
+            assertFalse(actual.any{it.textIs("MISS",false)})
             assertEquals(ids,attempts().map{it.id}.toSet())
+            observed("Blocked invalid Hard; showed chooser and unchanged guest rows")
         }
         File(fixture,"no-stale-tiles.json").writeText(JSONObject().put("audioSha256",track.id)
             .put("savedNormalReachedReady",true).put("hardMissingRemainedInSongChooser",true)
