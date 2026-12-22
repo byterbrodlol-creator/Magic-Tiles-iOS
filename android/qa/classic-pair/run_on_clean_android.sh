@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+# One exact-media QA capture on a fresh Android 15 emulator. No file picker or account actions.
+set -euo pipefail
+: "${RUNNER_TEMP:?}" "${ANDROID_HOME:?}" "${ANDROID_AVD_HOME:?}" "${IOS_CLASSIC_OUTER_SHA:?}" "${IOS_CLASSIC_INNER_SHA:?}"
+export ANDROID_SERIAL=emulator-5554
+export PATH="$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+repo="$PWD"
+tools="$repo/android/qa/classic-pair"
+site="$RUNNER_TEMP/classic-android-evidence"
+stage="$RUNNER_TEMP/classic-verified-assets"
+archive="$RUNNER_TEMP/native-classic.zip"
+app="$repo/android/app/build/outputs/apk/debug/app-debug.apk"
+tests="$repo/android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk"
+signer="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+mkdir -p "$site" "$stage"
+progress="$site/stage-status.txt"
+printf '%s\n' 'authenticating-native-fixture' >>"$progress"
+python3 -B "$tools/stage_native_classic.py" "$archive" "$IOS_CLASSIC_OUTER_SHA" "$IOS_CLASSIC_INNER_SHA" "$stage" >"$site/native-input-receipt.json"
+for f in "$app" "$tests"; do
+  test -s "$f"
+done
+"$signer" verify --verbose --print-certs "$app" >"$stage/app-public-signature.txt"
+"$signer" verify --verbose --print-certs "$tests" >"$stage/test-public-signature.txt"
+read_digest() { sed -n 's/^Signer #1 certificate SHA-256 digest: //p' "$1"; }
+app_signer="$(read_digest "$stage/app-public-signature.txt")"
+test_signer="$(read_digest "$stage/test-public-signature.txt")"
+[[ "$app_signer" =~ ^[0-9a-f]{64}$ && "$app_signer" == "$test_signer" ]]
+apk_sha="$(sha256sum "$app" | cut -d' ' -f1)"
+tests_sha="$(sha256sum "$tests" | cut -d' ' -f1)"
+[[ "$apk_sha" =~ ^[0-9a-f]{64}$ && "$apk_sha" != 79f7db4856ed46e3ffb564b7e914fe6cffe2e7285c72bcae035e52caacae85c3 ]]
+head="$(git rev-parse HEAD)"
+python3 - "$site/build-apk-receipt.json" "$head" "$apk_sha" "$tests_sha" "$app_signer" <<'PY'
+import json,sys
+from pathlib import Path
+target,head,app,test,signer=sys.argv[1:]
+Path(target).write_text(json.dumps({
+    "scope":"ephemeral QA-only app+test APKs; not the released user debug binary; not an update",
+    "greenProductionReference":"0f4ecc8d070a49628074c26cd6a1c195af730804",
+    "greenAppSourceTree":"305e9da116ab89735fc5298755c21d624fbdc63b",
+    "qaHead":head,"newQaApkSha256":app,"newQaTestApkSha256":test,"matchingPublicCertSha256":signer,
+    "signedUserApkWasNotUsedOrModified":True,"testSeeding":"explicit synthetic copy via production Library import and bookmark APIs; no SAF",
+},indent=2)+"\n")
+PY
+printf '%s\n' 'boot-clean-api35' >>"$progress"
+adb start-server
+emulator -avd classic-paired -port 5554 -accel on -no-window -no-boot-anim -no-snapshot -no-audio -no-metrics   -gpu swiftshader -feature -Vulkan </dev/null >"$site/emulator.log" 2>&1 &
+emu=$!
+cleanup(){
+  local st=$? child=0
+  trap - EXIT
+  set +e
+  adb devices >"$site/adb-final.txt" 2>&1
+  if kill -0 "$emu" 2>/dev/null; then
+    if [[ "$st" != 0 ]]; then timeout 8 adb logcat -b crash -d >"$site/android-crash-at-failure.txt" 2>&1; fi
+    timeout 6 adb emu kill || kill "$emu" 2>/dev/null
+    for _ in {1..5}; do kill -0 "$emu" 2>/dev/null || break; sleep 1; done
+    if kill -0 "$emu" 2>/dev/null; then kill -KILL "$emu" 2>/dev/null; fi
+    wait "$emu" 2>/dev/null
+  else
+    wait "$emu" 2>/dev/null; child=$?
+    printf 'QEMU process exited before cleanup: %s\n' "$child" >"$site/emulator-exit.txt"
+  fi
+  exit "$st"
+}
+trap cleanup EXIT
+ready=0
+for _ in {1..105}; do
+  kill -0 "$emu" 2>/dev/null || { tail -80 "$site/emulator.log"; exit 1; }
+  if [[ "$(timeout 8 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == 1 ]] &&
+     timeout 8 adb shell service check phone | tr -d '\r' | grep -Fxq 'Service phone: found' &&
+     timeout 8 adb shell cmd connectivity airplane-mode enable &&
+     timeout 8 adb shell svc wifi disable && timeout 8 adb shell svc data disable &&
+     [[ "$(timeout 8 adb shell settings get global airplane_mode_on 2>/dev/null | tr -d '\r')" == 1 ]]; then
+    ready=1; break
+  fi
+  sleep 3
+done
+[[ "$ready" == 1 ]]
+{
+  printf 'runner_image=system-images;android-35;google_apis;x86_64\n'
+  for prop in ro.product.manufacturer ro.product.model ro.build.fingerprint ro.build.version.release ro.build.version.sdk ro.product.cpu.abi ro.kernel.qemu; do
+    printf '%s=' "$prop"; adb shell getprop "$prop"
+  done
+  adb shell settings get global airplane_mode_on
+} >"$site/device-provenance.txt"
+printf '%s\n' 'real-library-loaded-and-mini-transport' >>"$progress"
+python3 -B "$tools/run_library_pair.py" library-classic "$stage/same-build-library-classic-assets.zip" "$IOS_CLASSIC_INNER_SHA"   --repo "$repo" --android-commit "$head" --apk "$app" --apk-sha256 "$apk_sha" --test-apk "$tests" --test-apk-sha256 "$tests_sha"   --out "$site/library"
+printf '%s\n' 'real-player-loaded-play-pause-seek-zero' >>"$progress"
+python3 -B "$tools/replay_classic_player.py" "$archive" "$IOS_CLASSIC_OUTER_SHA" --repo "$repo"   --library-driver "$tools/run_library_pair.py" --library-evidence "$site/library" --out "$site/player"
+printf '%s\n' 'measure-unresized-settled-library-anchors' >>"$progress"
+python3 -B "$tools/measure_classic_library.py" "$archive" "$IOS_CLASSIC_OUTER_SHA" --player-tools "$tools/replay_classic_player.py"   --android-evidence "$site/library" >"$site/library-anchor-deltas.json"
+printf '%s\n' 'two-actual-settled-endpoints-captured-no-motion-claim' >>"$progress"

@@ -1,0 +1,109 @@
+name: Same-media Android 15 Apple Classic settled Library and Player (QA only)
+
+on:
+  push:
+    branches: ['android/classic-media-android-qa']
+    paths: ['android/qa/classic-pair/**', '.github/workflows/classic-player-android-qa.yml', 'android/app/src/androidTest/**']
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: native-classic-android-settled-pair-only
+  cancel-in-progress: false
+
+jobs:
+  classic-android-pair:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      IOS_BASELINE: e07a2c285e634eeea2bf9cfe3c03776a412dbaa0
+      IOS_CLASSIC_RUN: '50938451511'
+      IOS_CLASSIC_ARTIFACT: '17499607273'
+      IOS_CLASSIC_OUTER_SHA: 'e8ff563de4796d03855a8927f9ac7656acf90666bbb0bec3b79c9aedf5d9caed'
+      IOS_CLASSIC_INNER_SHA: '0e93cb96c190d2533014e18fd7381ac1c5519a205ab51d827aade2b3c97dd443'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Require immutable green product tree and only test/evidence changes
+        run: |
+          set -euo pipefail
+          green=0f4ecc8d070a49628074c26cd6a1c195af730804
+          test "$(git rev-parse HEAD^)" = "$green"
+          test "$(git rev-parse HEAD:android/app/src/main)" = 305e9da116ab89735fc5298755c21d624fbdc63b
+          test "$(git rev-parse HEAD:android/app/build.gradle.kts)" = 21e8c25271291b309800f9ae6d9796503f5e647b
+          test "$(git rev-parse HEAD:PhononCore)" = 3a3ab6ee556da1cf2f4478bb334da9b861872495
+          git diff --name-only "$green" HEAD | while IFS= read -r path; do
+            case "$path" in
+              .github/workflows/android.yml|.github/workflows/classic-player-android-qa.yml|android/qa/classic-pair/*|android/app/src/androidTest/java/dev/magictiles/android/library/NativeLibraryPairSeedTest.kt) ;;
+              *) echo "Unexpected source/build change: $path"; exit 1 ;;
+            esac
+          done
+      - name: Verify genuine pinned iPhone 17 Pro Classic source bake
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$IOS_CLASSIC_ARTIFACT" > "$RUNNER_TEMP/native-artifact-metadata.json"
+          python3 - "$RUNNER_TEMP/native-artifact-metadata.json" <<'PY'
+          import json,os,sys
+          p=json.load(open(sys.argv[1]))
+          assert p['name']=='exact-ios-classic-library-player-reference-04512'
+          assert str(p['workflow_run']['id'])==os.environ['IOS_CLASSIC_RUN']
+          assert p['digest']=='sha256:'+os.environ['IOS_CLASSIC_OUTER_SHA'], p.get('digest')
+          assert p['expired'] is False
+          PY
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/$IOS_CLASSIC_ARTIFACT/zip" > "$RUNNER_TEMP/native-classic.zip"
+          printf '%s  %s\n' "$IOS_CLASSIC_OUTER_SHA" "$RUNNER_TEMP/native-classic.zip" | sha256sum -c
+          python3 -B -m unittest discover -s android/qa/classic-pair -v
+          mkdir -p "$RUNNER_TEMP/native-classic-vetting" "$RUNNER_TEMP/classic-android-evidence"
+          python3 -B android/qa/classic-pair/stage_native_classic.py "$RUNNER_TEMP/native-classic.zip" "$IOS_CLASSIC_OUTER_SHA" \
+            "$IOS_CLASSIC_INNER_SHA" "$RUNNER_TEMP/native-classic-vetting" > "$RUNNER_TEMP/classic-android-evidence/native-input-preflight.json"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Provision offline tooling and SDK
+        run: |
+          set -euo pipefail
+          if ! command -v ffmpeg >/dev/null || ! command -v tesseract >/dev/null || ! /usr/bin/python3 -c 'from PIL import Image,ImageCms'; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends ffmpeg tesseract-ocr python3-pil
+          fi
+          ffmpeg -hide_banner -encoders 2>/dev/null | grep ' libmp3lame '
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install 'platforms;android-35' 'build-tools;35.0.0' 'ndk;27.2.12479018' 'cmake;3.22.1'
+      - name: Build new ephemeral QA app and normally same-signed seeder test APK
+        working-directory: android
+        run: gradle --no-daemon --stacktrace --console=plain --max-workers=2 -Pkotlin.compiler.execution.strategy=in-process :app:assembleDebug :app:assembleDebugAndroidTest
+      - name: Provision one unused Android 15 AVD
+        run: |
+          set -euo pipefail
+          sudo chmod a+rw /dev/kvm
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+          export ANDROID_USER_HOME="$RUNNER_TEMP/android-user" ANDROID_EMULATOR_HOME="$RUNNER_TEMP/android-user"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          printf '%s\n' "ANDROID_USER_HOME=$ANDROID_USER_HOME" "ANDROID_EMULATOR_HOME=$ANDROID_EMULATOR_HOME" "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
+          sdkmanager --install 'emulator' 'platform-tools' 'system-images;android-35;google_apis;x86_64'
+          printf 'no\n' | avdmanager create avd --force --name classic-paired             --path "$ANDROID_AVD_HOME/classic-paired.avd" --package 'system-images;android-35;google_apis;x86_64' --device pixel_6
+          if [[ ! -s "$ANDROID_AVD_HOME/classic-paired.ini" && -s "$ANDROID_AVD_HOME/classic-paired.avd/config.ini" ]]; then
+            printf 'avd.ini.encoding=UTF-8\npath=%s\ntarget=android-35\n' "$ANDROID_AVD_HOME/classic-paired.avd" > "$ANDROID_AVD_HOME/classic-paired.ini"
+          fi
+          test -s "$ANDROID_AVD_HOME/classic-paired.avd/config.ini"
+          emulator -list-avds | grep -Fx classic-paired
+      - name: Execute actual Library and Player Play/Pause/zero; measure unresized settled endpoints
+        run: 'PATH=/usr/bin:$PATH bash android/qa/classic-pair/run_on_clean_android.sh'
+      - name: Preserve scoped evidence even if the replay rejects a state
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-classic-library-player-settled-qa-evidence
+          path: ${{ runner.temp }}/classic-android-evidence/
+          if-no-files-found: warn
+          retention-days: 7
