@@ -10,7 +10,7 @@ on:
   pull_request:
     paths: ['android/**', 'Native/**', 'PhononCore/**', '.github/workflows/android.yml']
   push:
-    branches: [main, 'android/**', '!android/weekly-pair-qa']
+    branches: [main, 'android/**', '!android/weekly-pair-qa', '!android/weekly-avatar-pair-qa']
     paths: ['android/**', 'Native/**', 'PhononCore/**', '.github/workflows/android.yml']
 
 permissions:

@@ -36,4 +36,13 @@ done
 [[ "$booted" == 1 ]]
 bash android/qa/pixel/run_android_weekly_pair.sh "$apk" "$testapk" "$root/pair" "$PAIR_ANDROID_SHA"
 python3 -B android/qa/pixel/check_settings_presentation.py "$root/pair/input/paired-spec.json" "$root/pair/android"
+if [[ "${PAIR_AVATAR_DISPLAY_TEST:-0}" == 1 ]]; then
+  # Same real JPEG copied earlier by the paired fixture, not a local fallback.
+  adb shell am instrument -w -r -e pairedWeeklyAvatar 1 \
+    -e class dev.magictiles.android.settings.ProfileAvatarDisplayDecoderTest \
+    dev.magictiles.android.test/androidx.test.runner.AndroidJUnitRunner | tee "$root/avatar-decoder-instrumentation.log"
+  grep -Eq '^OK \(3 tests\)' "$root/avatar-decoder-instrumentation.log"
+  test "$(grep -c '^INSTRUMENTATION_STATUS_CODE: 0' "$root/avatar-decoder-instrumentation.log")" = 3
+  if grep -Eq 'INSTRUMENTATION_FAILED|FAILURES!!!|Process crashed' "$root/avatar-decoder-instrumentation.log"; then exit 1; fi
+fi
 python3 android/qa/pixel/pixel_gate.py "$root/pair/input/paired-spec.json" "$root/pair/ios" "$root/pair/android" "$root/results"

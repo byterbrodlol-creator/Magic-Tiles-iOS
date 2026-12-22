@@ -1,8 +1,8 @@
-name: Exact paired native Settings screenshots (offline QA)
+name: Native Settings avatar display paired acceptance (offline QA)
 
 on:
   push:
-    branches: ['android/weekly-pair-qa']
+    branches: ['android/weekly-avatar-pair-qa']
     paths: ['android/qa/pixel/**', '.github/workflows/weekly-settings-pair-qa.yml']
 
 permissions:
@@ -10,7 +10,7 @@ permissions:
   actions: read
 
 concurrency:
-  group: android-closed-settings-pair-qa
+  group: android-closed-settings-avatar-pair-qa
   cancel-in-progress: false
 
 jobs:
@@ -20,7 +20,8 @@ jobs:
     env:
       PAIR_ANDROID_SHA: ${{ github.sha }}
       ANDROID_PRODUCTION_BASELINE: 'ae9650ded88c984a766393aab3713b802d31f1c5'
-      ANDROID_PRODUCTION_TREE: 'a9ee0f4c031078be5b7d31ce718d6b7fbf1560e6'
+      ANDROID_PRODUCTION_TREE: 'ec5b40405ee463c56e644ffd45bd023ab8391adb'
+      PAIR_AVATAR_DISPLAY_TEST: '1'
       PHONON_SOURCE_TREE: '3a3ab6ee556da1cf2f4478bb334da9b861872495'
       IOS_BASELINE: 'e07a2c285e634eeea2bf9cfe3c03776a412dbaa0'
       IOS_REFERENCE_ID: '17433389236'
@@ -39,7 +40,7 @@ jobs:
         with:
           gradle-version: '8.9'
           cache-read-only: true
-      - name: Rebuild only the QA instrumentation with an unchanged production app
+      - name: Build the bounded avatar-display candidate and same paired instrumentation
         shell: bash
         run: |
           set -euo pipefail
@@ -105,7 +106,7 @@ jobs:
           names=['PAIR_ANDROID_SHA','ANDROID_PRODUCTION_BASELINE','ANDROID_PRODUCTION_TREE','PHONON_SOURCE_TREE','BUILD_APK_SHA','BUILD_TEST_SHA',
                  'IOS_BASELINE','IOS_REFERENCE_ID','IOS_REFERENCE_ZIP','IOS_ART_ID','IOS_ART_ZIP']
           record={k:os.environ[k] for k in names}
-          record['scope']='QA debug APK built from production code held byte-for-byte; added presentation check in instrumentation only. Closed production Settings endpoint only. Native archived star phase is not synchronized, all app-owned pixels still included. No tap gesture/motion, active player, SAF, or full application claim.'
+          record['scope']='QA debug APK with only the bounded profile JPEG decoder production change; upload limits and report unchanged. Separate actual Android decoder acceptance and closed Settings endpoints only. Native archived star phase is not synchronized, all app-owned pixels still included. No tap gesture/motion, active player, SAF, or full application claim.'
           Path(sys.argv[1]).write_text(json.dumps(record,indent=2)+'\n')
           PY
       - name: Provision clean Android 15 (exact capture viewport set on device)
@@ -134,7 +135,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: exact-native-closed-settings-pair
+          name: native-avatar-display-closed-settings-pair
           path: |
             ${{ runner.temp }}/weekly-settings-pair/artifact-provenance.json
             ${{ runner.temp }}/weekly-settings-pair/original-ios-layout-metrics.json
@@ -143,6 +144,7 @@ jobs:
             ${{ runner.temp }}/weekly-settings-pair/pair/ios/
             ${{ runner.temp }}/weekly-settings-pair/pair/android/
             ${{ runner.temp }}/weekly-settings-pair/pair/android-instrumentation.log
+            ${{ runner.temp }}/weekly-settings-pair/avatar-decoder-instrumentation.log
             ${{ runner.temp }}/weekly-settings-pair/results/
             ${{ runner.temp }}/weekly-settings-pair/emulator.log
             ${{ runner.temp }}/weekly-settings-pair/device-crash.log

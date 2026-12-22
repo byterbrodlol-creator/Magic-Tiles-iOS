@@ -37,7 +37,7 @@ import kotlin.math.*
 private val symbols=linkedMapOf("music.note" to "♫","star.fill" to "★","bolt.fill" to "ϟ","moon.fill" to "☾","heart.fill" to "♥","flame.fill" to "♨")
 @Composable internal fun Avatar(profile:JSONObject?,size:Int,modifier:Modifier=Modifier){
     val k=skin();val base=profile?.optString("avatarJpeg").orEmpty()
-    val bmp=remember(base){if(base.length in 60..32768)runCatching{val bytes=Base64.decode(base,Base64.DEFAULT);val o=BitmapFactory.Options().apply{inJustDecodeBounds=true};BitmapFactory.decodeByteArray(bytes,0,bytes.size,o);if(o.outWidth in 1..256 && o.outHeight in 1..256)BitmapFactory.decodeByteArray(bytes,0,bytes.size)?.asImageBitmap() else null}.getOrNull()else null}
+    val bmp=remember(base){decodeProfileAvatarForDisplay(base)?.asImageBitmap()}
     Box(modifier.size(size.dp).clip(CircleShape).border(1.dp,Color.White,CircleShape).background(k.panel),contentAlignment=Alignment.Center){if(bmp!=null)Image(bmp,null,Modifier.fillMaxSize(),contentScale=ContentScale.Crop)else Text(symbols[profile?.optString("avatar")]?:"♫",color=k.accent,fontSize=(size*.44).sp)}
 }
 private fun safePhoto(ctx:Context,uri:Uri):String {
