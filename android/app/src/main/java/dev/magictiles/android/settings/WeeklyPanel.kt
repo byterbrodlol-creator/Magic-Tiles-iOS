@@ -191,7 +191,7 @@ private class StoredWeeklyReportReader(private val store:HistoryStore):WeeklyRep
 ) {
     val tone=remember(week.artists.firstOrNull()?.title){weeklyTone(week)}
     CompositionLocalProvider(LocalWeeklyAccent provides tone){
-    BoxWithConstraints(Modifier.fillMaxWidth()){
+    Box(Modifier.fillMaxWidth()){
         val view=LocalConfiguration.current
         val landscape=view.screenHeightDp<=510 && view.screenWidthDp>=540
         Column(verticalArrangement=Arrangement.spacedBy(16.dp)) {
