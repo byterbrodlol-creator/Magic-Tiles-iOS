@@ -15,6 +15,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: android-${{ github.workflow }}-${{ github.ref }}
@@ -98,6 +99,23 @@ jobs:
           name: android-instrumentation-fixture
           path: android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
           if-no-files-found: error
+      - name: Stage immutable synthetic Android acceptance fixtures
+        if: github.ref_name == 'android/verified-adaptive-avatar'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17433207338/zip" > "$RUNNER_TEMP/fixture-wav.zip"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17493970673/zip" > "$RUNNER_TEMP/fixture-art.zip"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17492127268/zip" > "$RUNNER_TEMP/fixture-charts.zip"
+          python3 -B android/qa/stage_measured_product_fixtures.py "$RUNNER_TEMP/fixture-wav.zip" "$RUNNER_TEMP/fixture-art.zip" \
+            "$RUNNER_TEMP/fixture-charts.zip" "$RUNNER_TEMP/measured-product-fixtures"
+      - uses: actions/upload-artifact@v4
+        if: github.ref_name == 'android/verified-adaptive-avatar'
+        with:
+          name: measured-product-offline-test-fixtures
+          path: ${{ runner.temp }}/measured-product-fixtures/
+          if-no-files-found: error
       - name: Mark verified APK and test APK ready
         id: ready
         run: echo "apk_ready=true" >> "$GITHUB_OUTPUT"
@@ -120,8 +138,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The corrective branch only replays identified ART issues; existing SAF/visual evidence is untouched.
-        lane: ${{ fromJSON(github.ref_name == 'android/art-corrective-qa' && '["art-targeted", "art"]' || '["saf", "art", "visuals"]') }}
+        # No repeated host-SAF emulation in either correction lane. Ordinary visuals stay independent.
+        lane: ${{ fromJSON(github.ref_name == 'android/verified-adaptive-avatar' && '["art-targeted", "art", "visuals"]' || github.ref_name == 'android/art-corrective-qa' && '["art-targeted", "art"]' || '["saf", "art", "visuals"]') }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -135,6 +153,11 @@ jobs:
         with:
           name: android-instrumentation-fixture
           path: ${{ runner.temp }}/android-tests
+      - uses: actions/download-artifact@v4
+        if: github.ref_name == 'android/verified-adaptive-avatar' && (matrix.lane == 'art' || matrix.lane == 'art-targeted')
+        with:
+          name: measured-product-offline-test-fixtures
+          path: ${{ runner.temp }}/measured-product-fixtures
       - name: Provision clean Android 15 phone
         id: provision
         shell: bash
@@ -170,6 +193,7 @@ jobs:
         shell: bash
         env:
           DEVICE_LANE: ${{ matrix.lane }}
+          MEASURED_PRODUCT_FIXTURES: ${{ github.ref_name == 'android/verified-adaptive-avatar' && '1' || '0' }}
         run: bash android/qa/run_offline_device.sh "$DEVICE_LANE"
       - name: Device evidence (not a full parity certificate)
         uses: actions/upload-artifact@v4

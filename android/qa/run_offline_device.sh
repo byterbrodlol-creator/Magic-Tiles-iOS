@@ -79,15 +79,33 @@ case "$lane" in
     ;;
   art|art-targeted)
     # No public storage picker or shared app state from either visual lane.
-    adb shell cmd connectivity airplane-mode enable
-    adb shell svc wifi disable
-    adb shell svc data disable
-    test "$(adb shell settings get global airplane_mode_on | tr -d '\r')" = 1
+    offline=0
+    for _ in {1..35}; do
+      if timeout 8 adb shell service check phone 2>/dev/null | tr -d '\r' | grep -Fxq 'Service phone: found' &&
+         timeout 8 adb shell cmd connectivity airplane-mode enable &&
+         timeout 8 adb shell svc wifi disable && timeout 8 adb shell svc data disable &&
+         [[ "$(timeout 8 adb shell settings get global airplane_mode_on 2>/dev/null | tr -d '\r')" == 1 ]]; then
+        offline=1; break
+      fi
+      sleep 2
+    done
+    [[ "$offline" == 1 ]] || { echo 'Fresh AVD never became verifiably offline; not installing app.' >&2; exit 1; }
     if adb shell pm path "$pkg" | grep -q '^package:'; then echo 'Expected a fresh AVD' >&2; exit 1; fi
     adb install "$apk"
     adb install "$tests"
     adb shell am force-stop "$pkg"
     suite=()
+    fixture_flags=()
+    if [[ "${MEASURED_PRODUCT_FIXTURES:-0}" == 1 ]]; then
+      fixture="$RUNNER_TEMP/measured-product-fixtures"
+      (cd "$fixture" && sha256sum -c SHA256SUMS)
+      adb shell "run-as $pkg mkdir -p files/parity-weekly/input/weekly-native-art files/measured-product-qa"
+      adb shell -T "run-as $pkg sh -c 'cat >files/parity-weekly/input/weekly-native-art/weekly-art-50.jpg'" <"$fixture/weekly-art-50.jpg"
+      for file in adaptive-stereo.wav ios-adaptive-stereo.json; do
+        adb shell -T "run-as $pkg sh -c 'cat >files/measured-product-qa/$file'" <"$fixture/$file"
+      done
+      fixture_flags=(-e pairedWeeklyAvatar 1 -e measuredProductFixtures 1)
+    fi
     if [[ "$lane" == art-targeted ]]; then
       cases=(
         "$pkg.library.LibraryRecentHistoryTest#onlyActualPlayedStartsAndResumesBecomeRecent"
@@ -96,11 +114,19 @@ case "$lane" in
         "$pkg.settings.ProfileWeeklyDoorwayUiTest#ios26SettingsBackClosesAfterTheDoorwayIsReenabledWithoutAProfilePortal"
         "$pkg.player.PlaybackThreadOwnershipTest#connectedSnapshotUpdatesFromIoKeepQueueOrderAndNoWritesAfterRelease"
       )
+      if [[ "${MEASURED_PRODUCT_FIXTURES:-0}" == 1 ]]; then
+        cases+=(
+          "$pkg.settings.ProfileAvatarDisplayDecoderTest#receivedLargeJpegDisplaysAtOriginalDimensionsButAllocationStaysBounded"
+          "$pkg.settings.ProfileAvatarDisplayDecoderTest#dimensionsEncodedBytesAndMalformedInputsFallBackSafely"
+          "$pkg.settings.ProfileAvatarDisplayDecoderTest#untouchedPinnedNativeAvatarDecodesInsteadOfShowingInitials"
+          "$pkg.game.AdaptiveStereoProductionTest#productionDecodedStereoMatchesEveryOriginalNativeNoteAtAllFourLevels"
+        )
+      fi
       printf -v selection '%s,' "${cases[@]}"
       # Quote the comma-separated class selection only for the remote shell, whose # tokens are JUnit method filters.
       suite=(-e class "'${selection%,}'")
     fi
-    adb shell am instrument -w -r "${suite[@]}" "$pkg.test/androidx.test.runner.AndroidJUnitRunner" | tee "$capture/instrumentation.txt"
+    adb shell am instrument -w -r "${fixture_flags[@]}" "${suite[@]}" "$pkg.test/androidx.test.runner.AndroidJUnitRunner" | tee "$capture/instrumentation.txt"
     if [[ "$lane" == art-targeted ]]; then
       summary="OK (${#cases[@]} tests)"
       tr -d '\r' < "$capture/instrumentation.txt" | grep -Fx "$summary"
