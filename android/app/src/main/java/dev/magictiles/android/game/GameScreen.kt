@@ -65,7 +65,8 @@ import kotlin.math.*
 private val Gold=Color(0xFFFFCB60)
 private val Ink=Color(0xFF0D0B13)
 private val panel=RoundedCornerShape(24.dp)
-internal data class GameSelection(val track:Track,val analysis:TrackAnalysis,val custom:List<Tile>?=null,val phonon:PhononResult?=null) { val engine get()=if(phonon!=null) "Phonon" else "Adaptive" }
+internal data class GameSelection(val track:Track,val analysis:TrackAnalysis,val custom:List<Tile>?=null,val phonon:PhononResult?=null,
+    val engine:String=if(phonon!=null) "Phonon" else "Adaptive")
 internal data class Result(val track:String,val difficulty:String,val score:Int,val combo:Int,val misses:Int,val lap:Int)
 @Composable
 fun GameScreen(
@@ -112,16 +113,20 @@ fun GameScreen(
     fun choose(track:Track,custom:List<Tile>?=null) {
         val previous=selected
         job?.cancel()
+        // The last analysis can be reused, but the last playable chart does not survive re-selection.
+        selected=null
         showSongs=false;status=null;loading=track;progress=0f
         job=scope.launch {
             try {
                 val customDifficulty=custom?.firstOrNull()?.let { tile -> Difficulty.entries.minBy{abs(it.speed-tile.speed)} }
                 if(customDifficulty!=null) difficulty=customDifficulty
+                val mode=difficulty
                 val engine=stylePrefs.getString("engine","Adaptive")
+                val bank=if(engine=="Phonon"||engine=="Phonon 3")"Phonon" else "Adaptive"
                 val imported=if(custom==null) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                    VionDocuments.load(context,track,difficulty,draft=false,slot=if(engine in setOf("Phonon","Phonon 3"))"Phonon" else "Adaptive")?.first?.normalized()
+                    VionDocuments.savedForGame(context,track,mode,bank)
                 } else null
-                val usePhonon=engine in setOf("Phonon","Phonon 3") && custom==null && imported==null
+                val usePhonon=bank=="Phonon" && custom==null && imported==null
                 val matching=previous?.takeIf{it.track.id==track.id&&it.track.uri==track.uri}
                 val phonon=if(usePhonon) {
                     val base=matching?.phonon?.takeIf{it.neuralSeparation==(engine=="Phonon 3")}
@@ -139,9 +144,9 @@ fun GameScreen(
                 } else null
                 val analysis=if(phonon!=null) phonon.gameAnalysis()
                     else matching?.analysis?.takeIf{matching.phonon==null} ?: AdaptiveAudio.analyze(context,Uri.parse(track.uri)){progress=it}
-                if(analysis.attacks.isEmpty() && custom==null && imported==null && phonon?.chart(difficulty).isNullOrEmpty())
+                if(analysis.attacks.isEmpty() && custom==null && imported==null && phonon?.chart(mode).isNullOrEmpty())
                     error("No playable attacks were detected in this audio.")
-                selected=GameSelection(track,analysis,custom?:imported,phonon)
+                selected=GameSelection(track,analysis,custom?:imported,phonon,bank)
                 if(phonon!=null && !phonon.hybrid) status="Phonon DSP analysis (neural model unavailable)."
             } catch(e:CancellationException){throw e}
             catch(e:Exception){status=e.localizedMessage?:"Could not analyze the song"}
