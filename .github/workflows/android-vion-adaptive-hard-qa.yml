@@ -1,0 +1,82 @@
+name: Android VION Adaptive Hard exact witness
+
+on:
+  push:
+    branches: ['codex/android-vion-adaptive-hard-qa']
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: vion-adaptive-hard-only-qa
+  cancel-in-progress: false
+
+jobs:
+  adaptive-hard-only:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+          cache-read-only: true
+      - name: Exercise the exact physical observer target and rejection logic
+        run: bash android/qa/test_vion_board_observer.sh
+      - name: Validate the unchanged candidate app tree and the single-case proof checker
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD:android/app/src/main)" = 60add5004c42c30a8caeebe2d16d75c3f0a41abb
+          python3 -m unittest discover -s android/qa -p test_vion_remaining_case.py
+      - name: Validate immutable native source receipts
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17488884311/zip" > "$RUNNER_TEMP/ios-vion.zip"
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17492127268/zip" > "$RUNNER_TEMP/ios-wav.zip"
+          python3 android/qa/prepare_vion_game_route.py "$RUNNER_TEMP/ios-vion.zip" "$RUNNER_TEMP/ios-wav.zip" "$RUNNER_TEMP/vion-game-input"
+      - name: Install build dependencies and prepare offline SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+          image='system-images;android-35;google_apis;x86_64'
+          sdkmanager --install 'platforms;android-35' 'build-tools;35.0.0' 'ndk;27.2.12479018' 'cmake;3.22.1' 'emulator' 'platform-tools' "$image"
+          if ! command -v ffmpeg >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends ffmpeg
+          fi
+          ffmpeg -hide_banner -encoders 2>/dev/null | grep ' libmp3lame '
+          sudo chmod a+rw /dev/kvm
+          export ANDROID_USER_HOME="$RUNNER_TEMP/vion-android-user"
+          export ANDROID_EMULATOR_HOME="$ANDROID_USER_HOME"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          printf '%s\n' "ANDROID_USER_HOME=$ANDROID_USER_HOME" "ANDROID_EMULATOR_HOME=$ANDROID_EMULATOR_HOME" "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
+          printf 'no\n' | avdmanager create avd --force --name vion-game-qa --path "$ANDROID_AVD_HOME/vion-game-qa.avd" --package "$image" --device pixel_6
+          if [[ ! -s "$ANDROID_AVD_HOME/vion-game-qa.ini" && -s "$ANDROID_AVD_HOME/vion-game-qa.avd/config.ini" ]]; then
+            printf 'avd.ini.encoding=UTF-8\npath=%s\ntarget=android-35\n' "$ANDROID_AVD_HOME/vion-game-qa.avd" > "$ANDROID_AVD_HOME/vion-game-qa.ini"
+          fi
+          emulator -list-avds | grep -Fx vion-game-qa
+      - name: Build candidate and its normally same-signed instrumentation
+        working-directory: android
+        run: gradle --stacktrace --console=plain --max-workers=2 -Pkotlin.compiler.execution.strategy=in-process :app:assembleDebug :app:assembleDebugAndroidTest
+      - name: Play only Adaptive Hard on a new offline Android 15 phone
+        shell: bash
+        run: bash android/qa/run_vion_game_route.sh adaptive-hard
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-vion-adaptive-hard-evidence
+          path: ${{ runner.temp }}/vion-game-art-adaptive-hard/
+          if-no-files-found: warn
