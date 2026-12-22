@@ -1,8 +1,8 @@
-name: Combined measured Classic Library and Player on Android 15 (QA only)
+name: Measured loaded Classic Library underlay on Android 15 (QA only)
 
 on:
   push:
-    branches: ['codex/android-classic-combined-qa']
+    branches: ['codex/android-classic-underlay-qa']
     paths: ['android/qa/classic-pair/**', '.github/workflows/classic-player-android-qa.yml', 'android/app/src/androidTest/**']
 
 permissions:
@@ -10,7 +10,7 @@ permissions:
   actions: read
 
 concurrency:
-  group: native-classic-android-combined-measured-only
+  group: native-classic-android-actual-underlay-only
   cancel-in-progress: false
 
 jobs:
@@ -28,19 +28,18 @@ jobs:
         with:
           fetch-depth: 3
           persist-credentials: false
-      - name: Require the frozen joint player and library candidates, with known-good replay base
+      - name: Require the successful joint Classic replay plus just the isolated underlay fix
         run: |
           set -euo pipefail
-          prior=17ba50274327349b588fa8b063fe83aaa21f854e
+          prior=f34ba86e7c04e114aaae5b217750dda818b4af9a
           test "$(git rev-parse HEAD^)" = "$prior"
-          test "$(git rev-parse HEAD:android/app/src/main)" = b346d024be9ec254bfccfbb6d1f9d75f34a17163
+          test "$(git rev-parse HEAD:android/app/src/main)" = 26887dd21595e627c4f8198784a345a39a6942be
           test "$(git rev-parse HEAD:android/app/build.gradle.kts)" = 21e8c25271291b309800f9ae6d9796503f5e647b
           test "$(git rev-parse HEAD:PhononCore)" = 3a3ab6ee556da1cf2f4478bb334da9b861872495
           git diff --name-only "$prior" HEAD | while IFS= read -r path; do
             case "$path" in
-              .github/workflows/classic-player-android-qa.yml|android/qa/classic-pair/run_on_clean_android.sh|android/app/src/androidTest/java/dev/magictiles/android/library/ClassicLibraryChromeTest.kt) ;;
-              android/app/src/main/java/dev/magictiles/android/MainActivity.kt|android/app/src/main/java/dev/magictiles/android/library/AppleLibraryMark.kt|android/app/src/main/java/dev/magictiles/android/library/LibraryScreen.kt) ;;
-              android/app/src/main/java/dev/magictiles/android/player/AppleMusicHost.kt|android/app/src/main/java/dev/magictiles/android/player/ApplePlayerChrome.kt|android/app/src/main/java/dev/magictiles/android/player/MiniPlayerChrome.kt|android/app/src/main/java/dev/magictiles/android/player/NativePlayerRail.kt|android/app/src/main/java/dev/magictiles/android/player/PlayerNativeGlyphs.kt) ;;
+              .github/workflows/classic-player-android-qa.yml|android/qa/classic-pair/run_on_clean_android.sh|android/qa/classic-pair/replay_classic_library_end.py) ;;
+              android/app/src/androidTest/java/dev/magictiles/android/library/ClassicLibraryChromeTest.kt|android/app/src/main/java/dev/magictiles/android/player/AppleMusicHost.kt) ;;
               *) echo "Unexpected source/build change: $path"; exit 1 ;;
             esac
           done
@@ -99,13 +98,13 @@ jobs:
           fi
           test -s "$ANDROID_AVD_HOME/classic-paired.avd/config.ini"
           emulator -list-avds | grep -Fx classic-paired
-      - name: Capture both genuine loaded endpoints and execute ClassicLibraryChromeTest
+      - name: Capture actual loaded Library, opening last collection and executing Chrome paint-copy regressions
         run: 'PATH=/usr/bin:$PATH bash android/qa/classic-pair/run_on_clean_android.sh'
       - name: Preserve scoped evidence even if the replay rejects a state
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: android-classic-combined-measured-qa-evidence
+          name: android-classic-library-underlay-qa-evidence
           path: ${{ runner.temp }}/classic-android-evidence/
           if-no-files-found: warn
           retention-days: 7

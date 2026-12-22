@@ -18,6 +18,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.*
 import androidx.compose.ui.geometry.*
 import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.translate
@@ -47,6 +48,12 @@ private val LocalMusicGlass=staticCompositionLocalOf<GlassBackdrop?>{null}
 /** Keep Classic's material within the Library's app-owned drawing pass, not the system insets. */
 internal fun classicLibraryUnderlaps(appearance:Appearance,hasTrack:Boolean):Boolean =
     appearance==Appearance.IOS18&&hasTrack&&Build.VERSION.SDK_INT>=31
+
+internal fun ContentDrawScope.recordClassicLibraryUnderlay(layer:GraphicsLayer,dimensions:IntSize){
+    // DrawScope's overload retargets this ContentDrawScope to the layer canvas.
+    // GraphicsLayer.record(density, direction, size) alone doesn't move drawContent().
+    layer.record(size=dimensions){this@recordClassicLibraryUnderlay.drawContent()}
+}
 
 @Composable internal fun Modifier.appleClassicLibraryMaterial():Modifier {
     val backdrop=LocalMusicGlass.current
@@ -164,7 +171,8 @@ internal fun Modifier.classicLibraryDockBarrier():Modifier=pointerInput(Unit){
         Box(Modifier.fillMaxSize().then(if(nativeBlur&&p<.26f)Modifier.drawWithContent {
             val underlay=this
             val dimensions=IntSize(size.width.roundToInt(),size.height.roundToInt())
-            foreground.record(this,layoutDirection,dimensions){underlay.drawContent()}
+            if(classicUnderlap)recordClassicLibraryUnderlay(foreground,dimensions)
+            else foreground.record(this,layoutDirection,dimensions){underlay.drawContent()}
             drawLayer(foreground)
             val band=IntSize(dimensions.width,(dimensions.height-backdropTop).coerceAtLeast(1))
             blur.record(this,layoutDirection,band){translate(top=-backdropTop.toFloat()){drawLayer(foreground)}}
