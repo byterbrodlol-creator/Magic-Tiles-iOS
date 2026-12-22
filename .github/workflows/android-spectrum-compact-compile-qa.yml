@@ -13,31 +13,80 @@ concurrency:
 
 jobs:
   compile:
-    if: ${{ !github.event.created && !github.event.deleted && github.event.before == 'cb16db673966628cf568faa8caab9f9875142880' && github.ref == 'refs/heads/codex/android-spectrum-compact-compile-qa' }}
+    if: ${{ github.event_name == 'push' && !github.event.created && !github.event.deleted && !github.event.forced && github.event.before == 'df2660958876894629598eab3ee04cdcddf1a7ff' && github.ref == 'refs/heads/codex/android-spectrum-compact-compile-qa' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 3
+          fetch-depth: 4
           persist-credentials: false
       - name: Validate exact approved app and test trees
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD^)" = cb16db673966628cf568faa8caab9f9875142880
-          test "$(git rev-parse HEAD^^)" = 8df7b87d27a6c08bafccd643dfa80870755c69a3
-          test "$(git diff --name-only HEAD^ HEAD)" = .github/workflows/android-spectrum-compact-compile-qa.yml
-          test "$(git rev-parse HEAD:android)" = 0bce208f1eb2ca61517a24b7ca0af3fb3ce09424
-          test "$(git rev-parse HEAD:android/app/src/main)" = fde0e78c115c1d9cbd17999b52e5933843bb2ebd
-          test "$(git rev-parse HEAD:android/app/src/test)" = 444acc038fa972ba883926bc3bc9a4623f698ca5
-          test "$(git rev-parse HEAD:android/app/src/androidTest)" = 9ae3040a0754812cdbb1e39e753f7de9e67f0c55
-          test "$(git rev-parse HEAD:PhononCore)" = 3a3ab6ee556da1cf2f4478bb334da9b861872495
-          git diff --name-only HEAD^ HEAD -- . ':!android/app/src' ':!.github/workflows/android-spectrum-compact-compile-qa.yml' | { ! grep -q .; }
-          test "$(git diff --name-only HEAD^ HEAD -- android/app/src | wc -l)" -eq 12
-          printf 'head=%s\napp_tree=%s\njvm_tree=%s\nandroid_test_tree=%s\n' \
-            "$(git rev-parse HEAD)" "$(git rev-parse HEAD:android/app/src/main)" \
-            "$(git rev-parse HEAD:android/app/src/test)" "$(git rev-parse HEAD:android/app/src/androidTest)"
+          python3 - <<'PYTHON'
+          from pathlib import Path
+          import json
+          import os
+          import re
+          import subprocess
+
+          SHIPPING = "8df7b87d27a6c08bafccd643dfa80870755c69a3"
+          APPROVED = "cb16db673966628cf568faa8caab9f9875142880"
+          DIAGNOSTIC = "df2660958876894629598eab3ee04cdcddf1a7ff"
+          BRANCH = "refs/heads/codex/android-spectrum-compact-compile-qa"
+          WORKFLOW = ".github/workflows/android-spectrum-compact-compile-qa.yml"
+          APP_SCOPE = "android/app/src/"
+          TREES = {
+              "android": "0bce208f1eb2ca61517a24b7ca0af3fb3ce09424",
+              "android/app/src/main": "fde0e78c115c1d9cbd17999b52e5933843bb2ebd",
+              "android/app/src/test": "444acc038fa972ba883926bc3bc9a4623f698ca5",
+              "android/app/src/androidTest": "9ae3040a0754812cdbb1e39e753f7de9e67f0c55",
+              "PhononCore": "3a3ab6ee556da1cf2f4478bb334da9b861872495",
+          }
+
+          def git(*args):
+              return subprocess.check_output(
+                  ["git", *args], stderr=subprocess.DEVNULL, text=True,
+              ).rstrip("\n")
+
+          def changed(before, after, *scope):
+              return tuple(filter(None, git("diff", "--name-only", "-z", before, after, "--", *scope).split("\0")))
+
+          def require(condition):
+              if not condition:
+                  raise ValueError("unexpected source scope")
+
+          def verify():
+              head = git("rev-parse", "HEAD")
+              event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
+              require(os.environ["GITHUB_EVENT_NAME"] == "push")
+              require(os.environ["GITHUB_REF"] == BRANCH and event["ref"] == BRANCH)
+              require(re.fullmatch(r"[a-f0-9]{40}", head) is not None)
+              require(os.environ["GITHUB_SHA"] == head and event["after"] == head and event["before"] == DIAGNOSTIC)
+              require(event["created"] is False and event["deleted"] is False and event["forced"] is False)
+              require(git("show", "-s", "--format=%P", head) == DIAGNOSTIC)
+              require(git("show", "-s", "--format=%P", DIAGNOSTIC) == APPROVED)
+              require(git("show", "-s", "--format=%P", APPROVED) == SHIPPING)
+              require(changed(DIAGNOSTIC, head) == (WORKFLOW,))
+              require(not changed(DIAGNOSTIC, head, APP_SCOPE))
+              require(changed(APPROVED, DIAGNOSTIC) == (WORKFLOW,))
+              for path, digest in TREES.items():
+                  require(git("rev-parse", f"{head}:{path}") == digest)
+              approved_paths = changed(SHIPPING, APPROVED, APP_SCOPE)
+              require(len(approved_paths) == len(set(approved_paths)) == 12)
+              require(all(path.startswith(APP_SCOPE) for path in approved_paths))
+              require(changed(SHIPPING, head, APP_SCOPE) == approved_paths)
+              require(set(changed(SHIPPING, head)) == {*approved_paths, WORKFLOW})
+
+          try:
+              verify()
+          except (KeyError, OSError, TypeError, ValueError, subprocess.SubprocessError):
+              print("source_scope=invalid")
+              raise SystemExit(1)
+          print("source_scope=verified")
+          PYTHON
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
