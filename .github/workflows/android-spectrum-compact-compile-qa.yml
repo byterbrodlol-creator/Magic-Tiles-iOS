@@ -1,0 +1,107 @@
+name: Android Spectrum and iOS 26 dock compile QA
+
+on:
+  push:
+    branches: ['codex/android-spectrum-compact-compile-qa']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-spectrum-compact-compile-qa
+  cancel-in-progress: false
+
+jobs:
+  compile:
+    if: github.event.created && github.ref == 'refs/heads/codex/android-spectrum-compact-compile-qa'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Validate exact approved app and test trees
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = 8df7b87d27a6c08bafccd643dfa80870755c69a3
+          test "$(git rev-parse HEAD:android)" = 0bce208f1eb2ca61517a24b7ca0af3fb3ce09424
+          test "$(git rev-parse HEAD:android/app/src/main)" = fde0e78c115c1d9cbd17999b52e5933843bb2ebd
+          test "$(git rev-parse HEAD:android/app/src/test)" = 444acc038fa972ba883926bc3bc9a4623f698ca5
+          test "$(git rev-parse HEAD:android/app/src/androidTest)" = 9ae3040a0754812cdbb1e39e753f7de9e67f0c55
+          test "$(git rev-parse HEAD:PhononCore)" = 3a3ab6ee556da1cf2f4478bb334da9b861872495
+          git diff --name-only HEAD^ HEAD -- . ':!android/app/src' ':!.github/workflows/android-spectrum-compact-compile-qa.yml' | { ! grep -q .; }
+          test "$(git diff --name-only HEAD^ HEAD -- android/app/src | wc -l)" -eq 12
+          printf 'head=%s\napp_tree=%s\njvm_tree=%s\nandroid_test_tree=%s\n' \
+            "$(git rev-parse HEAD)" "$(git rev-parse HEAD:android/app/src/main)" \
+            "$(git rev-parse HEAD:android/app/src/test)" "$(git rev-parse HEAD:android/app/src/androidTest)"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+          cache-disabled: true
+          add-job-summary: 'never'
+          dependency-graph: 'disabled'
+      - name: Install only Android compile tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018" "cmake;3.22.1" > "$RUNNER_TEMP/compile-sdk.log" 2>&1 || {
+            printf '%s\n' 'compile_sdk=failed'
+            exit 1
+          }
+          printf '%s\n' 'compile_sdk=passed'
+      - name: Provision encoder for existing synthetic test media
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v ffmpeg >/dev/null; then
+            sudo apt-get update -qq > "$RUNNER_TEMP/compile-encoder.log" 2>&1
+            sudo apt-get install -y --no-install-recommends ffmpeg >> "$RUNNER_TEMP/compile-encoder.log" 2>&1
+          fi
+          ffmpeg -hide_banner -encoders > "$RUNNER_TEMP/compile-encoders.txt" 2>&1
+          grep -q ' libmp3lame ' "$RUNNER_TEMP/compile-encoders.txt"
+          printf '%s\n' 'fixture_encoder=passed'
+      - name: Assemble actual app and Android instrumentation without running either
+        working-directory: android
+        shell: bash
+        run: |
+          gradle --no-daemon --no-build-cache --console=plain --max-workers=2 -Pkotlin.compiler.execution.strategy=in-process :app:assembleDebug :app:assembleDebugAndroidTest > "$RUNNER_TEMP/compile-assemble.log" 2>&1 || {
+            printf '%s\n' 'assemble_debug_and_android_test=failed'
+            exit 1
+          }
+          test -s app/build/outputs/apk/debug/app-debug.apk
+          test -s app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          printf '%s\n' 'assemble_debug_and_android_test=passed'
+      - name: Run all debug JVM tests
+        working-directory: android
+        shell: bash
+        run: |
+          status=0
+          gradle --no-daemon --no-build-cache --console=plain --max-workers=2 -Pkotlin.compiler.execution.strategy=in-process :app:testDebugUnitTest > "$RUNNER_TEMP/compile-jvm.log" 2>&1 || status=$?
+          python3 - "$status" <<'PY'
+          import sys
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+          paths = sorted(Path("app/build/test-results/testDebugUnitTest").glob("TEST-*.xml"))
+          cases = [case for path in paths for case in ET.parse(path).findall("./testcase")]
+          failures = sum(case.find("failure") is not None or case.find("error") is not None for case in cases)
+          skips = sum(case.find("skipped") is not None for case in cases)
+          passed = len(cases) - failures - skips
+          print(f"jvm_executed={len(cases)} jvm_passed={passed} jvm_failed={failures} jvm_skipped={skips}")
+          if int(sys.argv[1]) or failures or not passed:
+              raise SystemExit(1)
+          PY
+      - name: Run Android lint
+        working-directory: android
+        shell: bash
+        run: |
+          gradle --no-daemon --no-build-cache --console=plain --max-workers=1 -Pkotlin.compiler.execution.strategy=in-process :app:lintDebug > "$RUNNER_TEMP/compile-lint.log" 2>&1 || {
+            printf '%s\n' 'lint_debug=failed'
+            exit 1
+          }
+          printf '%s\n' 'lint_debug=passed'

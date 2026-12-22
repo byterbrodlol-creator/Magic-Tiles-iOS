@@ -133,6 +133,9 @@ internal fun Modifier.classicLibraryDockBarrier():Modifier=pointerInput(Unit){
     val busy=expanded || p>0.0001f || interactive!=null
     val flying=motion && p in .0001f.. .9999f && miniArt.width>0 && largeArt.width>0 && host.width>0
     val last=if(tab==2)2 else if(tab==0)0 else origin
+    val adaptiveDock=remember{AppleCompactDockState()}
+    val compact=liquid&&last==0&&adaptiveDock.compact
+    SideEffect{adaptiveDock.acceptsScroll=liquid&&tab==0&&!busy}
     val foreground=rememberGraphicsLayer()
     val blur=rememberGraphicsLayer()
     val density=LocalDensity.current
@@ -177,22 +180,34 @@ internal fun Modifier.classicLibraryDockBarrier():Modifier=pointerInput(Unit){
             val band=IntSize(dimensions.width,(dimensions.height-backdropTop).coerceAtLeast(1))
             blur.record(this,layoutDirection,band){translate(top=-backdropTop.toFloat()){drawLayer(foreground)}}
         }else Modifier)){
-            content(last,dockHeight)
+            // The held Library keeps its scroll owner across the mini→player hero.
+            CompositionLocalProvider(LocalAppleCompactDock provides if(liquid&&last==0)adaptiveDock else null){
+                content(last,dockHeight)
+            }
         }
         if(recap<.999f || busy) {
             CompositionLocalProvider(LocalMusicGlass provides if(nativeBlur&&p<.26f)
                 GlassBackdrop(blur,host.topLeft+Offset(0f,backdropTop.toFloat())) else null){
-                Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().graphicsLayer{
+                val dockSurface=Modifier.align(Alignment.BottomCenter).fillMaxWidth().graphicsLayer{
                     alpha=(1-p/.26f).coerceIn(0f,1f)*(1-recap)
                     translationY=66.dp.toPx()*recap
                 }.then(if(expanded||recap>.01f)Modifier.semantics{invisibleToUser()}else Modifier)
-                    .then(if(classicUnderlap&&dockActive)Modifier.classicLibraryDockBarrier() else Modifier)
-                    .padding(bottom=if(liquid)6.dp else 0.dp),
-                    verticalArrangement=Arrangement.spacedBy(if(liquid)8.dp else 0.dp)){
-                    NativeMiniPlayer(playback,appearance,{if(dockActive)choose(1)},showArtwork=!flying,onArtworkFrame={miniArt=it},onCardFrame={mini=it},
+                val miniCard:@Composable (liquidInset:Boolean)->Unit={liquidInset->
+                    NativeMiniPlayer(playback,appearance,{if(dockActive)choose(1)},showArtwork=!flying,
+                        onArtworkFrame={miniArt=it},onCardFrame={mini=it},
                         onLift={if(dockActive)travel(it,false)},onMore={if(dockActive)playback.track?.let(menu::open)},
-                        contextMenu={menu.Anchor(playback,{choose(0)},{choose(2)})},classicLibraryMaterial=classicMaterial)
-                    AppleMusicDock(liquid,last,choose={if(dockActive)choose(it)},onGame={if(dockActive)onGame()},classicLibraryMaterial=classicMaterial)
+                        contextMenu={menu.Anchor(playback,{choose(0)},{choose(2)})},classicLibraryMaterial=classicMaterial,
+                        liquidHorizontalInset=liquidInset,compactBadge=compact)
+                }
+                if(liquid){
+                    LiquidAdaptiveMusicDock(compact,playback.track!=null,motion,dockActive,
+                        restore=adaptiveDock::restore,modifier=dockSurface,mini={miniCard(false)}){interactive->
+                        AppleMusicDock(true,last,choose={if(dockActive)choose(it)},onGame={if(dockActive)onGame()},
+                            classicLibraryMaterial=false,liquidHorizontalInset=false,interactive=interactive)
+                    }
+                }else Column(dockSurface.then(if(classicUnderlap&&dockActive)Modifier.classicLibraryDockBarrier() else Modifier)){
+                    miniCard(true)
+                    AppleMusicDock(false,last,choose={if(dockActive)choose(it)},onGame={if(dockActive)onGame()},classicLibraryMaterial=classicMaterial)
                 }
             }
         }
@@ -237,7 +252,10 @@ internal fun Modifier.classicLibraryDockBarrier():Modifier=pointerInput(Unit){
     }
 }
 
-@Composable private fun AppleMusicDock(liquid:Boolean,selected:Int,choose:(Int)->Unit,onGame:()->Unit,classicLibraryMaterial:Boolean){
+@Composable private fun AppleMusicDock(
+    liquid:Boolean,selected:Int,choose:(Int)->Unit,onGame:()->Unit,classicLibraryMaterial:Boolean,
+    liquidHorizontalInset:Boolean=true,interactive:Boolean=true
+){
     val chooseRef by rememberUpdatedState(choose)
     val current by rememberUpdatedState(selected)
     val game by rememberUpdatedState(onGame)
@@ -247,13 +265,14 @@ internal fun Modifier.classicLibraryDockBarrier():Modifier=pointerInput(Unit){
     val selection=animateFloatAsState(finger ?: selected.toFloat(),if(finger==null)spring(.87f,390f)else snap(),label="dock lens")
     val scope=rememberCoroutineScope()
     val rowMaterial=when {
-        liquid->Modifier.padding(horizontal=14.dp).appleGlass()
+        liquid->(if(liquidHorizontalInset)Modifier.padding(horizontal=14.dp)else Modifier).appleGlass()
         classicLibraryMaterial->Modifier.appleClassicLibraryMaterial()
         else->Modifier.background(Color(0xff242424))
     }
-    Box(Modifier.fillMaxWidth().then(rowMaterial).testTag("apple-dock")){
+    Box(Modifier.fillMaxWidth().then(rowMaterial).then(if(interactive)Modifier.testTag("apple-dock")else Modifier)){
         if(!liquid&&!classicLibraryMaterial)HorizontalDivider(Modifier.align(Alignment.TopCenter),thickness=.5.dp,color=Color.White.copy(alpha=.16f))
-        BoxWithConstraints(Modifier.fillMaxWidth().padding(4.dp).height(if(liquid)50.dp else 44.dp).pointerInput(liquid){
+        BoxWithConstraints(Modifier.fillMaxWidth().padding(4.dp).height(if(liquid)50.dp else 44.dp)
+            .then(if(interactive)Modifier.pointerInput(liquid){
             awaitEachGesture {
                 val point=awaitFirstDown(requireUnconsumed=false)
                 val w=size.width/3f;if(w<=0)return@awaitEachGesture
@@ -285,7 +304,7 @@ internal fun Modifier.classicLibraryDockBarrier():Modifier=pointerInput(Unit){
                     }
                 }finally{task?.cancel();finger=null;hold=false}
             }
-        }){
+        }else Modifier)){
             if(liquid){
                 val cell=maxWidth/3
                 Box(Modifier.offset(x=cell*selection.value+2.5.dp,y=1.dp).width((cell-5.dp).coerceAtLeast(1.dp))
@@ -302,11 +321,11 @@ internal fun Modifier.classicLibraryDockBarrier():Modifier=pointerInput(Unit){
                     val label=tr(key)
                     val gameLabel=tr("Return to game")
                     val color=if(i==display)appleTint else Color.White.copy(alpha=.75f)
-                    Column(Modifier.weight(1f).fillMaxHeight().semantics{
+                    Column(Modifier.weight(1f).fillMaxHeight().then(if(interactive)Modifier.semantics{
                         role=Role.Tab;contentDescription=label;this.selected=i==selected
                         onClick{choose(i);true}
                         if(i==1)customActions=listOf(CustomAccessibilityAction(gameLabel){onGame();true})
-                    },verticalArrangement=Arrangement.Center,horizontalAlignment=Alignment.CenterHorizontally){
+                    }else Modifier.clearAndSetSemantics{invisibleToUser()}),verticalArrangement=Arrangement.Center,horizontalAlignment=Alignment.CenterHorizontally){
                         when(i){
                             0->if(liquid)PlayerVector(PlayerGlyph.Library,Modifier.size(23.dp),color,filled=true)
                                 else Box(Modifier.size(23.dp),contentAlignment=Alignment.Center){

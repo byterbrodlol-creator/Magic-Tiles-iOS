@@ -196,7 +196,8 @@ internal val MagicAppleScheme = darkColorScheme(primary = Color(0xffff375f), onP
                                         onRecapVisibility={recapOpen=it},onGuide={overlay="guide"},
                                         onLanguage=selectLanguage,contentBottomPadding=dockInset,onRecapTravel={recapTravel=it})
                                     else {
-                                        val underlap=classicLibraryUnderlaps(look,playback.track!=null)
+                                        // Native Apple Library keeps full scroll clearance even with its compact dock.
+                                        val underlap=look==Appearance.IOS26||classicLibraryUnderlaps(look,playback.track!=null)
                                         Box(Modifier.fillMaxSize().padding(bottom=if(underlap)0.dp else dockInset)){
                                             LibraryScreen(onPlay=onPlay,onSources={overlay="sources"},
                                                 onEnqueue=playback::enqueue,currentTrackId=playback.track?.id,
@@ -223,7 +224,8 @@ internal val MagicAppleScheme = darkColorScheme(primary = Color(0xffff375f), onP
                                     scenes.SaveableStateProvider("tab:$tab"){
                                         when(tab){
                                             0->LibraryScreen(onPlay=onPlay,onSources={overlay="sources"},
-                                                onEnqueue=playback::enqueue,currentTrackId=playback.track?.id)
+                                                onEnqueue=playback::enqueue,currentTrackId=playback.track?.id,
+                                                onSelectSpectrumTrack=playback::selectSpectrumLibraryTrack)
                                             1->PlayerScreen(playback,onSources={overlay="sources"},onClose={tab=0})
                                         }
                                     }

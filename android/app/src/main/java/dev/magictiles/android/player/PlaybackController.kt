@@ -21,6 +21,15 @@ import dev.magictiles.android.settings.AccountClient
 import org.json.JSONArray
 import java.util.ArrayDeque
 
+internal enum class QueueActivation { Ignore, Unavailable, Cue, Play }
+
+internal fun queueActivation(selected:Track,currentId:String?,preservePlayback:Boolean,playIntent:Boolean):QueueActivation=when{
+    preservePlayback&&currentId==selected.id -> QueueActivation.Ignore
+    selected.uri.isBlank() -> QueueActivation.Unavailable
+    !preservePlayback||playIntent -> QueueActivation.Play
+    else -> QueueActivation.Cue
+}
+
 class PlaybackController internal constructor(context:Context) {
     private val app=context.applicationContext
     private val prefs=app.playerPrefs()
@@ -101,14 +110,22 @@ class PlaybackController internal constructor(context:Context) {
     internal fun updateFavorites(favorites:Set<String>)=onPlaybackThread{
         if(!disposed)favoritesSnapshot=favorites
     }
-    fun play(tracks:List<Track>,index:Int){
+    fun play(tracks:List<Track>,index:Int)=startLibraryQueue(tracks,index,preservePlayback=false)
+
+    /** A Spectrum song row selects an item; explicit Play and the Apple rows start playback. */
+    internal fun selectSpectrumLibraryTrack(tracks:List<Track>,index:Int)=
+        startLibraryQueue(tracks,index,preservePlayback=true)
+
+    private fun startLibraryQueue(tracks:List<Track>,index:Int,preservePlayback:Boolean){
         val selected=tracks.getOrNull(index) ?: return
-        val source=tracks.filter {it.uri.isNotBlank()}.distinctBy {it.id}
-        if (source.none { it.id == selected.id }) {
-            return
-        }
-        val list=QueuePlan.startingAt(source,selected)
         cmd { p->
+            // An already selected Spectrum row does not inspect or rebind its media locator.
+            val activation=queueActivation(selected,p.currentMediaItem?.mediaId,preservePlayback,
+                p.playWhenReady&&p.playbackState!=Player.STATE_ENDED)
+            if(activation==QueueActivation.Ignore||activation==QueueActivation.Unavailable)return@cmd
+            val source=tracks.filter {it.uri.isNotBlank()}.distinctBy {it.id}
+            val list=QueuePlan.startingAt(source,selected)
+            if(activation==QueueActivation.Cue)p.pause()
             error=null
             val temporary=selected.id.isEphemeralTrackId()
             val actual=if(temporary)list else {
@@ -117,7 +134,8 @@ class PlaybackController internal constructor(context:Context) {
                 val ordered=if(shuffle==2)smartTail(listOf(selected),tail,librarySnapshot,favoritesSnapshot)else tail
                 persistMix();list.take(1)+ordered
             }
-            p.setMediaItems(actual.map{it.toMediaItem()},0,0L);p.prepare();p.play()
+            p.setMediaItems(actual.map{it.toMediaItem()},0,0L);p.prepare()
+            if(activation==QueueActivation.Play)p.play()
         }
     }
     internal fun reconcile(source:List<Track>){cmd{p->

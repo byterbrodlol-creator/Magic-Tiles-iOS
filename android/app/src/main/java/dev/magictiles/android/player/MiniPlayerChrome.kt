@@ -39,7 +39,8 @@ import kotlin.math.*
 @Composable internal fun NativeMiniPlayer(
     controller:PlaybackController,appearance:Appearance,onExpand:()->Unit,
     modifier:Modifier=Modifier,showArtwork:Boolean=true,onArtworkFrame:(Rect)->Unit={},onCardFrame:(Rect)->Unit={},
-    onLift:(Float?)->Unit={},onMore:(()->Unit)?=null,classicLibraryMaterial:Boolean=false,contextMenu:@Composable ()->Unit={}
+    onLift:(Float?)->Unit={},onMore:(()->Unit)?=null,classicLibraryMaterial:Boolean=false,
+    liquidHorizontalInset:Boolean=true,compactBadge:Boolean=false,contextMenu:@Composable ()->Unit={}
 ){
     val track=controller.track ?: return
     val isApple=appearance!=Appearance.Spectrum
@@ -65,7 +66,7 @@ import kotlin.math.*
     val side=if(isApple)50.dp else 44.dp
     val fg=if(isApple)Color.White else spectrumPlayerText
     val accent=LocalMusicAccent.current ?: spectrumPlayerAccent(MaterialTheme.colorScheme.primary)
-    Box(modifier.fillMaxWidth().then(if(liquid)Modifier.padding(horizontal=14.dp)else Modifier)){
+    Box(modifier.fillMaxWidth().then(if(liquid&&liquidHorizontalInset)Modifier.padding(horizontal=14.dp)else Modifier)){
         Box(Modifier.fillMaxWidth().height(if(liquid||!isApple)56.dp else 64.dp)
             .testTag("mini-player").onGloballyPositioned{frameMini(it.boundsInRoot())}
             .then(surface)){
@@ -110,8 +111,9 @@ import kotlin.math.*
                             Text(track.title,color=fg,fontSize=if(isApple)16.sp else 13.sp,lineHeight=if(isApple)19.sp else 15.sp,
                                 maxLines=1,overflow=TextOverflow.Ellipsis,fontWeight=if(isApple)FontWeight.Medium else FontWeight.Bold,
                                 modifier=Modifier.weight(1f,false))
-                            if(isApple && track.id in controller.picks)WavePickMark()
+                            if(isApple && !(liquid&&compactBadge) && track.id in controller.picks)WavePickMark()
                         }
+                        if(liquid&&compactBadge&&track.id in controller.picks)WavePickMark()
                         if(!isApple){
                             Row(horizontalArrangement=Arrangement.spacedBy(5.dp),verticalAlignment=Alignment.CenterVertically){
                                 Text(track.artist,color=spectrumPlayerMuted,fontSize=11.sp,lineHeight=13.sp,maxLines=1,overflow=TextOverflow.Ellipsis,

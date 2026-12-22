@@ -51,6 +51,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import dev.magictiles.android.model.*
+import dev.magictiles.android.player.observeAppleDockScroll
 import dev.magictiles.android.player.rememberLocalAnalysisAvailable
 import dev.magictiles.android.settings.HistoryStore
 import kotlinx.coroutines.flow.collectLatest
@@ -87,7 +88,8 @@ private val categories=listOf("Playlists" to AppleLibrarySymbol.Playlists,"Artis
     onSources:()->Unit,
     onEnqueue:(Track,Boolean)->Unit,
     currentTrackId:String?,
-    classicDockInset:Dp=0.dp
+    classicDockInset:Dp=0.dp,
+    onSelectSpectrumTrack:((List<Track>,Int)->Unit)?=null
 ) {
     val context=LocalContext.current
     val store=remember(context){LibraryStore.get(context)}
@@ -100,6 +102,7 @@ private val categories=listOf("Playlists" to AppleLibrarySymbol.Playlists,"Artis
     val dates by remember(store){store.observeAdded()}.collectAsState(initial=emptyMap())
     val l=libraryLabels()
     val spectrum=LocalAppearance.current==Appearance.Spectrum
+    val selectSong=if(spectrum)onSelectSpectrumTrack else null
     val prefs=remember(context){context.getSharedPreferences("library-ui",0)}
     var stack by rememberSaveable { mutableStateOf(arrayListOf<String>()) }
     val destination=stack.lastOrNull()?:"Home"
@@ -229,7 +232,11 @@ private val categories=listOf("Playlists" to AppleLibrarySymbol.Playlists,"Artis
     // Classic Home draws its natural scroll content underneath the sampled material.
     // This is bottom scroll clearance, not a change to the window or click geometry.
     val underlappingHome=page=="Home"&&!spectrum
-    Column(Modifier.fillMaxSize().padding(bottom=if(underlappingHome)0.dp else classicDockInset)){
+    // Native observes the Library home and its scrollable song lists, not Wave,
+    // directory grids, or a separately presented artist profile.
+    val liquidSongScroll=look==Appearance.IOS26&&(page=="Home"||section in listOf("Songs","Search","Favorites","FLAC","Album","List"))
+    val scrollDockClearance=underlappingHome||liquidSongScroll
+    Column(Modifier.fillMaxSize().padding(bottom=if(scrollDockClearance)0.dp else classicDockInset)){
         if(page=="Home"&&!spectrum) AppleLibraryHomeHeader(
             title,showImport=tracks.isEmpty(),search={open("Search")},importAudio={picker.launch(arrayOf("audio/*","application/ogg","audio/flac"))}
         ) else if(section!="Artist")Row(verticalAlignment=Alignment.CenterVertically,
@@ -308,9 +315,10 @@ private val categories=listOf("Playlists" to AppleLibrarySymbol.Playlists,"Artis
                     val drag=remember(page,sort,source,query){LibraryOrderDrag()}
                     val inset=if(spectrum)16.dp else 20.dp
                     val dragModifier=libraryOrderGesture(lazyState,reorderSet,drag,inset,trailing=!spectrum,onMove=::move)
-                    LazyColumn(Modifier.fillMaxSize().then(dragModifier),state=lazyState,
+                    LazyColumn(Modifier.fillMaxSize().then(dragModifier).observeAppleDockScroll(lazyState,page,liquidSongScroll),state=lazyState,
                         contentPadding=PaddingValues(start=inset,end=inset,top=if(spectrum&&page=="Home")18.dp else 0.dp,
-                            bottom=20.dp+(if(underlappingHome)classicDockInset else 0.dp))){
+                            bottom=if(liquidSongScroll&&!underlappingHome)(classicDockInset+10.dp) else
+                                20.dp+(if(underlappingHome)classicDockInset else 0.dp))){
                     if(spectrum&&page=="Home"){
                         item("library-search"){
                             SpectrumSearch(query){query=it}
@@ -354,11 +362,13 @@ private val categories=listOf("Playlists" to AppleLibrarySymbol.Playlists,"Artis
                             }else{
                                 val position=reorderIndex[t.id]
                                 TrackRow(t,t.id in favorites,currentTrackId==t.id,
-                                    play={queueIndex[t.id]?.let{onPlay(visible,it)}},
+                                    play={queueIndex[t.id]?.let{index->
+                                        (selectSong ?: onPlay)(visible,index)
+                                    }},
                                     number=index+1,insidePlaylist=section=="List",grip=position!=null&&reorderable.size>1,
                                     canMoveUp=position!=null&&position>0,
                                     canMoveDown=position!=null&&position<reorderable.lastIndex,
-                                    spectrum=spectrum,dragging=t.id==drag.from,dropTarget=t.id==drag.to,
+                                    spectrum=spectrum,selectionOnly=selectSong!=null,dragging=t.id==drag.from,dropTarget=t.id==drag.to,
                                     archive=origins[t.id]?.origin=="Archive",cloud=origins[t.id]?.origin=="Cloud",
                                     modifier=Modifier.animateItem(fadeInSpec=null,fadeOutSpec=null,
                                         placementSpec=tween(180,easing=libraryEaseOut))
@@ -493,14 +503,15 @@ private fun LazyListScope.albumGrid(rows:List<AlbumCard>,width:Dp,look:Appearanc
 @Composable private fun TrackRow(
     t:Track,favorite:Boolean,current:Boolean,play:()->Unit,number:Int,insidePlaylist:Boolean=false,
     showArtist:Boolean=true,grip:Boolean=false,canMoveUp:Boolean=false,canMoveDown:Boolean=false,
-    spectrum:Boolean=false,dragging:Boolean=false,dropTarget:Boolean=false,archive:Boolean=false,cloud:Boolean=false,modifier:Modifier=Modifier,
+    spectrum:Boolean=false,selectionOnly:Boolean=false,dragging:Boolean=false,dropTarget:Boolean=false,archive:Boolean=false,cloud:Boolean=false,modifier:Modifier=Modifier,
     action:(String)->Unit
 ){
     val l=libraryLabels()
+    val clickLabel=if(selectionOnly)null else l("Play")
     if(!showArtist){
         val accent=libraryAccent()
         Row(Modifier.fillMaxWidth().heightIn(min=52.dp).combinedClickable(onClick=play,onLongClick={action("Edit metadata")},
-            onClickLabel=l("Play"),onLongClickLabel=l("Edit metadata")).semantics{
+            onClickLabel=clickLabel,onLongClickLabel=l("Edit metadata")).semantics{
                 selected=current
                 customActions=listOf("Favorite","Offline play next","Offline add to queue","Add to playlist","Edit metadata").map{key->
                     CustomAccessibilityAction(l(key)){action(key);true}
@@ -568,7 +579,7 @@ private fun LazyListScope.albumGrid(rows:List<AlbumCard>,width:Dp,look:Appearanc
                 verticalAlignment=Alignment.CenterVertically){
                 CompositionLocalProvider(LocalViewConfiguration provides songHold) {
                     Row(Modifier.weight(1f).heightIn(min=height).combinedClickable(
-                        interactionSource=interaction,indication=null,onClick=play,onClickLabel=l("Play"),
+                        interactionSource=interaction,indication=null,onClick=play,onClickLabel=clickLabel,
                         onLongClickLabel=l("Edit metadata"),onLongClick={currentAction("Edit metadata")}
                     ).semantics{
                         selected=current
