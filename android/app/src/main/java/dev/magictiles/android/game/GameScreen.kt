@@ -21,6 +21,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -211,6 +212,7 @@ fun GameScreen(
                 val controlAccent=RhythmSpectrum.accent(palette.accent)
                 GameSettingToggle("Beat pulse",beatPulse,spectrumMenu,controlAccent){beatPulse=it;prefs.edit().putBoolean("beatPulse",it).apply()}
                 GameSettingToggle("Background lyrics",lyricsWave,spectrumMenu,controlAccent){lyricsWave=it;prefs.edit().putBoolean("lyricsWave",it).apply()}
+                GameMusicVolume(spectrumMenu,controlAccent)
                 GameSettingToggle("Vibration",haptics,spectrumMenu,controlAccent){haptics=it;prefs.edit().putBoolean("haptics",it).apply()}
                 GameImpactOptions(palette.accent,spectrumMenu)
                 GameFxSettings(controlAccent,spectrumMenu)
@@ -222,13 +224,74 @@ fun GameScreen(
                 }
             }
     }
+    var settingsPage by rememberSaveable { mutableStateOf(GameSettingsPage.Home.name) }
+    val currentSettingsPage=GameSettingsPage.valueOf(settingsPage)
+    var engineSummary by remember(stylePrefs,dockTab){mutableStateOf(stylePrefs.getString("engine","Adaptive") ?: "Adaptive")}
+    BackHandler(enabled=externalDock&&dockTab==2&&currentSettingsPage!=GameSettingsPage.Home&&!showTiming&&!lookDialog){
+        settingsPage=GameSettingsPage.Home.name
+    }
     if(externalDock && dockTab==0){
         RhythmProfile(tracks,palette,spectrumMenu,{showProfile=true},{openResults(null)})
     }else if(externalDock && dockTab==2){
-        Column(Modifier.fillMaxSize().background(if(spectrumMenu)RhythmSpectrum.Base else palette.screen).verticalScroll(rememberScrollState()).padding(16.dp)){
-            RhythmHeading("SETTINGS",if(spectrumMenu)"MAGIC TILES / SPECTRUM" else "MAGIC TILES")
-            Spacer(Modifier.height(16.dp))
-            gamePreferences(true)
+        val accent=RhythmSpectrum.accent(palette.accent)
+        GameSettingsNavigation(currentSettingsPage,spectrumMenu,palette.screen,accent,engineSummary,{settingsPage=it.name}){destination->
+            when(destination){
+                GameSettingsPage.Appearance->{
+                    GameSettingsSection("Interface style",spectrumMenu){
+                        RhythmSegments(listOf("Spectrum","Legacy"),if(spectrumMenu)0 else 1,accent,height=52.dp,legacy=!spectrumMenu){index->
+                            spectrumMenu=index==0;stylePrefs.edit().putString("style",if(spectrumMenu)"Spectrum" else "Legacy").apply()
+                        }
+                    }
+                    GameSettingsSection("Tile theme",spectrumMenu){
+                        GameSettingsDestination(GameSettingsGlyph.Appearance,"Game theme",tr(look),accent){lookDialog=true}
+                    }
+                    GameSettingsSection("Background & particles",spectrumMenu){
+                        GameFxSettings(accent,spectrumMenu,GameSettingsFxScope.Appearance)
+                    }
+                }
+                GameSettingsPage.Lyrics->GameSettingsSection("Lyrics",spectrumMenu){
+                    GameSettingToggle("Background lyrics",lyricsWave,spectrumMenu,accent){lyricsWave=it;prefs.edit().putBoolean("lyricsWave",it).apply()}
+                    GameFxSettings(accent,spectrumMenu,GameSettingsFxScope.Lyrics)
+                }
+                GameSettingsPage.Gameplay->{
+                    val allow=loading==null&&!running
+                    GameSettingsSection("Chart engine",spectrumMenu){
+                        PhononChoice(enabled=allow,cards={current,names,select->
+                            GameEngineArtCards(names,current,allow,spectrumMenu,accent,choose=select)
+                        }){
+                            engineSummary=stylePrefs.getString("engine","Adaptive") ?: "Adaptive"
+                            selected?.let { choose(it.track) }
+                        }
+                        GameSettingsHint(if(song?.custom!=null)"Custom map is active. The selected engine applies to automatic maps." else
+                            "Changing engine regenerates automatic maps without deleting songs, records or custom maps.")
+                        if(!allow)GameSettingsHint("Engine selection is unavailable during analysis or gameplay.")
+                    }
+                    GameSettingsSection("Stage transitions",spectrumMenu){
+                        GameSettingToggle("Pause before Crown Mode",pauseBeforeCrowns,spectrumMenu,accent){
+                            pauseBeforeCrowns=it;prefs.edit().putBoolean("pauseBeforeCrowns",it).apply()
+                        }
+                        GameSettingToggle("Pause before Endless Mode",pauseBeforeEndless,spectrumMenu,accent){
+                            pauseBeforeEndless=it;prefs.edit().putBoolean("pauseBeforeEndless",it).apply()
+                        }
+                        GameSettingsHint("Skip the optional three-second break. The normal approach, medals and speed progression remain unchanged.")
+                    }
+                    GameSettingsSection("Gameplay feedback",spectrumMenu){
+                        GameImpactOptions(palette.accent,spectrumMenu)
+                        GameSettingsHint("Tile flashes and particles are independent of score judgments.")
+                        GameSettingToggle("Beat pulse",beatPulse,spectrumMenu,accent){beatPulse=it;prefs.edit().putBoolean("beatPulse",it).apply()}
+                    }
+                }
+                GameSettingsPage.Audio->{
+                    GameSettingsSection("Levels",spectrumMenu){
+                        GameMusicVolume(spectrumMenu,accent)
+                        GameSettingToggle("Vibration",haptics,spectrumMenu,accent){haptics=it;prefs.edit().putBoolean("haptics",it).apply()}
+                    }
+                    GameSettingsSection("Audio timing",spectrumMenu){
+                        GameSettingsDestination(GameSettingsGlyph.Audio,"Calibrate audio timing",tr("Calibration is saved separately for each audio output."),accent){showTiming=true}
+                    }
+                }
+                GameSettingsPage.Home->Unit
+            }
         }
     }else if(spectrumMenu){
         Box(Modifier.then(if(externalDock)Modifier else Modifier.safeDrawingPadding())){
@@ -352,9 +415,11 @@ internal fun PlayingGame(song:GameSelection,tiles:List<Tile>,difficulty:Difficul
     val routed by actualOutput.actual.collectAsState()
     val timingPrefs=remember(context){GameAudioRoute.preferences(context)}
     val audioManager=remember(context){context.getSystemService(android.content.Context.AUDIO_SERVICE) as android.media.AudioManager}
+    val gainPreference=remember(context.applicationContext){GameVolumePreference(context)}
     val media=remember(song){ExoPlayer.Builder(context,actualOutput.renderer(context)).build().apply{
         setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_GAME).setContentType(C.AUDIO_CONTENT_TYPE_MUSIC).build(),true)
         setHandleAudioBecomingNoisy(true)
+        volume=gainPreference.read()
         setMediaItem(MediaItem.fromUri(song.track.uri));prepare()
     }}
     var run by remember(song){mutableStateOf(GameRun(tiles,song.analysis.duration,match?.material?.offer?.mode))}
@@ -466,10 +531,8 @@ internal fun PlayingGame(song:GameSelection,tiles:List<Tile>,difficulty:Difficul
     val advanceTail by rememberUpdatedState<()->Unit>{
         if(match==null && mode=="playing")solo.beginTail(host())
     }
-    DisposableEffect(media,lifecycle){
-        val obs=LifecycleEventObserver{_,event->
-            if(event==Lifecycle.Event.ON_PAUSE || event==Lifecycle.Event.ON_STOP) interruptRef()
-        }
+    DisposableEffect(media){
+        val gain=observeGamePlayerGain(media,gainPreference)
         val listener=object:Player.Listener{
             override fun onPlayerError(e:PlaybackException){error=e.localizedMessage?:e.errorCodeName;interruptRef()}
             override fun onPlaybackSuppressionReasonChanged(reason:Int){
@@ -481,8 +544,15 @@ internal fun PlayingGame(song:GameSelection,tiles:List<Tile>,difficulty:Difficul
                 if(isPlaying)actualOutput.update() else if(match==null)solo.breakAudioInterval()
             }
         }
-        media.addListener(listener);lifecycle.addObserver(obs)
-        onDispose{lifecycle.removeObserver(obs);media.removeListener(listener);actualOutput.close();media.release()}
+        media.addListener(listener)
+        onDispose{gain.close();media.removeListener(listener);actualOutput.close();media.release()}
+    }
+    DisposableEffect(lifecycle){
+        val obs=LifecycleEventObserver{_,event->
+            if(event==Lifecycle.Event.ON_PAUSE || event==Lifecycle.Event.ON_STOP) interruptRef()
+        }
+        lifecycle.addObserver(obs)
+        onDispose{lifecycle.removeObserver(obs)}
     }
     LaunchedEffect(routed?.fingerprint,mode,audioPlaying){
         val output=routed ?: return@LaunchedEffect

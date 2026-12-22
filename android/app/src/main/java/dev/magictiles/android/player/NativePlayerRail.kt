@@ -11,6 +11,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.*
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.clipPath
@@ -193,6 +194,31 @@ private fun applePlayerStamp(ms:Long):String {
     val seek=tr("Offline seek");val waveform=tr("Offline waveform")
     val codec=source?.let{android.net.Uri.parse(it).lastPathSegment}?.substringAfterLast('.', "")
         ?.uppercase(java.util.Locale.ROOT)?.takeIf{it.length in 2..6 && it.all(Char::isLetterOrDigit)}
+    // These values update at playback/draft frequency. Reading them only while
+    // drawing keeps palette/seek changes separate from rebuilding the waveform path.
+    val drawPosition=rememberUpdatedState(p)
+    val drawAccent=rememberUpdatedState(accent)
+    val outlineBins=peaks
+    val railPaint=remember(reveal,outlineBins,vinyl,drawPosition,drawAccent){
+        Modifier.drawWithCache {
+            val m=if(outlineBins==null)0f else reveal.value
+            val unit=1.dp.toPx()
+            val pad=6f*unit*(1-m);val width=(size.width-pad*2).coerceAtLeast(1f)
+            val path=Path()
+            spectrumRailRects(pad,width,size.height,unit,m,vinyl,outlineBins){l,t,r,b->
+                path.addRect(Rect(l,t,r,b))
+            }
+            onDrawBehind {
+                val position=drawPosition.value
+                val ink=drawAccent.value
+                val playhead=pad+width*position
+                drawPath(path,Color.White.copy(alpha=.24f))
+                if(playhead>0)clipRect(right=playhead){drawPath(path,ink)}
+                if(m<1f)drawCircle(Color.White.copy(alpha=1-m),6f*unit,Offset(playhead,size.height*.5f))
+                if(vinyl && m>0 && position>0)drawLine(ink.copy(alpha=m),Offset(playhead,0f),Offset(playhead,size.height),1.dp.toPx())
+            }
+        }
+    }
     Column(modifier){
         Row(Modifier.fillMaxWidth().height(24.dp),verticalAlignment=Alignment.CenterVertically){
             if(codec!=null)Box(Modifier.size(58.dp,24.dp).background(accent),contentAlignment=Alignment.Center){
@@ -209,28 +235,7 @@ private fun applePlayerStamp(ms:Long):String {
             if(duration>0)setProgress{v->ctl.seek((v.coerceIn(0f,1f)*duration).roundToLong());true}
             if(local!=null)customActions=listOf(CustomAccessibilityAction(waveform){wave=!wave;true})
         }){
-            Canvas(Modifier.matchParentSize()){
-                val m=if(peaks==null)0f else reveal.value
-                val unit=1.dp.toPx()
-                val pad=6f*unit*(1-m);val width=(size.width-pad*2).coerceAtLeast(1f)
-                val playhead=pad+width*p
-                val path=Path()
-                val bins=peaks
-                if(m<=0 || bins==null || bins.isEmpty()){
-                    path.addRect(Rect(pad,(size.height-3*unit)/2,pad+width,(size.height+3*unit)/2))
-                }else{
-                    val step=width/bins.size
-                    val gap=min(1.4f*unit,step*.55f)*m
-                    bins.forEachIndexed{i,v->
-                        val bar=PlayerVisualGeometry.spectrumBar(v,size.height/unit,m,vinyl)
-                        path.addRect(Rect(pad+i*step,bar.first*unit,pad+(i+1)*step-gap,(bar.first+bar.second)*unit))
-                    }
-                }
-                drawPath(path,Color.White.copy(alpha=.24f))
-                if(playhead>0)clipRect(right=playhead){drawPath(path,accent)}
-                if(m<1f)drawCircle(Color.White.copy(alpha=1-m),6f*unit,Offset(playhead,size.height*.5f))
-                if(vinyl && m>0 && p>0)drawLine(accent.copy(alpha=m),Offset(playhead,0f),Offset(playhead,size.height),1.dp.toPx())
-            }
+            Spacer(Modifier.matchParentSize().then(railPaint))
             RailInput(p,if(expanded&&peaks!=null)0f else PlayerVisualGeometry.SPECTRUM_PAD,duration>0,false,true,
                 Modifier.matchParentSize(),{draft=it},{ctl.seek((it*duration).roundToLong())},{
                     if(local!=null)PlayerVisualGeometry.disclosure(it)?.let{next->wave=next}

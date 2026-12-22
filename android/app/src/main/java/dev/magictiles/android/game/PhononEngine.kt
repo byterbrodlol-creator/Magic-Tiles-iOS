@@ -186,11 +186,19 @@ internal object PhononEngine {
     }}
 }
 
-@Composable internal fun PhononChoice(onChange:()->Unit={}) {
+@Composable internal fun PhononChoice(
+    enabled:Boolean=true, cards:(@Composable (String,List<String>,(String)->Unit)->Unit)?=null,
+    onChange:()->Unit={}
+) {
     val context=LocalContext.current;val prefs=remember{context.getSharedPreferences("interface",0)}
     var current by remember{mutableStateOf(prefs.getString("engine","Adaptive"))}
-    listOf("Adaptive","Phonon","Phonon 3").filter{it!="Phonon 3" || DemucsStems.available(context)}.forEach{item->
-        FilterChip(current==item,{current=item;prefs.edit().putString("engine",item).apply();onChange()},label={Text(tr(item))})
+    val shown=listOf("Adaptive","Phonon","Phonon 3").filter{it!="Phonon 3" || DemucsStems.available(context)}
+    val select:(String)->Unit={item->
+        if(enabled && item in shown){current=item;prefs.edit().putString("engine",item).apply();onChange()}
+    }
+    if(cards!=null)cards(current ?: "Adaptive",shown,select)
+    else shown.forEach{item->
+        FilterChip(current==item,{select(item)},label={Text(tr(item))},enabled=enabled)
     }
 }
 

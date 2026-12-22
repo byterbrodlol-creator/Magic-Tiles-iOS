@@ -117,11 +117,15 @@ private fun gradient(look:String,pal:GamePalette,i:Int):List<Color> = if(look=="
     }
 }
 
-@Composable internal fun GameFxSettings(accent:Color,spectrum:Boolean){
+internal enum class GameSettingsFxScope { All, Appearance, Lyrics }
+
+@Composable internal fun GameFxSettings(accent:Color,spectrum:Boolean,scope:GameSettingsFxScope=GameSettingsFxScope.All){
     val p=LocalContext.current.getSharedPreferences("rhythm-game",0)
-    var show by remember{mutableStateOf(false)}
-    GameFxDisclosure(tr("Visual effects"),"",show,accent,spectrum){show=!show}
-    if(!show)return
+    if(scope==GameSettingsFxScope.All){
+        var show by remember{mutableStateOf(false)}
+        GameFxDisclosure(tr("Visual effects"),"",show,accent,spectrum){show=!show}
+        if(!show)return
+    }
     @Composable fun choose(label:String,key:String,values:List<String>,default:String){
         var sel by remember(key){
             val stored=p.getString(key,default) ?: default
@@ -141,12 +145,16 @@ private fun gradient(look:String,pal:GamePalette,i:Int):List<Color> = if(look=="
         Text(title+": "+(value*100).roundToInt()+"%",color=Color.White)
         GameFxSlider(title,value,range,accent,spectrum,{value=it},{p.edit().putFloat(key,value).apply()})
     }
-    choose("Particle preset","particlesKind",listOf("Auto")+types+listOf("Motion Mix","Off"),"Auto")
-    range("Particles","particleDensity",1f,0f..1f);toggle("Beat-reactive color","reactiveColor",false)
-    range("Sensitivity","colorSensitivity",.3f,0f..1f)
-    choose("Lyrics","lyricStyle",listOf("Wave","Slide Up","Kinetic","Cinematic"),"Wave")
-    range("Lyrics visibility","lyricOpacity",.12f,.05f.. .22f);toggle("Sync to word timestamps","lyricWords",true)
-    toggle("Semantic highlighting","semanticHighlight",true);toggle("Color words","colorWords",true)
-    choose("Kinetic","kineticEffect",listOf("Auto","Split Reveal","Spring Type-In","Cube Horizontal","Cube Vertical"),"Auto")
-    choose("Cinematic","cinematicEffect",listOf("Auto","Chromatic Burst","Morph Focus","3D Camera"),"Auto")
+    if(scope!=GameSettingsFxScope.Lyrics){
+        choose("Particle preset","particlesKind",listOf("Auto")+types+listOf("Motion Mix","Off"),"Auto")
+        range("Particles","particleDensity",1f,0f..1f);toggle("Beat-reactive color","reactiveColor",false)
+        range("Sensitivity","colorSensitivity",.3f,0f..1f)
+    }
+    if(scope!=GameSettingsFxScope.Appearance){
+        choose("Lyrics","lyricStyle",listOf("Wave","Slide Up","Kinetic","Cinematic"),"Wave")
+        range("Lyrics visibility","lyricOpacity",.12f,.05f.. .22f);toggle("Sync to word timestamps","lyricWords",true)
+        toggle("Semantic highlighting","semanticHighlight",true);toggle("Color words","colorWords",true)
+        choose("Kinetic","kineticEffect",listOf("Auto","Split Reveal","Spring Type-In","Cube Horizontal","Cube Vertical"),"Auto")
+        choose("Cinematic","cinematicEffect",listOf("Auto","Chromatic Burst","Morph Focus","3D Camera"),"Auto")
+    }
 }
