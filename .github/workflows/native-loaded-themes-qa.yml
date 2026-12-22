@@ -1,0 +1,108 @@
+name: Native iOS exact loaded Spectrum and Liquid references
+
+on:
+  push:
+    branches: ['codex/native-loaded-themes-qa']
+    paths: ['.github/workflows/native-loaded-themes-qa.yml']
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: native-loaded-spectrum-liquid-offline-qa
+  cancel-in-progress: false
+
+jobs:
+  capture-two-loaded-themes:
+    runs-on: macos-26
+    timeout-minutes: 35
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+    steps:
+      - name: Check out the isolated capture harness source
+        uses: actions/checkout@v4
+        with:
+          path: qa
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Check out the unchanged 0.45.12 Swift and fixture
+        uses: actions/checkout@v4
+        with:
+          path: baseline
+          ref: e07a2c285e634eeea2bf9cfe3c03776a412dbaa0
+          persist-credentials: false
+      - name: Verify the exact test-only scope and source baseline
+        shell: bash
+        run: |
+          set -euo pipefail
+          pinned=e07a2c285e634eeea2bf9cfe3c03776a412dbaa0
+          test "$(git -C qa rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git -C qa rev-parse HEAD^)" = "$pinned"
+          test "$(git -C baseline rev-parse HEAD)" = "$pinned"
+          test "$(git -C baseline rev-parse HEAD:)" = 09f6d2d2035e1091568785c743bac4d95eaf24b0
+          git -C baseline diff --exit-code "$pinned" --
+          diff -u <(cat <<'PATHS'
+          .github/workflows/native-loaded-themes-qa.yml
+          Tests/LoadedThemePairQA/LoadedThemePairMethods.swift
+          Tests/LoadedThemePairQA/README.md
+          Tests/LoadedThemePairQA/add_player_asset_export.py
+          Tests/LoadedThemePairQA/run_ios_loaded_themes.sh
+          Tests/LoadedThemePairQA/stage_loaded_themes.py
+          Tests/LoadedThemePairQA/test_verify_loaded_themes.py
+          Tests/LoadedThemePairQA/verify_loaded_themes.py
+          PATHS
+          ) <(git -C qa diff --name-only HEAD^ HEAD)
+      - name: Read and verify the original Classic fixture receipt ZIP
+        id: reference
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          media="$RUNNER_TEMP/gh-17499607273.zip"
+          curl --silent --show-error --fail --location --proto '=https' --proto-redir '=https' --max-time 120 \
+            --header "Authorization: Bearer $GH_TOKEN" \
+            --header 'Accept: application/vnd.github+json' \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/artifacts/17499607273/zip" --output "$media"
+          test "$(wc -c < "$media" | tr -d '[:space:]')" = 5222268
+          printf '%s  %s\n' e8ff563de4796d03855a8927f9ac7656acf90666bbb0bec3b79c9aedf5d9caed "$media" | shasum -a 256 -c
+      - name: Build once and run only the two exact native theme captures
+        id: capture
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash qa/Tests/LoadedThemePairQA/run_ios_loaded_themes.sh baseline \
+            "$RUNNER_TEMP/gh-17499607273.zip" "$RUNNER_TEMP/actual-native-loaded-themes" \
+            2>&1 | tee "$RUNNER_TEMP/native-loaded-themes-capture.log"
+      - name: Preserve genuine Spectrum loaded Library and Player
+        uses: actions/upload-artifact@v4
+        with:
+          name: exact-ios-spectrum-loaded-library-player-04512
+          path: ${{ runner.temp }}/actual-native-loaded-themes/loaded-spectrum-*
+          if-no-files-found: error
+          retention-days: 7
+      - name: Preserve genuine iOS26 loaded Library and Player
+        uses: actions/upload-artifact@v4
+        with:
+          name: exact-ios26-loaded-library-player-04512
+          path: ${{ runner.temp }}/actual-native-loaded-themes/loaded-liquid-*
+          if-no-files-found: error
+          retention-days: 7
+      - name: Preserve the shared hash receipts and exact previously audited synthetic media
+        uses: actions/upload-artifact@v4
+        with:
+          name: exact-ios-loaded-themes-shared-provenance-04512
+          path: |
+            ${{ runner.temp }}/actual-native-loaded-themes/native-loaded-themes-evidence.json
+            ${{ runner.temp }}/actual-native-loaded-themes/same-build-verified-classic-assets.zip
+          if-no-files-found: error
+          retention-days: 7
+      - name: Preserve only diagnostic console output after a genuine capture failure
+        if: failure() && steps.capture.outcome == 'failure'
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-loaded-themes-incomplete-diagnostic-only
+          path: ${{ runner.temp }}/native-loaded-themes-capture.log
+          if-no-files-found: error
+          retention-days: 7
