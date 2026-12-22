@@ -1,0 +1,113 @@
+name: Android Phonon DSP native ingress isolation (offline QA)
+
+on:
+  push:
+    branches: ['android/phonon-ingress-android-qa']
+    paths: ['android/**', '.github/workflows/phonon-ingress-android-qa.yml']
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: android-phonon-ingress-dsp-only-qa
+  cancel-in-progress: false
+
+jobs:
+  capture-and-replay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Fetch and verify generated iOS benchmark, never library music
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17433207338/zip" > "$RUNNER_TEMP/ios-inputs.zip"
+          python3 android/qa/charts/prepare_chart_inputs.py "$RUNNER_TEMP/ios-inputs.zip" "$RUNNER_TEMP/chart-inputs"
+          python3 -B -m unittest discover -s android/qa/charts -v
+      - name: Fetch genuine native DSP PCM with the individually pinned upload
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD:PhononCore)" = 3a3ab6ee556da1cf2f4478bb334da9b861872495
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts/17494453396/zip" > "$RUNNER_TEMP/ios-phonon-ingress.zip"
+          python3 -B android/qa/charts/probe_phonon_ingress.py stage "$RUNNER_TEMP/ios-phonon-ingress.zip" \
+            a6ffbb5b5f17df0d90357d58d474cb218b161d7e6ac00af918da58642e4b624d "$RUNNER_TEMP/chart-inputs" "$RUNNER_TEMP/ios-phonon"
+      - name: Ensure encoder for generated offline test media
+        run: |
+          if ! command -v ffmpeg >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends ffmpeg
+          fi
+          command -v ffmpeg
+      - name: Compile real APK and Android instrumentation
+        working-directory: android
+        run: |
+          set -euo pipefail
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install 'platforms;android-35' 'build-tools;35.0.0' 'ndk;27.2.12479018' 'cmake;3.22.1'
+          gradle --no-daemon :app:assembleDebug :app:assembleDebugAndroidTest
+      - name: Boot dedicated Android 15 emulator
+        run: |
+          set -euo pipefail
+          sudo chmod a+rw /dev/kvm
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
+          printf '%s\n' "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          export ANDROID_USER_HOME="$RUNNER_TEMP/android-user"
+          export ANDROID_EMULATOR_HOME="$ANDROID_USER_HOME"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          sdkmanager --install 'emulator' 'platform-tools' 'system-images;android-35;google_apis;x86_64'
+          printf 'no\n' | avdmanager create avd --force --name chart-capture --path "$ANDROID_AVD_HOME/chart-capture.avd" --package 'system-images;android-35;google_apis;x86_64' --device pixel_6
+          if [[ ! -s "$ANDROID_AVD_HOME/chart-capture.ini" && -s "$ANDROID_AVD_HOME/chart-capture.avd/config.ini" ]]; then
+            printf 'avd.ini.encoding=UTF-8\npath=%s\ntarget=android-35\n' "$ANDROID_AVD_HOME/chart-capture.avd" > "$ANDROID_AVD_HOME/chart-capture.ini"
+          fi
+          test -s "$ANDROID_AVD_HOME/chart-capture.ini"
+          emulator -list-avds | grep -Fx chart-capture
+          adb start-server
+          emulator -avd chart-capture -port 5554 -accel on -no-window -no-boot-anim -no-snapshot -no-audio -no-metrics -gpu swiftshader -feature -Vulkan > "$RUNNER_TEMP/emulator.log" 2>&1 &
+          pid=$!
+          booted=0
+          for i in {1..120}; do
+            kill -0 "$pid" 2>/dev/null || { tail -100 "$RUNNER_TEMP/emulator.log"; exit 1; }
+            if [[ "$(timeout 10 adb -s emulator-5554 shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" == 1 ]]; then booted=1; break; fi
+            sleep 3
+          done
+          test "$booted" = 1 || { tail -100 "$RUNNER_TEMP/emulator.log"; exit 1; }
+          printf '%s\n' 'ANDROID_SERIAL=emulator-5554' >> "$GITHUB_ENV"
+      - name: Capture ordinary Android MediaCodec ingress and separately replay exact native iOS PCM
+        run: |
+          set -euo pipefail
+          bash android/qa/charts/run_phonon_ingress_capture.sh android/app/build/outputs/apk/debug/app-debug.apk \
+            android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk "$RUNNER_TEMP/chart-inputs" \
+            "$RUNNER_TEMP/ios-phonon" "$RUNNER_TEMP/phonon-device"
+          test "$(git rev-parse HEAD:PhononCore)" = 3a3ab6ee556da1cf2f4478bb334da9b861872495
+          git rev-parse HEAD HEAD:PhononCore > "$RUNNER_TEMP/phonon-device/source-trees.txt"
+      - name: Compare ordinary and equal-ingress DSP paths by exact note ticks
+        run: |
+          python3 -B android/qa/charts/probe_phonon_ingress.py compare "$RUNNER_TEMP/chart-inputs" \
+            "$RUNNER_TEMP/ios-phonon" "$RUNNER_TEMP/phonon-device" "$RUNNER_TEMP/phonon-device/strict-dsp-isolation.json"
+      - name: Publish evidence only, not a release
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-native-phonon-ingress-isolation
+          path: |
+            ${{ runner.temp }}/phonon-device/
+            ${{ runner.temp }}/chart-inputs/inputs.json
+            ${{ runner.temp }}/emulator.log
+            ${{ runner.temp }}/ios-phonon/SHA256SUMS
+            ${{ runner.temp }}/ios-phonon/ios-phonon-source-receipt.json
+          if-no-files-found: warn
+          retention-days: 7

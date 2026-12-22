@@ -10,7 +10,7 @@ on:
   pull_request:
     paths: ['android/**', 'Native/**', 'PhononCore/**', '.github/workflows/android.yml']
   push:
-    branches: [main, 'android/**', '!android/chart-capture-qa', '!android/chart-adaptive-qa']
+    branches: [main, 'android/**', '!android/chart-capture-qa', '!android/chart-adaptive-qa', '!android/phonon-ingress-android-qa']
     paths: ['android/**', 'Native/**', 'PhononCore/**', '.github/workflows/android.yml']
 
 permissions:

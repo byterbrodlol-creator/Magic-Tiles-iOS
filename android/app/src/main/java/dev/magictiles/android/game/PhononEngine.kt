@@ -118,10 +118,12 @@ internal class MonoResampler(val rate:Int,private val target:Int=22050,private v
 }
 internal object PhononEngine {
     private val lock=Mutex()
-    suspend fun analyze(context:Context,track:Track,progress:(Float)->Unit):PhononResult = analyzeWithBackend(context,track,true,progress)
-    internal suspend fun analyzeWithBackend(context:Context,track:Track,allowNeural:Boolean,progress:(Float)->Unit):PhononResult=withContext(Dispatchers.IO){lock.withLock{
+    suspend fun analyze(context:Context,track:Track,progress:(Float)->Unit):PhononResult = analyzeWithBackend(context,track,true,progress=progress)
+    // QA observes only successful pushes of the unchanged decoder/resampler. Do not satisfy a trace from cache.
+    internal suspend fun analyzeWithBackend(context:Context,track:Track,allowNeural:Boolean,
+        onPcm:((FloatArray,Int)->Unit)?=null,progress:(Float)->Unit):PhononResult=withContext(Dispatchers.IO){lock.withLock{
         val dir=File(context.cacheDir,"phonon-charts").apply{mkdirs()}
-        val cache=track.id.takeIf{allowNeural&&it.matches(Regex("[0-9a-f]{64}"))}?.let{AtomicFile(File(dir,"a4-g5-fa5997af-$it"))}
+        val cache=track.id.takeIf{allowNeural&&onPcm==null&&it.matches(Regex("[0-9a-f]{64}"))}?.let{AtomicFile(File(dir,"a4-g5-fa5997af-$it"))}
         if(cache!=null && cache.baseFile.exists() && cache.baseFile.length() in 1..24000000)try{
             val p=DataInputStream(cache.openRead().buffered()).use(PhononResult::read);cache.baseFile.setLastModified(System.currentTimeMillis());progress(1f);return@withLock p
         }catch(_:IOException){}catch(_:IllegalArgumentException){}
@@ -140,7 +142,7 @@ internal object PhononEngine {
             decoder.configure(format,null,null,0);decoder.start()
             var rate=format.getInteger(MediaFormat.KEY_SAMPLE_RATE);var channels=format.getInteger(MediaFormat.KEY_CHANNEL_COUNT);var pcm=AudioFormat.ENCODING_PCM_16BIT
             fun resampler()=MonoResampler(rate){b,n->
-                coro.ensureActive();PhononBridge.push(h,b,n);for(i in 0 until n)rms.sample(b[i])
+                coro.ensureActive();PhononBridge.push(h,b,n);onPcm?.invoke(b,n);for(i in 0 until n)rms.sample(b[i])
                 try{model?.push(h,b,n)}catch(e:CancellationException){throw e}catch(_:Exception){model?.close();model=null;PhononBridge.discardPredictions(h)}
             }
             require(rate in 8000..384000);var res=resampler();var end=false;var drain=false;var stall=0;var bucket=-1
