@@ -195,9 +195,13 @@ internal val MagicAppleScheme = darkColorScheme(primary = Color(0xffff375f), onP
                                     if(visibleTab==2)SettingsScreen(onAppearance=selectAppearance,onSources={overlay="sources"},
                                         onRecapVisibility={recapOpen=it},onGuide={overlay="guide"},
                                         onLanguage=selectLanguage,contentBottomPadding=dockInset,onRecapTravel={recapTravel=it})
-                                    else Box(Modifier.fillMaxSize().padding(bottom=dockInset)){
-                                        LibraryScreen(onPlay=onPlay,onSources={overlay="sources"},
-                                            onEnqueue=playback::enqueue,currentTrackId=playback.track?.id)
+                                    else {
+                                        val underlap=classicLibraryUnderlaps(look,playback.track!=null)
+                                        Box(Modifier.fillMaxSize().padding(bottom=if(underlap)0.dp else dockInset)){
+                                            LibraryScreen(onPlay=onPlay,onSources={overlay="sources"},
+                                                onEnqueue=playback::enqueue,currentTrackId=playback.track?.id,
+                                                classicDockInset=if(underlap)dockInset else 0.dp)
+                                        }
                                     }
                                 }
                             }else CompositionLocalProvider(LocalMusicAccent provides artAccent){

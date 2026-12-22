@@ -39,7 +39,7 @@ import kotlin.math.*
 @Composable internal fun NativeMiniPlayer(
     controller:PlaybackController,appearance:Appearance,onExpand:()->Unit,
     modifier:Modifier=Modifier,showArtwork:Boolean=true,onArtworkFrame:(Rect)->Unit={},onCardFrame:(Rect)->Unit={},
-    onLift:(Float?)->Unit={},onMore:(()->Unit)?=null,contextMenu:@Composable ()->Unit={}
+    onLift:(Float?)->Unit={},onMore:(()->Unit)?=null,classicLibraryMaterial:Boolean=false,contextMenu:@Composable ()->Unit={}
 ){
     val track=controller.track ?: return
     val isApple=appearance!=Appearance.Spectrum
@@ -50,6 +50,7 @@ import kotlin.math.*
     val progress=if(controller.durationMs>0)(controller.positionMs.toFloat()/controller.durationMs).coerceIn(0f,1f)else 0f
     val surface=when{
         liquid->Modifier.appleGlass()
+        isApple&&classicLibraryMaterial->Modifier.appleClassicLibraryMaterial()
         isApple->Modifier.background(Color(0xff242424))
         vinyl->Modifier.background(vinylPlayerSurface)
         else->Modifier.background(Color(0xff242721))
@@ -131,7 +132,7 @@ import kotlin.math.*
             if(isApple)Box(Modifier.align(Alignment.TopEnd)){contextMenu()}
             if(!isApple)Canvas(Modifier.align(Alignment.TopCenter).fillMaxWidth().height(2.dp)){
                 drawRect(accent,size=Size(size.width*progress,size.height))
-            }else if(!liquid)HorizontalDivider(Modifier.align(Alignment.TopCenter),thickness=.5.dp,color=Color.White.copy(alpha=.14f))
+            }else if(!liquid&&!classicLibraryMaterial)HorizontalDivider(Modifier.align(Alignment.TopCenter),thickness=.5.dp,color=Color.White.copy(alpha=.14f))
         }
     }
 }
