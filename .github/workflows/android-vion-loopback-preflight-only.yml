@@ -1,0 +1,37 @@
+name: Android VION host-only loopback preflight
+
+on:
+  push:
+    branches: ['codex/android-vion-loopback-preflight-only']
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: vion-loopback-no-emulator-preflight
+  cancel-in-progress: false
+
+jobs:
+  host-only-no-emulator:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Confirm unchanged app tree and passive verifier controls
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD:android/app/src/main)" = 60add5004c42c30a8caeebe2d16d75c3f0a41abb
+          PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s android/qa -p test_vion_loopback_proof.py
+      - name: Test only disposable host namespace and existing KVM API access
+        shell: bash
+        run: python3 android/qa/run_vion_loopback_preflight.py host "$RUNNER_TEMP/vion-loopback-preflight"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: vion-loopback-host-preflight-evidence
+          path: ${{ runner.temp }}/vion-loopback-preflight/
+          if-no-files-found: warn
