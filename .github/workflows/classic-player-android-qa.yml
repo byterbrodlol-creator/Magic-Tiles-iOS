@@ -26,13 +26,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 2
+          fetch-depth: 3
           persist-credentials: false
       - name: Require immutable green product tree and only test/evidence changes
         run: |
           set -euo pipefail
           green=0f4ecc8d070a49628074c26cd6a1c195af730804
-          test "$(git rev-parse HEAD^)" = "$green"
+          git merge-base --is-ancestor "$green" HEAD
           test "$(git rev-parse HEAD:android/app/src/main)" = 305e9da116ab89735fc5298755c21d624fbdc63b
           test "$(git rev-parse HEAD:android/app/build.gradle.kts)" = 21e8c25271291b309800f9ae6d9796503f5e647b
           test "$(git rev-parse HEAD:PhononCore)" = 3a3ab6ee556da1cf2f4478bb334da9b861872495

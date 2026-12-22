@@ -179,6 +179,11 @@ def observed_session(dump,title):
     return out[0] if len(out)==1 else None
 
 
+def fixed_utc_zone(zone, offset):
+    # These four system identifiers all denote the same fixed UTC zone with no DST.
+    return zone in {"UTC","Etc/UTC","GMT","Etc/GMT"} and offset=="+0000"
+
+
 def read_phone(repo):
     smoke = repo / "android" / "qa" / "device_smoke.py"
     require(smoke.is_file(), "The Android checkout lacks its native smoke driver")
@@ -225,13 +230,20 @@ def main():
     locale = phone.shell("getprop","persist.sys.locale") or phone.shell("getprop","ro.product.locale")
     require(locale == "en-US", f"Configure en-US on the unused Android 15 AVD first (now {locale})")
     settings = (("wm","size",f"{SIZE[0]}x{SIZE[1]}"),("wm","density",str(DENSITY)),
-                ("settings","put","system","font_scale","1.0"),("cmd","alarm","set-timezone","UTC"),
+                ("settings","put","system","font_scale","1.0"),
                 ("cmd","uimode","night","yes"),("cmd","connectivity","airplane-mode","enable"),("svc","wifi","disable"),("svc","data","disable"),
                 ("input","keyevent","KEYCODE_WAKEUP"),("wm","dismiss-keyguard"))
     for cmd in settings:
         phone.shell(*cmd)
     require(phone.shell("settings","get","global","airplane_mode_on") == "1", "Emulator is not offline")
-    require(phone.shell("getprop","persist.sys.timezone") == "UTC", "Requested UTC did not persist")
+    deadline=time.monotonic()+12
+    while True:
+        zone=phone.shell("getprop","persist.sys.timezone")
+        offset=phone.shell("date","+%z")
+        if fixed_utc_zone(zone,offset):
+            break
+        require(time.monotonic()<deadline, f"UTC launch zone not observed: device zone={zone!r}, offset={offset!r}")
+        time.sleep(.3)
     require(phone.shell("wm","size").splitlines()[-1].endswith(f"{SIZE[0]}x{SIZE[1]}") and
             phone.shell("wm","density").splitlines()[-1].endswith(str(DENSITY)), "Device resolution/density did not apply")
     require(float(phone.shell("settings","get","system","font_scale")) == 1, "Device font scale differs")
@@ -392,7 +404,7 @@ def main():
             "native_export":provenance,"ios_export_zip_sha256":args.ios_zip_sha256,"imported_original_media_sha256":digests,
             "android_commit":args.android_commit,"app_apk_sha256":args.apk_sha256,"android_test_apk_sha256":args.test_apk_sha256,
             "android_fingerprint":phone.shell("getprop","ro.build.fingerprint"),"api":35,"locale":locale,"locale_app":"en",
-            "timezone":"UTC","density_dpi":DENSITY,"font_scale":1.0,"viewport":SIZE,
+            "timezone":"UTC","timezone_device":zone,"timezone_offset":offset,"density_dpi":DENSITY,"font_scale":1.0,"viewport":SIZE,
             "system_navigation_mode":phone.shell("settings","get","secure","navigation_mode"),"offline":True,
             "selected_track":TITLES[final_index],"transport":"paused","verified_initial_position_ms":0,
             "classic_mini_transport":mini_witness,"events_host_clock_not_frame_barriers":events,"captures":shots}

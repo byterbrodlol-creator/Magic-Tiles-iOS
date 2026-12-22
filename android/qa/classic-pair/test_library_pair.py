@@ -118,5 +118,15 @@ class ClassicMiniWitnessTest(unittest.TestCase):
         self.assertIsNone(observed_session(own(TITLES[0],2,0)+"\n"+own(TITLES[0],2,0),TITLES[0]))
 
 
+class FixedUtcAliasTest(unittest.TestCase):
+    def test_device_must_really_have_a_fixed_zero_offset_utc_zone(self):
+        from run_library_pair import fixed_utc_zone
+        for zone in ("UTC","Etc/UTC","GMT","Etc/GMT"):
+            self.assertTrue(fixed_utc_zone(zone,"+0000"))
+            self.assertFalse(fixed_utc_zone(zone,"+0100"))
+        for zone in ("","Europe/London","America/Los_Angeles"):
+            self.assertFalse(fixed_utc_zone(zone,"+0000"))
+
+
 if __name__=="__main__":
     unittest.main()

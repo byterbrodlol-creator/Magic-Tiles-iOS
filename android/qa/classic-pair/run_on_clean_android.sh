@@ -43,7 +43,7 @@ Path(target).write_text(json.dumps({
 PY
 printf '%s\n' 'boot-clean-api35' >>"$progress"
 adb start-server
-emulator -avd classic-paired -port 5554 -accel on -no-window -no-boot-anim -no-snapshot -no-audio -no-metrics   -gpu swiftshader -feature -Vulkan </dev/null >"$site/emulator.log" 2>&1 &
+emulator -avd classic-paired -port 5554 -accel on -no-window -no-boot-anim -no-snapshot -no-audio -no-metrics   -timezone Etc/UTC -gpu swiftshader -feature -Vulkan </dev/null >"$site/emulator.log" 2>&1 &
 emu=$!
 cleanup(){
   local st=$? child=0
@@ -78,10 +78,11 @@ done
 [[ "$ready" == 1 ]]
 {
   printf 'runner_image=system-images;android-35;google_apis;x86_64\n'
-  for prop in ro.product.manufacturer ro.product.model ro.build.fingerprint ro.build.version.release ro.build.version.sdk ro.product.cpu.abi ro.kernel.qemu; do
+  for prop in ro.product.manufacturer ro.product.model ro.build.fingerprint ro.build.version.release ro.build.version.sdk ro.product.cpu.abi ro.kernel.qemu persist.sys.timezone; do
     printf '%s=' "$prop"; adb shell getprop "$prop"
   done
   adb shell settings get global airplane_mode_on
+  adb shell date +%z
 } >"$site/device-provenance.txt"
 printf '%s\n' 'real-library-loaded-and-mini-transport' >>"$progress"
 python3 -B "$tools/run_library_pair.py" library-classic "$stage/same-build-library-classic-assets.zip" "$IOS_CLASSIC_INNER_SHA"   --repo "$repo" --android-commit "$head" --apk "$app" --apk-sha256 "$apk_sha" --test-apk "$tests" --test-apk-sha256 "$tests_sha"   --out "$site/library"
