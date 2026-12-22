@@ -1,0 +1,60 @@
+name: Native iOS exact stereo input and accepted PCM trace (offline QA)
+
+on:
+  push:
+    branches: ['android/phonon-orthogonal-ios-qa']
+    paths: ['android/qa/charts-ios/stereo/**', '.github/workflows/phonon-orthogonal-ios-qa.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-ios-phonon-orthogonal-only-qa
+  cancel-in-progress: false
+
+jobs:
+  native-orthogonal-converter:
+    runs-on: macos-26
+    timeout-minutes: 25
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+    steps:
+      - name: Check out the isolated PCM observation harness
+        uses: actions/checkout@v4
+        with:
+          path: qa
+          persist-credentials: false
+      - name: Check out exact iOS 0.45.12 production DSP source
+        uses: actions/checkout@v4
+        with:
+          path: baseline
+          ref: e07a2c285e634eeea2bf9cfe3c03776a412dbaa0
+          persist-credentials: false
+      - name: Generate and verify exact synthetic PCM16 training, held-out and same-rate control
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 qa/android/qa/charts-ios/stereo/prepare_orthogonal_stereo.py "$RUNNER_TEMP/orthogonal-inputs"
+          cd "$RUNNER_TEMP/orthogonal-inputs"
+          shasum -a 256 -c <<'DIGESTS'
+          a56f6cd3a4385f8aea00e234d226381379bc675798bf4c8978ee56e13c3b123c  inputs.json
+          aa1c34efc97543cb373721eff39e94553ec722d38f487ffacc17ddd3a72b438c  stereo_44100_train.wav
+          fd0079e1c01d2317559d32dca6ab4aac2995aa3859056c7737de38c695e508a1  stereo_44100_holdout.wav
+          76c946ab29a4f61c022bb8995219cacf140e789efc3e243324738b5dd048713e  stereo_22050_channels.wav
+          DIGESTS
+      - name: Capture actual decoded channels and drained production converter PCM
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/actual-ios-orthogonal-ingress"
+          bash qa/android/qa/charts-ios/stereo/run_ios_phonon_orthogonal.sh \
+            baseline "$RUNNER_TEMP/orthogonal-inputs" "$RUNNER_TEMP/actual-ios-orthogonal-ingress" \
+            2>&1 | tee "$RUNNER_TEMP/actual-ios-orthogonal-ingress/run.log"
+      - name: Publish ingress-only native trace (no model, chart parity, or release)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: exact-ios-phonon-orthogonal-ingress-04512
+          path: ${{ runner.temp }}/actual-ios-orthogonal-ingress/
+          if-no-files-found: warn
+          retention-days: 7
