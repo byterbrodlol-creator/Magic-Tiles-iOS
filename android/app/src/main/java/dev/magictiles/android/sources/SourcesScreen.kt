@@ -365,6 +365,7 @@ fun SourcesScreen(onBack:()->Unit,onPlay:(List<Track>,Int)->Unit,
     val batch=runner?.state?.collectAsState()?.value
     val inTransfer=batch?.running==true
     var notice by remember{mutableStateOf("")};var logout by remember{mutableStateOf(false)};var joining by remember{mutableStateOf<TgGate?>(null)}
+    val transferFraction=telegramFileProgress(runner,batch,tg.state.value,accountId)
     fun requestImport(tracks:List<TgAudio>,start:Boolean){
         if(!inTransfer&&!s.busy)pending=TelegramBatchPlan.create(tg.state.value,owner(),tracks,start)
     }
@@ -414,13 +415,13 @@ fun SourcesScreen(onBack:()->Unit,onPlay:(List<Track>,Int)->Unit,
                 TelegramSourceAction(tr("Get all"),enabled=!s.busy,collection=true){requestImport(s.audios,false)}
             }
             if(batch!=null)item{
-                TelegramBatchControls(batch,s.fraction,accent,canRetry=!s.busy,
+                TelegramBatchControls(batch,transferFraction,accent,canRetry=!s.busy,
                     onCancel={runner?.cancel()},onRetry={runner?.start()})
             }
             val transferRows=batch?.rows.orEmpty().associateBy{it.audio.message}
             itemsIndexed(s.audios,key={_,a->a.message}){_,a->
                 val entered=transferRows[a.message]
-                if(entered!=null)TelegramBatchStatusRow(entered,accent,s.fraction,duringBatch=inTransfer,canRetry=!s.busy,
+                if(entered!=null)TelegramBatchStatusRow(entered,accent,transferFraction,duringBatch=inTransfer,canRetry=!s.busy,
                     onRetry={runner?.start(a.message)})
                 else OutlinedCard(Modifier.fillMaxWidth()){
                     Column(Modifier.padding(12.dp)){

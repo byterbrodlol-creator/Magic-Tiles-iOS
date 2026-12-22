@@ -41,16 +41,13 @@ internal data class TelegramBatchPlan(
 internal enum class TelegramBatchRowState{Waiting,Downloading,Saved,Failed}
 internal enum class TelegramBatchPhase{Running,Saved,Partial,Cancelled}
 internal data class TelegramBatchRow(val audio:TgAudio,val phase:TelegramBatchRowState,val saved:Track?=null)
-internal data class TelegramBatchSnapshot(val rows:List<TelegramBatchRow>,val expected:Int,val phase:TelegramBatchPhase){
+internal data class TelegramBatchSnapshot(val rows:List<TelegramBatchRow>,val expected:Int,val phase:TelegramBatchPhase,
+    val attempt:Long=0){
     val running get()=phase==TelegramBatchPhase.Running
     val saved get()=rows.count{it.phase==TelegramBatchRowState.Saved}
     val failed get()=rows.count{it.phase==TelegramBatchRowState.Failed}
-    fun fraction(current:Float?):Float{
-        if(expected<1)return 0f
-        if(saved>=expected)return 1f
-        val valid=current?.takeIf{it.isFinite()&&rows.any{r->r.phase==TelegramBatchRowState.Downloading}}?.coerceIn(0f,1f)?:0f
-        return ((saved+valid)/expected).coerceIn(0f,Math.nextDown(1f))
-    }
+    fun fraction(current:Float?):Float=TelegramFileProgress.albumFraction(saved,expected,
+        current.takeIf{running&&rows.any{r->r.phase==TelegramBatchRowState.Downloading}})
 }
 
 /**
@@ -85,7 +82,7 @@ internal class TelegramBatch(
         if(rows.isEmpty())return false
         started=true
         val selected=rows.map{it.audio.message}.toSet()
-        snapshot.value=snapshot.value.copy(phase=TelegramBatchPhase.Running,rows=snapshot.value.rows.map{
+        snapshot.value=snapshot.value.copy(phase=TelegramBatchPhase.Running,attempt=snapshot.value.attempt+1,rows=snapshot.value.rows.map{
             if(it.audio.message in selected)it.copy(phase=TelegramBatchRowState.Waiting)else it
         })
         val job=scope.launch(start=CoroutineStart.LAZY){

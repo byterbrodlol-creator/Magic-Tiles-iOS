@@ -13,6 +13,8 @@ import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.invisibleToUser
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -21,11 +23,35 @@ import dev.magictiles.android.settings.tr
 import dev.magictiles.android.model.Appearance
 import dev.magictiles.android.model.LocalAppearance
 
+/** The screen already receives this source's fraction. Only retain it for the visible owned attempt. */
+@Composable internal fun telegramFileProgress(runner:TelegramBatch?,batch:TelegramBatchSnapshot?,source:TgState,
+    accountId:String?):Float?{
+    var receipt by remember(runner){mutableStateOf<TelegramFileProgress?>(null)}
+    val active=batch?.takeIf{it.running}?.rows?.firstOrNull{it.phase==TelegramBatchRowState.Downloading}
+    val current=if(batch!=null&&active!=null&&runner!=null&&runner.plan.origin.matches(source,accountId)&&source.audios.contains(active.audio)){
+        val live=runner.state.value
+        val stillActive=live.attempt==batch.attempt&&live.running&&live.rows.any{
+            it.phase==TelegramBatchRowState.Downloading&&it.saved==null&&
+                it.audio.message==active.audio.message&&it.audio.file==active.audio.file
+        }
+        // StateFlow and Compose can briefly disagree about which row is active. In that case
+        // tolerate the missing sample rather than applying a new file's percent to the old row.
+        TelegramFileProgress.receive(receipt,batch.attempt,active.audio.message,active.audio.file,
+            source.fraction.takeIf{stillActive})
+    }else null
+    // Store only after a successful composition. Rendering uses the same receipt for both rails.
+    SideEffect{if(receipt!==current)receipt=current}
+    return current?.value
+}
+
 @Composable internal fun TelegramBatchControls(batch:TelegramBatchSnapshot,fraction:Float?,accent:Color,
     canRetry:Boolean,onCancel:()->Unit,onRetry:()->Unit){
     Column(Modifier.fillMaxWidth().padding(vertical=4.dp).testTag("telegram.batch.controls"),
         verticalArrangement=Arrangement.spacedBy(8.dp)){
-        SourceTransferRail(accent,batch.fraction(fraction))
+        val completed=batch.fraction(fraction)
+        Box(Modifier.fillMaxWidth().testTag("telegram.batch.progress").semantics{
+            progressBarRangeInfo=ProgressBarRangeInfo(completed,0f..1f)
+        }){SourceTransferRail(accent,completed)}
         Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
             val status=tr(when(batch.phase){
                 TelegramBatchPhase.Running->"Downloading audio"

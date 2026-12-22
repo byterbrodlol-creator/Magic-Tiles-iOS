@@ -107,4 +107,15 @@ class TelegramBatchTest {
         assertTrue(runner.start(a.message));assertEquals(3,runner.done().saved)
         assertEquals(listOf(10L,11L,12L),calls)
     }
+    @Test fun finalReceiptStaysPutDuringLibraryCommitButCannotCarryAcrossRetry(){
+        val received=TelegramFileProgress.receive(null,1L,12L,102,.875f)
+        val delayed=TelegramFileProgress.receive(received,1L,12L,102,null)
+        assertSame(received,delayed)
+        assertEquals(.9875f,TelegramFileProgress.albumFraction(9,10,delayed.value),0f)
+        assertTrue(TelegramFileProgress.albumFraction(9,10,1f)<1f)
+        assertEquals(1f,TelegramFileProgress.albumFraction(10,10,null),0f)
+        assertNull(TelegramFileProgress.receive(delayed,2L,12L,102,null).value)
+        assertNull(TelegramFileProgress.receive(delayed,1L,13L,103,null).value)
+    }
+
 }
