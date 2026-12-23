@@ -1,0 +1,271 @@
+name: Paired native screen evidence 28ac79d
+
+on:
+  push:
+    branches: ['codex/parity-captures-28ac79d']
+    paths: ['.github/workflows/paired-screen-parity-qa.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: parity-captures-28ac79d
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Validate this single add-only scoped event
+        run: python3 android/qa/pixel/paired_screen_capture.py scope "$GITHUB_WORKSPACE"
+      - name: Fetch and verify the exact previously published package
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail; umask 077
+          # Future execution only under repository policy: exact same-repo Actions artifact,
+          # with the ephemeral runner's actions:read identity. No credentials fallback.
+          api="repos/byterbrodlol-creator/Magic-Tiles-iOS/actions/artifacts/17577543688"
+          gh api "$api" >"$RUNNER_TEMP/exact-apk-meta.json"
+          gh api "$api/zip" >"$RUNNER_TEMP/exact-apk.zip"
+          unset GH_TOKEN
+          # SDK provisioned separately if standard preinstalled build tools are not present.
+          tool="$ANDROID_HOME/build-tools/35.0.0"
+          if ! test -x "$tool/apksigner"; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install 'build-tools;35.0.0' >"$RUNNER_TEMP/paired-build-tools.log" 2>&1
+          fi
+          python3 android/qa/pixel/paired_screen_capture.py apk "$RUNNER_TEMP/exact-apk.zip" \
+            "$RUNNER_TEMP/verified-parity-apk" "$tool" "$RUNNER_TEMP/exact-apk-meta.json"
+      - name: Provision stock, empty API 35 emulator before isolation
+        run: |
+          set -euo pipefail; umask 077
+          image='system-images;android-35;google_apis;x86_64'
+          sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
+          "$sdk/sdkmanager" --install 'emulator' 'platform-tools' "$image" >"$RUNNER_TEMP/paired-android-sdk.log" 2>&1
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/paired-avd"
+          mkdir "$ANDROID_AVD_HOME"
+          printf '%s\n' no | "$sdk/avdmanager" create avd -n Paired28 -k "$image" >"$RUNNER_TEMP/paired-avd.log" 2>&1
+          test -c /dev/kvm
+          sudo -n chmod 0666 /dev/kvm  # disposable hosted VM, never the owner's device
+      - name: Take six real Android endpoints with emulator and ADB inside an empty network namespace
+        run: |
+          set -euo pipefail; umask 077
+          tester="$GITHUB_WORKSPACE/android/qa/pixel/paired_screen_capture.py"
+          # The GitHub runner stays outside this namespace. Emulator inherits only loopback,
+          # including its own adb server; Slirp cannot use a host network interface.
+          sudo -n unshare --net --fork -- /bin/bash -s -- \
+            "$(id -un)" "$HOME" "$RUNNER_TEMP" "$ANDROID_HOME" "$tester" <<'ISOLATED'
+          set -euo pipefail
+          ip link set lo up
+          test "$(ip -o link show | awk -F': ' '{print $2}')" = lo
+          test -z "$(ip -4 route show default)" && test -z "$(ip -6 route show default)"
+          runuser -u "$1" -- env -i HOME="$2" PATH=/usr/bin:/bin TZ=UTC \
+            ANDROID_AVD_HOME="$3/paired-avd" ANDROID_HOME="$4" \
+            PARITY_ADB="$4/platform-tools/adb" PARITY_EMULATOR="$4/emulator/emulator" \
+            PARITY_TESTER="$5" PARITY_WORK="$3" /bin/bash -s <<'CAPTURE'
+          set -euo pipefail; umask 077
+          adb="$PARITY_ADB"
+          "$adb" start-server >"$PARITY_WORK/paired-adb.log" 2>&1
+          "$PARITY_EMULATOR" -avd Paired28 -port 5554 -accel on -gpu swiftshader_indirect \
+            -no-snapshot -wipe-data -no-window -no-boot-anim -no-audio \
+            >"$PARITY_WORK/paired-emulator.log" 2>&1 &
+          emu=$!
+          cleanup() {
+            "$adb" -s emulator-5554 emu kill >/dev/null 2>&1 || kill "$emu" >/dev/null 2>&1 || true
+            wait "$emu" >/dev/null 2>&1 || true
+            "$adb" kill-server >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+          timeout 150 "$adb" -s emulator-5554 wait-for-device
+          for _ in {1..120}; do
+            kill -0 "$emu" || exit 1
+            if [[ "$("$adb" -s emulator-5554 shell getprop sys.boot_completed | tr -d '\r')" == 1 ]]; then break; fi
+            sleep 2
+          done
+          test "$("$adb" -s emulator-5554 shell getprop sys.boot_completed | tr -d '\r')" = 1
+          python3 "$PARITY_TESTER" android "$PARITY_WORK/verified-parity-apk" "$PARITY_WORK/android-evidence"
+          CAPTURE
+          ISOLATED
+      - name: Only raw Android PNG and state receipt
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-28ac79d-native-captures
+          path: ${{ runner.temp }}/android-evidence/
+          if-no-files-found: error
+          retention-days: 7
+
+  iphone:
+    runs-on: macos-26
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Validate this single add-only scoped event
+        run: python3 android/qa/pixel/paired_screen_capture.py scope "$GITHUB_WORKSPACE"
+      - uses: actions/checkout@v4
+        with:
+          ref: e07a2c285e634eeea2bf9cfe3c03776a412dbaa0
+          path: exact-ios
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Build once from pinned Native Swift without modifying Native paths
+        run: |
+          set -euo pipefail; umask 077
+          HERE="$GITHUB_WORKSPACE"; i="$HERE/exact-ios"; dst="$RUNNER_TEMP/paired-ios"
+          test "$(git -C "$i" rev-parse HEAD)" = e07a2c285e634eeea2bf9cfe3c03776a412dbaa0
+          test "$(uname -m)" = arm64
+          export DEVELOPER_DIR=/Applications/Xcode_26.6.app/Contents/Developer
+          xcodebuild -version >"$RUNNER_TEMP/paired-xcode.txt"
+          grep -Fxq 'Xcode 26.6' "$RUNNER_TEMP/paired-xcode.txt"
+          grep -Fxq 'Build version 17F113' "$RUNNER_TEMP/paired-xcode.txt"
+          mkdir "$dst"
+          git -C "$i" archive HEAD | tar -xf - -C "$dst"
+          cp "$HERE/Tests/PairedScreenFixture.swift" "$dst/Tests/PairedScreenFixture.swift"
+          python3 - "$HERE" "$dst" <<'STAGE'
+          from pathlib import Path
+          import sys
+          here,dst=map(Path,sys.argv[1:])
+          def once(p,a,b):
+              s=p.read_text()
+              if s.count(a)!=1: raise ValueError("narrow Swift staging guard")
+              p.write_text(s.replace(a,b))
+          # Keep the existing fixture type (production debug hooks reference its helpers)
+          # but use the new host's single @main; no changes to application views.
+          once(dst/'Tests/SpectrumVisualFixture.swift',
+              '@main @MainActor struct SpectrumVisualFixture: App',
+              '@MainActor struct SpectrumVisualFixture: App')
+          script=dst/'Scripts/spectrum-visual-capture.sh'
+          once(script,'Tests/SpectrumVisualFixture.swift Tests/WeeklyVisualFixture.swift',
+              'Tests/PairedScreenFixture.swift Tests/SpectrumVisualFixture.swift Tests/WeeklyVisualFixture.swift')
+          once(script,'cp Native/ArtistITunesBadge.png Tests/WeeklyFixture.txt "$app/"',
+              'cp Native/ArtistITunesBadge.png Tests/WeeklyFixture.txt PhononCore/Resources/PhononIcon.jpg "$app/"')
+          p=dst/'Tests/ApplePlayerUI/ApplePlayerUITests.swift'
+          p.write_text(p.read_text()+'\n'+(here/'Tests/ApplePlayerUI/PairedScreenReferenceMethods.swift').read_text())
+          STAGE
+          diff -qr "$i/Native" "$dst/Native"
+          (cd "$dst"; bash Scripts/spectrum-visual-capture.sh build) >"$RUNNER_TEMP/paired-ios-build.log" 2>&1
+          diff -qr "$i/Native" "$dst/Native"
+          codesign --verify --strict "$RUNNER_TEMP/spectrum-visual/SpectrumVisual.app"
+      - name: Capture the real ContentView with PF egress blocked before boot and until simulator deletion
+        run: |
+          set -euo pipefail; umask 077
+          export DEVELOPER_DIR=/Applications/Xcode_26.6.app/Contents/Developer TZ=UTC SIMCTL_CHILD_TZ=UTC
+          dst="$RUNNER_TEMP/paired-ios"
+          xcrun simctl list runtimes -j >"$RUNNER_TEMP/paired-runtimes.json"
+          runtime=$(python3 - "$RUNNER_TEMP/paired-runtimes.json" <<'RUNTIME'
+          import json,sys
+          r=[x["identifier"] for x in json.load(open(sys.argv[1]))["runtimes"]
+             if x["isAvailable"] and x["name"]=="iOS 26.5" and x["version"]=="26.5" and x["buildversion"]=="23F77"]
+          assert len(r)==1, "The exact iOS 26.5/23F77 runtime is required; no silent swap"
+          print(r[0])
+          RUNTIME
+          )
+          sudo -n pfctl -s info >"$RUNNER_TEMP/pf-before.txt" 2>/dev/null
+          had_pf=0; if grep -Eq '^Status: Enabled' "$RUNNER_TEMP/pf-before.txt"; then had_pf=1; fi
+          rules="$RUNNER_TEMP/paired-network.pf"
+          printf '%s\n' 'set skip on lo0' 'block drop out quick all' 'block drop in quick all' >"$rules"
+          sudo -n pfctl -nf "$rules" >/dev/null 2>&1
+          sealed=0; udid=
+          cleanup() {
+            res=$?
+            if [[ -n "$udid" ]]; then
+              # Never restore egress while the fixture can still be active.
+              xcrun simctl shutdown "$udid" > /dev/null 2>&1 || true
+              if ! xcrun simctl delete "$udid" > /dev/null 2>&1; then
+                printf '%s\n' 'iphone=cleanup-failed; do not reopen runner egress'
+                exit 1
+              fi
+            fi
+            if [[ "$sealed" == 1 ]]; then
+              sudo -n pfctl -f /etc/pf.conf >/dev/null 2>&1 || exit 1
+              if [[ "$had_pf" == 0 ]]; then sudo -n pfctl -d >/dev/null 2>&1 || exit 1; fi
+            fi
+            exit "$res"
+          }
+          trap cleanup EXIT
+          sealed=1
+          sudo -n pfctl -f "$rules" >/dev/null 2>&1
+          if [[ "$had_pf" == 0 ]]; then sudo -n pfctl -e >/dev/null 2>&1; fi
+          sudo -n pfctl -F states >/dev/null 2>&1
+          sudo -n pfctl -s info >"$RUNNER_TEMP/pf-active.txt" 2>/dev/null
+          grep -Eq '^Status: Enabled' "$RUNNER_TEMP/pf-active.txt"
+          sudo -n pfctl -sr >"$RUNNER_TEMP/pf-live.txt" 2>/dev/null
+          test "$(wc -l <"$RUNNER_TEMP/pf-live.txt" | xargs)" = 2
+          grep -Fxq 'block drop out quick all' "$RUNNER_TEMP/pf-live.txt"
+          grep -Fxq 'block drop in quick all' "$RUNNER_TEMP/pf-live.txt"
+          udid=$(xcrun simctl create 'Paired Native Product Capture' com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro "$runtime")
+          xcrun simctl boot "$udid"
+          xcrun simctl bootstatus "$udid" -b >"$RUNNER_TEMP/paired-ios-boot.log" 2>&1
+          xcrun simctl ui "$udid" appearance dark
+          xcrun simctl status_bar "$udid" override --time '9:41' --dataNetwork wifi --wifiMode active --wifiBars 3 --cellularMode active --cellularBars 4 --batteryState discharging --batteryLevel 100
+          app="$RUNNER_TEMP/spectrum-visual/SpectrumVisual.app"; id=com.byterbrod.spectrum.visual
+          xcrun simctl install "$udid" "$app"
+          installed=$(xcrun simctl get_app_container "$udid" "$id" app)
+          data=$(xcrun simctl get_app_container "$udid" "$id" data)
+          [[ "$installed" == *"/Devices/$udid/data/Containers/Bundle/Application/"* && "$data" == *"/Devices/$udid/data/Containers/Data/Application/"* ]]
+          cmp "$app/SpectrumVisual" "$installed/SpectrumVisual"
+          cmp "$app/PhononIcon.jpg" "$installed/PhononIcon.jpg"
+          res="$RUNNER_TEMP/paired-ios.xcresult"
+          (cd "$dst"; xcodebuild test -project Tests/ApplePlayerUI/Harness.xcodeproj -scheme ApplePlayerUI \
+            -only-testing:ApplePlayerUI/ApplePlayerUITests/testPairedScreenEndpoints -configuration Debug \
+            -destination "platform=iOS Simulator,id=$udid" -destination-timeout 60 \
+            -parallel-testing-enabled NO -test-timeouts-enabled YES -maximum-test-execution-time-allowance 260 \
+            -derivedDataPath "$RUNNER_TEMP/paired-ios-derived" -resultBundlePath "$res") \
+            >"$RUNNER_TEMP/paired-ios-xctest.log" 2>&1
+          cmp "$app/SpectrumVisual" "$installed/SpectrumVisual"
+          xcrun xcresulttool get test-results summary --path "$res" >"$RUNNER_TEMP/paired-ios-summary.json"
+          xcrun xcresulttool export attachments --path "$res" --output-path "$RUNNER_TEMP/paired-ios-attachments" >/dev/null
+          python3 android/qa/pixel/paired_screen_capture.py ios "$RUNNER_TEMP/paired-ios-attachments" \
+            "$data/Documents" "$RUNNER_TEMP/paired-ios-summary.json" "$installed/SpectrumVisual" "$RUNNER_TEMP/ios-evidence"
+      - name: Only raw iPhone PNG and state receipt
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-e07a2c2-native-captures
+          path: ${{ runner.temp }}/ios-evidence/
+          if-no-files-found: error
+          retention-days: 7
+
+  evidence:
+    needs: [android, iphone]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Validate this single add-only scoped event
+        run: python3 android/qa/pixel/paired_screen_capture.py scope "$GITHUB_WORKSPACE"
+      - uses: actions/download-artifact@v4
+        with:
+          name: android-28ac79d-native-captures
+          path: ${{ runner.temp }}/android-evidence
+      - uses: actions/download-artifact@v4
+        with:
+          name: ios-e07a2c2-native-captures
+          path: ${{ runner.temp }}/ios-evidence
+      - name: Bind six scene IDs, settings and original PNG bytes across the two named builds
+        run: |
+          python3 android/qa/pixel/paired_screen_capture.py join "$RUNNER_TEMP/android-evidence" "$RUNNER_TEMP/ios-evidence" "$RUNNER_TEMP/paired-receipts"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: paired-case-receipts
+          path: ${{ runner.temp }}/paired-receipts/
+          if-no-files-found: error
+          retention-days: 7
