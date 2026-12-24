@@ -19,6 +19,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import dev.magictiles.android.library.LibraryStore
@@ -99,7 +100,7 @@ internal fun MatchScreen(tracks:List<Track>,difficulty:Difficulty,haptics:Boolea
                 val notify by rememberUpdatedState(onGameplayActive)
                 DisposableEffect(Unit){notify(true);onDispose{notify(false)}}
                 PlayingGame(song,m.notes,m.offer.difficulty,haptics,latency,false,0,{},onExit={confirmLeave=true},
-                    match=match,onMatchStats=rooms::submitStats,matchHud={MatchHud(rooms.members,m.offer,rooms.player,rooms.connected)})
+                    match=match,onMatchStats=rooms::submitStats,matchHud={accent->MatchHud(rooms.members,m.offer,rooms.player,rooms.connected,accent)})
             }
         } else {
             Column(Modifier.fillMaxSize().safeDrawingPadding().padding(20.dp),verticalArrangement=Arrangement.spacedBy(12.dp)){
@@ -141,7 +142,13 @@ internal fun MatchScreen(tracks:List<Track>,difficulty:Difficulty,haptics:Boolea
                                 member.optBoolean("loaded")->"Verified"
                                 else->"Waiting"
                             }
-                            ListItem(headlineContent={Text(member.optString("name"))},supportingContent={Text(details)},trailingContent={
+                            ListItem(headlineContent={
+                                Row(horizontalArrangement=Arrangement.spacedBy(4.dp),verticalAlignment=Alignment.CenterVertically){
+                                    Text(member.optString("name"),Modifier.weight(1f,fill=false),maxLines=1,overflow=TextOverflow.Ellipsis)
+                                    if(id.isNotEmpty() && id==rooms.room?.optString("host"))
+                                        MatchCrownMark(MaterialTheme.colorScheme.primary,tr("Host"))
+                                }
+                            },supportingContent={Text(details)},trailingContent={
                                 if(rooms.host&&id!=rooms.player&&rooms.phase=="lobby")TextButton(onClick={rooms.kick(id)}){Text("Remove")}
                             })
                         }

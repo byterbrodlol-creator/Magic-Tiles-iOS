@@ -83,9 +83,28 @@ private fun styles(ctx:Context,s:GameLyricScore,semantic:Boolean,literal:Boolean
     return rows
 }
 
+/** Uses exactly the existing renderer's English/Russian semantic plan, not an estimate or a provider lookup. */
+internal fun semanticLyricNoticeCount(context:Context,score:GameLyricScore)=
+    styles(context,score,semantic=true,literal=false).sumOf{row->row.count{it.marked}}
+
 /** One native canvas. Word geometry is stable throughout a line; only transforms and ink vary. */
 internal class GameLyricPainter(context:Context,private val score:GameLyricScore,semantic:Boolean,private val literal:Boolean){
     private val rows=styles(context,score,semantic,literal)
+    private val letterLimit=context.getSharedPreferences("rhythm-game",Context.MODE_PRIVATE)
+        .getInt(RhythmLyricSettingsModel.letterKey,2).coerceIn(0,2)
+    private val letterCuts=rows.map{row->
+        val candidates=RhythmLyricSettingsModel.letterIndices(row.map{it.text},letterLimit)
+        row.mapIndexed{i,token->
+            if(i !in candidates)null
+            else {
+                val iterator=java.text.BreakIterator.getCharacterInstance(Locale.ROOT).apply{setText(token.caps)}
+                val stops=mutableListOf(iterator.first());var edge=iterator.next()
+                while(edge!=java.text.BreakIterator.DONE){stops.add(edge);edge=iterator.next()}
+                stops.toIntArray()
+            }
+        }
+    }
+    private val autoKinetic=RhythmLyricSettingsModel.automaticKinetic(rows.size,score.lines.hashCode())
     private val paint=Paint(Paint.ANTI_ALIAS_FLAG or Paint.SUBPIXEL_TEXT_FLAG)
     private val condensed=Typeface.create("sans-serif-condensed",Typeface.BOLD)
     private val normal=Typeface.create("sans-serif-medium",Typeface.NORMAL)
@@ -105,6 +124,35 @@ internal class GameLyricPainter(context:Context,private val score:GameLyricScore
         return if(literalColor!=null)inkMix(accent,literalColor,.82f)else inkMix(ink,accent,.65f)
     }
     private fun useColor(col:Int,opacity:Double){paint.color=col;paint.alpha=(opacity.coerceIn(0.0,1.0)*255).roundToInt()}
+    private fun drawSpringLetters(c:Canvas,text:String,edges:IntArray,x:Float,baseline:Float,
+                                  base:Float,progress:Double){
+        val count=edges.size-1
+        if(progress>=1){c.drawText(text,x,baseline,paint);return}
+        var completed=0
+        val top=baseline-base*1.45f
+        val bottom=baseline+base*.33f
+        for(i in 0 until count){
+            val local=RhythmLyricSettingsModel.letterPhase(progress,i,count)
+            if(local>=1){completed+=1;continue}
+            if(local<=0)continue
+            val left=x+measure(text.substring(0,edges[i]))
+            val right=x+measure(text.substring(0,edges[i+1]))
+            val center=(left+right)*.5f
+            val motion=RhythmLyricSettingsModel.letterMotion(local).toFloat();val rest=1-motion
+            c.save()
+            c.translate(-base*(13f/43f)*rest,base*(20f/43f)*rest)
+            c.rotate(-25*rest,center,baseline-base*.35f)
+            c.scale(.30f+.70f*motion,.30f+.70f*motion,center,baseline-base*.35f)
+            c.clipRect(left-(if(i==0)3f else 0f),top,right+(if(i==count-1)3f else 0f),bottom)
+            c.drawText(text,x,baseline,paint)
+            c.restore()
+        }
+        if(completed>0){
+            c.save();c.clipRect(x-3f,top,x+measure(text.substring(0,edges[completed]))+if(completed==count)3f else 0f,bottom)
+            c.drawText(text,x,baseline,paint);c.restore()
+        }
+    }
+
     fun draw(c:Canvas,w:Float,h:Float,dp:Float,t:Double,rate:Double,style:String,opacity:Float,incremental:Boolean,reduced:Boolean,ink:Int,accent:Int,kinetic:String,cinematic:String){
         val now=(t*1000).toLong();val index=score.active(now);if(index<0)return
         val start=score.lines[index].at ?: return;val end=score.ends[index];val y=h*.43f
@@ -157,22 +205,38 @@ internal class GameLyricPainter(context:Context,private val score:GameLyricScore
             };if(current.isNotEmpty())lines+=current
             val step=base*1.05f;val available=h*.30f;val scale=min(1f,min(available/(step*lines.size).coerceAtLeast(1f),limit/(row.maxOf{measure(it.caps)}).coerceAtLeast(1f)))
             c.save();c.scale(scale,scale,w/2,y)
-            val chosen=if(style=="Kinetic"){if(kinetic=="Auto")listOf("Split Reveal","Spring Type-In","Cube Horizontal","Cube Vertical")[index%4]else kinetic}
+            val kineticChoice=RhythmLyricSettingsModel.transition(kinetic)
+            val chosen=if(style=="Kinetic"){if(kineticChoice=="Auto")autoKinetic[index]else kineticChoice}
                 else if(cinematic=="Auto")listOf("Chromatic Burst","Morph Focus","3D Camera")[index%3]else cinematic
+            val onsets=DoubleArray(row.size){i->
+                val exact=score.lines[index].cues.lastOrNull{it.start<=score.words[index][i].first}
+                if(!incremental)start+i*min(60.0,(end-start)*.42/row.size) else exact?.at?.toDouble() ?: (start+(end-start)*i.toDouble()/row.size)
+            }
             for((lineNo,line) in lines.withIndex()){
                 val bw=line.sumOf{measure(row[it].caps).toDouble()}.toFloat()+gap*(line.size-1)
                 var x=(w-bw)/2;val by=y+(lineNo-(lines.size-1)*.5f)*step+base*.32f
                 for(i in line){
                     val token=row[i];val text=token.caps;val width=measure(text)
-                    val exact=score.lines[index].cues.lastOrNull{it.start<=score.words[index][i].first}
-                    val onset=if(!incremental)start+i*min(60.0,(end-start)*.42/row.size) else exact?.at?.toDouble() ?: (start+(end-start)*i.toDouble()/row.size)
-                    val dur=min(310.0*rate,max(50.0,(end-start).toDouble()/row.size*.9))
-                    val phase=if(reduced)1.0 else ((now-onset)/dur).coerceIn(0.0,1.0)
+                    val onset=onsets[i]
+                    var next=end.toDouble()
+                    for(j in i+1 until onsets.size)if(onsets[j]>onset+.0001){next=min(next,onsets[j]);break}
+                    val budget=RhythmLyricSettingsModel.cueBudget(onset,next,rate)
+                    var edges=if(!reduced && chosen=="Spring Type-In")letterCuts[index][i]else null
+                    val springTime=edges?.let{RhythmLyricSettingsModel.springDuration(it.size-1,budget,rate)} ?: 0.0
+                    if(springTime<=0.0)edges=null
+                    val transition=if(chosen=="Spring Type-In" && edges==null)"Split Reveal" else chosen
+                    val dur=if(edges!=null)springTime else if(chosen=="Spring Type-In")min(budget,180*rate)
+                        else min(310.0*rate,max(50.0,(end-start).toDouble()/row.size*.9))
+                    val phase=if(now<onset)0.0 else if(reduced||dur<=0.0)1.0 else ((now-onset)/dur).coerceIn(0.0,1.0)
                     if(phase>0.0){
                         c.save();val easing=GameFxTimeline.smooth(phase);val rest=(1-easing).toFloat()
-                        val opacityNow=opacity*visible*(if(token.marked)1.8 else 1.0)*easing
-                        when(chosen){
-                            "Spring Type-In"->{c.translate(0f,(sin(phase*PI*2.15)*exp(-phase*3)*base*.23).toFloat());c.clipRect(x-1f,by-base*1.5f,x+width*(phase*1.9).toFloat().coerceAtMost(1f)+2f,by+base)}
+                        val opacityNow=opacity*visible*(if(token.marked)1.8 else 1.0)*(if(edges!=null)1.0 else easing)
+                        if(edges!=null){
+                            useColor(color(token,t,ink,accent),opacityNow)
+                            drawSpringLetters(c,text,edges,x,by,base,phase)
+                            c.restore();x+=width+gap;continue
+                        }
+                        when(transition){
                             "Cube Horizontal"->{c.skew(rest*.55f,0f);c.scale((.1f+.9f*easing).toFloat(),1f,x+width/2,by)}
                             "Cube Vertical"->{c.skew(0f,rest*.08f);c.scale(1f,(.1+.9*easing).toFloat(),x+width/2,by)}
                             "Chromatic Burst"->{useColor(Color.CYAN,opacityNow*rest);c.drawText(text,x+rest*4*dp,by,paint);useColor(Color.MAGENTA,opacityNow*rest);c.drawText(text,x-rest*4*dp,by,paint)}

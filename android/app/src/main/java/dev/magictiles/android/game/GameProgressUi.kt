@@ -57,7 +57,7 @@ import kotlin.math.*
                 Text(details.title,style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold);Text(date.format(Instant.ofEpochMilli(details.at)))
                 Text("${details.engine} · ${details.difficulty}"+if(details.custom)" · "+tr("Custom map")else "")
                 Text("${details.score} · ${"%.1f".format(details.accuracy)}%")
-                Text("★".repeat(details.stars)+"☆".repeat(3-details.stars)+"   ♛".repeat(details.crowns))
+                RhythmMedalLine(details.stars,details.crowns,23.dp,Modifier.fillMaxWidth())
                 Text("PERFECT ${details.perfect}  GREAT ${details.great}  COOL ${details.cool}")
                 Text("${tr("Misses")}: ${details.misses}   •   ${tr("Skipped")}: ${details.skipped}");Text("${tr("Max combo")}: ${details.combo}")
                 Text("${"%.2f".format(details.maxRate)}×   •   ${details.seconds.toInt()} s")

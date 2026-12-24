@@ -40,6 +40,8 @@ internal class GameRun(val tiles: List<Tile>, val duration:Double,private val ma
         private set
     var feedbackTime=-10.0
         private set
+    var judgmentCue:RhythmJudgmentCue?=null
+        private set
     var shield=0.0
         private set
     private var next=0
@@ -65,7 +67,7 @@ internal class GameRun(val tiles: List<Tile>, val duration:Double,private val ma
         .filter{(it.id !in judged || it.id==failedNote) && it.bottom(clock)>=0 && it.top(clock)<=1}.toList()
     fun held(id:Int) = holds.values.firstOrNull{it.note.id==id}?.let{it.note.fraction(clock,it.y)}
         ?:suspended[id]?.let{it.hold.note.fraction(it.at,it.hold.y)}
-    private fun label(s:String){feedback=s;feedbackTime=clock}
+    private fun label(s:String,cue:RhythmJudgmentCue?=null){feedback=s;feedbackTime=clock;judgmentCue=cue}
     private fun resetCombo(){combo=0;chain=0}
     private fun fail(id:Int?) {
         if(failed) return
@@ -80,7 +82,7 @@ internal class GameRun(val tiles: List<Tile>, val duration:Double,private val ma
         timingSum+=timingMs;timingCount++
         when(rating){3->perfect++;2->great++;else->cool++}
         chain=if(rating==3) chain+1 else 0
-        label(when(rating){3->"PERFECT";2->"GREAT";else->"COOL"})
+        label(when(rating){3->"PERFECT";2->"GREAT";else->"COOL"},RhythmJudgmentCue(timingMs,rating+bonus,clock,rate))
         boardImpacts.record(tile.lane, x, y, clock, rate, feedback)
     }
     fun step(t:Double,elapsed:Double) {
@@ -127,7 +129,7 @@ internal class GameRun(val tiles: List<Tile>, val duration:Double,private val ma
         if(tile.hold<=0) award(tile,points,timingMs,x,y) else {
             val tail=clock+max(.10,(y-tile.top(clock))/tile.speed)
             holds[finger]=Contact(tile,clock,min(duration,tail),points,timingMs,x,y,tile.fraction(clock,y))
-            label(if(tile.bends.isEmpty()) "HOLD" else "SLIDE")
+            label(if(tile.bends.isEmpty()) "HOLD" else "SLIDE",RhythmJudgmentCue(timingMs,0,clock,rate))
             boardImpacts.record(tile.lane, x, y, clock, rate, feedback)
         }
     }

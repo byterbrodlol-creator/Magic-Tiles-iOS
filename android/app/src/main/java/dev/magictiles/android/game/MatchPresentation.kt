@@ -27,7 +27,7 @@ private fun MatchRole.label()=stems.joinToString(" + "){it.replaceFirstChar{c->c
         (part?.let{" · Part $it"}.orEmpty())
 
 @Composable
-internal fun MatchHud(members:List<JSONObject>,offer:MatchOffer,player:String,connected:Boolean) {
+internal fun MatchHud(members:List<JSONObject>,offer:MatchOffer,player:String,connected:Boolean,accent:Color) {
     val locale=LocalConfiguration.current.locales[0]
     val lines=remember(members,offer){MatchStandings.order(members.map(MatchLine::from),offer.mode,offer::countFor,false)}
     Column(horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(4.dp)) {
@@ -40,17 +40,21 @@ internal fun MatchHud(members:List<JSONObject>,offer:MatchOffer,player:String,co
             lines.filter{it.id!=player}.take(3).forEach{line->
                 val metric=if(line.state=="eliminated")tr("OUT") else if(offer.mode==MatchMode.SURVIVAL)
                     NumberFormat.getIntegerInstance(locale).format(line.score) else MatchStandings.text(line,offer.mode,offer.countFor(line.id),locale)
-                val prefix=if(offer.mode!=MatchMode.ENSEMBLE&&line.id==lines.firstOrNull()?.id)"♛ " else ""
-                HudChip("$prefix${line.name} · $metric",Modifier.weight(1f,fill=false))
+                val leader=offer.mode!=MatchMode.ENSEMBLE && line.id==lines.firstOrNull()?.id
+                HudChip("${line.name} · $metric",Modifier.weight(1f,fill=false),crown=if(leader)accent else null)
             }
         }
         if(!connected)HudChip(tr("Reconnecting…"))
     }
 }
 @Composable
-private fun HudChip(label:String,modifier:Modifier=Modifier) {
-    Text(label,modifier.background(Color(0xDB17131B),RoundedCornerShape(20.dp)).padding(horizontal=8.dp,vertical=5.dp),
-        color=Color.White,style=MaterialTheme.typography.labelSmall,fontWeight=FontWeight.Bold,maxLines=1,overflow=TextOverflow.Ellipsis)
+private fun HudChip(label:String,modifier:Modifier=Modifier,crown:Color?=null) {
+    Row(modifier.background(Color(0xDB17131B),RoundedCornerShape(20.dp)).padding(horizontal=8.dp,vertical=5.dp),
+        horizontalArrangement=Arrangement.spacedBy(4.dp),verticalAlignment=Alignment.CenterVertically){
+        if(crown!=null)MatchCrownMark(crown,tr("Crown"))
+        Text(label,color=Color.White,style=MaterialTheme.typography.labelSmall,fontWeight=FontWeight.Bold,
+            maxLines=1,overflow=TextOverflow.Ellipsis)
+    }
 }
 @Composable
 internal fun MatchResultCard(line:MatchLine,offer:MatchOffer,mine:Boolean) {

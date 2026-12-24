@@ -2,22 +2,13 @@ package dev.magictiles.android.game
 
 import android.content.Context
 import android.graphics.Bitmap
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
+import android.icu.text.BreakIterator
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.lerp
-import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.Locale
 import java.util.UUID
 import kotlin.math.*
 
@@ -50,7 +41,7 @@ internal object GameLooks {
     fun decode(j:JSONObject):SavedGameLook {
         val id=j.getString("id");require(UUID.fromString(id).toString().equals(id,true))
         val name=j.getString("name")
-        require(name.isNotBlank()&&name.codePointCount(0,name.length)<=60)
+        require(name.isNotBlank()&&studioName(name)==name.trim())
         val rows=j.getJSONArray("colors")
         require(rows.length()==13)
         val out=(0 until 13).map{i->
@@ -79,6 +70,32 @@ internal object GameLooks {
             })
             JSONObject().put("id",l.id).put("name",l.name).put("colors",stops)
         })
+    }
+    fun studioName(raw:String):String {
+        val name=raw.trim()
+        val iter=BreakIterator.getCharacterInstance(Locale.ROOT).also{it.setText(name)}
+        var end=iter.first()
+        repeat(60){val next=iter.next();if(next==BreakIterator.DONE)return name;end=next}
+        return name.substring(0,end)
+    }
+    fun studioQuantized(c:Color):Color {
+        fun byte(x:Float)=(x.coerceIn(0f,1f)*255).roundToInt()/255f
+        return Color(byte(c.red),byte(c.green),byte(c.blue),byte(c.alpha))
+    }
+    fun studioRecord(name:String,palette:GamePalette)=SavedGameLook(
+        UUID.randomUUID().toString().uppercase(Locale.ROOT),studioName(name),
+        GamePalette(palette.stops.map{row->row.map(::studioQuantized)})
+    )
+    fun studioUpsert(looks:List<SavedGameLook>,record:SavedGameLook):List<SavedGameLook>? {
+        val name=studioName(record.name)
+        if(name.isBlank())return null
+        val changed=record.copy(name=name)
+        val index=looks.indexOfFirst{it.id.equals(record.id,true)}
+        return if(index>=0)looks.toMutableList().apply{set(index,changed)}
+        else if(looks.size<40)looks+changed else null
+    }
+    suspend fun storeStudio(context:Context,looks:List<SavedGameLook>):Boolean=withContext(Dispatchers.IO){
+        runCatching{context.getSharedPreferences("interface",0).edit().putString(customKey,encoded(looks).toString()).commit()}.getOrDefault(false)
     }
     fun save(context:Context,looks:List<SavedGameLook>) {
         context.getSharedPreferences("interface",0).edit().putString(customKey,encoded(looks).toString()).apply()
@@ -110,6 +127,68 @@ internal object GameLooks {
                 colors(0xFF055CA8,0xFF031F38,0xFF000000))
         }
     }
+    /** iOS ThemeStyle.swift:98–133 authored RGB stops. The settings canvas keeps
+     * those full float values without pre-rounding to byte values. Named SwiftUI
+     * colors have no cross-platform runtime, so the existing Android equivalents
+     * for cyan, indigo and pink are retained as explicit named approximations. */
+    fun settingsPalette(name:String,custom:List<SavedGameLook>,adaptive:GamePalette?=null,profile:GamePalette?=null):GamePalette {
+        custom.firstOrNull{"Custom:${it.id}".equals(name,true)}?.let{return it.palette}
+        return when(name){
+            "Adaptive"->adaptive ?: fallbackAdaptive
+            "Profile Adaptive"->profile ?: fallbackAdaptive
+            else->settingsBuiltIns[name] ?: settingsBuiltIns.getValue("Classic")
+        }
+    }
+    private val settingsBuiltIns by lazy {
+        fun rgb(r:Float,g:Float,b:Float)=Color(r,g,b)
+        fun gray(v:Float)=rgb(v,v,v)
+        fun p(a:Color,d:Color,c:Color,panel:Color,s:Color,vararg stop:List<Color>)=
+            GamePalette(listOf(listOf(a),listOf(d),listOf(c),listOf(panel),listOf(s))+stop)
+        val w=Color.White;val b=Color.Black
+        val cyan=Color.Cyan;val cd=rgb(.07f,.42f,.98f)
+        val ga=rgb(.73f,.73f,1f);val gd=rgb(.47f,.19f,.96f);val sky=rgb(.50f,.80f,1f);val indigo=rgb(.40f,.45f,.94f)
+        val glass=listOf(w.copy(alpha=.72f),sky.copy(alpha=.5f),b.copy(alpha=.55f))
+        val na=rgb(.35f,.93f,.96f);val nd=rgb(.13f,.36f,.88f)
+        val ma=rgb(.83f,.85f,.89f);val md=gray(.48f);val mt=listOf(gray(.22f),gray(.13f))
+        mapOf(
+            "Classic" to p(cyan,cd,rgb(.09f,.105f,.13f),rgb(.115f,.13f,.18f),rgb(.055f,.06f,.09f),
+                listOf(rgb(.57f,.43f,.73f),rgb(.60f,.40f,.80f)),listOf(rgb(.11f,.07f,.27f),b),
+                listOf(cyan,cd,w,cyan),listOf(rgb(.10f,.96f,1f),rgb(.09f,.75f,1f),cd),
+                listOf(rgb(.98f,.06f,.62f),rgb(.37f,.07f,.79f)),listOf(Color(0xFFFF70AC),rgb(.55f,.06f,.84f)),
+                listOf(b,b),listOf(rgb(.02f,.36f,.66f),rgb(.01f,.12f,.22f),b)),
+            "Neon" to p(na,nd,rgb(.065f,.10f,.12f),rgb(.09f,.14f,.18f),rgb(.05f,.075f,.12f),
+                listOf(rgb(.06f,.09f,.23f),rgb(.16f,.09f,.32f),rgb(.05f,.25f,.36f)),
+                listOf(rgb(.06f,.09f,.23f),rgb(.09f,.14f,.23f),rgb(.05f,.075f,.12f)),listOf(na,nd,w,na),
+                listOf(na,na,nd),listOf(na,nd),listOf(na,nd),listOf(rgb(.06f,.13f,.26f),b),listOf(Color(0xFF5040CF),b)),
+            "Glass" to p(ga,gd,rgb(.105f,.12f,.16f),rgb(.13f,.14f,.21f),rgb(.07f,.08f,.14f),
+                listOf(rgb(.63f,.72f,.90f),rgb(.57f,.54f,.80f),rgb(.48f,.68f,.83f)),
+                listOf(rgb(.19f,.19f,.32f),rgb(.12f,.16f,.26f),rgb(.07f,.08f,.14f)),
+                listOf(indigo,sky,w,ga,indigo),listOf(sky,ga,gd),listOf(rgb(.75f,.88f,1f),rgb(.44f,.50f,.78f)),
+                listOf(rgb(.16f,.46f,1f),gd),glass,glass),
+            "Minimal" to p(ma,md,gray(.17f),gray(.21f),gray(.12f),listOf(rgb(.84f,.84f,.86f),rgb(.72f,.74f,.77f),rgb(.82f,.82f,.83f)),
+                listOf(gray(.25f),gray(.12f)),listOf(gray(.60f),w,gray(.75f),gray(.60f)),listOf(ma,ma,md),
+                listOf(gray(.34f),gray(.17f)),listOf(ma,md),mt,mt)
+        )
+    }
+
+    /** Source-only projection of an already-local profile. The settings UI never signs in or fetches one. */
+    fun settingsProfilePalette(accountId:String?,symbol:String,avatar:Bitmap?,primary:Color?,secondary:Color?):GamePalette {
+        val hues=listOf(.62,.10,.02,.76,.92,.52)
+        val symbols=listOf("music.note","star.fill","bolt.fill","moon.fill","heart.fill","flame.fill")
+        val hue=accountId?.let{(AmbientSeed.fromFingerprint(it)%360)/360.0} ?: hues[symbols.indexOf(symbol).coerceAtLeast(0)]
+        val base=avatar?.let(::artwork) ?: swatches(GameAdaptiveSwatches.Hue(hue,GameAdaptiveSwatches.secondary(hue,null),.72,.72))
+        val first=primary ?: base.accent
+        val second=secondary ?: base.deep
+        val l=.2126f*first.red+.7152f*first.green+.0722f*first.blue
+        val mix=((.68f-l)/max(.01f,1-l)).coerceAtLeast(0f)
+        fun dark(c:Color,k:Float)=Color(c.red*k,c.green*k,c.blue*k)
+        val a=Color(first.red+(1-first.red)*mix,first.green+(1-first.green)*mix,first.blue+(1-first.blue)*mix)
+        val screen=dark(base.screen,.32f)
+        return GamePalette(listOf(listOf(a),listOf(second),listOf(dark(first,.18f)),listOf(dark(first,.23f)),listOf(screen),
+            listOf(first,second,base.screen),listOf(dark(first,.32f),dark(second,.32f),screen),listOf(a,second,Color.White,a),
+            listOf(a,first,second),listOf(first,second),listOf(a,second),listOf(dark(first,.14f),Color.Black),
+            listOf(dark(second,.28f),dark(first,.14f),Color.Black)))
+    }
     private fun swatches(v:GameAdaptiveSwatches.Hue)=GamePalette(GameAdaptiveSwatches.roles(v).map { stops->
         stops.map{Color(it.r.toFloat(),it.g.toFloat(),it.b.toFloat())}
     })
@@ -122,58 +201,5 @@ internal object GameLooks {
         val px=IntArray(thumb.width*thumb.height)
         try { thumb.getPixels(px,0,thumb.width,0,0,thumb.width,thumb.height) } finally { if(thumb!==bitmap)thumb.recycle() }
         return swatches(GameAdaptiveSwatches.hue(px))
-    }
-}
-@Composable
-internal fun GameLookDialog(context:Context,selected:String,set:(String)->Unit,close:()->Unit){
-    var looks by remember{mutableStateOf(GameLooks.all(context))}
-    var editing by remember{mutableStateOf<SavedGameLook?>(null)}
-    val edit=editing
-    if(edit!=null){
-        var name by remember(edit.id){mutableStateOf(edit.name)}
-        var stops by remember(edit.id){mutableStateOf(edit.palette.stops)}
-        var group by remember(edit.id){mutableIntStateOf(0)}
-        var stop by remember(edit.id){mutableIntStateOf(0)}
-        fun update(color:Color){stops=stops.mapIndexed{g,row->if(g==group)row.mapIndexed{i,c->if(i==stop)color else c}else row}}
-        AlertDialog(onDismissRequest={editing=null},title={Text("Edit theme")},text={
-            Column(Modifier.heightIn(max=425.dp).verticalScroll(rememberScrollState())){
-                OutlinedTextField(name,{name=it.take(60)},label={Text("Name")},singleLine=true)
-                Box(Modifier.fillMaxWidth().height(62.dp).background(Brush.horizontalGradient(stops[5])))
-                GameLooks.names.forEachIndexed{i,title->
-                    if(i==group) Text(title,color=MaterialTheme.colorScheme.primary,modifier=Modifier.padding(top=10.dp))
-                    else Text(title,modifier=Modifier.fillMaxWidth().clickable{group=i;stop=0}.padding(vertical=9.dp))
-                    if(i==group) {
-                        Row(horizontalArrangement=Arrangement.spacedBy(12.dp)){
-                            stops[i].forEachIndexed{j,c->Box(Modifier.size(if(j==stop)38.dp else 30.dp).background(c,CircleShape).clickable{stop=j})}
-                        }
-                        val c=stops[i][stop]
-                        Text("Red");Slider(c.red,{update(c.copy(red=it))})
-                        Text("Green");Slider(c.green,{update(c.copy(green=it))})
-                        Text("Blue");Slider(c.blue,{update(c.copy(blue=it))})
-                        Text("Opacity");Slider(c.alpha,{update(c.copy(alpha=it))})
-                    }
-                }
-            }
-        },confirmButton={TextButton(enabled=name.isNotBlank(),onClick={
-            looks=(looks.filterNot{it.id==edit.id}+SavedGameLook(edit.id,name.trim(),GamePalette(stops))).take(40)
-            GameLooks.save(context,looks);set("Custom:${edit.id}");editing=null
-        }){Text("Save")}},dismissButton={TextButton(onClick={editing=null}){Text("Cancel")}})
-    }else{
-        AlertDialog(onDismissRequest=close,title={Text("Game theme")},text={
-            Column(Modifier.heightIn(max=400.dp).verticalScroll(rememberScrollState())){
-                (GameLooks.modes.map{it to it}+looks.map{"Custom:${it.id}" to it.name}).forEach{(key,name)->
-                    Row(Modifier.fillMaxWidth().clickable{set(key)},verticalAlignment=Alignment.CenterVertically){
-                        RadioButton(selected==key,onClick={set(key)})
-                        Text(name,modifier=Modifier.weight(1f))
-                        val saved=looks.firstOrNull{"Custom:${it.id}"==key}
-                        if(saved!=null)TextButton(onClick={editing=saved}){Text("Edit")}
-                    }
-                }
-                if(looks.size<40)TextButton(onClick={editing=SavedGameLook(UUID.randomUUID().toString(),"New theme",GameLooks.resolve(selected,looks))}){Text("New custom theme")}
-                if(selected.startsWith("Custom:")&&looks.any{"Custom:${it.id}"==selected})TextButton(onClick={
-                    looks=looks.filterNot{"Custom:${it.id}"==selected};GameLooks.save(context,looks);set("Classic")
-                }){Text("Delete selected theme")}
-            }
-        },confirmButton={TextButton(onClick=close){Text("Done")}})
     }
 }

@@ -233,10 +233,7 @@ import kotlin.math.*
 }
 @Composable private fun RhythmMedals(rows:List<AttemptRow>){
     val stars=rows.maxOfOrNull{it.stars}?:0;val crowns=rows.maxOfOrNull{it.crowns}?:0
-    Row(Modifier.fillMaxWidth().heightIn(min=24.dp),verticalAlignment=Alignment.CenterVertically){
-        Text(tr("BEST MEDALS"),Modifier.weight(1f),color=RhythmSpectrum.Quiet,fontSize=11.sp,fontWeight=FontWeight.Bold,letterSpacing=1.2.sp)
-        Text("★".repeat(stars.coerceIn(0,3))+"☆".repeat((3-stars).coerceIn(0,3))+"   "+"♛".repeat(crowns.coerceIn(0,3))+"♕".repeat((3-crowns).coerceIn(0,3)),color=Color(0xFFF9C75E),fontSize=20.sp)
-    }
+    RhythmMedalPanel(stars,crowns,"BEST MEDALS",20.dp)
 }
 @Composable private fun RhythmAnalyzing(progress:Float,accent:Color,modifier:Modifier){
     val bar by animateFloatAsState(progress.coerceIn(0f,1f),tween(160),label="Chart analysis")
@@ -265,6 +262,8 @@ import kotlin.math.*
             Column(Modifier.weight(1f)){
                 Text(t.title,color=Color.White,fontWeight=FontWeight.Bold,fontSize=14.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
                 Text(t.artist+" · "+rhythmTime(t.durationMs),color=RhythmSpectrum.Quiet,fontSize=11.sp,maxLines=1,overflow=TextOverflow.Ellipsis)
+                val stars=history.maxOfOrNull{it.stars}?:0;val crowns=history.maxOfOrNull{it.crowns}?:0
+                if(stars>0||crowns>0)RhythmMedalLine(stars,crowns,10.dp,compact=true)
             }
         }
         if(history.isNotEmpty()) Box(Modifier.size(44.dp).rhythmTap(label=tr("Results"),onClick=stats),contentAlignment=Alignment.Center){Icon(Icons.Default.BarChart,null,Modifier.size(18.dp),tint=accent)}

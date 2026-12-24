@@ -20,6 +20,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.toggleableState
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -43,7 +51,7 @@ private tailrec fun Context.activity():Activity?=when(this){is Activity->this;is
 
 @Composable
 fun SourcesScreen(onBack:()->Unit,onPlay:(List<Track>,Int)->Unit,
-    onArchiveQueue:((Track,Boolean)->Unit)?=null){
+    onArchiveQueue:((Track,Boolean)->Unit)?=null,gameSettings:Boolean=false,backEnabled:Boolean=true){
     val ctx=LocalContext.current;val scope=rememberCoroutineScope();val store=remember{CloudStore.get(ctx)}
     var section by rememberSaveable{mutableStateOf("Sources")};var kind by rememberSaveable{mutableStateOf("Files")}
     var telegramFromOnline by rememberSaveable{mutableStateOf(false)}
@@ -88,7 +96,7 @@ fun SourcesScreen(onBack:()->Unit,onPlay:(List<Track>,Int)->Unit,
         }
     }
 
-    BackHandler(onBack={back()})
+    BackHandler(enabled=backEnabled,onBack={back()})
     LaunchedEffect(Unit){refresh();if(section=="Account")slots.find{it.id==slotId}?.let{show(it)}}
     val pick=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()){uri->if(uri!=null)run(CloudOperation.Connect){
         val s=withContext(Dispatchers.IO){store.connect(name.ifBlank{"Files"},"Files",uri.toString())}
@@ -223,9 +231,14 @@ fun SourcesScreen(onBack:()->Unit,onPlay:(List<Track>,Int)->Unit,
         LazyColumn(verticalArrangement=Arrangement.spacedBy(10.dp),contentPadding=PaddingValues(top=16.dp,bottom=32.dp)){
             when(section){
                 "Sources"->{
-                    item{SourceHeading("Music source")}
-                    item{SourceCloudRow(tr("Online music"),glyph=SourceGlyph.RECORD,onClick={section="Online music";notice=""})}
-                    item{SourceCloudRow("Telegram",glyph=SourceGlyph.PLANE,onClick={telegramFromOnline=false;section="Telegram";notice=""})}
+                    if(gameSettings){
+                        item{SourceHeading("iCloud progress")}
+                        item{GameCloudUnsupportedProgress(outerAccent)}
+                    }else{
+                        item{SourceHeading("Music source")}
+                        item{SourceCloudRow(tr("Online music"),glyph=SourceGlyph.RECORD,onClick={section="Online music";notice=""})}
+                        item{SourceCloudRow("Telegram",glyph=SourceGlyph.PLANE,onClick={telegramFromOnline=false;section="Telegram";notice=""})}
+                    }
                     item{SourceHeading("Music storage")}
                     itemsIndexed(providers,key={_,provider->provider}){_,provider->
                         val accounts=slots.count{it.kind==provider}
@@ -313,7 +326,7 @@ fun SourcesScreen(onBack:()->Unit,onPlay:(List<Track>,Int)->Unit,
                         val filtered=tracks.filter{it.title.contains(filter,true)||it.artist.contains(filter,true)}
                         itemsIndexed(filtered,key={_,t->t.id}){i,t->OutlinedCard(Modifier.fillMaxWidth()){
                             Column(Modifier.padding(10.dp)){Text(t.title);Row{
-                                TextButton(onClick={onPlay(filtered,i)}){Text("Play")}
+                                if(!gameSettings)TextButton(onClick={onPlay(filtered,i)}){Text("Play")}
                                 TextButton(enabled=!busy,onClick={run(CloudOperation.Pin){
                                     store.keepOffline(s,t.id)
                                     tracks=withContext(Dispatchers.IO){store.tracks(s)}
@@ -349,6 +362,36 @@ fun SourcesScreen(onBack:()->Unit,onPlay:(List<Track>,Int)->Unit,
     OutlinedTextField(value,change,singleLine=true,label={Text(label)},modifier=Modifier.fillMaxWidth().padding(vertical=3.dp),
         visualTransformation=if(hidden)PasswordVisualTransformation() else VisualTransformation.None,
         keyboardOptions=KeyboardOptions(keyboardType=if(hidden) KeyboardType.Password else KeyboardType.Text))
+}
+
+/**
+ * Apple's progress entitlement is not made into a fake Android preference. Provider/storage
+ * pages, credentials and existing backup/cache behavior stay in the shared Sources workflow.
+ */
+@Composable private fun GameCloudUnsupportedProgress(accent:Color){
+    val sync=tr("Sync progress")
+    val now=tr("Sync now")
+    val quiet=Color.White.copy(alpha=.45f)
+    val spectrum=LocalAppearance.current==Appearance.Spectrum
+    val switchShape=if(spectrum)androidx.compose.ui.graphics.RectangleShape else androidx.compose.foundation.shape.CircleShape
+    val explanation=if(LocalConfiguration.current.locales[0].language=="ru")
+        "Синхронизация игрового прогресса через iCloud доступна только на устройствах Apple."
+        else "iCloud game progress is available only on Apple devices."
+    Column(Modifier.fillMaxWidth().padding(bottom=2.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
+        Row(Modifier.fillMaxWidth().heightIn(min=44.dp).semantics(mergeDescendants=true){
+            contentDescription=sync;role=Role.Switch;toggleableState=ToggleableState.Off;disabled()
+        },verticalAlignment=Alignment.CenterVertically){
+            SourceLabel(sync,15,Modifier.weight(1f),quiet)
+            Box(Modifier.size(if(spectrum)42.dp else 51.dp,if(spectrum)23.dp else 31.dp)
+                .background(Color.White.copy(alpha=.12f),switchShape).padding(4.dp),contentAlignment=Alignment.CenterStart){
+                Box(Modifier.size(if(spectrum)15.dp else 23.dp).background(Color.White.copy(alpha=.36f),switchShape))
+            }
+        }
+        Box(Modifier.heightIn(min=44.dp).semantics{contentDescription=now;role=Role.Button;disabled()},contentAlignment=Alignment.CenterStart){
+            SourceLabel(now,15,color=accent.copy(alpha=.45f))
+        }
+        SourceLabel(explanation,12,color=Color.White.copy(alpha=.65f))
+    }
 }
 
 @Composable private fun TelegramPanel(onPlay:(List<Track>,Int)->Unit){

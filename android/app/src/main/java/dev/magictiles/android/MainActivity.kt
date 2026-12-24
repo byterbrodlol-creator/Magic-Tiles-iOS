@@ -184,7 +184,10 @@ internal val MagicAppleScheme = darkColorScheme(primary = Color(0xffff375f), onP
                         MaterialTheme(colorScheme=MagicSpectrumScheme){
                             scenes.SaveableStateProvider("game") {
                                 GameScreen(onMusic=openMusic,dockTab=gameTab,onDockVisibility={gameDock=it},externalDock=true,
-                                    onGameplayActive={gameplayActive=it})
+                                    onGameplayActive={gameplayActive=it},settingsLanguage=language,onSettingsLanguage=selectLanguage,
+                                    onReplayGuide={
+                                        scenes.removeState("intro");overlay="";gameTab=1;intro=true
+                                    })
                             }
                         }
                     },player={returnToGame->

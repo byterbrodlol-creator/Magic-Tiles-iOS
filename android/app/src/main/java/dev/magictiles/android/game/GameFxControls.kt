@@ -20,6 +20,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.*
+import kotlin.math.roundToInt
 
 @Composable internal fun GameFxDisclosure(label:String,value:String,expanded:Boolean,accent:Color,spectrum:Boolean,set:()->Unit){
     val reduced=rhythmReduced()
@@ -59,28 +60,29 @@ import androidx.compose.ui.unit.*
 /** SpectrumValueSlider in normal points; interaction, accessibility increments and keyboard
  * changes all feed the same clamped value. Existing persistence policy still saves on release. */
 @Composable internal fun GameFxSlider(label:String,value:Float,bounds:ClosedFloatingPointRange<Float>,accent:Color,spectrum:Boolean,
-                                     change:(Float)->Unit,finish:()->Unit){
+                                     change:(Float)->Unit,finish:()->Unit,step:Float?=null,enabled:Boolean=true,modifier:Modifier=Modifier){
     val reduced=rhythmReduced();var dragging by remember{mutableStateOf(false)}
     val zoom by animateFloatAsState(if(!reduced&&dragging)1.16f else 1f,if(reduced)snap() else spring(.69f,knobStiffness(.25f)),label="value knob")
     val current by rememberUpdatedState(value)
     val adjust by rememberUpdatedState(change);val done by rememberUpdatedState(finish)
     val lo=bounds.start;val hi=bounds.endInclusive;val span=hi-lo
     fun discrete(new:Float):Boolean{
-        val target=new.coerceIn(lo,hi);if(target==current)return false
+        val target=RhythmControlRules.quantize(new,lo,hi,step);if(!enabled||target==current)return false
         adjust(target);done();return true
     }
-    BoxWithConstraints(Modifier.fillMaxWidth().height(44.dp).semantics {
-        contentDescription=label;progressBarRangeInfo=ProgressBarRangeInfo(value,bounds)
-        setProgress{discrete(it)}
-    }.onKeyEvent{e->if(e.type!=KeyEventType.KeyDown)false else when(e.key){
-        Key.DirectionRight,Key.DirectionUp->discrete(current+span*.05f)
-        Key.DirectionLeft,Key.DirectionDown->discrete(current-span*.05f)
+    BoxWithConstraints(modifier.fillMaxWidth().height(44.dp).graphicsLayer{alpha=if(enabled)1f else .42f}.semantics {
+        contentDescription=label;progressBarRangeInfo=ProgressBarRangeInfo(value,bounds,step?.let{((span/it).roundToInt()-1).coerceAtLeast(0)}?:0)
+        if(enabled)setProgress{discrete(it)} else disabled()
+    }.onKeyEvent{e->if(!enabled||e.type!=KeyEventType.KeyDown)false else when(e.key){
+        Key.DirectionRight,Key.DirectionUp->discrete(current+(step?:span*.05f))
+        Key.DirectionLeft,Key.DirectionDown->discrete(current-(step?:span*.05f))
         else->false
-    }}.focusable().pointerInput(lo,hi){
+    }}.focusable(enabled).pointerInput(lo,hi,step,enabled){
+        if(!enabled)return@pointerInput
         awaitEachGesture {
             val down=awaitFirstDown();val id=down.id
             val h=10.dp.toPx();val travel=(size.width-2*h).coerceAtLeast(1f)
-            fun applyX(x:Float){adjust(lo+span*((x-h)/travel).coerceIn(0f,1f))}
+            fun applyX(x:Float){adjust(RhythmControlRules.quantize(lo+span*((x-h)/travel).coerceIn(0f,1f),lo,hi,step))}
             dragging=true
             try {
                 applyX(down.position.x);down.consume()

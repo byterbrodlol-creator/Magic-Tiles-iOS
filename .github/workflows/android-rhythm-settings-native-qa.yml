@@ -1,0 +1,474 @@
+name: Native RHYTHM game Settings Android debug package
+
+on:
+  push:
+    branches: ['codex/android-rhythm-settings-native-qa']
+    paths: ['.github/workflows/android-rhythm-settings-native-qa.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-rhythm-settings-native-qa
+  cancel-in-progress: false
+
+jobs:
+  compile-verified-package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    steps:
+      - name: Checkout the exact public candidate and its base
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Require this branch, the approved Android inputs and one workflow
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          import re
+          import subprocess
+
+          BASE = "28ac79d713e8c20e090009f76051cad5345a0e35"
+          BASE_TREE = "6ab72eaf982861408ad714bfc30ee661bf7a6789"
+          BRANCH = "refs/heads/codex/android-rhythm-settings-native-qa"
+          WORKFLOW = b".github/workflows/android-rhythm-settings-native-qa.yml"
+          PATH_DIGEST = "83e1bf1f7af2627fef21d951d02aa098fe0eaca9ba67c28d37f6e65e75333993"
+          TREES = {"android": "fe9a130853cf66d4d958fb843b12c185e6ac843c", "android/app/src/main": "e6dd9bfb71acd9e3d1947318e8c3be40bb9f8a36", "android/app/src/test": "6e30ddda8ec6f4a56e6aba6b40ab201fd296a852", "android/app/src/androidTest": "c41bb4293aed2c710c6b6d4a3ecf157e1739ffc0", "android/app/build.gradle.kts": "21e8c25271291b309800f9ae6d9796503f5e647b", "Native": "12076518c5292d0088ca27ce25c2aaf4ceda12bb", "PhononCore": "3a3ab6ee556da1cf2f4478bb334da9b861872495"}
+          APPROVED = ["android/app/src/androidTest/java/dev/magictiles/android/game/GameAppearancePreviewsTest.kt", "android/app/src/androidTest/java/dev/magictiles/android/game/GameSettingsHierarchyTest.kt", "android/app/src/androidTest/java/dev/magictiles/android/game/RhythmCalibrationControlTest.kt", "android/app/src/androidTest/java/dev/magictiles/android/game/RhythmLyricSettingsUiTest.kt", "android/app/src/main/java/dev/magictiles/android/MainActivity.kt", "android/app/src/main/java/dev/magictiles/android/game/BoardImpactOptions.kt", "android/app/src/main/java/dev/magictiles/android/game/GameAppearancePreviewRules.kt", "android/app/src/main/java/dev/magictiles/android/game/GameAppearancePreviews.kt", "android/app/src/main/java/dev/magictiles/android/game/GameFxControls.kt", "android/app/src/main/java/dev/magictiles/android/game/GameLooks.kt", "android/app/src/main/java/dev/magictiles/android/game/GameLyricPainter.kt", "android/app/src/main/java/dev/magictiles/android/game/GameProgressUi.kt", "android/app/src/main/java/dev/magictiles/android/game/GameRun.kt", "android/app/src/main/java/dev/magictiles/android/game/GameScreen.kt", "android/app/src/main/java/dev/magictiles/android/game/GameThemeStudio.kt", "android/app/src/main/java/dev/magictiles/android/game/GoldenRailMotion.kt", "android/app/src/main/java/dev/magictiles/android/game/MatchPresentation.kt", "android/app/src/main/java/dev/magictiles/android/game/MatchScreen.kt", "android/app/src/main/java/dev/magictiles/android/game/RhythmBackgroundLyrics.kt", "android/app/src/main/java/dev/magictiles/android/game/RhythmCalibrationChrome.kt", "android/app/src/main/java/dev/magictiles/android/game/RhythmControlRules.kt", "android/app/src/main/java/dev/magictiles/android/game/RhythmGamePaint.kt", "android/app/src/main/java/dev/magictiles/android/game/RhythmGameplayFeedback.kt", "android/app/src/main/java/dev/magictiles/android/game/RhythmGoldenRail.kt", "android/app/src/main/java/dev/magictiles/android/game/RhythmHapticsControl.kt", "android/app/src/main/java/dev/magictiles/android/game/RhythmLocalPalette.kt", "android/app/src/main/java/dev/magictiles/android/game/RhythmLyricIllustrations.kt", "android/app/src/main/java/dev/magictiles/android/game/RhythmLyricSettingsModel.kt", "android/app/src/main/java/dev/magictiles/android/game/RhythmMedalGeometry.java", "android/app/src/main/java/dev/magictiles/android/game/RhythmMedalMarks.kt", "android/app/src/main/java/dev/magictiles/android/game/RhythmMenu.kt", "android/app/src/main/java/dev/magictiles/android/game/RhythmPlaylistLibrary.kt", "android/app/src/main/java/dev/magictiles/android/game/RhythmSettingsMarks.kt", "android/app/src/main/java/dev/magictiles/android/game/RhythmSettingsNavigation.kt", "android/app/src/main/java/dev/magictiles/android/game/RhythmSettingsPolicy.kt", "android/app/src/main/java/dev/magictiles/android/game/RhythmSettingsSpotlight.kt", "android/app/src/main/java/dev/magictiles/android/game/RhythmSystemSettings.kt", "android/app/src/main/java/dev/magictiles/android/game/RouteTimingDialog.kt", "android/app/src/main/java/dev/magictiles/android/sources/SourcesScreen.kt", "android/app/src/test/java/dev/magictiles/android/game/GameAppearancePreviewRulesTest.kt", "android/app/src/test/java/dev/magictiles/android/game/GoldenRailMotionTest.kt", "android/app/src/test/java/dev/magictiles/android/game/RhythmControlRulesTest.kt", "android/app/src/test/java/dev/magictiles/android/game/RhythmLyricSettingsModelTest.kt", "android/app/src/test/java/dev/magictiles/android/game/RhythmMedalGeometryTest.kt", "android/app/src/test/java/dev/magictiles/android/game/RhythmSettingsPolicyTest.kt"]
+
+          def git(*args):
+              return subprocess.check_output(["git", *args], stderr=subprocess.DEVNULL)
+
+          def require(condition):
+              if not condition:
+                  raise ValueError()
+
+          def verify():
+              require(os.environ["GITHUB_REPOSITORY"] == "byterbrodlol-creator/Magic-Tiles-iOS")
+              require(os.environ["GITHUB_EVENT_NAME"] == "push" and os.environ["GITHUB_REF"] == BRANCH)
+              event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text())
+              head = git("rev-parse", "HEAD").decode("ascii").strip()
+              require(re.fullmatch(r"[a-f0-9]{40}", head) is not None)
+              require(event["ref"] == BRANCH and event["after"] == head == os.environ["GITHUB_SHA"])
+              require(event["created"] is True and event["deleted"] is False and event["forced"] is False)
+              require(event["before"] == "0" * 40)
+              parents = [line for line in git("cat-file", "-p", head).split(b"\n\n", 1)[0].splitlines() if line.startswith(b"parent ")]
+              require(parents == [b"parent " + BASE.encode("ascii")])
+              require(git("rev-parse", f"{BASE}^{{tree}}").strip() == BASE_TREE.encode("ascii"))
+              changed = git("diff", "--name-only", "--no-renames", "-z", BASE, head, "--").rstrip(b"\0").split(b"\0")
+              require(len(changed) == len(set(changed)) == 46 and WORKFLOW in changed)
+              approved = [p for p in changed if p != WORKFLOW]
+              require([p.decode("ascii") for p in approved] == APPROVED)
+              require(hashlib.sha256(b"\0".join(approved) + b"\0").hexdigest() == PATH_DIGEST)
+              require(not git("ls-tree", BASE, "--", WORKFLOW.decode("ascii")).strip())
+              require(git("ls-tree", head, "--", WORKFLOW.decode("ascii")).startswith(b"100644 blob "))
+              for path, digest in TREES.items():
+                  require(git("rev-parse", f"{head}:{path}").strip() == digest.encode("ascii"))
+
+          try:
+              verify()
+          except (Exception, KeyboardInterrupt):
+              print("package_scope=failed")
+              raise SystemExit(1)
+          print("package_scope=passed android_paths=45 workflow_paths=1 public_parents=1")
+          PY
+
+      - name: Use JDK 17 for the repository's checksum-pinned Gradle wrapper
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Provision standard Android lint build components only
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          if ! "${ANDROID_HOME:?}/cmdline-tools/latest/bin/sdkmanager" --install               'platforms;android-35' 'build-tools;35.0.0' 'ndk;27.2.12479018' 'cmake;3.22.1'               </dev/null >"$RUNNER_TEMP/lint-sdk.log" 2>&1; then
+            printf '%s\n' 'lint_sdk=failed'
+            exit 1
+          fi
+          printf '%s\n' 'lint_sdk=passed'
+
+      - name: Verify the synthetic JVM test media encoder
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          encoder="$RUNNER_TEMP/package-encoder.log"
+          if ! command -v ffmpeg >/dev/null; then
+            if ! { sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends ffmpeg; } >"$encoder" 2>&1; then
+              printf '%s\n' 'fixture_encoder=failed'
+              exit 1
+            fi
+          fi
+          if ! { ffmpeg -hide_banner -encoders >"$encoder" 2>&1 && grep -q ' libmp3lame ' "$encoder"; }; then
+            printf '%s\n' 'fixture_encoder=failed'
+            exit 1
+          fi
+          printf '%s\n' 'fixture_encoder=passed'
+
+      - name: Run lint first, assemble both APKs, and run all JVM tests
+        working-directory: android
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os
+          from pathlib import Path, PurePosixPath
+          import posixpath
+          import re
+          import subprocess
+          import tempfile
+          import xml.etree.ElementTree as ET
+
+          APPROVED_SOURCES = frozenset(["android/app/src/androidTest/java/dev/magictiles/android/game/GameAppearancePreviewsTest.kt", "android/app/src/androidTest/java/dev/magictiles/android/game/GameSettingsHierarchyTest.kt", "android/app/src/androidTest/java/dev/magictiles/android/game/RhythmCalibrationControlTest.kt", "android/app/src/androidTest/java/dev/magictiles/android/game/RhythmLyricSettingsUiTest.kt", "android/app/src/main/java/dev/magictiles/android/MainActivity.kt", "android/app/src/main/java/dev/magictiles/android/game/BoardImpactOptions.kt", "android/app/src/main/java/dev/magictiles/android/game/GameAppearancePreviewRules.kt", "android/app/src/main/java/dev/magictiles/android/game/GameAppearancePreviews.kt", "android/app/src/main/java/dev/magictiles/android/game/GameFxControls.kt", "android/app/src/main/java/dev/magictiles/android/game/GameLooks.kt", "android/app/src/main/java/dev/magictiles/android/game/GameLyricPainter.kt", "android/app/src/main/java/dev/magictiles/android/game/GameProgressUi.kt", "android/app/src/main/java/dev/magictiles/android/game/GameRun.kt", "android/app/src/main/java/dev/magictiles/android/game/GameScreen.kt", "android/app/src/main/java/dev/magictiles/android/game/GameThemeStudio.kt", "android/app/src/main/java/dev/magictiles/android/game/GoldenRailMotion.kt", "android/app/src/main/java/dev/magictiles/android/game/MatchPresentation.kt", "android/app/src/main/java/dev/magictiles/android/game/MatchScreen.kt", "android/app/src/main/java/dev/magictiles/android/game/RhythmBackgroundLyrics.kt", "android/app/src/main/java/dev/magictiles/android/game/RhythmCalibrationChrome.kt", "android/app/src/main/java/dev/magictiles/android/game/RhythmControlRules.kt", "android/app/src/main/java/dev/magictiles/android/game/RhythmGamePaint.kt", "android/app/src/main/java/dev/magictiles/android/game/RhythmGameplayFeedback.kt", "android/app/src/main/java/dev/magictiles/android/game/RhythmGoldenRail.kt", "android/app/src/main/java/dev/magictiles/android/game/RhythmHapticsControl.kt", "android/app/src/main/java/dev/magictiles/android/game/RhythmLocalPalette.kt", "android/app/src/main/java/dev/magictiles/android/game/RhythmLyricIllustrations.kt", "android/app/src/main/java/dev/magictiles/android/game/RhythmLyricSettingsModel.kt", "android/app/src/main/java/dev/magictiles/android/game/RhythmMedalGeometry.java", "android/app/src/main/java/dev/magictiles/android/game/RhythmMedalMarks.kt", "android/app/src/main/java/dev/magictiles/android/game/RhythmMenu.kt", "android/app/src/main/java/dev/magictiles/android/game/RhythmPlaylistLibrary.kt", "android/app/src/main/java/dev/magictiles/android/game/RhythmSettingsMarks.kt", "android/app/src/main/java/dev/magictiles/android/game/RhythmSettingsNavigation.kt", "android/app/src/main/java/dev/magictiles/android/game/RhythmSettingsPolicy.kt", "android/app/src/main/java/dev/magictiles/android/game/RhythmSettingsSpotlight.kt", "android/app/src/main/java/dev/magictiles/android/game/RhythmSystemSettings.kt", "android/app/src/main/java/dev/magictiles/android/game/RouteTimingDialog.kt", "android/app/src/main/java/dev/magictiles/android/sources/SourcesScreen.kt", "android/app/src/test/java/dev/magictiles/android/game/GameAppearancePreviewRulesTest.kt", "android/app/src/test/java/dev/magictiles/android/game/GoldenRailMotionTest.kt", "android/app/src/test/java/dev/magictiles/android/game/RhythmControlRulesTest.kt", "android/app/src/test/java/dev/magictiles/android/game/RhythmLyricSettingsModelTest.kt", "android/app/src/test/java/dev/magictiles/android/game/RhythmMedalGeometryTest.kt", "android/app/src/test/java/dev/magictiles/android/game/RhythmSettingsPolicyTest.kt"])
+          TASKS = (
+              (":app:lintDebug", 1, None),
+              (":app:assembleDebug", 2, Path("app/build/outputs/apk/debug/app-debug.apk")),
+              (":app:assembleDebugAndroidTest", 2, Path("app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk")),
+              (":app:testDebugUnitTest", 2, None),
+          )
+          XML = Path("app/build/reports/lint-results-debug.xml")
+          HTML = Path("app/build/reports/lint-results-debug.html")
+          LIMIT = 12 * 1024 * 1024
+          EXPECTED_MIN_TESTS = 265
+          REQUIRED_JVM = frozenset({
+              ("dev.magictiles.android.game.GamePlaybackGainTest", "startup"),
+              ("dev.magictiles.android.game.GamePlaybackGainTest", "updates"),
+              ("dev.magictiles.android.game.GamePlaybackGainTest", "ownerThread"),
+              ("dev.magictiles.android.game.GamePlaybackGainTest", "lifecycle"),
+              ("dev.magictiles.android.game.GamePlaybackGainTest", "normalization"),
+              ("dev.magictiles.android.player.SpectrumRailOutlineTest", "cachedOutlineMatchesShippedFloatGeometryAcrossSizeDensityThemeAndMorph"),
+              ("dev.magictiles.android.player.SpectrumRailOutlineTest", "playbackFractionsOnlyChangeClipLocationAndGapNeverInverts"),
+              ("dev.magictiles.android.player.SpectrumRailOutlineTest", "waveformAndVinylAreStillSeparateGeometricInputs"),
+              ("dev.magictiles.android.game.GameAppearancePreviewRulesTest", "allEightPreviewPresetsAndAutoSeed"),
+              ("dev.magictiles.android.game.GameAppearancePreviewRulesTest", "bothPreviewClocksUseSwiftReferenceDateAndAspect"),
+              ("dev.magictiles.android.game.GameAppearancePreviewRulesTest", "clippedOrCoveredTickerDoesNotReadClockOrScheduleAnyWork"),
+              ("dev.magictiles.android.game.GameAppearancePreviewRulesTest", "exactPreviewScoreActuallyVisitsSevenCompositions"),
+              ("dev.magictiles.android.game.GameAppearancePreviewRulesTest", "exactSyntheticScoreUsesAllFourBands"),
+              ("dev.magictiles.android.game.GameAppearancePreviewRulesTest", "resumeKeepsAbsolutePhaseAfterManyCyclesAtTheSameCadence"),
+              ("dev.magictiles.android.game.GameAppearancePreviewRulesTest", "sensitivityMakesAccentPreviewSeekableAndSelectsStrongest"),
+              ("dev.magictiles.android.game.GameAppearancePreviewRulesTest", "slidersQuantizeAndSanitize"),
+              ("dev.magictiles.android.game.GameAppearancePreviewRulesTest", "tilesUseNativeGridAndStableChoiceGeometry"),
+              ("dev.magictiles.android.game.GameAppearancePreviewRulesTest", "viewportNeedsActualClippedPixelsAndAnUncoveredStartedWindow"),
+              ("dev.magictiles.android.game.GoldenRailMotionTest", "emittersRespectAllSourceCutoffsAndExpire"),
+              ("dev.magictiles.android.game.GoldenRailMotionTest", "exactSourceCountsSeedsPaletteAndScaleForThirdSixthAndRegularCrowns"),
+              ("dev.magictiles.android.game.GoldenRailMotionTest", "fallingCrownUsesSourceAnglesAndThreeTaperedTrails"),
+              ("dev.magictiles.android.game.GoldenRailMotionTest", "landingRotationBounceFlashAndGlintMatchReference"),
+              ("dev.magictiles.android.game.GoldenRailMotionTest", "liveBloomsAreBehindAllSixMedalsAndQuietBypassesCallbacks"),
+              ("dev.magictiles.android.game.GoldenRailMotionTest", "quieterDisplayAndRestartNeverReplayOrReferencePastHosts"),
+              ("dev.magictiles.android.game.GoldenRailMotionTest", "uiTimelineSupportsSameFrameGroupedAwardsAndOverlappingNewEventsWithoutReplay"),
+              ("dev.magictiles.android.game.RhythmControlRulesTest", "holdCueShowsOnsetThenActualAwardWithoutChangingHeldPoints"),
+              ("dev.magictiles.android.game.RhythmControlRulesTest", "legacyAndInvalidIntensityNeverSilentlyBecomeACustomPulse"),
+              ("dev.magictiles.android.game.RhythmControlRulesTest", "levelsAndAudioOffsetShareExactBoundsButNotUnits"),
+              ("dev.magictiles.android.game.RhythmControlRulesTest", "rollingDigitsUseShortestPathAndStayAlignedWhenCarrying"),
+              ("dev.magictiles.android.game.RhythmControlRulesTest", "timingLabelsRemainSeparateFromScoreJudgment"),
+              ("dev.magictiles.android.game.RhythmLyricSettingsModelTest", "legacyKineticValuesMigrateAndInvalidPreferencesDoNotExposeBogusCards"),
+              ("dev.magictiles.android.game.RhythmLyricSettingsModelTest", "letterLimitDoesNotAffectSingleGlyphOrShortWords"),
+              ("dev.magictiles.android.game.RhythmLyricSettingsModelTest", "nativeKineticFixtureBalancesRowsAndAutoBagsNeverRepeatAcrossBoundary"),
+              ("dev.magictiles.android.game.RhythmLyricSettingsModelTest", "opacitySnapsToHundredthsAcrossTheFullUsableRail"),
+              ("dev.magictiles.android.game.RhythmLyricSettingsModelTest", "selectedTileSettlesAndReducedMotionNeverFlashes"),
+              ("dev.magictiles.android.game.RhythmLyricSettingsModelTest", "springBudgetRespectsCueTimeAndFinishesExactly"),
+              ("dev.magictiles.android.game.RhythmMedalGeometryTest", "keepsRailCrownDistinctAndOnlyFillsEarnedSlots"),
+              ("dev.magictiles.android.game.RhythmMedalGeometryTest", "staticCrownIsNativeAndHasSeparateBase"),
+              ("dev.magictiles.android.game.RhythmSettingsPolicyTest", "independentLayersFollowTheNativePlaylistSweep"),
+              ("dev.magictiles.android.game.RhythmSettingsPolicyTest", "respectsWindowRefreshCeilingAndExistingModes"),
+              ("dev.magictiles.android.game.RhythmSettingsPolicyTest", "sourceOwnedSpectrumGlyphsStaySeparateFromLegacyFallbacks"),
+          })
+          PHASES = {
+              ":app:compileDebugKotlin": "kotlin_compile", ":app:compileDebugAndroidTestKotlin": "kotlin_compile",
+              ":app:compileDebugUnitTestKotlin": "kotlin_compile", ":app:compileDebugJavaWithJavac": "java_compile",
+              ":app:configureCMakeDebug": "native_configure", ":app:buildCMakeDebug": "native_compile",
+              ":app:externalNativeBuildDebug": "native_compile", ":app:generateLibraryFixture": "fixture",
+              ":app:checkDebugAarMetadata": "dependency_metadata", ":app:checkDebugDuplicateClasses": "duplicate_classes",
+              ":app:mergeDebugNativeLibs": "native_merge", ":app:processDebugResources": "android_resources",
+              ":app:mergeDebugResources": "android_resources", ":app:processDebugMainManifest": "android_manifest",
+              ":app:processDebugAndroidTestManifest": "android_manifest", ":app:mergeExtDexDebug": "dex",
+              ":app:packageDebug": "app_package", ":app:packageDebugAndroidTest": "test_package",
+              ":app:testDebugUnitTest": "jvm_test", ":app:lintAnalyzeDebug": "lint_analysis",
+              ":app:lintReportDebug": "lint_reporting", ":app:lintDebug": "lint",
+          }
+          ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
+          TASK_FAILURE = re.compile(r"^(?:> Task (:[A-Za-z0-9_:]+)(?:\[[A-Za-z0-9_.-]+\])? FAILED|Execution failed for task '(:[A-Za-z0-9_:]+)(?:\[[A-Za-z0-9_.-]+\])?'\.)\s*$", re.M)
+          # Known Android/Compose identifiers only. Path and line are checked separately.
+          RULES = frozenset("""
+          AccessModifier CheckResult ClickableViewAccessibility ContentDescription CoroutineCreationDuringComposition
+          DefaultLocale DiscouragedApi DrawAllocation DuplicateIds ForegroundServicePermission ForegroundServiceType
+          FragmentBackPressed GetContentDescription HardcodedText InlinedApi InvalidPackage JavascriptInterface
+          LintError LocalContextResourcesRead ModifierFactoryExtensionFunction ModifierFactoryReturnType
+          ModifierMissing ModifierNodeInspectableProperties ModifierParameter MutableCollectionMutableState NewApi
+          ObsoleteSdkInt OldTargetApi OnClick ParcelCreator RememberInComposition RepeatOnLifecycleWrongUsage
+          RestrictedApi ReturnFromAwaitPointerEventScope SetJavaScriptEnabled SetTextI18n SimpleDateFormat
+          StateFlowValueCalledInComposition StaticFieldLeak SwitchIntDef TwoAwaitPointerEventScopes
+          UnrememberedAnimatable UnrememberedMutableInteractionSource UnrememberedMutableState
+          UnsafeImplicitIntentLaunch UnsafeOptInUsageError UnusedAttribute UnusedBoxWithConstraintsScope
+          UnusedMaterial3ScaffoldPaddingParameter UnusedMaterialScaffoldPaddingParameter UnusedTransitionTargetStateParameter
+          UseKtx UseRequiresApi VisibleForTests WakeLock WrongCall WrongConstant WrongFolder WrongThread
+          """.split())
+          STDOUT = re.compile(r"^([A-Za-z0-9_./-]{1,2048}):([1-9][0-9]{0,6})(?::[0-9]{1,7})?: (?:Error|Fatal): [^\n\r]{0,3000} \[([A-Za-z][A-Za-z0-9]{0,62})\]$", re.M)
+
+          def git(*args):
+              return subprocess.check_output(["git", *args], stderr=subprocess.DEVNULL)
+
+          def public_sources():
+              tree = git("ls-tree", "-r", "--full-tree", "-z", "HEAD", "--", ":/android/app/src/", ":/android/app/build.gradle.kts")
+              paths = {}
+              for entry in tree.rstrip(b"\0").split(b"\0"):
+                  meta, encoded = entry.split(b"\t", 1)
+                  mode, kind, oid = meta.decode("ascii").split()
+                  if mode not in {"100644", "100755"} or kind!="blob" or not re.fullmatch(r"[a-f0-9]{40}", oid):
+                      continue
+                  try:
+                      path = encoded.decode("ascii")
+                  except UnicodeDecodeError:
+                      continue
+                  if not re.fullmatch(r"android/app/(?:src/[A-Za-z0-9_./-]+|build\.gradle\.kts)", path):
+                      continue
+                  if PurePosixPath(path).suffix not in {".kt", ".java", ".xml", ".kts"} or {"..", "."} & set(path.split("/")):
+                      continue
+                  if path in APPROVED_SOURCES:
+                      paths[path] = oid
+              if set(paths) != APPROVED_SOURCES:
+                  raise ValueError()
+              return paths
+
+          def public_path(raw, root, allowed):
+              if not isinstance(raw, str) or not re.fullmatch(r"[A-Za-z0-9_./-]{1,2048}", raw) or raw.startswith("//"):
+                  return None
+              roots = (root, root/"android", root/"android/app", root/"android/app/build/reports")
+              resolved = []
+              for directory in roots if not raw.startswith("/") else (root,):
+                  normalized = posixpath.normpath(posixpath.join(directory.as_posix(), raw))
+                  prefix = root.as_posix() + "/"
+                  if normalized.startswith(prefix) and normalized[len(prefix):] in allowed:
+                      resolved.append(normalized[len(prefix):])
+              matches = set(resolved)
+              return next(iter(matches)) if len(matches)==1 else None
+
+          def safe_issue(rule, candidate, lineno, root, allowed, line_count):
+              if rule not in RULES or not re.fullmatch(r"[A-Za-z][A-Za-z0-9]{0,62}", rule):
+                  return None
+              if not re.fullmatch(r"[1-9][0-9]{0,6}", lineno):
+                  return None
+              path = public_path(candidate, root, allowed)
+              if path is None or int(lineno)>line_count(path):
+                  return None
+              return rule, path, int(lineno)
+
+          def xml_issues(raw, root, allowed, line_count):
+              if not raw or len(raw)>LIMIT or b"<!DOCTYPE" in raw.upper() or b"<!ENTITY" in raw.upper():
+                  raise ValueError()
+              report = ET.fromstring(raw)
+              if report.tag!="issues":
+                  raise ValueError()
+              issues = set()
+              count = withheld = 0
+              for node in report.findall("issue"):
+                  if node.get("severity") not in {"Error", "Fatal"}:
+                      continue
+                  count += 1
+                  matches = {safe_issue(node.get("id",""), loc.get("file"), loc.get("line",""), root, allowed, line_count)
+                             for loc in node.findall("location")}
+                  matches.discard(None)
+                  issues.update(matches)
+                  withheld += not matches
+              return count, withheld, issues
+
+          def lint_receipt(code, log, root, allowed, line_count, report=XML, html=HTML):
+              valid = False
+              count = withheld = 0
+              issues = set()
+              try:
+                  with report.open("rb") as stream:
+                      count, withheld, issues = xml_issues(stream.read(LIMIT+1), root, allowed, line_count)
+                      valid = True
+              except (OSError, ValueError, ET.ParseError, subprocess.SubprocessError):
+                  pass
+              fallback_lines = fallback_retained = 0
+              if code and not issues:
+                  for match in STDOUT.finditer(ANSI.sub("",log)):
+                      fallback_lines += 1
+                      safe = safe_issue(match[3],match[1],match[2],root,allowed,line_count)
+                      if safe is not None:
+                          fallback_retained += 1
+                          issues.add(safe)
+              for rule, path, line in sorted(issues)[:25]:
+                  print(f"lint_rule={rule} source={PurePosixPath(path).name} line={line}")
+              print(f"lint_receipt xml_exists={int(report.is_file())} xml_valid={int(valid)} html_exists={int(html.is_file())} xml_errors={count} withheld={withheld} fallback_lines={fallback_lines} fallback_retained={fallback_retained} emitted={min(len(issues),25)} truncated={int(len(issues)>25)}")
+              return code == 0 and valid and count == 0 and not issues
+
+          def failure_phase(log, code):
+              clean = ANSI.sub("",log)
+              for a,b in TASK_FAILURE.findall(clean):
+                  name = a or b
+                  if name in PHASES:
+                      return PHASES[name]
+              for rx,label in (
+                  (r"license.*not (?:been )?accepted|SDK location not found", "sdk_configuration"),
+                  (r"Could not resolve all|Could not find [A-Za-z0-9_.-]+:[A-Za-z0-9_.-]+:", "dependency_resolution"),
+                  (r"OutOfMemoryError|Gradle build daemon disappeared", "memory_or_daemon"),
+              ):
+                  if re.search(rx,clean,re.I):
+                      return label
+              return "process_signal" if code<0 else "unclassified"
+
+          def verify_jvm_results():
+              reports = sorted(Path("app/build/test-results/testDebugUnitTest").glob("TEST-*.xml"))
+              if not reports:
+                  raise ValueError()
+              passed = skipped = 0
+              observed = set()
+              for path in reports:
+                  if path.stat().st_size>LIMIT:
+                      raise ValueError()
+                  tests = ET.parse(path).getroot()
+                  if tests.tag!="testsuite" or int(tests.attrib["failures"]) or int(tests.attrib["errors"]):
+                      raise ValueError()
+                  all_nodes = tests.findall("testcase")
+                  ignored = sum(case.find("skipped") is not None for case in all_nodes)
+                  if len(all_nodes)!=int(tests.attrib["tests"]) or ignored!=int(tests.attrib["skipped"]):
+                      raise ValueError()
+                  if any(case.find("failure") is not None or case.find("error") is not None for case in all_nodes):
+                      raise ValueError()
+                  observed.update((case.attrib.get("classname",tests.attrib.get("name","")),case.attrib.get("name",""))
+                                  for case in all_nodes if case.find("skipped") is None)
+                  passed += len(all_nodes)-ignored
+                  skipped += ignored
+              matched = len(REQUIRED_JVM & observed)
+              print(f"jvm_tests_passed={passed} jvm_tests_skipped={skipped} scoped_cases_passed={matched}")
+              if passed<EXPECTED_MIN_TESTS or skipped or matched!=len(REQUIRED_JVM):
+                  raise ValueError()
+
+          def main():
+              try:
+                  root=Path(git("rev-parse","--show-toplevel").decode("utf-8").strip())
+                  allowed=public_sources()
+                  env=dict(os.environ,GRADLE_USER_HOME=str(Path(os.environ["RUNNER_TEMP"])/"exact-package-gradle"))
+              except (OSError, ValueError, subprocess.SubprocessError):
+                  print("package_gate=failed phase=source_inventory")
+                  return 1
+              lines={}
+              def line_count(path):
+                  if path not in lines:
+                      lines[path]=len(git("cat-file","blob",allowed[path]).splitlines())
+                  return lines[path]
+
+              for task, workers, output in TASKS:
+                  failure = None
+                  try:
+                      with tempfile.TemporaryFile() as raw:
+                          code=subprocess.run(
+                              ["./gradlew","--no-daemon","--no-build-cache","--console=plain",
+                               f"--max-workers={workers}","-Pkotlin.compiler.execution.strategy=in-process",task],
+                              env=env, stdin=subprocess.DEVNULL, stdout=raw, stderr=subprocess.STDOUT, check=False,
+                          ).returncode
+                          raw.seek(max(0,raw.seek(0,os.SEEK_END)-LIMIT))
+                          log=raw.read(LIMIT).decode("utf-8","replace")
+                      if task==":app:lintDebug":
+                          if not lint_receipt(code,log,root,allowed,line_count):
+                              failure=failure_phase(log,code) if code else "lint_report_gate"
+                      elif code:
+                          failure=failure_phase(log,code)
+                      elif output is not None and (not output.is_file() or output.stat().st_size==0):
+                          failure="missing_package"
+                      elif task==":app:testDebugUnitTest":
+                          verify_jvm_results()
+                  except (OSError, ValueError, KeyError, ET.ParseError, subprocess.SubprocessError):
+                      failure="missing_or_failed_receipt"
+                  if failure:
+                      print(f"gradle_task={task} status=failed phase={failure}")
+                      return 1
+                  print(f"gradle_task={task} status=passed")
+              print("package_gate=passed")
+              return 0
+
+          if __name__=="__main__":
+              raise SystemExit(main())
+          PY
+
+      - name: Verify both APK signatures and prepare only the debug download
+        id: package
+        working-directory: android
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import hashlib
+          import os
+          from pathlib import Path
+          import re
+          import shutil
+          import subprocess
+
+          app = Path("app/build/outputs/apk/debug/app-debug.apk")
+          test = Path("app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk")
+          tools = Path(os.environ["ANDROID_HOME"]) / "build-tools" / "35.0.0"
+
+          def signer(path):
+              output=subprocess.check_output([tools/"apksigner","verify","--verbose","--print-certs",path],stderr=subprocess.DEVNULL,text=True)
+              found=re.findall(r"^Signer #[0-9]+ certificate SHA-256 digest: ([0-9A-Fa-f]{64})$",output,re.M)
+              if len(found)!=1 or "Verified using v2 scheme (APK Signature Scheme v2): true" not in output.splitlines():
+                  raise ValueError()
+              return found[0].lower()
+
+          try:
+              certificate=signer(app)
+              if signer(test)!=certificate:
+                  raise ValueError()
+              badging=subprocess.check_output([tools/"aapt","dump","badging",app],stderr=subprocess.DEVNULL,text=True)
+              if not re.search(r"^package: name='dev\.magictiles\.android' versionCode='1' versionName='0\.45\.12-android\.1'(?:\s|$)",badging,re.M):
+                  raise ValueError()
+              if not {"application-debuggable","sdkVersion:'26'","targetSdkVersion:'35'"}.issubset(badging.splitlines()):
+                  raise ValueError()
+              native=re.search(r"^native-code:\s+([^\n]+)$",badging,re.M)
+              found_abis=set(re.findall(r"'([A-Za-z0-9_-]+)'",native[1])) if native else set()
+              allowed_abis={"armeabi-v7a","arm64-v8a","x86","x86_64"}
+              if not {"arm64-v8a","x86_64"}.issubset(found_abis) or not found_abis.issubset(allowed_abis):
+                  raise ValueError()
+              sha=os.environ["GITHUB_SHA"]
+              if not re.fullmatch(r"[a-f0-9]{40}",sha):
+                  raise ValueError()
+              directory=Path(os.environ["RUNNER_TEMP"])/"magic-tiles-rhythm-settings-native-debug"
+              directory.mkdir(exist_ok=False)
+              apk=directory/"Magic-Tiles-Android-debug.apk"
+              shutil.copyfile(app,apk)
+              with apk.open("rb") as f:
+                  digest=hashlib.file_digest(f,"sha256").hexdigest()
+              (directory/"SHA256SUMS").write_text(f"{digest}  Magic-Tiles-Android-debug.apk\n",encoding="ascii")
+              (directory/"PUBLIC-SIGNING.txt").write_text(f"signature_scheme=v2\napp_and_test_signed_by_same_certificate=true\ncertificate_sha256={certificate}\n",encoding="ascii")
+              (directory/"BUILD-BADGE.txt").write_text(
+                  "package=dev.magictiles.android\nbuild=debug\nversion_code=1\nversion_name=0.45.12-android.1\n"
+                  f"min_sdk=26\ntarget_sdk=35\nabis={','.join(sorted(found_abis))}\ncommit={sha}\n"
+                  "android_tree=fe9a130853cf66d4d958fb843b12c185e6ac843c\n"
+                  "verification=lint,assemble_debug,assemble_debug_android_test,jvm,signature\nandroid_device_tests=not_run\n",
+                  encoding="ascii",
+              )
+              with Path(os.environ["GITHUB_OUTPUT"]).open("a",encoding="ascii") as output:
+                  output.write("ready=true\n")
+          except (Exception, KeyboardInterrupt):
+              print("apk_verification=failed")
+              raise SystemExit(1)
+          print("apk_verification=passed package=dev.magictiles.android build=debug android_device_tests=not_run")
+          PY
+
+      - name: Publish only the verified debug APK and public receipts
+        if: ${{ success() && steps.package.outputs.ready == 'true' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: Magic-Tiles-Android-debug-rhythm-settings-native
+          path: |
+            ${{ runner.temp }}/magic-tiles-rhythm-settings-native-debug/Magic-Tiles-Android-debug.apk
+            ${{ runner.temp }}/magic-tiles-rhythm-settings-native-debug/SHA256SUMS
+            ${{ runner.temp }}/magic-tiles-rhythm-settings-native-debug/PUBLIC-SIGNING.txt
+            ${{ runner.temp }}/magic-tiles-rhythm-settings-native-debug/BUILD-BADGE.txt
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0

@@ -5,7 +5,13 @@ import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -24,6 +30,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.BlurredEdgeTreatment
@@ -33,10 +40,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.drawscope.clipPath
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -53,8 +58,13 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import coil.compose.AsyncImage
+import dev.magictiles.android.LearningCenter
 import dev.magictiles.android.library.LibraryStore
+import dev.magictiles.android.model.Appearance
+import dev.magictiles.android.model.LocalAppearance
+import dev.magictiles.android.sources.SourcesScreen
 import dev.magictiles.android.model.Track
+import dev.magictiles.android.settings.AccountClient
 import dev.magictiles.android.settings.tr
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -71,7 +81,8 @@ internal data class Result(val track:String,val difficulty:String,val score:Int,
 @Composable
 fun GameScreen(
     onMusic:()->Unit,dockTab:Int=1,onDockVisibility:(Boolean)->Unit={},externalDock:Boolean=false,
-    onGameplayActive:(Boolean)->Unit={}
+    onGameplayActive:(Boolean)->Unit={},settingsLanguage:String="system",
+    onSettingsLanguage:(String)->Unit={},onReplayGuide:()->Unit={}
 ) {
     val context=LocalContext.current
     val store=remember{LibraryStore.get(context)}
@@ -85,7 +96,8 @@ fun GameScreen(
     var lookDialog by remember{mutableStateOf(false)}
     var beatPulse by remember{mutableStateOf(prefs.getBoolean("beatPulse",true))}
     var lyricsWave by remember{mutableStateOf(prefs.getBoolean("lyricsWave",false))}
-    LaunchedEffect(context){runCatching{dev.magictiles.android.settings.AccountClient.get(context).initialize()}}
+    val profileOwner=remember(context){AccountClient.get(context)}
+    LaunchedEffect(context){runCatching{profileOwner.initialize()}}
     var difficulty by remember{mutableStateOf(runCatching{Difficulty.valueOf(prefs.getString("difficulty","NORMAL")!!)}.getOrDefault(Difficulty.NORMAL))}
     var selected by remember{mutableStateOf<GameSelection?>(null)}
     var running by remember{mutableStateOf(false)}
@@ -106,7 +118,12 @@ fun GameScreen(
     var progress by remember{mutableFloatStateOf(0f)}
     var job by remember{mutableStateOf<Job?>(null)}
     val latency=prefs.getFloat(RouteOffset.LEGACY,0f)
-    var haptics by remember{mutableStateOf(prefs.getBoolean("haptics",true))}
+    val vibrationPreference=remember(prefs){RhythmHapticsPreference(prefs)}
+    val vibrationLevel=remember(prefs){mutableIntStateOf(vibrationPreference.read())}
+    val haptics=vibrationLevel.intValue>0
+    var rollingScore by remember(prefs){mutableStateOf(prefs.getBoolean(RhythmControlRules.ROLLING_SCORE,true))}
+    var floatingPoints by remember(prefs){mutableStateOf(prefs.getBoolean(RhythmControlRules.FLOATING_POINTS,true))}
+    fun updateVibration(){vibrationLevel.intValue=vibrationPreference.read()}
     val oldStagePause=remember{prefs.getBoolean("stagePause",true)}
     var pauseBeforeCrowns by remember{mutableStateOf(prefs.getBoolean("pauseBeforeCrowns",oldStagePause))}
     var pauseBeforeEndless by remember{mutableStateOf(prefs.getBoolean("pauseBeforeEndless",oldStagePause))}
@@ -157,6 +174,9 @@ fun GameScreen(
         }
     }
     val song=selected
+    val inSettings=if(externalDock)dockTab==2 else showOptions
+    val profileSnapshot=if(inSettings||look=="Profile Adaptive")profileOwner.profile.collectAsState().value else null
+    val profilePalette=rhythmProfilePalette(profileSnapshot)
     var artTone by remember(song?.track?.artworkUri,look){mutableStateOf<GamePalette?>(null)}
     LaunchedEffect(song?.track?.artworkUri,look){
         artTone=null
@@ -167,7 +187,9 @@ fun GameScreen(
         val bitmap=(result.drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap
         artTone=bitmap?.let(GameLooks::artwork)
     }
-    val palette=remember(look,customLooks,artTone){GameLooks.resolve(look,customLooks,artTone)}
+    val palette=remember(look,customLooks,artTone,profilePalette){
+        if(look=="Profile Adaptive"&&profilePalette!=null)profilePalette else GameLooks.resolve(look,customLooks,artTone)
+    }
     val gameplayActive=(running&&song!=null)||matchGame
     val dockVisible=!gameplayActive&&!showMatch&&!showProgress&&!showAnalysis&&!showProfile&&!showVion&&!artworkOpen
     LaunchedEffect(dockVisible){onDockVisibility(dockVisible)}
@@ -195,64 +217,72 @@ fun GameScreen(
         VionScreen(tracks,onClose={showVion=false},onPlay={track,tiles->showVion=false;choose(track,tiles)},initialTrackId=song?.track?.id,initialDifficulty=difficulty,initialChart=song)
         return
     }
-    val gamePreferences: @Composable (Boolean) -> Unit = {embedded->
-            Column(Modifier.then(if(embedded)Modifier.fillMaxWidth() else Modifier.heightIn(max=450.dp).verticalScroll(rememberScrollState()))){
-                if(embedded){
-                    Text(tr("Interface"),fontWeight=FontWeight.Bold,color=Color.White)
-                    RhythmSegments(listOf("Spectrum","Legacy"),if(spectrumMenu)0 else 1,RhythmSpectrum.accent(palette.accent),Modifier.padding(vertical=8.dp),height=48.dp,legacy=!spectrumMenu){index->
-                        spectrumMenu=index==0;stylePrefs.edit().putString("style",if(spectrumMenu)"Spectrum" else "Legacy").apply()
-                    }
-                }
-                TextButton(onClick={showOptions=false;showTiming=true}){Text(tr("Audio timing"))}
-                TextButton(onClick={showOptions=false;lookDialog=true}){Text("Game theme")}
-                Text("Chart engine")
-                Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                    PhononChoice { selected?.let { choose(it.track) } }
-                }
-                val controlAccent=RhythmSpectrum.accent(palette.accent)
-                GameSettingToggle("Beat pulse",beatPulse,spectrumMenu,controlAccent){beatPulse=it;prefs.edit().putBoolean("beatPulse",it).apply()}
-                GameSettingToggle("Background lyrics",lyricsWave,spectrumMenu,controlAccent){lyricsWave=it;prefs.edit().putBoolean("lyricsWave",it).apply()}
-                GameMusicVolume(spectrumMenu,controlAccent)
-                GameSettingToggle("Vibration",haptics,spectrumMenu,controlAccent){haptics=it;prefs.edit().putBoolean("haptics",it).apply()}
-                GameImpactOptions(palette.accent,spectrumMenu)
-                GameFxSettings(controlAccent,spectrumMenu)
-                GameSettingToggle("Pause before Crown Mode",pauseBeforeCrowns,spectrumMenu,controlAccent){
-                    pauseBeforeCrowns=it;prefs.edit().putBoolean("pauseBeforeCrowns",it).apply()
-                }
-                GameSettingToggle("Pause before Endless Mode",pauseBeforeEndless,spectrumMenu,controlAccent){
-                    pauseBeforeEndless=it;prefs.edit().putBoolean("pauseBeforeEndless",it).apply()
-                }
-            }
-    }
     var settingsPage by rememberSaveable { mutableStateOf(GameSettingsPage.Home.name) }
-    val currentSettingsPage=GameSettingsPage.valueOf(settingsPage)
+    val currentSettingsPage=GameSettingsPage.entries.firstOrNull{it.name==settingsPage}?:GameSettingsPage.Home
+    var librarySheet by rememberSaveable{mutableStateOf(false)}
+    var frames by remember(prefs){mutableIntStateOf(RhythmSettingsPolicy.normalizedFps(prefs.getInt(gameFpsKey,0)))}
     var engineSummary by remember(stylePrefs,dockTab){mutableStateOf(stylePrefs.getString("engine","Adaptive") ?: "Adaptive")}
-    BackHandler(enabled=externalDock&&dockTab==2&&currentSettingsPage!=GameSettingsPage.Home&&!showTiming&&!lookDialog){
+    fun closeSettings(){
+        lookDialog=false
         settingsPage=GameSettingsPage.Home.name
+        showOptions=false
+    }
+    BackHandler(enabled=inSettings&&!showTiming&&!lookDialog&&!librarySheet&&currentSettingsPage!=GameSettingsPage.Cloud&&
+        (!externalDock||currentSettingsPage!=GameSettingsPage.Home)){
+        if(currentSettingsPage==GameSettingsPage.Home)closeSettings() else settingsPage=GameSettingsPage.Home.name
     }
     if(externalDock && dockTab==0){
         RhythmProfile(tracks,palette,spectrumMenu,{showProfile=true},{openResults(null)})
-    }else if(externalDock && dockTab==2){
-        val accent=RhythmSpectrum.accent(palette.accent)
-        GameSettingsNavigation(currentSettingsPage,spectrumMenu,palette.screen,accent,engineSummary,{settingsPage=it.name}){destination->
+    }else if(inSettings){
+        val adaptive=rhythmSettingsArtwork(song?.track?.artworkUri,
+            currentSettingsPage==GameSettingsPage.Appearance||lookDialog)?:artTone
+        val settingsPalette=remember(look,customLooks,adaptive,profilePalette){GameLooks.settingsPalette(look,customLooks,adaptive,profilePalette)}
+        val accent=if(spectrumMenu)RhythmSpectrum.accent(settingsPalette.accent) else settingsPalette.accent
+        val reduced=rhythmReduced()
+        fun chooseTheme(key:String){
+            look=key
+            stylePrefs.edit().putString("theme",key).apply()
+        }
+        Box(Modifier.fillMaxSize().then(if(externalDock)Modifier else Modifier.safeDrawingPadding())){
+        GameSettingsNavigation(currentSettingsPage,spectrumMenu,settingsPalette.screen,accent,engineSummary,{settingsPage=it.name},
+            fps=frames,language=settingsLanguage,onLanguage=onSettingsLanguage,openLibrary={librarySheet=true},
+            dismiss=if(externalDock)null else ::closeSettings,tips=rememberGameSettingsTips(stylePrefs),
+            interactive=!lookDialog&&!librarySheet&&!showTiming){destination->
             when(destination){
                 GameSettingsPage.Appearance->{
                     GameSettingsSection("Interface style",spectrumMenu){
-                        RhythmSegments(listOf("Spectrum","Legacy"),if(spectrumMenu)0 else 1,accent,height=52.dp,legacy=!spectrumMenu){index->
-                            spectrumMenu=index==0;stylePrefs.edit().putString("style",if(spectrumMenu)"Spectrum" else "Legacy").apply()
+                        GameSettingsInterfaceStyle(spectrumMenu,accent){enabled->
+                            spectrumMenu=enabled
+                            stylePrefs.edit().putString("style",if(enabled)"Spectrum" else "Legacy").apply()
                         }
                     }
                     GameSettingsSection("Tile theme",spectrumMenu){
-                        GameSettingsDestination(GameSettingsGlyph.Appearance,"Game theme",tr(look),accent){lookDialog=true}
+                        GameTileThemeSettings(look,customLooks,accent,spectrumMenu,::chooseTheme,{lookDialog=true},
+                            adaptive=adaptive,profile=profilePalette)
                     }
                     GameSettingsSection("Background & particles",spectrumMenu){
-                        GameFxSettings(accent,spectrumMenu,GameSettingsFxScope.Appearance)
+                        GameBackgroundSettings(look,settingsPalette,accent,spectrumMenu,beatPulse,{value->
+                            beatPulse=value;prefs.edit().putBoolean("beatPulse",value).apply()
+                        },legacyAccent=settingsPalette.accent)
                     }
                 }
-                GameSettingsPage.Lyrics->GameSettingsSection("Lyrics",spectrumMenu){
-                    GameSettingToggle("Background lyrics",lyricsWave,spectrumMenu,accent){lyricsWave=it;prefs.edit().putBoolean("lyricsWave",it).apply()}
-                    GameFxSettings(accent,spectrumMenu,GameSettingsFxScope.Lyrics)
+                GameSettingsPage.Lyrics->{
+                    val notice=if(lyricsWave)rhythmLocalLyricsNotice(store,song?.track?.id) else null
+                    RhythmBackgroundLyricsSettings(prefs,lyricsWave,{lyricsWave=it},accent,spectrumMenu,look,
+                        timingSummary=notice?.timing,semanticWordCount=notice?.count,palettePreview=settingsPalette)
                 }
+                GameSettingsPage.Performance->GameSettingsPerformance(frames,accent,spectrumMenu){requested->
+                    frames=RhythmSettingsPolicy.normalizedFps(requested)
+                    prefs.edit().putInt(gameFpsKey,frames).apply()
+                }
+                GameSettingsPage.Cloud->CompositionLocalProvider(LocalAppearance provides if(spectrumMenu)Appearance.Spectrum else Appearance.IOS18){
+                    SourcesScreen(onBack={settingsPage=GameSettingsPage.Home.name},onPlay={_,_->},gameSettings=true,
+                        backEnabled=LocalGameSettingsDestinationActive.current)
+                }
+                GameSettingsPage.Help->LearningCenter(onBack={settingsPage=GameSettingsPage.Home.name},onReplay={
+                    closeSettings()
+                    onReplayGuide()
+                })
                 GameSettingsPage.Gameplay->{
                     val allow=loading==null&&!running
                     GameSettingsSection("Chart engine",spectrumMenu){
@@ -278,21 +308,37 @@ fun GameScreen(
                     GameSettingsSection("Gameplay feedback",spectrumMenu){
                         GameImpactOptions(palette.accent,spectrumMenu)
                         GameSettingsHint("Tile flashes and particles are independent of score judgments.")
-                        GameSettingToggle("Beat pulse",beatPulse,spectrumMenu,accent){beatPulse=it;prefs.edit().putBoolean("beatPulse",it).apply()}
+                        GameSettingToggle("Rolling score in gameplay",rollingScore,spectrumMenu,accent){
+                            rollingScore=it;prefs.edit().putBoolean(RhythmControlRules.ROLLING_SCORE,it).apply()
+                        }
+                        GameSettingToggle("Floating hold points",floatingPoints,spectrumMenu,accent){
+                            floatingPoints=it;prefs.edit().putBoolean(RhythmControlRules.FLOATING_POINTS,it).apply()
+                        }
+                        GameSettingsHint("Results keep their number animations.")
                     }
                 }
                 GameSettingsPage.Audio->{
                     GameSettingsSection("Levels",spectrumMenu){
                         GameMusicVolume(spectrumMenu,accent)
-                        GameSettingToggle("Vibration",haptics,spectrumMenu,accent){haptics=it;prefs.edit().putBoolean("haptics",it).apply()}
+                        GameVibrationControl(vibrationPreference,vibrationLevel.intValue,spectrumMenu,accent){updateVibration()}
                     }
                     GameSettingsSection("Audio timing",spectrumMenu){
-                        GameSettingsDestination(GameSettingsGlyph.Audio,"Calibrate audio timing",tr("Calibration is saved separately for each audio output."),accent){showTiming=true}
+                        GameSettingsDestination(GameSettingsGlyph.Headphones,"Calibrate audio timing","",accent,spectrumMenu){showTiming=true}
+                        GameSettingsHint("Calibration is saved separately for each audio output.")
                     }
                 }
                 GameSettingsPage.Home->Unit
             }
         }
+        BackHandler(enabled=lookDialog){lookDialog=false}
+        AnimatedVisibility(lookDialog,modifier=Modifier.fillMaxSize(),
+            enter=if(reduced)EnterTransition.None else slideInHorizontally(tween(320,easing=RhythmSpectrum.Motion)){it},
+            exit=if(reduced)ExitTransition.None else slideOutHorizontally(tween(300,easing=RhythmSpectrum.Motion)){it}){
+            GameThemeStudio(context,look,tracks,spectrumMenu,::chooseTheme,{lookDialog=false},adaptive,profilePalette,
+                changed={customLooks=it})
+        }
+        }
+        if(librarySheet)GamePlaylistLibrary(store,tracks,settingsPalette,spectrumMenu){librarySheet=false}
     }else if(spectrumMenu){
         Box(Modifier.then(if(externalDock)Modifier else Modifier.safeDrawingPadding())){
             SpectrumRhythmMenu(tracks,song,loading,progress,difficulty,palette,status,onMusic.takeUnless{externalDock},::importAudio,
@@ -364,15 +410,7 @@ fun GameScreen(
             }
         },confirmButton={TextButton(onClick={showSongs=false}){Text("Close")}})
     }
-    if(lookDialog)GameLookDialog(context,look,set={key->
-        look=key;customLooks=GameLooks.all(context);stylePrefs.edit().putString("theme",key).apply()
-    },close={lookDialog=false})
-    if(showOptions){
-        AlertDialog(onDismissRequest={showOptions=false},title={Text("Game settings")},text={
-            gamePreferences(false)
-        },confirmButton={TextButton(onClick={showOptions=false}){Text("Done")}})
-    }
-    if(showTiming)RouteTimingDialog{showTiming=false}
+    if(showTiming)RouteTimingDialog(spectrumMenu,palette.accent,palette.screen){showTiming=false}
 }
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
@@ -380,7 +418,7 @@ fun GameScreen(
 internal fun PlayingGame(song:GameSelection,tiles:List<Tile>,difficulty:Difficulty,haptic:Boolean,latency:Double,
                         pauseBeforeCrowns:Boolean,best:Int,onResult:(Result)->Unit,onExit:()->Unit,
                         match:MatchStart?=null,onMatchStats:(JSONObject,Boolean)->Unit={_,_->},
-                        matchHud:(@Composable ()->Unit)?=null,pauseBeforeEndless:Boolean=pauseBeforeCrowns) {
+                        matchHud:(@Composable (Color)->Unit)?=null,pauseBeforeEndless:Boolean=pauseBeforeCrowns) {
     val context=LocalContext.current
     val lifecycle=LocalLifecycleOwner.current.lifecycle
     val style=remember{context.getSharedPreferences("interface",0)}
@@ -388,6 +426,9 @@ internal fun PlayingGame(song:GameSelection,tiles:List<Tile>,difficulty:Difficul
     val look=remember{style.getString("theme","Classic")?:"Classic"}
     val spectrum=remember{style.getString("style","Spectrum")!="Legacy"}
     val beatPulse=remember{localOptions.getBoolean("beatPulse",true)}
+    val rollingScore=remember(localOptions){localOptions.getBoolean(RhythmControlRules.ROLLING_SCORE,true)}
+    val floatingPoints=remember(localOptions){localOptions.getBoolean(RhythmControlRules.FLOATING_POINTS,true)}
+    val showTimingLabels=remember(localOptions){localOptions.getBoolean(RhythmControlRules.SHOW_TIMING,true)}
     val particleDensity = remember(localOptions){localOptions.getFloat("particleDensity",1f).coerceIn(0f,1f)}
     val impactStyle = remember(localOptions) { BoardImpactStyle(
         localOptions.getBoolean("impactFlashes",true), particleDensity>0f,
@@ -395,7 +436,12 @@ internal fun PlayingGame(song:GameSelection,tiles:List<Tile>,difficulty:Difficul
     ) }
     val reduceImpacts = rhythmReduced()
     var gameTone by remember(song.track.artworkUri,look){mutableStateOf<GamePalette?>(null)}
-    val palette=remember(look,gameTone){GameLooks.resolve(look,GameLooks.all(context),gameTone)}
+    val accountClient=remember(context){AccountClient.get(context)}
+    val profilePlayback=if(look=="Profile Adaptive")accountClient.profile.collectAsState().value else null
+    val profileTone=rhythmProfilePalette(profilePlayback)
+    val palette=remember(look,gameTone,profileTone){
+        if(look=="Profile Adaptive"&&profileTone!=null)profileTone else GameLooks.resolve(look,GameLooks.all(context),gameTone)
+    }
     var lyrics by remember{mutableStateOf<List<dev.magictiles.android.player.LyricLine>>(emptyList())}
     LaunchedEffect(song,look){
         if(look=="Adaptive"){
@@ -410,7 +456,7 @@ internal fun PlayingGame(song:GameSelection,tiles:List<Tile>,difficulty:Difficul
             lyrics=text?.let(dev.magictiles.android.player.LyricTimeline::parse).orEmpty().filter{it.at!=null}
         }
     }
-    val feedback=LocalHapticFeedback.current
+    val playHaptic=rememberGameHapticPulse(haptic,localOptions)
     val actualOutput=remember(song){GameRouteMonitor()}
     val routed by actualOutput.actual.collectAsState()
     val timingPrefs=remember(context){GameAudioRoute.preferences(context)}
@@ -440,10 +486,12 @@ internal fun PlayingGame(song:GameSelection,tiles:List<Tile>,difficulty:Difficul
     val stagePauses=SoloStagePauses(pauseBeforeCrowns,pauseBeforeEndless)
     var stageRemaining by remember{mutableDoubleStateOf(0.0)}
     var resumeRemaining by remember{mutableDoubleStateOf(0.0)}
+    val requestFrames=remember(localOptions){RhythmSettingsPolicy.normalizedFps(localOptions.getInt(gameFpsKey,0))}
+    RhythmGameRefreshRate(active=error==null &&
+        ((mode=="playing"&&!run.failed)||(mode=="paused"&&resumeRemaining>0.0)),fps=requestFrames)
     val clock=remember{SmoothClock()}
     val matchClock=remember(match){AttemptClock()}
     val progressStore=remember(context){GameProgress.get(context)}
-    val accountClient=remember(context){dev.magictiles.android.settings.AccountClient.get(context)}
     val chartKey by produceState("",tiles,difficulty,song.engine,match){value=if(match==null)kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default){
         ProgressRules.chartKey(tiles,difficulty,song.engine,when{song.engine!="Phonon"->"2";song.custom!=null->"p1";song.phonon?.neuralSeparation==true->"p3";else->"p2"})
     } else ""}
@@ -627,7 +675,7 @@ internal fun PlayingGame(song:GameSelection,tiles:List<Tile>,difficulty:Difficul
                     if(run.failed)failSolo(now)
                 }
                 if(run.lap>=2 && abs(media.playbackParameters.speed-run.rate)>=.012)media.setPlaybackSpeed(run.rate.toFloat())
-                if(haptic && run.score>oldScore)feedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                if(run.score>oldScore)playHaptic()
                 tick++
                 return@withFrameNanos
             }
@@ -651,7 +699,7 @@ internal fun PlayingGame(song:GameSelection,tiles:List<Tile>,difficulty:Difficul
             matchClock.advance(now,dt,inRealPlay=now>=startAt && !run.failed && tailAt==0.0,playingAudio=media.isPlaying && isForeground(),held=run.hasValidHold)
             val oldScore=run.score
             run.step(t-roundLatency*run.rate,dt)
-            if(haptic && run.score>oldScore) feedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            if(run.score>oldScore)playHaptic()
             if(now>=startAt){
                 if(run.failed&&lastMatchState=="playing") {
                     if(match.material.offer.mode in setOf(MatchMode.SURVIVAL,MatchMode.ENSEMBLE)) {sendMatch("eliminated",true);mode="roundDone";media.pause()}
@@ -683,7 +731,7 @@ internal fun PlayingGame(song:GameSelection,tiles:List<Tile>,difficulty:Difficul
                             c.pressed->run.move(c.id.value,x,y)
                         }
                         if(run.contacts>priorContacts){if(match==null)attempt?.clock?.touch(host()) else matchClock.touch(host())}
-                        if(haptic && run.score>oldScore) feedback.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        if(run.score>oldScore)playHaptic()
                         c.consume()
                     }
                     if(match==null && run.failed && mode=="playing")failSolo(host())
@@ -710,13 +758,21 @@ internal fun PlayingGame(song:GameSelection,tiles:List<Tile>,difficulty:Difficul
         RhythmBoardControl(false,spectrum,Modifier.offset(x=fieldWidth-52.dp,y=controlsY)){leave()}
         if(refresh>=0&&mode!="failed") Column(Modifier.align(Alignment.TopCenter).padding(horizontal=15.dp)
             .padding(top=hudTop),horizontalAlignment=Alignment.CenterHorizontally){
-            if(spectrum) RhythmGoldenRail(run.progress)
+            if(spectrum) Spacer(Modifier.height(26.dp))
             else LinearProgressIndicator(progress={run.progress.toFloat()},color=palette.accent,modifier=Modifier.fillMaxWidth(.65f))
-            Text(run.score.toString(),fontSize=54.sp,fontWeight=FontWeight.Black,color=Color.White)
+            RhythmGameplayScore(run.score,rollingScore,reduceImpacts)
             Text(if(run.combo>1) "${run.combo} COMBO" else "BEST ${max(shownBest,run.score)}",color=Gold)
-            matchHud?.invoke()
+            matchHud?.invoke(palette.accent)
             if(run.shield>0) Text("SHIELD",color=Color.White)
-            if(run.clock-run.feedbackTime in 0.0..0.55) Text(run.feedback,color=Gold,fontWeight=FontWeight.Bold)
+            RhythmGameplayJudgment(run.feedback,run.clock-run.feedbackTime,run.judgmentCue,run.clock,
+                floatingPoints,showTimingLabels,palette.accent,reduceImpacts)
+        }
+        // Match the native overlay order: the live rail goes above score and stage
+        // chrome, while pause draws only settled medals behind the paused sheet.
+        if(spectrum && mode!="failed")key(run){
+            val live=mode!="paused" && error==null
+            RhythmGoldenRail(run.progress,live,Modifier.align(Alignment.TopCenter).padding(horizontal=15.dp)
+                .padding(top=hudTop).zIndex(if(live)1f else 0f))
         }
         when {
             mode=="ready" -> RhythmReadyTile(song.track.title,chartKey.isNotEmpty()){begin()}
@@ -752,6 +808,8 @@ internal fun PlayingGame(song:GameSelection,tiles:List<Tile>,difficulty:Difficul
                     colors=CardDefaults.cardColors(containerColor=Color(0xFF241A30))){
                     Column(Modifier.fillMaxWidth().padding(20.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
                         Text(tr(if(run.lap==1)"TRACK CLEARED." else "ALL CROWNS COLLECTED."),color=Color.White,fontSize=26.sp,fontWeight=FontWeight.Black)
+                        if(spectrum)RhythmMedalPanel(3,if(run.lap==1)0 else 3,"MEDALS / THIS RUN",30.dp)
+                        else if(run.lap==1)RhythmMedalGlyph(crown=true,earned=true,side=40.dp)
                         Text(label,color=palette.accent,fontWeight=FontWeight.Black)
                         Text(tr("NEXT ROUND")+" · "+max(1,ceil(stageRemaining).toInt()),color=Color.White)
                         LinearProgressIndicator(progress={(1-stageRemaining/SoloRoundTime.STAGE_SECONDS).toFloat().coerceIn(0f,1f)},

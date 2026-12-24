@@ -13,8 +13,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.*
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
@@ -124,43 +122,6 @@ internal fun DrawScope.drawRhythmBoard(run:GameRun,palette:GamePalette,style:Str
             val p=1.dp.toPx();val x=center.x;val y=center.y
             if(pause){drawRect(Color.White,Offset(x-6*p,y-7*p),Size(4*p,14*p));drawRect(Color.White,Offset(x+2*p,y-7*p),Size(4*p,14*p))}
             else {drawLine(Color.White,Offset(x-6*p,y-6*p),Offset(x+6*p,y+6*p),2*p,StrokeCap.Square);drawLine(Color.White,Offset(x+6*p,y-6*p),Offset(x-6*p,y+6*p),2*p,StrokeCap.Square)}
-        }
-    }
-}
-@Composable internal fun RhythmGoldenRail(progress:Double,earned:Int= floor(progress*6+1e-8).toInt()){
-    val reduced=rhythmReduced();var now by remember{mutableLongStateOf(0L)}
-    val previous=remember{IntArray(1){earned}}
-    val impacts=remember{LongArray(6)}
-    LaunchedEffect(earned,reduced){
-        val old=previous[0];previous[0]=earned
-        if(earned<old)impacts.fill(0)
-        if(reduced||earned<=old)return@LaunchedEffect
-        // Local drawing clock only; not used by GameRun, audio playback, or timing/rating.
-        withFrameNanos{time->now=time;for(i in old.coerceIn(0,6) until earned.coerceIn(0,6))impacts[i]=time}
-        val end=now+1_150_000_000L
-        while(now<end)withFrameNanos{now=it}
-    }
-    val star=listOf(0f to -16f,5f to -5f,16f to -4f,8f to 3f,10f to 15f,0f to 9f,-10f to 15f,-8f to 3f,-16f to -4f,-5f to -5f)
-    val crown=listOf(-16f to -12f,-7f to -4f,0f to -16f,7f to -4f,16f to -12f,11f to 12f,-11f to 12f)
-    Canvas(Modifier.fillMaxWidth().height(26.dp).semantics{contentDescription="${earned.coerceIn(0,3)} stars, ${(earned-3).coerceIn(0,3)} crowns"}){
-        val p=1.dp.toPx();val left=12*p;val length=(size.width-24*p).coerceAtLeast(1f);val y=13*p
-        val gold=Color(1f,.83f,.36f);val pale=Color(1f,.96f,.77f);val dark=Color(.83f,.57f,.12f)
-        drawRect(Color.White.copy(alpha=.5f),Offset(left,y-p),Size(length,2*p))
-        drawRect(gold,Offset(left,y-p),Size(length*progress.coerceIn(0.0,1.0).toFloat(),2*p));drawCircle(gold,3.5f*p,Offset(left,y))
-        for(i in 0..5){
-            val x=left+length*(i+1)/6;val active=i<earned;var dy=0f;var sx=1f;var sy=1f;var alpha=1f;var flash=0f
-            val t=if(reduced||impacts[i]==0L)2f else ((now-impacts[i])*1e-9f).coerceAtLeast(0f)
-            if(active && t<.22f){val u=t/.22f;dy=-90*p*(1-u*u*u);sx=.72f+.28f*u;sy=.8f+.35f*u;alpha=(u*6).coerceIn(0f,1f)}
-            else if(active&&t<1.15f){val q=t-.22f;val k=exp(-q*10.5f);val wave=cos(q*29f);dy=-max(0f,sin(q*24f))*17*p*k;sx=1+.32f*k*wave;sy=1-.28f*k*wave;flash=exp(-q*22f)*.9f
-                if(q<.29f){val r=(12+67*(1-(1-q/.29f).pow(3)))*p;val glow=(1-q/.29f).pow(2)*.7f
-                    drawCircle(Brush.radialGradient(listOf(pale.copy(alpha=glow),gold.copy(alpha=glow*.55f),Color.Transparent),Offset(x,y),r),r,Offset(x,y))}}
-            val mark=if(i<3)star else crown
-            val path=Path().apply{mark.forEachIndexed{j,(a,b)->val vx=x+a*.70f*p*sx;val vy=y+dy+b*.70f*p*sy;if(j==0)moveTo(vx,vy)else lineTo(vx,vy)};close()}
-            if(active){drawPath(path,Brush.linearGradient(listOf(pale,gold,dark),Offset(x-14*p,y+dy-16*p),Offset(x+12*p,y+dy+16*p)),alpha=alpha)
-                if(flash>0f)drawPath(path,Color(1f,.98f,.88f).copy(alpha=flash))
-                drawPath(path,pale.copy(alpha=alpha),style=Stroke(1.2f*.70f*p))}
-            else {drawPath(path,Color(.20f,.25f,.30f,.65f));drawPath(path,Color.White.copy(alpha=.62f),style=Stroke(1.25f*.70f*p))}
-            if(i>=3)drawLine(if(active)gold.copy(alpha=alpha)else Color.White.copy(alpha=.62f),Offset(x-7.7f*p*sx,y+dy+11.2f*p*sy),Offset(x+7.7f*p*sx,y+dy+11.2f*p*sy),1.26f*p)
         }
     }
 }

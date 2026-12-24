@@ -1,11 +1,13 @@
 package dev.magictiles.android.game
 
+import android.content.SharedPreferences
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -16,6 +18,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
@@ -66,8 +69,9 @@ private val hitChoices=listOf("White","Theme","Blue","Green","Violet","Gold","Ju
 }
 
 /** Native/SpectrumSettings.swift SpectrumHitColorPicker. Neither component uses a framework popup. */
-@Composable internal fun GameImpactOptions(theme:Color,spectrum:Boolean) {
-    val prefs=LocalContext.current.getSharedPreferences("rhythm-game",0)
+@Composable internal fun GameImpactOptions(theme:Color,spectrum:Boolean,preferences:SharedPreferences?=null) {
+    val context=LocalContext.current
+    val prefs=preferences?:remember(context){context.getSharedPreferences("rhythm-game",0)}
     val accent=RhythmSpectrum.accent(theme)
     var flashes by remember(prefs){mutableStateOf(prefs.getBoolean("impactFlashes",true))}
     var selection by remember(prefs){mutableStateOf(prefs.getString("hitColor","White")?.takeIf{it in hitChoices} ?: "White")}
@@ -77,7 +81,7 @@ private val hitChoices=listOf("White","Theme","Blue","Green","Violet","Gold","Ju
     val ease=CubicBezierEasing(0f,0f,.58f,1f)
     val rotate by animateFloatAsState(if(expanded)180f else 0f,if(reduced)snap() else tween(290,easing=ease),label="hit colors")
     val selectionText=tr(selection);val prompt=tr("Tile hit color")
-    Row(Modifier.fillMaxWidth().heightIn(min=48.dp).semantics(mergeDescendants=true){stateDescription=selectionText}
+    Row(Modifier.fillMaxWidth().heightIn(min=48.dp).testTag("rhythm-hit-colors").semantics(mergeDescendants=true){stateDescription=selectionText}
         .rhythmTap(label=prompt){expanded=!expanded},verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){
         Text(prompt,Modifier.weight(1f),fontSize=15.sp,fontWeight=FontWeight.Medium,color=Color.White)
         ImpactSwatch(selection,theme);Text(selectionText,color=Color.White,fontSize=12.sp,fontWeight=FontWeight.Bold,maxLines=1)
@@ -91,12 +95,12 @@ private val hitChoices=listOf("White","Theme","Blue","Green","Violet","Gold","Ju
         Box(Modifier.fillMaxWidth().clip(if(spectrum)RectangleShape else RoundedCornerShape(12.dp)).background(RhythmSpectrum.Base)){
             Box(Modifier.fillMaxWidth().padding(horizontal=4.dp).offset(y=y).height(44.dp)
                 .background(accent,if(spectrum)RhythmSlant(0f,.10f) else RoundedCornerShape(8.dp)))
-            Column(Modifier.fillMaxWidth().padding(vertical=4.dp)){
+            Column(Modifier.fillMaxWidth().selectableGroup().padding(vertical=4.dp)){
                 hitChoices.forEach{choice->
                     val active=selection==choice;val ink=if(active)RhythmSpectrum.ink(accent) else Color.White
                     val text=tr(choice)
                     Row(Modifier.fillMaxWidth().height(44.dp).semantics{selected=active}
-                        .rhythmTap(label=text){selection=choice;prefs.edit().putString("hitColor",choice).apply()}.padding(horizontal=12.dp),
+                        .rhythmTap(enabled=expanded,label=text){selection=choice;prefs.edit().putString("hitColor",choice).apply()}.padding(horizontal=12.dp),
                         verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(10.dp)){
                         ImpactSwatch(choice,theme);Text(text,Modifier.weight(1f),color=ink,fontSize=15.sp,fontWeight=FontWeight.SemiBold)
                         if(active)ImpactGlyph(true,ink)

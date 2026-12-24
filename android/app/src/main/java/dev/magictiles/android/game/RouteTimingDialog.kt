@@ -8,14 +8,10 @@ import android.media.AudioTrack
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
-import androidx.compose.foundation.layout.*
-import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -62,7 +58,7 @@ private class TimingMetronome(private val manager:AudioManager,onFocusLost:()->U
     }
 }
 
-@Composable internal fun RouteTimingDialog(onClose:()->Unit) {
+@Composable internal fun RouteTimingDialog(spectrum:Boolean,theme:Color,screen:Color,onClose:()->Unit) {
     val context=LocalContext.current
     val isRu=LocalConfiguration.current.locales[0].language=="ru"
     fun message(en:String,ru:String)=if(isRu)ru else en
@@ -149,38 +145,28 @@ private class TimingMetronome(private val manager:AudioManager,onFocusLost:()->U
         }
     }
     val running=player!=null
-    AlertDialog(
-        modifier=Modifier.testTag("route-timing"),
-        onDismissRequest={stop();onClose()},
-        title={Text(tr("Audio timing"))},
-        text={Column(verticalArrangement=Arrangement.spacedBy(10.dp)){
-            Text(route?.label?.ifBlank{null} ?: tr("Current output"),style=MaterialTheme.typography.titleMedium)
-            if(route?.key!=null)
-                Text(message("Saved for this output. Positive values delay the tiles.","Сохраняется для этого выхода. Положительное смещение задерживает плитки."))
-            else
-                Text(message("Output identity unavailable. Save uses the original global fallback.","Выход не определён однозначно. Изменение сохранится как общее смещение."))
-            Text(message("Audio offset: ${draft.roundToInt()} ms","Смещение звука: ${draft.roundToInt()} мс"))
-            Slider(value=draft,onValueChange={draft=(it/5).roundToInt()*5f},enabled=!running,valueRange=-250f..350f,steps=119)
-            Text(status.ifBlank{message("Tap along to the clicks, not the screen.","Нажимай в такт щелчкам, не ориентируясь на экран.")})
-            LinearProgressIndicator(progress={sampleCount/16f},modifier=Modifier.fillMaxWidth())
-            Button(modifier=Modifier.fillMaxWidth().testTag("route-timing-metronome"),onClick={
-                val current=player
-                if(current==null)begin() else{
-                    val next=current.route()
-                    if(sampleRoute(next) && trial.tap(next?.fingerprint,current.elapsed())){
-                        sampleCount=trial.count
-                        if(sampleCount>=16)finish()
-                    }
+    var showTiming by remember(prefs){mutableStateOf(prefs.getBoolean(RhythmControlRules.SHOW_TIMING,true))}
+    CalibrationSheet(
+        spectrum=spectrum,theme=theme,screen=screen,route=route?.label?.ifBlank{null} ?: tr("Current output"),
+        routeKnown=route?.key!=null,offset=draft,showTiming=showTiming,status=status,count=sampleCount,running=running,
+        onOffset={draft=it},onShowTiming={showTiming=it;prefs.edit().putBoolean(RhythmControlRules.SHOW_TIMING,it).apply()},
+        onClickBeat={
+            val current=player
+            if(current==null)begin() else{
+                val next=current.route()
+                if(sampleRoute(next) && trial.tap(next?.fingerprint,current.elapsed())){
+                    sampleCount=trial.count
+                    if(sampleCount>=16)finish()
                 }
-            }){Text(if(running)message("Tap · $sampleCount/16","Нажми · $sampleCount/16")else tr("START METRONOME"))}
-            if(running)TextButton(onClick={stop();trial=RouteTapTrial();sampleCount=0;status=""}){Text(tr("Cancel test"))}
-            else TextButton(onClick={draft=0f}){Text(tr("Reset to 0 ms"))}
-        }},
-        confirmButton={TextButton(enabled=!running,onClick={
+            }
+        },
+        onCancel={stop();trial=RouteTapTrial();sampleCount=0;status=message("Test cancelled.","Тест отменён.")},
+        onReset={draft=0f},
+        onSave=save@{
             val expected=GameAudioRoute.expected(manager)
-            if(expected!=null && route?.fingerprint!=expected.fingerprint){discard(expected);return@TextButton}
+            if(expected!=null && route?.fingerprint!=expected.fingerprint){discard(expected);return@save}
             GameAudioRoute.save(prefs,route,draft);onClose()
-        }){Text(tr("Save calibration"))}},
-        dismissButton={TextButton(onClick={stop();onClose()}){Text(tr("Close"))}}
+        },
+        onClose={stop();onClose()}
     )
 }
